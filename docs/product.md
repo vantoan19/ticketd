@@ -48,6 +48,12 @@ A Project can acquire its own Workflow from a template. A new ticket type
 follows that Workflow there and Everyday elsewhere. The file stays independent
 of the resulting setup.
 
+A person can save everything they set up, one ticket type or a Project's setup
+as a template. Likely links, folders, addresses and keys are left out until they
+keep them; the search can miss some, so the file can be read first. Saved and
+kept templates stay on their computer and are part of a backup. Agents can save
+a draft, never add a template.
+
 ### Reviewing work in the Inbox
 
 Every ticket an agent, Automation, or command moves to **In review** appears in the Inbox, whether you follow it or not. Existing reviews appear as read when you upgrade. A status you gave to yourself, of any open kind, shows there too when somebody else brought the ticket. Reviews in the same Plan count as one entry. Open the Plan row to review its tickets one by one or move the whole group to Done. Each ticket uses its Project’s default Done status. If a ticket cannot move, its row stays and explains why.

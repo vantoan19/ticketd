@@ -45,9 +45,8 @@ pub struct TemplateFrom {
 
 /// A link to a record of this Workspace means nothing anywhere else. Its words stay.
 fn portable_text(text: &str) -> String {
-    static LINK: LazyLock<Option<Regex>> = LazyLock::new(|| {
-        Regex::new(r"(?i)!?\[(?P<words>[^\]]*)\]\(\s*<?ticketd:[^)]*\)").ok()
-    });
+    static LINK: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"(?i)!?\[(?P<words>[^\]]*)\]\(\s*<?ticketd:[^)]*\)").ok());
     static ADDRESS: LazyLock<Option<Regex>> =
         LazyLock::new(|| Regex::new(r#"(?i)<?ticketd:(?://)?[^\s<>()\[\]"'`]*>?"#).ok());
     let mut text = text.to_owned();
@@ -238,12 +237,12 @@ impl Workspace {
                 continue;
             }
             // A Project's kept statuses carry its ID and a name about Projects.
-            let name = if source.copy_of.is_none() && source.project_id.as_deref() == Some(&source.id)
-            {
-                "Statuses"
-            } else {
-                &source.name
-            };
+            let name =
+                if source.copy_of.is_none() && source.project_id.as_deref() == Some(&source.id) {
+                    "Statuses"
+                } else {
+                    &source.name
+                };
             let name = unused_name(&mut names, name);
             workflow_names.insert(source.id.clone(), name.clone());
             workflows.push(workflow(source, name, &agents, &mut used_agents));
@@ -297,8 +296,11 @@ impl Workspace {
             Vec::new()
         } else {
             let vocabulary = self.ticket_tag_vocabulary()?;
-            let became_types: HashSet<&String> =
-                setup.ticket_types.iter().flat_map(|kind| &kind.took_tags).collect();
+            let became_types: HashSet<&String> = setup
+                .ticket_types
+                .iter()
+                .flat_map(|kind| &kind.took_tags)
+                .collect();
             vocabulary
                 .tags
                 .iter()

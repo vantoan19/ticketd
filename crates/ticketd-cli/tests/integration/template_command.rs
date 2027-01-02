@@ -150,3 +150,78 @@ fn template_preview_refuses_bad_input_before_creating_a_workspace() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("damaged"));
     assert!(!workspace.exists());
 }
+
+#[test]
+fn a_person_saves_a_file_and_an_agent_only_saves_a_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&workspace_path).unwrap();
+    let guide = workspace
+        .create_document(Some("How we work"), "Ask mia@mori.invalid first.")
+        .unwrap();
+    workspace
+        .write(
+            None,
+            ticketd_core::WriteRequest::ChooseWorkflowGuide {
+                id: Some(guide.id.clone()),
+            },
+        )
+        .unwrap();
+    let file = directory.path().join("mine.ticketd.json");
+    let path = file.to_str().unwrap();
+
+    let refused = cli(&workspace_path)
+        .env(CHAT_ID_VARIABLE, "synthetic-chat")
+        .args(["template", "save", path])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Save it as a draft"));
+    assert!(!file.exists());
+
+    let saved = success(
+        cli(&workspace_path)
+            .args(["template", "save", path])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(saved["left_out"][0]["text"], "mia@mori.invalid");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("mia@"));
+    // An existing file is kept as it is.
+    let again = cli(&workspace_path)
+        .args(["template", "save", path, "--keep", "mia@mori.invalid"])
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("mia@"));
+
+    let in_chat = |args: &[&str]| {
+        cli(&workspace_path)
+            .env(CHAT_ID_VARIABLE, "synthetic-chat")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let export = workspace.export().unwrap();
+    let draft = success(in_chat(&["template", "draft", "save", "--file", path]));
+    assert_eq!(draft["draft"], true);
+    assert_eq!(draft["revision"], 1);
+    assert_eq!(
+        success(in_chat(&["template", "draft", "show"]))["id"],
+        draft["id"]
+    );
+    let blind = in_chat(&["template", "draft", "save", "--file", path]);
+    assert!(String::from_utf8_lossy(&blind.stderr).contains("--revision"));
+    let next = success(in_chat(&[
+        "template",
+        "draft",
+        "save",
+        "--file",
+        path,
+        "--revision",
+        "1",
+    ]));
+    assert_eq!(next["id"], draft["id"]);
+    assert_eq!(next["revision"], 2);
+    assert_eq!(workspace.export().unwrap(), export);
+}

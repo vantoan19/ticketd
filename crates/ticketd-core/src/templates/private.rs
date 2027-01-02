@@ -227,15 +227,19 @@ impl Serialize for Json {
 
 /// Entries whose value is running text. Every other string is a name that parts of the
 /// file may point to, so what is left out of it must read the same everywhere.
-const RUNNING_TEXT: [&str; 9] = [
+const RUNNING_TEXT: [&str; 13] = [
     "about",
     "ask",
     "body",
     "for",
     "instructions",
+    "lead",
+    "open",
+    "proof",
     "result",
     "says",
     "starting_description",
+    "text",
     "title",
 ];
 
@@ -266,7 +270,7 @@ fn walk(
             };
             for (key, value) in entries {
                 visit(key, &place, false);
-                let running = RUNNING_TEXT.contains(&key.as_str());
+                let running = running || RUNNING_TEXT.contains(&key.as_str());
                 // The template's own name is no place for its parts.
                 let within = match key.as_str() {
                     "types" | "workflows" | "fields" | "tags" | "instructions" | "agents"
