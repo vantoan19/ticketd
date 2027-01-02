@@ -85,7 +85,7 @@ export function waitForChatTranscript(page, open) {
   const message =
     open === "Checkout review"
       ? "The waiting screen keeps the order visible."
-      : /^Make the payment retry safe\./;
+      : "I left the order page alone.";
   return page
     .getByLabel("Conversation", { exact: true })
     .getByText(message, { exact: true })
