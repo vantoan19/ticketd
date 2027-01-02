@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { ChevronRight, Image } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import type { ScreenshotPair } from "@/features/tabs/owner-tabs";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import {
   useChatClient,
@@ -22,12 +23,14 @@ function Screenshot({
   chatId,
   picture,
   label,
+  pair,
   region,
   onFailure,
 }: {
   chatId: string;
   picture: StepPicture;
   label: string;
+  pair?: ScreenshotPair | undefined;
   region?: Region | undefined;
   onFailure: (id: string) => void;
 }) {
@@ -78,7 +81,12 @@ function Screenshot({
           aria-label={`Open ${label.toLowerCase()}`}
           onClick={(event) =>
             preview(
-              { kind: "pictures", pictureId: picture.id, title: "Screenshots" },
+              {
+                kind: "pictures",
+                pictureId: picture.id,
+                title: "Screenshots",
+                ...(pair && { pair }),
+              },
               event.currentTarget,
             )
           }
@@ -241,6 +249,9 @@ function AvailableScreenshots({
             chatId={chatId}
             picture={picture}
             label={pair ? (index === 0 ? "Before" : "After") : "Screenshot"}
+            pair={
+              pair ? { stepId, before: pair.id, after: afterId } : undefined
+            }
             region={comparison?.region ?? undefined}
             onFailure={onFailure}
           />

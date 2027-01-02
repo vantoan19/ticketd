@@ -692,6 +692,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                         chatId={chat.id}
                         items={snapshot.items}
                         requested={tab.pictureId}
+                        pair={tab.pair}
                         request={tab.jumpId}
                         active={isTabActive}
                         links={chat.links}

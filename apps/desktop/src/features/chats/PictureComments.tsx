@@ -19,6 +19,7 @@ export type PictureReview = {
   chatId: string;
   title: string;
   source: PictureCommentSource;
+  onBegin?: () => void;
   onShowDraft?: (() => void) | undefined;
 };
 
@@ -117,6 +118,7 @@ export function usePictureComments(
       if (picking || selected) cancel();
       else {
         dismissAdded.current?.();
+        review.onBegin?.();
         setActive(null);
         setPicking(true);
       }
