@@ -386,6 +386,10 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
+/* The warning and queued messages scroll together at their full heights. */
+.chat-dock .chat-composer > .takes-over-queue > * {
+  flex-shrink: 0;
+}
 .chat-dock
   .chat-composer:has(> :is(.takes-over, .takes-over-queue))
   > .chat-composer-row {

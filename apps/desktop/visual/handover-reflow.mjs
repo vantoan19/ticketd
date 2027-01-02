@@ -232,6 +232,20 @@ export async function checkReflow(
   });
   await assertFits(status, status, "Waiting status text");
   await assertFits(action, composer, "Waiting action");
+  const [statusBounds, actionBounds, messageBounds] = await Promise.all([
+    status.boundingBox(),
+    action.boundingBox(),
+    queue.locator(".chat-queue-card").first().boundingBox(),
+  ]);
+  assert(statusBounds && actionBounds && messageBounds);
+  assert(
+    Math.max(
+      statusBounds.y + statusBounds.height,
+      actionBounds.y + actionBounds.height,
+    ) <=
+      messageBounds.y + 1,
+    "The waiting status and action stay above the queued message",
+  );
   await action.click({ trial: true });
   const cancel = queue.getByRole("button", {
     name:
