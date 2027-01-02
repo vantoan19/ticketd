@@ -230,6 +230,7 @@ test("the nav lists the decided groups and pages in order, with no entry per con
         "Tags",
         "Ticket types",
         "Workflow",
+        "Templates",
       ],
     ],
     [

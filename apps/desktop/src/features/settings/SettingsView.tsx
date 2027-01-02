@@ -21,6 +21,7 @@ import {
   sourceProviderPageId,
 } from "@/features/settings/sources/source-rows";
 import { TicketTypesPage } from "@/features/settings/pages/TicketTypesPage";
+import { TemplatesPage } from "@/features/templates/TemplatesPage";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -294,6 +295,9 @@ export function SettingsView({
               : onSelect?.("workflow")
           }
         />
+      )}
+      {selected === "templates" && (
+        <TemplatesPage key={restores} projects={workflowProjects} />
       )}
       {selected === "workflow" && (
         <SettingsWorkflow
