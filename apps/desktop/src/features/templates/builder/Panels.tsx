@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -16,6 +17,7 @@ import {
 import { AgentFace } from "@/features/agents/AgentFace";
 import { StepPanel } from "@/features/automations/StepPanel";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { HarnessMark } from "@/features/chats/HarnessMark";
 import { TagIconPicker } from "@/features/settings/tags/TagIconPicker";
 import { FIELD_ICONS } from "@/features/tickets/field-look";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -27,7 +29,14 @@ import {
   ticketTagColors,
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
-import { DraftText } from "./DraftText";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
+import { DraftMarkdown, DraftText } from "./DraftText";
 import {
   editorAgents,
   EVERY_TICKET,
@@ -45,6 +54,7 @@ import {
   type DraftField,
   type DraftInstruction,
   type DraftType,
+  type DraftWorkflow,
 } from "./draft-model";
 import type { DraftEditing } from "./use-draft";
 
@@ -70,7 +80,7 @@ function PanelEnd({
 }) {
   return (
     <div className="flow-panel-section wf-panel-end">
-      <Button variant="ghost" size="sm" onClick={onRemove}>
+      <Button variant="ghost" size="compact" onClick={onRemove}>
         <DesktopIcon name="Trash2" data-icon="inline-start" />
         {label}
       </Button>
@@ -82,16 +92,40 @@ function Panel({
   title,
   icon,
   onClose,
+  onRemove,
   children,
 }: {
   title: string;
   icon: ReactNode;
   onClose: () => void;
+  /** Taking the part out of the template, kept in the head's menu. */
+  onRemove?: () => void;
   children: ReactNode;
 }) {
   return (
-    <StepPanel title={title} icon={icon} onClose={onClose}>
-      <div className="wf-step-inspector-body q-scroll">{children}</div>
+    <StepPanel
+      title={title}
+      icon={icon}
+      onClose={onClose}
+      actions={
+        onRemove && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="More">
+                <DesktopIcon name="Ellipsis" size="inherit" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onRemove}>
+                <DesktopIcon name="Trash2" size={14} />
+                Remove from the template
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      }
+    >
+      {children}
     </StepPanel>
   );
 }
@@ -242,7 +276,11 @@ export function InstructionView({
   return (
     <Panel
       title={instruction.name}
-      icon={<DesktopIcon name="BookOpen" />}
+      icon={
+        <DesktopIcon
+          name={instruction.name === "Agent guide" ? "BookOpen" : "FileText"}
+        />
+      }
       onClose={onClose}
     >
       <DraftText
@@ -258,29 +296,33 @@ export function InstructionView({
         }
       />
       <div className="flow-panel-section">
-        <span id="tpl-read-for">Read for</span>
-        <Select
-          value={readers.find((one) => same(one, readFor)) ?? readFor}
-          onValueChange={(value) => change((found) => (found.read_for = value))}
-        >
-          <SelectTrigger variant="filled" aria-labelledby="tpl-read-for">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {readers.map((name) => (
-              <SelectItem key={name} value={name}>
-                {name === EVERY_TICKET ? "Every ticket" : `Only ${name}`}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <DraftMarkdown
+          key={instruction.id}
+          label="What they read"
+          value={instruction.body}
+          onSave={(body) => change((found) => (found.body = body))}
+        />
+        <div className="tpl-props">
+          <span id="tpl-read-for">Read for</span>
+          <Select
+            value={readers.find((one) => same(one, readFor)) ?? readFor}
+            onValueChange={(value) =>
+              change((found) => (found.read_for = value))
+            }
+          >
+            <SelectTrigger variant="filled" aria-labelledby="tpl-read-for">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {readers.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name === EVERY_TICKET ? "Every ticket" : `Only ${name}`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
-      <DraftText
-        area
-        label="What they read"
-        value={instruction.body}
-        onSave={(body) => change((found) => (found.body = body))}
-      />
       <PanelEnd
         label="Remove from the template"
         onRemove={() => {
@@ -299,11 +341,14 @@ export function InstructionView({
 export function AgentView({
   editing,
   agentId,
+  workflow,
   onStep,
   onClose,
 }: PanelProps & {
   agentId: string;
-  onStep: (workflow: string, step: string) => void;
+  /** The Workflow of the type being looked at. */
+  workflow: DraftWorkflow | undefined;
+  onStep: (step: string) => void;
 }) {
   const { draft, edit } = editing;
   const catalog = useHarnessCatalog();
@@ -317,92 +362,94 @@ export function AgentView({
   const apps = catalog.some(({ id }) => id === agent.runs_with)
     ? catalog
     : [...catalog, { id: agent.runs_with, name: agent.runs_with }];
-  const steps = draft.workflows.flatMap((workflow) =>
-    workflow.steps
-      .filter(
-        (step) =>
-          typeof step.who === "object" && same(step.who.agent, agent.name),
-      )
-      .map((step) => ({ workflow, step })),
+  const steps = (workflow?.steps ?? []).filter(
+    (step) => typeof step.who === "object" && same(step.who.agent, agent.name),
   );
   const face = editorAgents([agent])[0]!;
   return (
     <Panel
       title={agent.name}
-      icon={<AgentFace agent={face} size={18} />}
+      icon={<AgentFace agent={face} size={20} />}
       onClose={onClose}
+      onRemove={() => {
+        change((found, next) => removeAgent(next, found));
+        onClose();
+      }}
     >
-      <DraftText
-        label="Name"
-        required
-        value={agent.name}
-        refuse={taken(draft.agents, agent.id, "Agent")}
-        onSave={(name) =>
-          change((found, next) => renameAgent(next, found, name))
-        }
-      />
-      <DraftText
-        label="Role"
-        value={agent.role}
-        onSave={(role) => change((found) => (found.role = role))}
-      />
       <div className="flow-panel-section">
-        <span id="tpl-runs-with">Runs with</span>
-        <Select
-          value={agent.runs_with}
-          onValueChange={(app) => change((found) => (found.runs_with = app))}
-        >
-          <SelectTrigger variant="filled" aria-labelledby="tpl-runs-with">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {apps.map(({ id, name }) => (
-              <SelectItem key={id} value={id}>
-                {name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <small>
+        <div className="tpl-props">
+          <span>Name</span>
+          <DraftText
+            bare
+            label="Name"
+            required
+            value={agent.name}
+            refuse={taken(draft.agents, agent.id, "Agent")}
+            onSave={(name) =>
+              change((found, next) => renameAgent(next, found, name))
+            }
+          />
+          <span>Role</span>
+          <DraftText
+            bare
+            label="Role"
+            value={agent.role}
+            onSave={(role) => change((found) => (found.role = role))}
+          />
+          <span id="tpl-runs-with">Runs with</span>
+          <Select
+            value={agent.runs_with}
+            onValueChange={(app) => change((found) => (found.runs_with = app))}
+          >
+            <SelectTrigger variant="filled" aria-labelledby="tpl-runs-with">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {apps.map(({ id, name }) => (
+                <SelectItem key={id} value={id}>
+                  <HarnessMark harness={id} name={name} decorative />
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <p className="flow-panel-note">
           {agent.name} can only read at first. You allow more once you use the
           template.
-        </small>
+        </p>
       </div>
-      <DraftText
-        area
-        label="Instructions"
-        value={agent.instructions}
-        onSave={(instructions) =>
-          change((found) => (found.instructions = instructions))
-        }
-      />
-      {steps.length > 0 && (
-        <div className="flow-panel-section">
-          <span>Its steps</span>
-          {steps.map(({ workflow, step }) => (
-            <Button
-              key={step.id}
-              variant="ghost"
-              size="sm"
-              className="w-full justify-start"
-              onClick={() => onStep(workflow.id, step.id)}
-            >
-              <StatusIcon status={step.kind} color={step.color} decorative />
-              <span className="truncate">{step.name}</span>
-              <small className="ms-auto text-muted-foreground">
-                {workflow.name}
-              </small>
-            </Button>
-          ))}
+      <div className="flow-panel-section">
+        <span>Instructions</span>
+        <DraftMarkdown
+          key={agent.id}
+          label="Instructions"
+          value={agent.instructions}
+          onSave={(instructions) =>
+            change((found) => (found.instructions = instructions))
+          }
+        />
+      </div>
+      {workflow && steps.length > 0 && (
+        <div className="flow-panel-section tpl-end">
+          <span>Its steps in {workflow.name}</span>
+          <ul className="wfl-from">
+            {steps.map((step) => (
+              <li key={step.id}>
+                <button type="button" onClick={() => onStep(step.id)}>
+                  <StatusIcon
+                    status={step.kind}
+                    color={step.color}
+                    decorative
+                  />
+                  <span>{step.name}</span>
+                  <DesktopIcon name="ChevronRight" size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
-      <PanelEnd
-        label="Remove from the template"
-        onRemove={() => {
-          change((found, next) => removeAgent(next, found));
-          onClose();
-        }}
-      />
     </Panel>
   );
 }
@@ -418,10 +465,37 @@ export function TagsView({ editing, onClose }: PanelProps) {
       ...added,
     ]),
   ];
+  const renameGroup = (from: string, to: string) => {
+    if (!to || to === from || groups.some((one) => same(one, to))) return;
+    setAdded((now) => now.map((one) => (one === from ? to : one)));
+    edit((next) => {
+      for (const tag of next.tags) if (tag.one_of === from) tag.one_of = to;
+    });
+  };
   const list = (group: string | undefined) => (
     <Options
       key={group ?? ""}
-      heading={group ?? (groups.length ? "Other tags" : "Tags")}
+      heading={
+        group ? (
+          <span className="tpl-group-name">
+            <Input
+              key={group}
+              variant="inline"
+              aria-label={`Name of the group ${group}`}
+              defaultValue={group}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              onBlur={(event) => renameGroup(group, event.target.value.trim())}
+            />
+          </span>
+        ) : groups.length ? (
+          "Other tags"
+        ) : (
+          "Tags"
+        )
+      }
+      note={group && "A ticket can have one of these."}
       addLabel="Add tag"
       shared={[]}
       field={{
@@ -469,38 +543,38 @@ export function TagsView({ editing, onClose }: PanelProps) {
   );
   return (
     <Panel title="Tags" icon={<DesktopIcon name="Tag" />} onClose={onClose}>
-      {groups.map((group) => (
-        <div key={group}>
-          {list(group)}
-          <p className="flow-panel-note">A ticket can have one of these.</p>
-        </div>
-      ))}
+      {groups.map((group) => list(group))}
       {list(undefined)}
-      {naming ? (
-        <DraftText
-          label="Group name"
-          focus
-          value=""
-          onSave={(name) => {
-            if (!name) return;
-            setAdded((now) => [...now, name]);
-            setNaming(false);
-          }}
-        />
-      ) : (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="self-start"
-          onClick={() => setNaming(true)}
-        >
-          <DesktopIcon name="Plus" size={14} />
-          Add a group
-        </Button>
-      )}
-      <p className="flow-panel-note">
-        Tags are for every ticket, whatever its type.
-      </p>
+      <div className="flow-panel-section">
+        {naming ? (
+          <DraftText
+            bare
+            label="Group name"
+            placeholder="Name this group"
+            focus
+            value=""
+            onSave={(name) => {
+              if (!name) return;
+              setAdded((now) => [...now, name]);
+              setNaming(false);
+            }}
+          />
+        ) : (
+          <span className="tpl-add">
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => setNaming(true)}
+            >
+              <DesktopIcon name="Plus" data-icon="inline-start" />
+              Add a group
+            </Button>
+          </span>
+        )}
+        <p className="flow-panel-note">
+          Tags are for every ticket, whatever its type.
+        </p>
+      </div>
     </Panel>
   );
 }

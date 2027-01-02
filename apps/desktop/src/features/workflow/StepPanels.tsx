@@ -55,8 +55,11 @@ export function StepSettings({
   who,
   disclosure,
   deleteLabel = "Delete status",
+  bare = false,
   about,
 }: {
+  /** Name, kind and color alone, for a panel that lays out the rest itself. */
+  bare?: boolean;
   deleteLabel?: string;
   /** What happens here, for a step that can say it. */
   about?: { value: string; onSave: (about: string) => void };
@@ -214,6 +217,7 @@ export function StepSettings({
       )}
     </>
   );
+  if (bare) return details;
   return (
     <>
       {about?.value && <p className="flow-panel-note">{about.value}</p>}

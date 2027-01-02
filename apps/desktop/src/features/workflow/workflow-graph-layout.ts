@@ -11,8 +11,6 @@ const LANE_ROOM = 150;
 const LEFT_GAP = 158;
 const RIGHT_GAP = 170;
 const GAP = 48;
-const PAD = 24;
-const TOP = 30;
 /** Where the lines that come from one side enter the card they end on. */
 const PAUSE_ENTRY = [14, -14, 0];
 export const MIN_GRAPH_ZOOM = 0.75;
@@ -69,11 +67,13 @@ export function workflowGraphLayout(
           : link.route?.to.kind === "Duplicate"
             ? duplicateRow
             : from;
-      const lane = laneFor(
-        side === "left" ? back : forward,
-        from,
-        to ?? special,
-      );
+      // The way from the Duplicate card's own row is straight: it takes no lane.
+      const lane =
+        link.route?.to.kind === "Duplicate" &&
+        from === duplicateRow &&
+        onSide.left === 0
+          ? 0
+          : laneFor(side === "left" ? back : forward, from, to ?? special);
       return { ...link, to, side, lane, labelRow: onSide[side]++ };
     });
   });
@@ -97,17 +97,17 @@ export function workflowGraphLayout(
     lanesEnd(forward.length),
     pauseRow >= 0 ? pauseGap + SIDE_WIDTH : 0,
   );
-  const left = PAD + leftRoom;
-  const width = left + STEP_WIDTH + rightRoom + PAD;
-  let nextTop = TOP;
+  const left = leftRoom;
+  const width = left + STEP_WIDTH + rightRoom;
+  let nextTop = 0;
   const tops = rows.map((row) => {
     const top = nextTop;
     const lastLabel = Math.max(0, ...row.map(({ labelRow }) => labelRow));
     nextTop += STEP_HEIGHT + GAP + Math.max(0, lastLabel * 40 - 38);
     return top;
   });
-  const height = Math.max(STEP_HEIGHT + TOP + PAD, nextTop - GAP + PAD);
-  const stepTop = (index: number) => tops[index] ?? TOP;
+  const height = Math.max(STEP_HEIGHT, nextTop - GAP);
+  const stepTop = (index: number) => tops[index] ?? 0;
   const terminal = (index: number, side: "left" | "right") => ({
     x:
       side === "left"
@@ -154,13 +154,17 @@ export function workflowGraphLayout(
       const entry = pause
         ? pause.x + SIDE_WIDTH / 2 + (PAUSE_ENTRY[lane % 3] ?? 0)
         : 0;
+      const straightToDuplicate =
+        special !== null && special === duplicate && y === special.y + 28;
       const line =
         link.route?.way === "pause" && pause
           ? y < endY
             ? `M ${edge} ${fromY}${rise} H ${entry} V ${pause.y}`
             : `M ${edge} ${fromY}${rise} H ${pause.x + SIDE_WIDTH / 2} V ${pause.y + 56}`
           : link.route
-            ? `M ${edge} ${fromY}${rise} H ${bend} V ${endY} H ${endX}`
+            ? straightToDuplicate
+              ? `M ${edge} ${fromY} H ${endX}`
+              : `M ${edge} ${fromY}${rise} H ${bend} V ${endY} H ${endX}`
             : undefined;
       return {
         ...link,

@@ -48,12 +48,14 @@ export function WorkflowGraph({
   const [target, setTarget] = useState<number | null>(null);
   const [requestedZoom, setRequestedZoom] = useState<number>();
   const scroller = useRef<HTMLDivElement>(null);
+  // The graph keeps a margin around itself.
+  const margin = 32;
   const fit = Math.max(
     MIN_GRAPH_ZOOM,
     Math.min(
       1,
-      paneWidth > 0 ? paneWidth / layout.width : 1,
-      paneHeight > 56 ? (paneHeight - 56) / layout.height : 1,
+      paneWidth > 0 ? paneWidth / (layout.width + margin) : 1,
+      paneHeight > 56 ? (paneHeight - 56) / (layout.height + margin) : 1,
     ),
   );
   const zoom = requestedZoom ?? fit;
@@ -80,10 +82,12 @@ export function WorkflowGraph({
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
-    viewport.scrollLeft = Math.max(
-      0,
-      layout.center * zoom - viewport.clientWidth / 2,
-    );
+    // A graph too wide for its pane starts at its left edge, and centers only
+    // on a phone.
+    viewport.scrollLeft =
+      viewport.clientWidth >= 500
+        ? 0
+        : Math.max(0, layout.center * zoom - viewport.clientWidth / 2);
   }, [activeCenter, layout.center, paneWidth, zoom]);
   useLayoutEffect(() => {
     const viewport = scroller.current;
@@ -102,13 +106,54 @@ export function WorkflowGraph({
         activeTop - (height - STEP_HEIGHT * zoom) / 2,
       );
   }, [activeCenter, activeTop, paneHeight, zoom]);
+  // The ways of the chosen step stand out; what it does not touch steps back.
+  const targets = new Map(steps.map(({ key }, index) => [key, index]));
+  const ends = layout.outcomes.map(({ from, route }) => {
+    const id = route?.to.id;
+    return { from, to: (id && targets.get(id)) ?? id };
+  });
+  const chosen = activeIndex >= 0 ? activeIndex : undefined;
+  const near = new Set<number | string | undefined>([chosen]);
+  for (const { from, to } of ends) {
+    if (from === chosen) near.add(to);
+    if (to === chosen) near.add(from);
+  }
+  const quiet = (what: number | string | undefined) =>
+    chosen !== undefined && !near.has(what) ? true : undefined;
+  const wayState = (at: number) => {
+    if (chosen === undefined) return {};
+    const { from, to } = ends[at]!;
+    if (from === chosen) return { "data-strong": true };
+    return to === chosen ? {} : { "data-quiet": true };
+  };
+  const terminalQuiet = (kind: "pause" | "duplicate") =>
+    chosen !== undefined &&
+    !ends.some(
+      ({ from }, at) =>
+        from === chosen &&
+        (kind === "pause"
+          ? layout.outcomes[at]!.route?.way === "pause"
+          : layout.outcomes[at]!.route?.to.kind === "Duplicate"),
+    )
+      ? true
+      : undefined;
+  const closed = (step: Step | undefined) =>
+    step?.kind === "Done" || step?.kind === "Canceled";
   if (!steps.length) return null;
   return (
     <section className="wf-graph" aria-label={`${name} graph`}>
       <div ref={scroller} className="wf-graph-scroll q-scroll">
         <div
           className="wf-graph-room"
-          style={{ width: layout.width * zoom, height: layout.height * zoom }}
+          style={{
+            width: layout.width * zoom,
+            height: layout.height * zoom,
+            // A graph too wide for its pane keeps a margin at the left.
+            marginInlineStart:
+              paneWidth >= 500 && layout.width * zoom > paneWidth
+                ? 12
+                : undefined,
+          }}
         >
           <div
             className="wf-graph-paper"
@@ -117,6 +162,7 @@ export function WorkflowGraph({
                 width: layout.width,
                 height: layout.height,
                 "--wf-graph-zoom": zoom,
+                "--flow-label-scale": Math.min(1.34, 1 / zoom),
               } as CSSProperties
             }
           >
@@ -138,25 +184,32 @@ export function WorkflowGraph({
                 >
                   <path d="M 1 1 L 7 4 L 1 7" />
                 </marker>
+                <marker
+                  id={`${arrow}-strong`}
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path data-strong d="M 1 1 L 7 4 L 1 7" />
+                </marker>
               </defs>
-              {steps.slice(1).map(({ key }, index) => (
-                <path
-                  key={key}
-                  className="wf-graph-guide"
-                  d={`M ${layout.center} ${layout.stepTop(index) + STEP_HEIGHT} V ${layout.stepTop(index + 1)}`}
-                />
-              ))}
-              {layout.outcomes.map(
-                ({ id, line, route, from }) =>
+              {layout.outcomes.map(({ id, line, route, from }, at) => {
+                const state = wayState(at);
+                return (
                   line && (
                     <path
                       key={`${steps[from]!.key}-${id}`}
                       d={line}
                       data-way={route?.way}
-                      markerEnd={`url(#${arrow})`}
+                      {...state}
+                      markerEnd={`url(#${arrow}${"data-strong" in state ? "-strong" : ""})`}
                     />
-                  ),
-              )}
+                  )
+                );
+              })}
             </svg>
             <ol className="wf-graph-steps" aria-label={`Steps of ${name}`}>
               {steps.map((step, index) => (
@@ -169,6 +222,7 @@ export function WorkflowGraph({
                     width: STEP_WIDTH,
                   }}
                   data-drop-target={target === index || undefined}
+                  data-quiet={quiet(index)}
                   draggable={!busy}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = "move";
@@ -194,7 +248,7 @@ export function WorkflowGraph({
                   }}
                 >
                   {card(step, index)}
-                  {(index < steps.length - 1 || !busy) && (
+                  {(index < steps.length - 1 || (!busy && !closed(step))) && (
                     <button
                       type="button"
                       className="wf-graph-insert"
@@ -211,21 +265,24 @@ export function WorkflowGraph({
                 </li>
               ))}
             </ol>
-            {layout.outcomes.map(({ id, from, x, y, side, name, route }) => (
-              <button
-                key={`${steps[from]!.key}-${id}`}
-                type="button"
-                className="wf-graph-outcome"
-                data-side={side === "center" ? undefined : side}
-                style={{ left: x, top: y }}
-                aria-label={outcomeLabel(name, route?.to.name)}
-                onClick={(event) =>
-                  onOutcome(steps[from]!, id, event.currentTarget)
-                }
-              >
-                <span>{name}</span>
-              </button>
-            ))}
+            {layout.outcomes.map(
+              ({ id, from, x, y, side, name, route }, at) => (
+                <button
+                  key={`${steps[from]!.key}-${id}`}
+                  type="button"
+                  className="wf-graph-outcome"
+                  data-side={side === "center" ? undefined : side}
+                  style={{ left: x, top: y }}
+                  {...wayState(at)}
+                  aria-label={outcomeLabel(name, route?.to.name)}
+                  onClick={(event) =>
+                    onOutcome(steps[from]!, id, event.currentTarget)
+                  }
+                >
+                  <span>{name}</span>
+                </button>
+              ),
+            )}
             {layout.pause && (
               <div
                 className="wf-graph-terminal"
@@ -233,6 +290,7 @@ export function WorkflowGraph({
                   activeTerminal === layout.pause ? "step" : undefined
                 }
                 style={{ left: layout.pause.x, top: layout.pause.y }}
+                data-quiet={terminalQuiet("pause")}
               >
                 <StatusIcon status="Todo" color="yellow" decorative />
                 <div>
@@ -248,6 +306,7 @@ export function WorkflowGraph({
                   activeTerminal === layout.duplicate ? "step" : undefined
                 }
                 style={{ left: layout.duplicate.x, top: layout.duplicate.y }}
+                data-quiet={terminalQuiet("duplicate")}
               >
                 <StatusIcon status="Duplicate" decorative />
                 <div>

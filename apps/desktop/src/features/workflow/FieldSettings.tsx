@@ -1,5 +1,12 @@
 /** The panel of one field: its name, options, cards, ticket types, Projects and deletion. */
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -454,9 +461,12 @@ export function Options({
   onMove,
   heading = "Options",
   addLabel = "Add option",
+  note,
 }: {
+  /** A line under the heading, about the whole list. */
+  note?: ReactNode;
   /** What the list is called, where it lists something else than options. */
-  heading?: string;
+  heading?: ReactNode;
   addLabel?: string;
   field: Pick<ProjectFieldDetail, "options">;
   /** The names of the other Projects that use these options. */
@@ -484,6 +494,7 @@ export function Options({
   return (
     <div className="flow-panel-section">
       <span>{heading}</span>
+      {note && <p className="flow-panel-note">{note}</p>}
       {shared.length > 0 && (
         <p className="flow-panel-note">
           Shared with {new Intl.ListFormat("en").format(shared)}. Changes to its

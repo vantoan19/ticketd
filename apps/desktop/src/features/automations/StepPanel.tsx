@@ -33,12 +33,15 @@ export function StepPanel({
   icon,
   onClose,
   onDelete,
+  actions,
   children,
 }: {
   title: string;
   icon: ReactNode;
   onClose: () => void;
   onDelete?: () => void;
+  /** Controls of the head, before Close. */
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const panel = useRef<HTMLElement>(null);
@@ -71,6 +74,7 @@ export function StepPanel({
           {icon}
           <span className="truncate">{title}</span>
         </h3>
+        {actions}
         <IconButton label="Close panel" onClick={onClose}>
           <DesktopIcon name="X" size="inherit" />
         </IconButton>
