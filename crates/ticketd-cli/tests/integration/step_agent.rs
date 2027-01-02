@@ -273,5 +273,6 @@ fn a_result_for_a_ticket_that_moved_on_is_refused() {
         .unwrap();
 
     assert_eq!(f.finish().status.code(), Some(1));
-    assert_ne!(f.step(), "Fixed");
+    let ticket = f.workspace.show_ticket(&f.ticket).unwrap();
+    assert_eq!(ticket.status, Status::Todo);
 }

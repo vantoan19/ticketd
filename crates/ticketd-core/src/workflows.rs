@@ -31,6 +31,8 @@ pub use outcomes::{
 pub(crate) use project::first_copy_record;
 pub use project::{ProjectTypeChoice, ProjectWorkflowEdit, WorkflowFollow};
 
+pub(crate) use outcomes::visit as ticket_visit;
+
 use crate::sync::SyncDevice;
 
 pub(crate) mod tag_conversion;

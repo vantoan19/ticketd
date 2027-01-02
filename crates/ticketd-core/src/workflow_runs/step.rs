@@ -15,7 +15,7 @@ use crate::automations::{AutomationDefinition, Step, StepAction};
 use crate::chats::{ChatLink, ChatLinkKind, NewChat, create_chat_in};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
 use crate::ticket_change::{Mode, edit};
-use crate::workflows::{OutcomeWay, TicketPlace, WorkflowWay, ways_at};
+use crate::workflows::{OutcomeWay, TicketPlace, WorkflowWay, ticket_visit, ways_at};
 use crate::{
     ChangeBaseline, DecisionKind, Error, EvidenceInput, StepAccess, StepWho, Ticket, TicketPatch,
     Workspace, read_ticket, write_scope,
@@ -457,30 +457,59 @@ fn moved(connection: &Connection, run: &StepRun, now: Option<&str>) -> Result<Mo
         return Ok(Moved::End);
     };
     let ticket = read_ticket(connection, &reference)?;
-    let Some((place, visit)) = ticket
-        .place
-        .as_ref()
-        .and_then(|place| Some((place, place.visit.as_ref()?)))
-    else {
-        return Ok(Moved::End);
+    // A status nobody set up has no place, yet the ticket still went there at a time.
+    let place = ticket.place.as_ref();
+    let visit = match place.and_then(|place| place.visit.clone()) {
+        Some(visit) => visit,
+        None => ticket_visit(connection, &ticket)?,
     };
     if visit.id == run.visit {
         return Ok(Moved::Keep);
     }
-    // At work, it goes on where the step belongs to whoever has the ticket, and where
-    // another type or Project left it at the same step.
-    if run.status == "running"
-        && (matches!(place.step.who, Some(StepWho::Holder))
-            || (place.step.id == run.step && visit.came_with.is_some()))
-    {
-        return Ok(Moved::Follow(visit.id.clone()));
+    if let Some(place) = place {
+        // Undo: back at the step before the five seconds were over.
+        if place.step.id == run.step && back_in_time(connection, run, &visit.since)? {
+            return Ok(Moved::Follow(visit.id));
+        }
+        // At work, it goes on where the step belongs to whoever has the ticket, and
+        // where another type or Project left it at the same step.
+        if run.status == "running"
+            && (matches!(place.step.who, Some(StepWho::Holder))
+                || (place.step.id == run.step && visit.came_with.is_some()))
+        {
+            return Ok(Moved::Follow(visit.id));
+        }
     }
     let due: bool = connection
         .prepare_cached(&format!(
-            "SELECT julianday(COALESCE(?1, {NOW})) - julianday(?2) >= ?3 / 86400.0"
+            "SELECT COALESCE(julianday(COALESCE(?1, {NOW})) - julianday(?2) >= ?3 / 86400.0, 1)"
         ))?
         .query_row(params![now, visit.since, UNDO_SECONDS], |row| row.get(0))?;
     Ok(if due { Moved::End } else { Moved::Keep })
+}
+
+/// Whether the ticket was back at `since` within five seconds of leaving the visit the
+/// run works on.
+fn back_in_time(connection: &Connection, run: &StepRun, since: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT julianday(?3) - julianday(COALESCE(o.created_at, h.timestamp))
+                      <= ?4 / 86400.0
+               FROM ticket_history h
+               LEFT JOIN record_origins o ON o.id = h.origin_id
+              WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.number > COALESCE((
+                    SELECT MAX(a.number) FROM ticket_history a
+                      LEFT JOIN workflow_visit_details v ON v.number = a.number
+                     WHERE a.ticket_id = ?1 AND a.kind = 'status'
+                       AND COALESCE(v.visit_id, a.origin_id) = ?2), 0)
+              ORDER BY h.number LIMIT 1",
+        )?
+        .query_row(params![run.ticket, run.visit, since, UNDO_SECONDS], |row| {
+            row.get::<_, Option<bool>>(0)
+        })
+        .optional()?
+        .flatten()
+        .unwrap_or(false))
 }
 
 /// Moves the ticket on as its Agent starts, and assigns the Agent, in one write.

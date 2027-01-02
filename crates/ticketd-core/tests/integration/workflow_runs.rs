@@ -23,6 +23,7 @@ struct Fixture {
     ticket: String,
     agent: String,
     todo: String,
+    step: String,
 }
 
 impl Fixture {
@@ -61,6 +62,7 @@ impl Fixture {
         let todo = status("Waiting room", Status::Todo);
         let step = status("Check the fix", Status::InReview);
         let done = status("Checked", Status::Done);
+        let at = step.clone();
         let agent = workspace
             .create_automation_agent(AutomationAgentSettings {
                 name: "Folio".into(),
@@ -101,6 +103,7 @@ impl Fixture {
             ticket,
             agent,
             todo,
+            step: at,
         }
     }
 
@@ -370,6 +373,31 @@ fn a_ticket_that_moved_on_stops_its_agent_after_five_seconds() {
     assert_eq!(run.status, AutomationRunStatus::NeedsAttention);
     assert_eq!(run.reason.as_deref(), Some("The ticket moved on."));
     assert!(!run.needs_you);
+}
+
+#[test]
+fn an_undone_move_leaves_the_agent_at_work() {
+    let mut f = Fixture::new("read");
+    f.running();
+    let step = f.step.clone();
+    f.move_away();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    assert!(
+        f.workspace
+            .settle_step_runs(Some(LATER))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(f.standing(), Standing::Working { .. }));
 }
 
 #[test]
