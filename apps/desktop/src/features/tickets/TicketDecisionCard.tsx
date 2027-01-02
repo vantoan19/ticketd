@@ -1115,7 +1115,7 @@ function TicketReport({
               ? "ticket-report-review-heading"
               : "ticket-report-state ms-auto"
           }
-          data-asks={asks || undefined}
+          data-asks={asks || Boolean(changed) || undefined}
         >
           {reviewWithoutReport || changed ? (
             <StatusDot tone="attention" {...(changed && { size: 6 })} />
