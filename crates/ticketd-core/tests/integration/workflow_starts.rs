@@ -917,6 +917,13 @@ fn an_agent_you_stopped_at_work_is_said_to_be_stopped_and_starts_again() {
     f.end_turn(&start);
 
     assert_eq!(f.standing(&ticket), waits(Reason::YouStopped));
+    // What ticketd writes of the Agent carries who it is, so it shows its face.
+    let entries = f.workspace.activities(&ticket, 10, 0).unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for entry in entries {
+        let origin = entry.origin.unwrap();
+        assert!(origin.agent_id.is_some(), "{}", entry.brief);
+    }
 
     let again = f.start_by_hand(&ticket, "again");
     assert_eq!(f.take(), vec![again]);

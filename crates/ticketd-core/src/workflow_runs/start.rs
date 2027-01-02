@@ -796,11 +796,18 @@ fn chats_in(connection: &Connection, folder: &str) -> Result<Vec<String>, Error>
 pub(crate) fn note_work(
     connection: &Connection,
     ticket: &str,
-    agent: &str,
+    (agent_id, agent): (Option<&str>, &str),
     action: TicketWorkAction,
     words: &str,
 ) -> Result<(), Error> {
-    crate::activities::add_with_work_action(connection, ticket, words, Some(agent), Some(action))?;
+    crate::activities::add_with_work_action(
+        connection,
+        ticket,
+        words,
+        Some(agent),
+        Some(action),
+        agent_id,
+    )?;
     Ok(())
 }
 
@@ -808,21 +815,27 @@ pub(crate) fn note_work(
 pub(crate) fn note_stopped(connection: &Connection, runs: &[&str]) -> Result<(), Error> {
     let stopped = connection
         .prepare_cached(
-            "SELECT r.ticket_id, COALESCE(r.owner_name, 'Agent') FROM automation_runs r
+            "SELECT r.ticket_id, COALESCE(r.owner_name, 'Agent'),
+                    json_extract(r.definition, '$.steps[0].agent_id')
+               FROM automation_runs r
                CROSS JOIN tickets t ON t.id = r.ticket_id AND t.trashed = 0
               WHERE r.step_id IS NOT NULL AND r.status = 'needs_attention'
                 AND r.outcome IS NULL AND r.started_at IS NOT NULL
                 AND r.id IN (SELECT value FROM json_each(?1))",
         )?
         .query_map([serde_json::to_string(runs)?], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (ticket, agent) in stopped {
+    for (ticket, agent, agent_id) in stopped {
         note_work(
             connection,
             &ticket,
-            &agent,
+            (agent_id.as_deref(), &agent),
             TicketWorkAction::Finish,
             "Stopped without a result.",
         )?;

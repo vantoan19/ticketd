@@ -1681,7 +1681,7 @@ impl Workspace {
         start::note_work(
             &self.connection,
             &ticket.id,
-            &agent.settings.name,
+            (Some(&agent.id), &agent.settings.name),
             TicketWorkAction::Start,
             &computers::start_words(
                 &self.connection,
