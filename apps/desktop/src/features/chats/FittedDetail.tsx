@@ -12,10 +12,12 @@ export function FittedDetail({
   detail,
   working,
   preserveDetail = false,
+  separator = true,
 }: {
   detail: string;
   working: boolean;
   preserveDetail?: boolean;
+  separator?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
@@ -60,7 +62,7 @@ export function FittedDetail({
       data-fit=""
       hidden={level === 3}
     >
-      {"\u00a0· "}
+      {separator && "\u00a0· "}
       {level === 0 || level === 3 ? (
         detail
       ) : level === 1 ? (
