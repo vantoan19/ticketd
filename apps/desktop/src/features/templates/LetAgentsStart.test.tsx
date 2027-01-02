@@ -68,12 +68,9 @@ test("one yes says who gets what and answers only the chosen workflows", async (
     </TestReads>,
   );
 
-  expect(
-    await screen.findByText(
-      "Iris runs checks. You start Rae, who edits files and runs commands.",
-    ),
-  ).toBeTruthy();
-  expect(screen.getByText("Tess reads.")).toBeTruthy();
+  expect(await screen.findByText("Rae, when you start it")).toBeTruthy();
+  expect(screen.getByText("Read changes and run checks")).toBeTruthy();
+  expect(screen.getByText("Read only")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Docs" }));
   fireEvent.click(screen.getByRole("button", { name: "Let them start" }));
@@ -101,7 +98,7 @@ test("a question that changed is read again and shown", async () => {
       },
     ];
     return Promise.reject({
-      code: "validation",
+      code: "template",
       message: "This changed since you looked. Look again.",
     });
   });
@@ -113,12 +110,10 @@ test("a question that changed is read again and shown", async () => {
     </TestReads>,
   );
 
-  await screen.findByText(/Iris runs checks/);
+  await screen.findByText("Read changes and run checks");
   fireEvent.click(screen.getByRole("button", { name: "Let them start" }));
 
-  expect(
-    await screen.findByText("Iris edits files and runs commands."),
-  ).toBeTruthy();
+  expect(await screen.findByText("Edit files and run commands")).toBeTruthy();
   expect(screen.getByText(/This changed since you looked/)).toBeTruthy();
 });
 

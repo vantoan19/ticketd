@@ -4,6 +4,8 @@ import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { AgentFace } from "@/features/agents/AgentFace";
+import { useHarnessCatalog } from "@/features/chats/harness-catalog";
+import { accessLabel, commandReach } from "@/features/workflow/step-starts";
 import { agentsRead } from "@/features/agents/reads";
 import {
   SettingsList,
@@ -15,47 +17,10 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
-import {
-  templatesClient,
-  useAgentsQuestions,
-  type AgentsQuestion,
-} from "./api";
+import { templatesClient, useAgentsQuestions } from "./api";
 import "./templates.css";
 
-type Asked = AgentsQuestion["agents"][number];
-
 const words = new Intl.ListFormat("en");
-
-/** How far an Agent may go, for one of them and for several. Each goes further than the one before. */
-const CAN: Record<Asked["access"], readonly [string, string]> = {
-  read: ["reads", "read"],
-  check: ["runs checks", "run checks"],
-  edit: ["edits files and runs commands", "edit files and run commands"],
-};
-
-/** "Iris runs checks. You start Rae, who edits files and runs commands." */
-function gets(agents: readonly Asked[]) {
-  return [true, false]
-    .flatMap((byItself) =>
-      (Object.keys(CAN) as Asked["access"][]).flatMap((access) => {
-        const names = agents
-          .filter((one) => one.by_itself === byItself && one.access === access)
-          .map(({ name }) => name);
-        if (!names.length) return [];
-        const does = CAN[access][names.length > 1 ? 1 : 0];
-        return byItself
-          ? [`${words.format(names)} ${does}.`]
-          : [`You start ${words.format(names)}, who ${does}.`];
-      }),
-    )
-    .join(" ");
-}
-
-/** How far the commands of an app reach, for those that run any. */
-const REACH: Record<string, string> = {
-  "claude-code": "Claude Code can run any command on this computer.",
-  codex: "Codex can only write in the ticket’s folder.",
-};
 
 /**
  * Says that Agents of these Workflows still only read, and asks. Shows nothing
@@ -129,16 +94,16 @@ export function LetAgentsStart({
   );
   const chosen = flows.filter(({ workflow_id }) => !out.includes(workflow_id));
   const theirs = chosen.flatMap((flow) => flow.agents);
-  const notes = [
+  const catalog = useHarnessCatalog();
+  const reaches = [
     ...new Set(
-      theirs
-        .filter(({ access }) => access !== "read")
-        .flatMap(({ agent_id }) => {
-          const agent = agents.find(({ id }) => id === agent_id);
-          return REACH[agent?.runs_with.harness ?? ""] ?? [];
-        }),
+      theirs.flatMap(({ agent_id, access }) => {
+        const agent = agents.find(({ id }) => id === agent_id);
+        const app = catalog.find(({ id }) => id === agent?.runs_with.harness);
+        return commandReach(app, access) ?? [];
+      }),
     ),
-  ].join(" ");
+  ];
 
   async function allow() {
     if (busy || !chosen.length) return;
@@ -180,6 +145,7 @@ export function LetAgentsStart({
   return (
     <DialogShell
       open
+      size="sm"
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
@@ -225,7 +191,17 @@ export function LetAgentsStart({
               )}
               <span>
                 {!single && <strong>{flow.workflow}</strong>}
-                <span>{gets(flow.agents)}</span>
+                {flow.agents.map(({ agent_id, name, access, by_itself }) => (
+                  <span key={`${agent_id}:${by_itself}`}>
+                    <span>
+                      {name}
+                      {!by_itself && ", when you start it"}
+                    </span>
+                    <span className="block text-muted-foreground">
+                      {accessLabel(access)}
+                    </span>
+                  </span>
+                ))}
               </span>
               <span aria-hidden="true">
                 {[...new Set(flow.agents.map(({ agent_id }) => agent_id))].map(
@@ -240,7 +216,9 @@ export function LetAgentsStart({
             </li>
           ))}
         </ul>
-        {notes && <p className="tpl-use-note">{notes}</p>}
+        {reaches.length > 0 && (
+          <p className="mt-3 text-muted-foreground">{reaches.join(" ")}</p>
+        )}
       </div>
     </DialogShell>
   );

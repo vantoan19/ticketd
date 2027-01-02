@@ -1397,7 +1397,7 @@
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 2px;
+  gap: 8px;
 }
 .tpl-allow > li > [aria-hidden] {
   display: flex;
@@ -1432,9 +1432,6 @@
 }
 .tpl-added:not(:empty) {
   margin-block-end: 16px;
-}
-.tpl-allow + .tpl-use-note {
-  margin-block-start: 12px;
 }
 .tpl-runs {
   display: flex;
