@@ -14,7 +14,7 @@ import { useStartAgent, useWorkingChat } from "./agent-start";
 
 type Picked = Pick<
   Ticket,
-  "id" | "reference" | "project_id" | "assigned_agent"
+  "id" | "reference" | "project_id" | "assigned_agent" | "place"
 >;
 
 export type AgentPickerChoicesProps = {
@@ -35,8 +35,10 @@ export function AgentPickerChoices({
   const gone = current && !current.available ? current : undefined;
   const agents = useRead(agentsRead, null).value;
   const [used, setUsed] = useState<string[]>();
+  const owner = ticket.place?.step.who;
+  const suggested = owner?.kind === "agent" ? owner.agent : undefined;
   const [picked, setPicked] = useState<string | undefined>(
-    gone ? undefined : current?.id,
+    suggested ?? (gone ? undefined : current?.id),
   );
   const root = useRef<HTMLDivElement>(null);
   const line = useStatusLine();
@@ -101,7 +103,7 @@ export function AgentPickerChoices({
         return;
       }
     }
-    await start(reference, choice);
+    await start(reference, choice, ticket.place);
   }
   const rank = (id: string) => (used?.includes(id) ? 0 : 1);
   const choices: Choice[] = [...(agents ?? [])]

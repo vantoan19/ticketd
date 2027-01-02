@@ -2661,6 +2661,9 @@ enum WorkCommand {
     Finish {
         #[command(flatten)]
         ticket: WorkTicket,
+        /// Give a named result for the visit this Workflow Chat started on
+        #[arg(long)]
+        outcome: Option<String>,
         /// The result and any remaining checks, in Markdown
         #[arg(long, allow_hyphen_values = true)]
         brief: String,
@@ -5194,10 +5197,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
         },
         Command::Work { command } => {
-            let (ticket, action, text) = match command {
-                WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task),
-                WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
-                WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
+            let (ticket, action, text, outcome) = match command {
+                WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task, None),
+                WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief, None),
+                WorkCommand::Finish { ticket, brief, outcome } => (ticket, TicketWorkAction::Finish, brief, outcome),
             };
             let request_id = ticket.request_id.as_deref();
             let receipt = retry::on_workspace_lock(request_id, "record work", || {
@@ -5209,7 +5212,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+                if let Some(outcome) = outcome.as_deref() {
+                    workspace.finish_workflow_work(&ticket.reference, outcome, &text, request_id)
+                } else {
+                    workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+                }
             })?;
             serde_json::to_string(&receipt)?
         }

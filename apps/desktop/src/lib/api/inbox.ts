@@ -53,6 +53,7 @@ const entrySchema = g.object({
     })
     .optional(),
   run_needs_you: g.boolean().optional(),
+  agent_id: g.string().optional(),
   editing_agent: g
     .string()
     .nullish()

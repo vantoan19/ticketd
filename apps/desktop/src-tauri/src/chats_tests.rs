@@ -12478,3 +12478,86 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
         }
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn assign_and_start_explains_the_workflow_visit_even_with_open_blockers() {
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let step = workspace
+        .add_workspace_status(
+            "Agent check",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Agent check")
+        .and_then(|status| status.id)
+        .unwrap();
+    let done = workspace
+        .add_workspace_status("Checked", Status::Done, TicketTagColor::Green, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Checked")
+        .and_then(|status| status.id)
+        .unwrap();
+    let setup = serde_json::from_value(serde_json::json!({
+        "changes": [{
+            "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step,
+            "entries": {
+                "who": {"kind":"holder"},
+                "says": "Compare the receipt with the report.",
+                "outcomes": [{
+                    "id": "398a7d4b-648d-482c-bdb0-3350e9cc5d38",
+                    "name": "Passed", "to": {"kind":"step", "id":done}
+                }]
+            }
+        }]
+    }))
+    .unwrap();
+    workspace
+        .change_setup("workflow-start-settings", &setup)
+        .unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let blocker = workspace.create_ticket("Earlier check").unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    drop(workspace);
+
+    let input = start_input(&ticket, &agent);
+    let started = f.chats.start_on_ticket(input.clone()).await.unwrap();
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+        .await;
+    let repeated = f.chats.start_on_ticket(input).await.unwrap();
+    assert_eq!(repeated.chat_id, started.chat_id);
+    let sent = f.submitted();
+    assert_eq!(sent.len(), 1);
+    for expected in [
+        "Agent check",
+        "Compare the receipt with the report.",
+        "\"Passed\" goes to \"Checked\"",
+        "work finish",
+    ] {
+        assert!(sent[0].contains(expected), "{expected}: {sent:?}");
+    }
+    assert_eq!(
+        f.core()
+            .ticket_start_agent(&started.chat_id, &ticket.id)
+            .unwrap(),
+        Some(agent)
+    );
+}

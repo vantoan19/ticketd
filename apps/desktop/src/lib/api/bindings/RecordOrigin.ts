@@ -7,4 +7,4 @@ import type { WorkflowResultOrigin } from "./WorkflowResultOrigin";
  * Short labels captured at creation. The id identifies this fact, including
  * an individual link action when an item is reused.
  */
-export type RecordOrigin = { id: string, created_at: string, actor: string | null, device_label: string | null, checkout_label: string | null, channel: OriginChannel | null, source_label: string | null, work_action?: TicketWorkAction, outcome?: WorkflowResultOrigin, };
+export type RecordOrigin = { id: string, created_at: string, actor: string | null, agent_id?: string, device_label: string | null, checkout_label: string | null, channel: OriginChannel | null, source_label: string | null, work_action?: TicketWorkAction, outcome?: WorkflowResultOrigin, };

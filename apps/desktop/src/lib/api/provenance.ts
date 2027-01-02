@@ -6,6 +6,7 @@ export const recordOriginSchema = g.object({
   id: g.string(),
   created_at: g.string(),
   actor: g.string().nullable(),
+  agent_id: g.string().optional(),
   device_label: g.string().nullable(),
   checkout_label: g.string().nullable(),
   channel: g.enum(["command_line", "desktop", "automation"]).nullable(),

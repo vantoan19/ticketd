@@ -2,7 +2,7 @@
 import type { ProjectStatusRef } from "./ProjectStatusRef";
 import type { ReviewCycle } from "./ReviewCycle";
 
-export type InboxEntry = { id: number, reference: string, title: string, kind: string, from_value: string, to_value: string, from_project_status?: ProjectStatusRef, to_project_status?: ProjectStatusRef, timestamp: string, read: boolean, editing_agent: string | null,
+export type InboxEntry = { id: number, reference: string, title: string, kind: string, from_value: string, to_value: string, from_project_status?: ProjectStatusRef, to_project_status?: ProjectStatusRef, timestamp: string, read: boolean, editing_agent: string | null, agent_id?: string,
 /**
  * True when the update this entry announces has since been deleted.
  */

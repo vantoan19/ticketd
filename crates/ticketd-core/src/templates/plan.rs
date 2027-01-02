@@ -185,6 +185,7 @@ impl Planner<'_> {
                         start: Some(step.start),
                         outcomes: Some(outcomes),
                         only_outcomes: Some(step.only_outcomes),
+                        ..StepEntries::default()
                     },
                 });
                 let named = format!("{} / {}", workflow.name, step.name);
