@@ -1489,6 +1489,7 @@ impl Session {
                     request.tool_call,
                     None,
                     false,
+                    None,
                     &mut self.children,
                     &mut events,
                 );
