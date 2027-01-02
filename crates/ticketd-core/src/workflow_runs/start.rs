@@ -795,7 +795,7 @@ pub(super) fn leave_line(connection: &Connection, ticket: &str, visit: &str) -> 
         .query_row([ticket, visit], |row| row.get(0))
         .optional()?;
     if let Some(run) = queued {
-        end(connection, &run, Cause::TurnedOff)?;
+        end(connection, &run, Cause::Replaced)?;
     }
     Ok(())
 }

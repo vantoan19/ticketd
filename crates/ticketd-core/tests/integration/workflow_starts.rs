@@ -571,6 +571,15 @@ fn you_can_start_one_that_is_in_line() {
     assert_eq!(f.take(), vec![run.clone()]);
     assert_eq!(f.start_by_hand(&held, "now"), run);
 
+    // The one that stood in line says what became of it.
+    let replaced = f.workspace.ticket_automation_runs(&held).unwrap();
+    assert!(
+        replaced
+            .iter()
+            .any(|run| run.reason.as_deref() == Some("You started it yourself instead.")),
+        "{replaced:?}"
+    );
+
     // The start it took over from doesn't come back.
     f.queue();
     assert!(f.take().is_empty());

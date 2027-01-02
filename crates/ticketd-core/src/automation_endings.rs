@@ -18,6 +18,8 @@ pub(crate) const STOPPED: &str = "You stopped this run.";
 const TAKEN_OVER: &str = "You took this run over.";
 /// Why a run ended when its Automation was switched off with "Stop it and turn off".
 const TURNED_OFF: &str = "You stopped this run when you turned the Automation off.";
+/// Why a start that still waited ended when the person started the step themselves.
+const REPLACED: &str = "You started it yourself instead.";
 /// Why a run ended when its Automation was deleted.
 const DELETED: &str = "You deleted this Automation.";
 /// Why a run of a Workflow step ended when its ticket left.
@@ -33,6 +35,8 @@ pub(crate) enum Cause<'a> {
     Stopped,
     /// The person switched its Automation off with "Stop it and turn off".
     TurnedOff,
+    /// The person started its step themselves while it was still in line.
+    Replaced,
     /// The person deleted its Automation.
     Deleted,
     /// Nothing is executing it, or its executor cannot go on, for this reason: a
@@ -108,6 +112,7 @@ fn decide(status: AutomationRunStatus, reported: bool, cause: Cause) -> Option<E
         (Cause::TurnedOff, Queued | Running) => {
             Some(needs_attention(TURNED_OFF, Reaction::Answered))
         }
+        (Cause::Replaced, Queued | Running) => Some(needs_attention(REPLACED, Reaction::Answered)),
         (Cause::Deleted, Queued | Running) => Some(needs_attention(DELETED, Reaction::Answered)),
         (Cause::MovedOn, Queued | Running) => Some(needs_attention(MOVED_ON, Reaction::Answered)),
         (Cause::Abandoned(reason), Running) => Some(needs_attention(reason, Reaction::Announce)),
@@ -123,7 +128,7 @@ fn decide(status: AutomationRunStatus, reported: bool, cause: Cause) -> Option<E
         // status must be decided here.
         (Cause::Path(_), Queued | Completed | NeedsAttention | TakenOver)
         | (
-            Cause::Stopped | Cause::TurnedOff | Cause::Deleted | Cause::MovedOn,
+            Cause::Stopped | Cause::TurnedOff | Cause::Replaced | Cause::Deleted | Cause::MovedOn,
             Completed | NeedsAttention | TakenOver,
         )
         | (Cause::Abandoned(_), Queued | Completed | NeedsAttention | TakenOver)
@@ -294,6 +299,7 @@ fn end_without_reacting(
         Cause::Path(_)
         | Cause::Stopped
         | Cause::TurnedOff
+        | Cause::Replaced
         | Cause::Deleted
         | Cause::MovedOn
         | Cause::Abandoned(_) => NOW.to_owned(),
@@ -427,6 +433,7 @@ pub(crate) fn end_each(
         Cause::Path(_)
         | Cause::Stopped
         | Cause::TurnedOff
+        | Cause::Replaced
         | Cause::Deleted
         | Cause::MovedOn
         | Cause::Abandoned(_) => format!(
