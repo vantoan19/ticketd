@@ -1,24 +1,33 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button } from "@/components/ui/button";
 import "./diff-review.css";
 
 export function LineCommentForm({
   label,
   initialText = "",
+  draft,
+  inputRef,
+  shouldFocus,
   onSave,
   onCancel,
 }: {
   label: string;
   initialText?: string;
+  draft?: { text: string; onChange: (text: string) => void };
+  inputRef?: RefObject<HTMLTextAreaElement | null>;
+  shouldFocus?: () => boolean;
   onSave: (text: string) => void;
   onCancel: () => void;
 }) {
-  const [text, setText] = useState(initialText);
+  const [localText, setText] = useState(initialText);
+  const text = draft?.text ?? localText;
   const [failed, setFailed] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
+  const localInput = useRef<HTMLTextAreaElement>(null);
+  const input = inputRef ?? localInput;
   useLayoutEffect(() => {
-    input.current?.focus({ preventScroll: true });
-  }, []);
+    if (!shouldFocus || shouldFocus())
+      input.current?.focus({ preventScroll: true });
+  }, [input, shouldFocus]);
 
   function save() {
     if (!text.trim()) return;
@@ -55,7 +64,7 @@ export function LineCommentForm({
           placeholder="What should change here?"
           rows={2}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => (draft?.onChange ?? setText)(event.target.value)}
         />
         {failed && (
           <p role="alert">

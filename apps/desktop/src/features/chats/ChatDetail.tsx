@@ -233,8 +233,14 @@ import {
   quoteDraft,
   quoteLinks,
   quotedMessage,
+  requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
+import {
+  LineCommentSendError,
+  revalidateLineComments,
+} from "./comment-anchors";
+import { LineCommentRecipient } from "./line-comment-rows";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
@@ -1066,7 +1072,12 @@ function Conversation({
         return result;
       },
       (reason: unknown) => {
-        setFailure({ ...chatFailure(reason, name, retry), retryRequiresSend });
+        setFailure({
+          ...chatFailure(reason, name, retry, {
+            readable: reason instanceof LineCommentSendError,
+          }),
+          retryRequiresSend,
+        });
         throw reason;
       },
     );
@@ -2043,6 +2054,11 @@ function Conversation({
           "A queued message from the earlier edit is gone. Your draft is ready to send.";
         return "keep_draft";
       }
+      const verifiedRecipient = hasLineComments
+        ? await revalidateLineComments(client, id, quotes, recipient)
+        : recipient;
+      if (!draft.belongsToWorkspace()) return "keep_draft";
+      requireCurrentCommentDraft(id, quotes);
       if (!queueEdit && messageIds.length) {
         attemptedDraft = draft.snapshot();
         const key = requestKey(messageIds);
@@ -2056,7 +2072,7 @@ function Conversation({
           outgoingLinks,
           attachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
           excluded,
           submitted.notes,
         );
@@ -2067,17 +2083,17 @@ function Conversation({
           outgoingLinks,
           attachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
           excluded,
         );
-      } else if (recipient) {
+      } else if (verifiedRecipient) {
         await client[action](
           id,
           outgoingText,
           outgoingLinks,
           attachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
         );
       } else if (queueEdit) {
         await client[action](
@@ -2144,12 +2160,22 @@ function Conversation({
       (async () => {
         if (!client.continueChat)
           throw new ChatError("failed", "This Chat can’t be continued here.");
-        return client.continueChat({ command_id, ...input });
+        if (hasLineComments) {
+          await revalidateLineComments(client, id, quotes, agentId);
+          if (!draft.belongsToWorkspace()) return;
+          requireCurrentCommentDraft(id, quotes);
+        }
+        const outcome = await client.continueChat({ command_id, ...input });
+        if (hasLineComments && outcome.send_error)
+          throw new LineCommentSendError(
+            "The new Chat opened without accepting the message. Your comments are still in this draft.",
+          );
+        return outcome;
       })(),
       "start the new Chat",
       () => retrySend.current?.(),
     );
-    if (!draft.belongsToWorkspace()) return "keep_draft";
+    if (!created || !draft.belongsToWorkspace()) return "keep_draft";
     // The Chat exists but holds no message: the words wait in its composer.
     if (created.send_error) {
       const recovered = draftOf(client, created.chat_id);
@@ -5224,7 +5250,9 @@ export const ChatDetail = memo(function ChatDetail({
                 chatId={id}
               >
                 <CurrentFileOpener value={openPreview}>
-                  {body}
+                  <LineCommentRecipient value={answering?.id ?? null}>
+                    {body}
+                  </LineCommentRecipient>
                 </CurrentFileOpener>
               </ArtifactTabLinks>
             </WebLinkNavigationProvider>

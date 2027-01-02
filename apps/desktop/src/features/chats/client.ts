@@ -975,6 +975,7 @@ export const localFilePreviewSchema = lazySchema(() =>
         refresh_id: z.string().optional(),
         size: z.number().int().nonnegative().optional(),
         modified_ms: z.number().int().optional(),
+        revision: z.string().optional(),
       }),
     ),
 );
@@ -983,6 +984,7 @@ export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
 export const chatFileDiffSchema = z.object({
   path: z.string(),
   binary: z.boolean(),
+  revision: z.string().optional(),
   baseline_missing: z.boolean().optional(),
   change: z.enum(["added", "deleted"]).optional(),
   hunks: z.array(

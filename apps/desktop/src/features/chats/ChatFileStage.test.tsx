@@ -156,6 +156,7 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
           {
             path: "src/edited.ts",
             binary: false,
+            revision: "captured edit",
             hunks: [
               {
                 old_start: 1,
@@ -227,7 +228,7 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
     expect.objectContaining({
       source: "src/edited.ts:2 (before)",
       text: "Keep the cleanup.",
-      code: { lineText: "return before();" },
+      code: expect.objectContaining({ lineText: "return before();" }),
     }),
   ]);
 });
@@ -248,6 +249,7 @@ test("a working file's keyboard comment waits with only its selected line", asyn
       previewLocalFile: async () => ({
         kind: "text",
         text: "unselected content\n  return after();",
+        revision: "opened stall.ts",
       }),
     },
   );
@@ -263,7 +265,7 @@ test("a working file's keyboard comment waits with only its selected line", asyn
     expect.objectContaining({
       source: "src/stall.ts:2",
       text: "Please handle a missing total.",
-      code: { lineText: "  return after();" },
+      code: expect.objectContaining({ lineText: "  return after();" }),
     }),
   ]);
 });
@@ -289,6 +291,7 @@ test("a 48-file comparison renders only nearby lines of a 10,000-line change", a
       {
         path: `file-${index}.txt`,
         binary: false,
+        revision: `file ${index} edit`,
         hunks: [
           {
             old_start: 0,
@@ -342,6 +345,11 @@ test("a 48-file comparison renders only nearby lines of a 10,000-line change", a
     );
   act(() => enter(start, true));
   expect(screen.getByText("+file 0, line 1")).toBeTruthy();
+  const label = "Comment on line 1";
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  fireEvent.change(screen.getByRole("textbox", { name: label }), {
+    target: { value: "Keep this draft while I scroll." },
+  });
   expect(screen.queryByText("+file 0, line 10000")).toBeNull();
   expect(screen.queryByText("+file 47, line 1")).toBeNull();
   act(() => {
@@ -351,6 +359,10 @@ test("a 48-file comparison renders only nearby lines of a 10,000-line change", a
   expect(screen.queryByText("+file 0, line 1")).toBeNull();
   expect(screen.getByText("+file 0, line 10000")).toBeTruthy();
   expect(last).toBeTruthy();
+  act(() => enter(start, true));
+  expect(
+    (screen.getByRole("textbox", { name: label }) as HTMLTextAreaElement).value,
+  ).toBe("Keep this draft while I scroll.");
 });
 
 test("wide Changes can switch columns, with images, moved files and folded noise", async () => {
@@ -1301,6 +1313,7 @@ test("the inspector diff shows line numbers and keeps added and removed lines se
   const sampleDiff = {
     path: "src/storage.rs",
     binary: false,
+    revision: "storage changes",
     hunks: [
       {
         old_start: 41,
@@ -1402,6 +1415,7 @@ test("InlineDiffView supports one-click Quote in composer without typing a comme
   const fileDiff = vi.fn<ChatClient["fileDiff"]>().mockResolvedValue({
     path: "src/app.ts",
     binary: false,
+    revision: "boot changes",
     hunks: [
       {
         old_start: 8,
@@ -1463,6 +1477,7 @@ test("a typed line comment survives reopening the diff pane only for its Chat cl
   const diff = {
     path: "src/checkout/retry.ts",
     binary: false,
+    revision: "retry changes",
     hunks: [
       {
         old_start: 20,
@@ -1527,6 +1542,7 @@ test("a changed diff keeps an unsent comment recoverable without adopting the re
             diff={{
               path: "src/checkout/retry.ts",
               binary: false,
+              revision: `${line}:${inserted}`,
               hunks: [
                 {
                   old_start: 20,
@@ -1594,6 +1610,7 @@ test.each([
     const diff = {
       path: "retry.ts",
       binary: false,
+      revision: "retry changes",
       hunks: [
         {
           old_start: 1,

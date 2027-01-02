@@ -62,6 +62,26 @@ impl FileIdentity {
             created: metadata.created()?,
         })
     }
+
+    fn add_to_revision(self, digest: &mut Sha256) {
+        #[cfg(windows)]
+        let (storage, file) = (self.id.storage_id(), self.id.internal_file_id());
+        #[cfg(unix)]
+        let (storage, file) = (self.id.0, u128::from(self.id.1));
+        digest.update(storage.to_le_bytes());
+        digest.update(file.to_le_bytes());
+        add_revision_time(digest, self.created);
+    }
+}
+
+fn add_revision_time(digest: &mut Sha256, time: SystemTime) {
+    let (before_epoch, elapsed) = match time.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => (false, elapsed),
+        Err(error) => (true, error.duration()),
+    };
+    digest.update([u8::from(before_epoch)]);
+    digest.update(elapsed.as_secs().to_le_bytes());
+    digest.update(elapsed.subsec_nanos().to_le_bytes());
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +133,26 @@ impl ChatFilePreviewReceipt {
 
     pub fn stamp(&self) -> Option<(u64, u64)> {
         Some((self.revision.size, self.revision.modified_ms()?))
+    }
+
+    /// An opaque comparison value for a saved comment, without reread authority.
+    pub fn comment_revision(&self, chat_folder: &Path) -> Option<String> {
+        ScopedPath::new(chat_folder, &self.path).ok()?;
+        let mut digest = Sha256::new();
+        digest.update(b"chat file comment revision 1");
+        self.identity.add_to_revision(&mut digest);
+        for parent in &self.parents {
+            parent.add_to_revision(&mut digest);
+        }
+        digest.update(self.revision.size.to_le_bytes());
+        add_revision_time(&mut digest, self.revision.modified);
+        #[cfg(unix)]
+        {
+            digest.update(self.revision.changed.0.to_le_bytes());
+            digest.update(self.revision.changed.1.to_le_bytes());
+        }
+        digest.update(self.digest);
+        Some(format!("{:x}", digest.finalize()))
     }
 
     fn reopen(&self) -> Result<(OpenedLocalFile, Self), ChatFileRefreshError> {

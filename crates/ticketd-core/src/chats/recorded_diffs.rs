@@ -2,8 +2,8 @@
 
 use super::{
     ChatDiffHunk, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatPatch, DIFF_PATCH_BYTES,
-    DIFF_RECORDS, build_unified_hunks, diff_line, myers_diff_ops, normalize_change_runs,
-    read_patch,
+    DIFF_RECORDS, build_unified_hunks, diff_line, diff_revision, myers_diff_ops,
+    normalize_change_runs, read_patch,
 };
 
 #[derive(Debug)]
@@ -160,6 +160,10 @@ fn patch_view(path: &str, patch: &ChatPatch) -> Option<ChatFileDiff> {
             return Some(ChatFileDiff {
                 path: path.to_owned(),
                 binary,
+                revision: Some(diff_revision(
+                    b"contents",
+                    [Some(before.as_bytes()), Some(after.as_bytes())],
+                )),
                 baseline_missing: false,
                 change: None,
                 hunks,
@@ -189,6 +193,13 @@ fn patch_view(path: &str, patch: &ChatPatch) -> Option<ChatFileDiff> {
     Some(ChatFileDiff {
         path: path.to_owned(),
         binary,
+        revision: Some(diff_revision(
+            b"contents",
+            [
+                (!added).then_some(content.as_bytes()),
+                added.then_some(content.as_bytes()),
+            ],
+        )),
         baseline_missing: false,
         change: Some(if added {
             ChatFileDiffKind::Added
@@ -279,6 +290,12 @@ pub fn recorded_diffs(path: &str, patches: &[ChatPatch]) -> (Vec<ChatFileDiff>, 
         vec![ChatFileDiff {
             path: path.to_owned(),
             binary: false,
+            revision: Some(diff_revision(
+                b"recorded edits",
+                separate
+                    .iter()
+                    .map(|diff| diff.revision.as_deref().map(str::as_bytes)),
+            )),
             baseline_missing: false,
             change,
             hunks,

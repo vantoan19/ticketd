@@ -3,6 +3,7 @@ import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { diffWords } from "@/features/sync-review/text-diff";
 import { plural } from "@/lib/format";
 import type { ChatFileDiff } from "./client";
+import type { CommentLocation } from "./comment-anchors";
 import type { useLineCommentRows } from "./line-comment-rows";
 
 type Hunk = ChatFileDiff["hunks"][number];
@@ -14,8 +15,7 @@ type NumberedLine = {
   peer?: DiffLine;
 };
 type LineReview = {
-  path: string;
-  patch: string;
+  location: Omit<CommentLocation, "line" | "side">;
   comments: NonNullable<ReturnType<typeof useLineCommentRows>>;
 };
 type Row = { left: NumberedLine | undefined; right?: NumberedLine | undefined };
@@ -87,8 +87,7 @@ function LineCell({
   if (!row) return <div aria-hidden />;
   const { line, number, peer, side } = row;
   const anchor = review && {
-    path: review.path,
-    patch: review.patch,
+    ...review.location,
     line: number,
     text: line.text,
     side,

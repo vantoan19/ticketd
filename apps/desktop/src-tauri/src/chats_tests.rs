@@ -9378,6 +9378,47 @@ async fn an_explicit_chat_preview_reads_scratch_content_without_an_observation()
 }
 
 #[tokio::test]
+async fn chat_comment_revision_is_scoped_and_survives_a_fresh_read() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let folder = f.dir.path().join("comments");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("notes.txt");
+    std::fs::write(&path, "before").unwrap();
+    let clicked = |path: &Path| {
+        serde_json::to_value(
+            f.chats
+                .preview_clicked_file(&id, path.to_str().unwrap(), |_| false)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let fresh = || {
+        serde_json::to_value(
+            f.chats
+                .preview_local_file(&id, "comments/notes.txt")
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let original = clicked(&path);
+    let reread = fresh();
+    assert!(original["revision"].is_string());
+    assert_eq!(original["revision"], reread["revision"]);
+    assert_ne!(original["refresh_id"], reread["refresh_id"]);
+
+    std::fs::rename(&path, folder.join("moved.txt")).unwrap();
+    std::fs::write(&path, "before").unwrap();
+    assert_ne!(original["revision"], fresh()["revision"]);
+
+    let outside = tempfile::tempdir().unwrap();
+    let scratch = outside.path().join("notes.txt");
+    std::fs::write(&scratch, "scratch").unwrap();
+    assert!(clicked(&scratch)["revision"].is_null());
+}
+
+#[tokio::test]
 async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt() {
     let f = Fixture::new().await;
     let id = f.chat().await;

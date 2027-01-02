@@ -6,6 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 
 use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdentity, office};
 
@@ -1232,6 +1233,9 @@ pub enum ChatPatch {
 pub struct ChatFileDiff {
     pub path: String,
     pub binary: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub baseline_missing: bool,
@@ -1310,6 +1314,7 @@ impl Workspace {
                     return Ok(ChatFileDiff {
                         path: name,
                         binary: false,
+                        revision: None,
                         baseline_missing: true,
                         change: None,
                         hunks: Vec::new(),
@@ -1352,6 +1357,7 @@ impl Workspace {
                 return Ok(ChatFileDiff {
                     path: name,
                     binary: false,
+                    revision: None,
                     baseline_missing: true,
                     change: None,
                     hunks: Vec::new(),
@@ -1546,6 +1552,19 @@ const DIFF_BINARY_PROBE_BYTES: usize = 8000;
 const DIFF_CONTEXT_LINES: usize = 3;
 const MAX_MYERS_EDIT_DISTANCE: usize = 512;
 
+fn diff_revision<'a>(kind: &[u8], parts: impl IntoIterator<Item = Option<&'a [u8]>>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(kind);
+    for part in parts {
+        let length = part.map_or(u64::MAX, |bytes| bytes.len() as u64);
+        digest.update(length.to_le_bytes());
+        if let Some(bytes) = part {
+            digest.update(bytes);
+        }
+    }
+    format!("{:x}", digest.finalize())
+}
+
 fn diff_bytes(
     name: &str,
     before: Option<&[u8]>,
@@ -1572,6 +1591,7 @@ fn diff_bytes(
         return Ok(ChatFileDiff {
             path: name.to_owned(),
             binary: true,
+            revision: None,
             baseline_missing: false,
             change,
             hunks: Vec::new(),
@@ -1584,11 +1604,16 @@ fn diff_bytes(
             before.map_or(Ok(""), std::str::from_utf8),
             after.map_or(Ok(""), std::str::from_utf8),
         )
-        && let Some(diff) = diff_text_in_process(name, before_text, after_text, change)?
+        && let Some(mut diff) = diff_text_in_process(name, before_text, after_text, change)?
     {
+        diff.revision = Some(diff_revision(b"contents", [before, after]));
         return Ok(diff);
     }
-    diff_bytes_git(name, before, after, change)
+    let mut diff = diff_bytes_git(name, before, after, change)?;
+    if !diff.binary {
+        diff.revision = Some(diff_revision(b"contents", [before, after]));
+    }
+    Ok(diff)
 }
 
 #[derive(Clone, Copy)]
@@ -1626,6 +1651,7 @@ fn diff_text_in_process(
         return Ok(Some(ChatFileDiff {
             path: name.to_owned(),
             binary: false,
+            revision: None,
             baseline_missing: false,
             change,
             hunks: Vec::new(),
@@ -1669,6 +1695,7 @@ fn diff_text_in_process(
     Ok(Some(ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        revision: None,
         baseline_missing: false,
         change,
         hunks,
@@ -1956,6 +1983,7 @@ fn diff_bytes_git(
         Err(_) => ChatFileDiff {
             path: name.to_owned(),
             binary: true,
+            revision: None,
             baseline_missing: false,
             change: None,
             hunks: Vec::new(),
@@ -1972,6 +2000,7 @@ fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
     let mut result = ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        revision: Some(diff_revision(b"patch", [Some(patch.as_bytes())])),
         baseline_missing: false,
         change: None,
         hunks: Vec::new(),

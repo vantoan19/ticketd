@@ -734,6 +734,8 @@ function DiffStage({
           variant="chat"
           chatId={chatId}
           canReview={canReview}
+          reviewPath={tab.path}
+          reviewToolId={tab.toolId}
           onShowDraft={onShowDraft}
           targetLine={tab.line}
           jumpId={tab.jumpId}
@@ -821,6 +823,7 @@ function RecordedTurnStage({
         <TurnChangesStage
           changes={result.value}
           commentChatId={canReview ? chatId : undefined}
+          commentToolId={tab.toolId}
           onShowDraft={onShowDraft}
           comparisonControls={comparisonControls}
           path={scope === undefined ? tab.path : undefined}
@@ -922,12 +925,6 @@ function WorkingFileStage({
     canReview ? chatId : undefined,
     onShowDraft,
   );
-  const lineActions = comments && {
-    action: (line: number, text: string) =>
-      comments.action({ path, line, text }),
-    editor: (line: number, text: string) =>
-      comments.editor({ path, line, text }),
-  };
   const clicked = tab[clickedPreview];
   const current =
     clicked?.chatId === chatId && clicked.path === path ? clicked : undefined;
@@ -941,6 +938,30 @@ function WorkingFileStage({
     "show the file",
   );
   const file = result && "value" in result ? result.value : undefined;
+  const revision = file?.revision;
+  const lineActions =
+    comments && revision
+      ? {
+          action: (line: number, text: string) =>
+            comments.action({
+              source: { kind: "file", path },
+              path,
+              revision,
+              line,
+              text,
+              side: "new",
+            }),
+          editor: (line: number, text: string) =>
+            comments.editor({
+              source: { kind: "file", path },
+              path,
+              revision,
+              line,
+              text,
+              side: "new",
+            }),
+        }
+      : undefined;
   const refreshId = file?.kind === "log" ? undefined : file?.refresh_id;
   const open = useContext(CurrentFileOpener);
   const { readAt, change, marked } = useWorkingFileHistory(
@@ -1119,6 +1140,9 @@ function WorkingFileStage({
       }
     >
       {openFailure && <FailureState size="inline" failure={openFailure} />}
+      {comments?.detached((source) =>
+        source.kind === "file" && source.path === path ? revision : undefined,
+      )}
       {file?.modified_ms !== undefined &&
         readAt !== undefined &&
         file.modified_ms > readAt && (

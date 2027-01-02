@@ -52,6 +52,8 @@ struct RefreshFields {
     refresh_id: String,
     size: u64,
     modified_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
 }
 
 impl Chats {
@@ -87,6 +89,16 @@ impl Chats {
         }
         let refresh = source.filter(|_| !chat.archived).and_then(|source| {
             let (size, modified_ms) = source.stamp()?;
+            let revision = if matches!(
+                &preview,
+                ChatLocalFilePreview::Text { .. }
+                    | ChatLocalFilePreview::Csv { .. }
+                    | ChatLocalFilePreview::Html { .. }
+            ) {
+                source.comment_revision(Path::new(&chat.execution_folder))
+            } else {
+                None
+            };
             let id = Uuid::new_v4();
             if restore.file_previews.len() == MAX_FILE_PREVIEWS {
                 restore.file_previews.pop_front();
@@ -102,6 +114,7 @@ impl Chats {
                 refresh_id: id.simple().to_string(),
                 size,
                 modified_ms,
+                revision,
             })
         });
         let recording_id = if let Some(recording) = recording {
