@@ -10,7 +10,7 @@ use crate::{
     EffectiveGuideSource, Error, ProjectTypeChoice, SetupChange, SetupRequest, StepEntries,
     StepWho, TagCollection, TypeEntries, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowSetup,
     Workspace, tags, ticket_tag_groups,
-    workflows::{self, name_key},
+    workflows::{self, MappingGroup, name_key},
 };
 
 use super::{
@@ -25,7 +25,9 @@ use super::{
 pub(super) struct Plan {
     pub preview: TemplatePreview,
     pub setup: Option<workflows::SetupPlan>,
+    pub moves: BTreeMap<String, String>,
     pub fields: Vec<Field>,
+    pub placements: Vec<Placement>,
     pub tags: Vec<Tag>,
     pub instructions: Vec<Instruction>,
     pub new_types: Vec<String>,
@@ -36,6 +38,12 @@ pub(super) struct Plan {
 pub(super) struct Field {
     pub named: TemplateField,
     pub name: String,
+    pub types: Vec<String>,
+}
+
+/// A field already here, now asked for by types that take a template's setup.
+pub(super) struct Placement {
+    pub field: String,
     pub types: Vec<String>,
 }
 
@@ -71,6 +79,7 @@ struct Planner<'a> {
     conflicts: Vec<TemplateEntry>,
     new_types: Vec<String>,
     new_workflows: Vec<String>,
+    placements: Vec<Placement>,
 }
 
 fn note(list: &mut Vec<TemplateEntry>, part: TemplatePart, name: &str, detail: impl Into<Value>) {
@@ -452,6 +461,7 @@ impl Planner<'_> {
                         serde_json::to_value(field)?,
                     );
                     if !field.types.is_empty() {
+                        let mut placed = Vec::new();
                         for kind in &types {
                             let known = setup
                                 .ticket_types
@@ -464,15 +474,20 @@ impl Planner<'_> {
                                         .iter()
                                         .any(|tag| field.types.contains(tag))
                             }) {
-                                note(
-                                    &mut self.unavailable,
-                                    TemplatePart::Fields,
-                                    name,
-                                    format!(
-                                        "The existing field keeps its placement, which omits {kind:?}."
-                                    ),
-                                );
+                                placed.push(kind.clone());
                             }
+                        }
+                        if !placed.is_empty() {
+                            note(
+                                &mut self.added,
+                                TemplatePart::Fields,
+                                name,
+                                json!({ "also_asked_for": placed }),
+                            );
+                            self.placements.push(Placement {
+                                field: field.id.clone(),
+                                types: placed,
+                            });
                         }
                     }
                 }
@@ -668,6 +683,37 @@ fn instruction_titles(connection: &Connection) -> Result<BTreeSet<String>, Error
     titles.map(|title| Ok(name_key(&title?))).collect()
 }
 
+/// A new Workflow gets new IDs at each preview, so a preview names where tickets
+/// can go: the key is "Workflow:status" and a choice is its Step's name. Returns
+/// the chosen moves in the IDs of this plan; one it doesn't know stays as given.
+fn name_mappings(
+    mappings: &mut [MappingGroup],
+    workflows: &BTreeMap<String, String>,
+    chosen: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut moves = chosen.clone();
+    for mapping in mappings {
+        let Some((workflow, _)) = workflows.iter().find(|(_, id)| **id == mapping.workflow_id)
+        else {
+            continue;
+        };
+        let key = format!("{workflow}:{}", mapping.source.id);
+        let real_key = std::mem::replace(&mut mapping.key, key.clone());
+        let mut step = None;
+        for choice in &mut mapping.choices {
+            let real = std::mem::replace(&mut choice.id, choice.name.clone());
+            if chosen.get(&key) == Some(&choice.id) {
+                step = Some(real);
+            }
+        }
+        mapping.suggested.id = mapping.suggested.name.clone();
+        if let Some(value) = moves.remove(&key) {
+            moves.insert(real_key, step.unwrap_or(value));
+        }
+    }
+    moves
+}
+
 pub(super) fn build(
     workspace: &Workspace,
     template: &Template,
@@ -695,6 +741,7 @@ pub(super) fn build(
         conflicts: Vec::new(),
         new_types: Vec::new(),
         new_workflows: Vec::new(),
+        placements: Vec::new(),
     };
     let configuration = workspace.workflow_setup()?;
     let workflow_ids = planner.workflows(&configuration)?;
@@ -717,6 +764,12 @@ pub(super) fn build(
             scope,
         )?)
     };
+    // Only the shown copy is renamed: writing uses this plan's own IDs.
+    let mut shown = setup.as_ref().map(|setup| setup.preview.clone());
+    let moves = match &mut shown {
+        Some(shown) => name_mappings(&mut shown.mappings, &workflow_ids, &choice.moves),
+        None => choice.moves.clone(),
+    };
     let notices = if tags.iter().any(|tag| {
         tag.group.is_some()
             || tag
@@ -738,7 +791,7 @@ pub(super) fn build(
         conflicts: planner.conflicts,
         omitted: choice.without.clone(),
         notices,
-        setup: setup.as_ref().map(|setup| setup.preview.clone()),
+        setup: shown,
         examples: if !choice.without.contains(&TemplatePart::Examples) {
             example_view(&template.examples)?
         } else {
@@ -751,7 +804,9 @@ pub(super) fn build(
     Ok(Plan {
         preview,
         setup,
+        moves,
         fields,
+        placements: planner.placements,
         tags,
         instructions,
         new_types: planner.new_types,

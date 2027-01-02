@@ -1,0 +1,362 @@
+import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { AgentFace } from "@/features/agents/AgentFace";
+import { SettingsPage } from "@/features/settings/layout/SettingsPage";
+import type { SettingsPageMeta } from "@/features/settings/settings-sections";
+import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
+import type { Project } from "@/lib/api/client";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { plural } from "@/lib/format";
+import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { forgetAdded, recallAdded } from "./added";
+import { templatesClient, type TemplatePart } from "./api";
+import { PARTS } from "./choice";
+import { countParts, workflowOf, type Template } from "./template-file";
+import { StepOwner, TemplateStage } from "./TemplateStage";
+import { UseDialog } from "./UseDialog";
+
+type View = "how" | "result" | TemplatePart;
+
+/** Everything a template holds and an example. Looking adds nothing. */
+export function TemplatePreviewPage({
+  template,
+  projects,
+  meta,
+  onBack,
+}: {
+  template: Template;
+  projects: readonly Project[];
+  meta: SettingsPageMeta;
+  onBack: () => void;
+}) {
+  const [view, setView] = useState<View>("how");
+  const [type, setType] = useState(template.data.types[0]?.name);
+  const [without, setWithout] = useState<TemplatePart[]>([]);
+  const [using, setUsing] = useState(false);
+  const [added, setAdded] = useState(() => recallAdded(template.id));
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const wrote = useWrote();
+  const line = useStatusLine();
+  const counts = countParts(template);
+  const workflow = workflowOf(template, type);
+  const example =
+    template.data.examples.find((entry) => entry.type === type) ??
+    template.data.examples[0];
+
+  async function undo(id: string) {
+    setFailure(null);
+    try {
+      await templatesClient.undo(crypto.randomUUID(), id);
+      forgetAdded(template.id);
+      setAdded(undefined);
+      void wrote();
+      line.show({ message: `Took back ${template.data.name}` });
+    } catch (reason) {
+      setFailure(describeFailure(reason, "undo the template"));
+    }
+  }
+
+  const row = (id: View, label: string, count?: number) => (
+    <button
+      type="button"
+      className="tpl-rail-row"
+      data-state={view === id ? "checked" : "unchecked"}
+      aria-current={view === id || undefined}
+      onClick={() => setView(id)}
+    >
+      <span aria-hidden="true" />
+      <span>{label}</span>
+      {count !== undefined && <span className="tpl-rail-count">{count}</span>}
+    </button>
+  );
+
+  return (
+    <SettingsPage
+      {...meta}
+      title={template.data.name}
+      lede={template.data.for}
+      drillIn={{ parent: meta.label, onBack }}
+      headerAction={
+        <Button type="button" size="compact" onClick={() => setUsing(true)}>
+          Use this template
+        </Button>
+      }
+    >
+      <div className="tpl tpl-page">
+        {failure && <FailureAlert failure={failure} />}
+        <div className="tpl-lead">
+          <p>
+            {plural(counts.types, "type")} ·{" "}
+            {plural(counts.workflows, "workflow")} ·{" "}
+            {plural(counts.agents, "Agent")}
+          </p>
+          {added && (
+            <p>
+              Added to {added.where} ·{" "}
+              <Button
+                type="button"
+                variant="link"
+                size="compact"
+                onClick={() => void undo(added.id)}
+              >
+                Undo
+              </Button>
+            </p>
+          )}
+        </div>
+        <div className="tpl-window">
+          <div className="tpl-window-main">
+            {(view === "how" || view === "result") &&
+              template.data.types.length > 0 && (
+                <div className="tpl-window-bar">
+                  <div className="tpl-types">
+                    <SegmentedControl
+                      aria-label="Ticket type"
+                      value={type ?? ""}
+                      onValueChange={setType}
+                      options={template.data.types.map(({ name }) => ({
+                        value: name,
+                        label: name,
+                      }))}
+                    />
+                  </div>
+                  {workflow && (
+                    <span>
+                      {workflow.name} · {plural(workflow.steps.length, "step")}
+                    </span>
+                  )}
+                </div>
+              )}
+            {view === "how" ? (
+              <TemplateStage template={template} type={type} />
+            ) : view === "result" ? (
+              <div className="tpl-stage" data-tag-color={template.data.color}>
+                <div className="tpl-result">
+                  {example?.result ? (
+                    <>
+                      <h3>{example.title}</h3>
+                      <div className="tpl-result-card">
+                        <strong>{example.result.lead}</strong>
+                        <p>{example.result.text}</p>
+                        {example.result.open && <p>{example.result.open}</p>}
+                        <span className="tpl-chip">{example.result.proof}</span>
+                      </div>
+                    </>
+                  ) : (
+                    <h3>This template has no example result.</h3>
+                  )}
+                  <p>
+                    An example. Using the template creates no tickets and no
+                    evidence.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="tpl-stage" data-tag-color={template.data.color}>
+                <PartSheet
+                  template={template}
+                  part={view}
+                  out={without.includes(view)}
+                />
+              </div>
+            )}
+          </div>
+          <nav className="tpl-rail" aria-label="What is in the template">
+            <div>
+              {row("how", "How it works")}
+              {row("result", "Example result")}
+              <h2>What it adds</h2>
+              {PARTS.filter(
+                ({ part }) => counts[part as keyof typeof counts],
+              ).map(({ part, label }) => (
+                <div
+                  key={part}
+                  className="tpl-rail-part"
+                  data-out={without.includes(part) || undefined}
+                >
+                  {row(part, label, counts[part as keyof typeof counts])}
+                  <button
+                    type="button"
+                    role="checkbox"
+                    className="tpl-tick"
+                    aria-label={`Add ${label.toLowerCase()}`}
+                    aria-checked={!without.includes(part)}
+                    onClick={() =>
+                      setWithout(
+                        without.includes(part)
+                          ? without.filter((other) => other !== part)
+                          : [...without, part],
+                      )
+                    }
+                  >
+                    <i>
+                      <DesktopIcon name="Check" size={12} />
+                    </i>
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p>
+              You get your own copy. Nothing starts by itself until you allow
+              it.
+            </p>
+          </nav>
+        </div>
+      </div>
+      {using && (
+        <UseDialog
+          template={template}
+          without={without}
+          projects={projects}
+          onClose={() => setUsing(false)}
+          onAdded={() => {
+            setUsing(false);
+            setAdded(recallAdded(template.id));
+          }}
+        />
+      )}
+    </SettingsPage>
+  );
+}
+
+const ABOUT: Record<string, string> = {
+  types: "What each kind of ticket asks for, and the workflow it follows.",
+  workflows: "The steps a ticket goes through, and who has it at each one.",
+  fields: "What you see about a ticket at a glance.",
+  tags: "Words to sort tickets by.",
+  instructions: "What Agents read before they work.",
+  agents: "Who does the work. This version of ticketd does not add them yet.",
+};
+
+function PartSheet({
+  template,
+  part,
+  out,
+}: {
+  template: Template;
+  part: TemplatePart;
+  out: boolean;
+}) {
+  const { data } = template;
+  const label = PARTS.find((entry) => entry.part === part)?.label ?? part;
+  const rows: { key: string; mark?: ReactNode; body: ReactNode }[] =
+    part === "types"
+      ? data.types.map((type) => ({
+          key: type.name,
+          body: (
+            <>
+              <b>
+                <TicketTypeMark
+                  type={{
+                    id: type.name,
+                    name: type.name,
+                    icon: type.icon ?? "shapes",
+                    color: type.color ?? "neutral",
+                  }}
+                />
+              </b>
+              <p>
+                {type.about}
+                <small>
+                  {[
+                    type.workflow,
+                    type.fields.join(", "),
+                    type.agent && `New ones go to ${type.agent}`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </small>
+                {type.starting_description && (
+                  <small>Starts with: {type.starting_description}</small>
+                )}
+              </p>
+            </>
+          ),
+        }))
+      : part === "workflows"
+        ? data.workflows.map((workflow) => ({
+            key: workflow.name,
+            body: (
+              <>
+                <b>{workflow.name}</b>
+                <p>
+                  {workflow.steps.map((step) => (
+                    <span key={step.name}>
+                      {step.name} <StepOwner template={template} step={step} />
+                    </span>
+                  ))}
+                </p>
+              </>
+            ),
+          }))
+        : part === "fields"
+          ? data.fields.map((field) => ({
+              key: field.name,
+              body: (
+                <>
+                  <b>{field.name}</b>
+                  <p>
+                    {Object.keys(field.options ?? {}).join(", ") || field.type}
+                  </p>
+                </>
+              ),
+            }))
+          : part === "tags"
+            ? data.tags.map((tag) => ({
+                key: tag.name,
+                body: <b>{tag.name}</b>,
+              }))
+            : part === "instructions"
+              ? data.instructions.map((entry) => ({
+                  key: entry.name,
+                  body: (
+                    <>
+                      <b>{entry.name}</b>
+                      <p>{entry.body}</p>
+                    </>
+                  ),
+                }))
+              : data.agents.map((agent) => ({
+                  key: agent.name,
+                  mark: (
+                    <AgentFace
+                      agent={{ id: agent.name, avatar: agent.picture ?? "" }}
+                      size={24}
+                    />
+                  ),
+                  body: (
+                    <>
+                      <b>
+                        {agent.name} <span>{agent.role}</span>
+                      </b>
+                      <p>{agent.instructions}</p>
+                    </>
+                  ),
+                }));
+  return (
+    <section className="tpl-sheet" aria-label={label}>
+      <header>
+        <h2>{label}</h2>
+        <p>{ABOUT[part]}</p>
+      </header>
+      {out && <p className="tpl-out">Left out. It won’t be added.</p>}
+      <div className="tpl-sheet-body" tabIndex={0}>
+        <ul className="tpl-rows">
+          {rows.map((entry) => (
+            <li key={entry.key}>
+              <span className="tpl-row-mark">{entry.mark}</span>
+              <span>{entry.body}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}

@@ -1,8 +1,13 @@
-use std::{collections::BTreeMap, fs::File, io::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Write,
+};
 
 use clap::{Args, Subcommand, ValueEnum};
 use ticketd_core::{
-    Template, TemplateApply, TemplateChoice, TemplatePart, TemplateWriter, Workspace,
+    Template, TemplateApply, TemplateChoice, TemplateFrom, TemplatePart, TemplateSource,
+    TemplateWriter, Workspace,
 };
 use uuid::Uuid;
 
@@ -47,6 +52,18 @@ pub(crate) struct Selection {
     /// Give a field a different name (repeatable).
     #[arg(long, value_name = "OLD=NEW", value_parser = field_rename)]
     rename_field: Vec<(String, String)>,
+    /// Send tickets of a taken type to another step (repeatable). KEY is a
+    /// `setup.mappings` key of the preview and STEP one of its choice IDs.
+    #[arg(long = "move", value_name = "KEY=STEP", value_parser = ticket_move)]
+    moves: Vec<(String, String)>,
+}
+
+fn ticket_move(text: &str) -> Result<(String, String), String> {
+    // A key can itself hold "=", a step ID never does.
+    text.rsplit_once('=')
+        .filter(|(key, step)| !key.is_empty() && !step.is_empty())
+        .map(|(key, step)| (key.to_owned(), step.to_owned()))
+        .ok_or_else(|| "give the move as KEY=STEP".into())
 }
 
 fn field_rename(text: &str) -> Result<(String, String), String> {
@@ -69,12 +86,20 @@ impl Selection {
             without: self.without.into_iter().map(Into::into).collect(),
             take: self.take.into_iter().collect(),
             rename_fields,
+            moves: self.moves.into_iter().collect(),
         })
     }
 }
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Write your setup to a file, without private links, folders, addresses and keys
+    Save(SaveArgs),
+    /// A template being built, which only a person can add
+    Draft {
+        #[command(subcommand)]
+        command: DraftCommand,
+    },
     /// Review what can be added to the Workspace or Project
     Preview {
         /// Path to a ticketd template JSON file, or - for stdin.
@@ -106,8 +131,50 @@ pub(crate) enum Command {
 }
 
 #[derive(Args)]
+pub(crate) struct SaveArgs {
+    /// Where to write the file, such as bugs.ticketd.json. An existing file is kept.
+    file: String,
+    /// Only this ticket type, with its Workflow, fields and Agents.
+    #[arg(long = "type", value_name = "TYPE", conflicts_with = "project")]
+    ticket_type: Option<String>,
+    /// What this Project's tickets go through. Omit both for everything you set up.
+    #[arg(long)]
+    project: Option<String>,
+    /// The template's name. Defaults to the ticket type or "My setup".
+    #[arg(long)]
+    name: Option<String>,
+    /// What it's for.
+    #[arg(long = "for", value_name = "TEXT")]
+    audience: Option<String>,
+    /// Who made it, as the file says it.
+    #[arg(long, default_value = "Not given")]
+    author: String,
+    /// Keep one of the private texts that are otherwise left out (repeatable).
+    #[arg(long, value_name = "TEXT")]
+    keep: Vec<String>,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum DraftCommand {
+    /// Read a draft and its revision; in a builder's Chat, that Chat's own
+    Show { id: Option<String> },
+    /// Save a draft. It adds nothing to the Workspace
+    Save {
+        /// Path to a ticketd template JSON file, or - for stdin.
+        #[arg(long)]
+        file: String,
+        /// The draft to save over. In a builder's Chat, its own without this.
+        #[arg(long)]
+        id: Option<String>,
+        /// The revision you read, needed to save over a draft.
+        #[arg(long)]
+        revision: Option<i64>,
+    },
+}
+
+#[derive(Args)]
 pub(crate) struct ArgsForTemplate {
-    /// Agent attribution, allowed for preview.
+    /// Agent attribution, allowed for preview and drafts.
     #[arg(long, global = true)]
     agent: Option<String>,
     #[command(subcommand)]
@@ -135,6 +202,91 @@ fn open_current() -> Result<Workspace, Box<dyn std::error::Error>> {
     Ok(Workspace::open_existing(&workspace.path)?)
 }
 
+fn save(args: SaveArgs, output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let name = args
+        .name
+        .or_else(|| args.ticket_type.clone())
+        .unwrap_or_else(|| "My setup".into());
+    let source = match (args.ticket_type, args.project) {
+        (Some(kind), _) => TemplateSource::Type(kind),
+        (None, Some(project)) => TemplateSource::Project(project),
+        (None, None) => TemplateSource::Everything,
+    };
+    let template = open_current()?.template_from(&TemplateFrom {
+        source,
+        name,
+        audience: args.audience,
+        author: args.author,
+    })?;
+    let keep: BTreeSet<String> = args.keep.into_iter().collect();
+    let mut left_out = template.private_texts()?;
+    for text in &keep {
+        if !left_out.iter().any(|found| &found.text == text) {
+            return Err(format!("The template has no private text {text:?} to keep.").into());
+        }
+    }
+    left_out.retain(|found| !keep.contains(&found.text));
+    let template = template.without_private(&keep)?;
+    let text = template.write()?;
+    File::create_new(&args.file)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|error| format!("Could not write {}: {error}", args.file))?;
+    output::write_json(
+        output,
+        &serde_json::json!({
+            "file": args.file,
+            "name": template.name(),
+            "left_out": left_out,
+            "notice": "ticketd can miss something private in your texts. Read the file before you share it.",
+        }),
+    )
+}
+
+fn draft(
+    command: DraftCommand,
+    origin: &Origin,
+    output: &mut impl Write,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let chat = origin.chat_id.as_deref();
+    match command {
+        DraftCommand::Show { id } => {
+            let workspace = open_current()?;
+            let draft = match id {
+                Some(id) => workspace.saved_template(&id)?,
+                None => chat
+                    .map(|chat| workspace.chat_template_draft(chat))
+                    .transpose()?
+                    .flatten()
+                    .ok_or("Give the ID of a draft: this Chat has none of its own.")?,
+            };
+            output::write_json(output, &draft)
+        }
+        DraftCommand::Save { file, id, revision } => {
+            let template = read_template(&file)?;
+            let mut workspace = open_current()?;
+            workspace.act_from_command_line()?;
+            let id = match (id, chat) {
+                (Some(id), _) => Some(id),
+                (None, Some(chat)) => workspace.chat_template_draft(chat)?.map(|draft| draft.id),
+                (None, None) => None,
+            };
+            let over = match &id {
+                Some(id) => Some((
+                    id.as_str(),
+                    revision.ok_or(
+                        "Give --revision: read the draft with `ticketd template draft show`.",
+                    )?,
+                )),
+                None => None,
+            };
+            let saved = retry::on_workspace_lock(None, "save template draft", || {
+                workspace.save_template_draft(over, chat, &template)
+            })?;
+            output::write_json(output, &saved)
+        }
+    }
+}
+
 pub(crate) fn run(
     args: ArgsForTemplate,
     origin: &Origin,
@@ -146,6 +298,15 @@ pub(crate) fn run(
         run: origin.automation_run_id.as_deref(),
     };
     match args.command {
+        Command::Save(args) => {
+            if writer.require_person().is_err() {
+                return Err(
+                    "A person saves a template to a file. Save it as a draft instead.".into(),
+                );
+            }
+            save(args, output)
+        }
+        Command::Draft { command } => draft(command, origin, output),
         Command::Preview { file, selection } => {
             let template = read_template(&file)?;
             let workspace = open_current()?;
