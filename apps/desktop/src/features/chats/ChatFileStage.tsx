@@ -69,6 +69,7 @@ import { formatSize } from "@/features/attachments/format-size";
 import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
   openBlocked,
+  previewFileLabel,
   storedBlocked,
   exportFile,
 } from "@/features/attachments/preview-actions";
@@ -367,11 +368,7 @@ function WorkspaceStage({
         dismissReaderLayer,
       );
   }, [active]);
-  const displayPath = file
-    ? file.kind === "external_reference"
-      ? `Google Drive · ${file.display_name || tab.title}`
-      : file.original_filename || file.display_name || tab.title
-    : undefined;
+  const displayPath = file ? previewFileLabel(file, tab.title) : undefined;
   return (
     <InsetStage
       onKeyDown={(event) => {

@@ -8,12 +8,12 @@ import { PreviewStage } from "@/features/attachments/PreviewStage";
 import {
   exportFile,
   openBlocked,
+  previewFileLabel,
   storedBlocked,
 } from "@/features/attachments/preview-actions";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import { attachments } from "@/lib/api/attachments";
-import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import "@/features/attachments/attachment-preview.css";
 import type { OwnerTab } from "./owner-tabs";
 
@@ -62,10 +62,7 @@ export function AttachmentTabStage({
       {file && (
         <div className="main-tab-file-toolbar">
           {(() => {
-            const filePath =
-              file.kind === "external_reference"
-                ? homeRelative(withoutVerbatim(file.locator))
-                : file.original_filename || file.display_name;
+            const filePath = previewFileLabel(file, tab.title);
             return (
               <Tooltip content={filePath} overflowOnly>
                 <span className="main-tab-file-path">
