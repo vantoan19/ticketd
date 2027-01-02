@@ -1654,12 +1654,14 @@
 .wf-graph[data-drawn] .wf-card-name {
   display: block;
   text-overflow: ellipsis;
-  font-size: calc(var(--text-ui) * var(--flow-label-scale));
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
   line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
 }
 .wf-graph[data-drawn]
   :is(.wf-graph-detail, .wf-graph-start, .wf-graph-starts, .wf-graph-outcome) {
-  font-size: calc(var(--text-caption) * var(--flow-label-scale));
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
   line-height: calc(var(--text-caption-line) * var(--flow-label-scale));
 }
 .wf-graph[data-drawn] .wf-graph-start {
@@ -1701,7 +1703,8 @@
   background: var(--background);
 }
 .wf-graph[data-drawn] .wf-graph-terminal strong {
-  font-size: calc(var(--text-ui) * var(--flow-label-scale));
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
   font-weight: 500;
   line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
   white-space: nowrap;
@@ -1710,7 +1713,8 @@
 .wf-graph[data-drawn] .wf-graph-terminal small {
   overflow: hidden;
   max-block-size: calc((1.15 - var(--flow-label-scale)) * 999px);
-  font-size: calc(var(--text-caption) * var(--flow-label-scale));
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
   white-space: nowrap;
 }
 .wf-graph[data-drawn] .wf-graph-step .wf-graph-insert {

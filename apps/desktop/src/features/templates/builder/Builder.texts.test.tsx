@@ -2,7 +2,7 @@
 /** Opening a template and leaving it must not change any of its text. */
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
@@ -62,6 +62,10 @@ bridge.file = JSON.stringify({
 });
 
 afterEach(cleanup);
+// The editor loads lazily, and a cold load can outlast a query on a busy machine.
+beforeAll(async () => {
+  await import("@/features/markdown/MarkdownEditor");
+}, 60_000);
 
 test("opening the texts of a draft and leaving them saves nothing", async () => {
   const user = userEvent.setup();
