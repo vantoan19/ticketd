@@ -25,7 +25,7 @@ pub use definitions::{
     WorkflowStep,
 };
 pub use outcomes::{
-    DecisionKind, OutcomeWay, ResolvedWorkflowOutcome, TakeWorkflowOutcome, VisitChange,
+    DecisionKind, OutcomeWay, ResolvedWorkflowOutcome, TakeWorkflowOutcome, VisitChange, WaitedFor,
     WorkflowDecision, WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget,
     WorkflowResultOrigin, WorkflowVisit, WorkflowWay,
 };

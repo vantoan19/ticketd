@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 
 use ticketd_core::sync::{SyncChoice, SyncResolution};
 use ticketd_core::{
-    ChatObservation, ChatTurnState, Reason, RunAction, Standing, StartStep, StepOutcome,
-    StepStarted, SyncKind, Workspace,
+    ChatObservation, ChatTurnState, Reason, RunAction, Standing, StartStep, Status, StepOutcome,
+    StepStarted, SyncKind, TicketTagColor, Workspace,
 };
 
 use crate::support::sync_desks::Devices;
-use crate::workflow_starts::{Steps, move_to, steps};
+use crate::workflow_starts::{EVERYDAY, Steps, move_to, setup, steps};
 
 const LATER: &str = "2999-01-01T00:00:00.000Z";
 const A: usize = 0;
@@ -22,6 +22,8 @@ const B: usize = 1;
 struct Pair {
     devices: Devices,
     at: Steps,
+    /// A step of nobody, whose one way leads to Folio's.
+    waiting: String,
     ticket: String,
     turns: usize,
 }
@@ -34,6 +36,7 @@ impl Pair {
             .create_ticket("Fix the cache")
             .unwrap()
             .reference;
+        let waiting = waiting_step(&mut devices.workspaces[A], &at.fix);
         devices.sync(A);
         devices.sync(B);
         devices.workspaces[B]
@@ -42,6 +45,7 @@ impl Pair {
         Self {
             devices,
             at,
+            waiting,
             ticket,
             turns: 0,
         }
@@ -145,6 +149,85 @@ impl Pair {
     }
 }
 
+fn waiting_step(workspace: &mut Workspace, on: &str) -> String {
+    let id = workspace
+        .add_workspace_status("Waiting", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Waiting")
+        .unwrap()
+        .id
+        .unwrap();
+    setup(
+        workspace,
+        "waiting",
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": id, "entries": {
+            "who": {"kind": "nobody"},
+            "outcomes": [{"id": "00000000-0000-4000-9000-000000000009", "name": "Ready",
+                "to": {"kind": "step", "id": on}}]
+        }}]),
+    );
+    id
+}
+
+/// A blocker of the ticket, both known to both computers.
+fn blocker(pair: &mut Pair) -> String {
+    let blocker = pair.devices.workspaces[A]
+        .create_ticket("The export")
+        .unwrap()
+        .reference;
+    pair.sync_both();
+    blocker
+}
+
+#[test]
+fn a_blocker_reopened_on_another_computer_brings_the_ticket_back() {
+    let mut pair = Pair::new();
+    let (waiting, done) = (pair.waiting.clone(), pair.at.done.clone());
+    let blocker = blocker(&mut pair);
+    let ticket = pair.ticket.clone();
+    move_to(&mut pair.devices.workspaces[A], &blocker, &done);
+    pair.devices.workspaces[A]
+        .add_dependency(&blocker, &ticket, None)
+        .unwrap();
+    pair.sync_both();
+
+    // Desk opens the blocker again. Studio, not having heard, waits and goes on.
+    let backlog = pair.at.backlog.clone();
+    move_to(&mut pair.devices.workspaces[B], &blocker, &backlog);
+    move_to(&mut pair.devices.workspaces[A], &blocker, &backlog);
+    pair.move_on(A, &waiting);
+    move_to(&mut pair.devices.workspaces[A], &blocker, &done);
+    assert_eq!(pair.step(A), pair.at.fix);
+    pair.sync_both();
+    pair.devices.workspaces[B].queue_step_arrivals().unwrap();
+
+    assert_eq!(pair.step(B), waiting);
+}
+
+#[test]
+fn a_blocker_that_arrives_by_sync_is_asked_about() {
+    let mut pair = Pair::new();
+    let (waiting, done) = (pair.waiting.clone(), pair.at.done.clone());
+    let blocker = blocker(&mut pair);
+    let ticket = pair.ticket.clone();
+    pair.move_on(A, &waiting);
+    pair.sync_both();
+
+    // Desk links the blocker; Studio closes it without knowing what it blocks.
+    pair.devices.workspaces[B]
+        .add_dependency(&blocker, &ticket, None)
+        .unwrap();
+    move_to(&mut pair.devices.workspaces[A], &blocker, &done);
+    assert_eq!(pair.step(A), waiting);
+    pair.devices.sync(B);
+    pair.devices.sync(A);
+    pair.devices.workspaces[A].queue_step_arrivals().unwrap();
+
+    assert_eq!(pair.step(A), pair.at.fix);
+}
+
 /// Settles every ticket in review the same way.
 fn choose(workspace: &mut Workspace, choice: &SyncChoice) {
     for conflict in workspace.sync_conflicts().unwrap() {
@@ -212,6 +295,11 @@ fn choosing_the_other_move_starts_its_agent_where_you_chose() {
     assert_eq!(taken.len(), 1, "the chosen step's Agent starts here");
     pair.open(B, &taken[0]);
     assert!(matches!(pair.standing(B), Standing::Working { .. }));
+    let state = pair.devices.workspaces[B]
+        .step_states(std::slice::from_ref(&pair.ticket))
+        .unwrap()
+        .remove(0);
+    assert_eq!(state.agent.as_deref(), Some(pair.at.folio.as_str()));
 }
 
 #[test]
@@ -541,6 +629,12 @@ impl Story {
             };
             let device = round % 2;
             choose(&mut self.pair.devices.workspaces[device], &choice);
+            // What sync brought can let a waiting ticket go on, or bring it back.
+            for device in [A, B] {
+                self.pair.devices.workspaces[device]
+                    .queue_step_arrivals()
+                    .unwrap();
+            }
             self.check();
         }
     }
@@ -548,10 +642,23 @@ impl Story {
     fn act(&mut self) {
         let device = self.dice.roll(2);
         let ticket = self.tickets[self.dice.roll(TICKETS)].clone();
-        match self.dice.roll(12) {
-            0..=3 => {
+        match self.dice.roll(14) {
+            12 => {
+                // One ticket waits for another, or no longer does. A loop is refused.
+                let other = self.tickets[self.dice.roll(TICKETS)].clone();
+                let workspace = &mut self.pair.devices.workspaces[device];
+                let added = self.dice.roll(3) > 0;
+                let done = match added {
+                    true => workspace.add_dependency(&other, &ticket, None).is_ok(),
+                    false => workspace.remove_dependency(&other, &ticket, None).is_ok(),
+                };
+                self.told
+                    .push(format!("{device}: {other} blocks {ticket}: {added} {done}"));
+            }
+            0..=3 | 13 => {
                 let at = &self.pair.at;
-                let to = [&at.backlog, &at.fix, &at.fix, &at.check];
+                let waiting = &self.pair.waiting;
+                let to = [&at.backlog, &at.fix, &at.fix, &at.check, &at.done, waiting];
                 let to = to[self.dice.roll(to.len())].clone();
                 self.told.push(format!("{device}: move {ticket}"));
                 move_to(&mut self.pair.devices.workspaces[device], &ticket, &to);

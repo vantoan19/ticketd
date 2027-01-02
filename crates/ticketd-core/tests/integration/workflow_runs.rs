@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use ticketd_core::{
     AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter,
-    EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep, StartedBy,
-    Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice, TicketPatch,
-    TicketTagColor, Workspace,
+    ChatObservation, EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep,
+    StartedBy, Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice,
+    TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -726,6 +726,18 @@ fn worked_to_done() -> (Fixture, PathBuf) {
     let (run, start) = f.running();
     let folder = PathBuf::from(f.workspace.chat(&start.chat_id).unwrap().execution_folder);
     std::fs::write(folder.join("fix"), "fixed\n").unwrap();
+    let mut turn = |observation| {
+        f.workspace
+            .record_chat_observations(&start.chat_id, vec![observation])
+    };
+    turn(ChatObservation::TurnStarted {
+        harness: None,
+        native_session_id: None,
+        turn_id: "turn-1".into(),
+        native_turn_id: None,
+        origin: None,
+    })
+    .unwrap();
     let mut agent = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
     agent.act_for_chat_call(&start.chat_id, None).unwrap();
     agent

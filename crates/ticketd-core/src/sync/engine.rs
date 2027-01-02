@@ -6398,6 +6398,23 @@ impl Workspace {
                     .into(),
             ));
         }
+        // The other computer's step has the visit its move gave it, not the one this
+        // computer last uploaded.
+        if kind == SyncKind::Ticket
+            && resolutions.iter().any(|resolution| {
+                matches!(resolution.choice, SyncChoice::Remote)
+                    && matches!(resolution.field.as_str(), "status" | "project_status")
+            })
+            && let Some(status) = crate::sync_files::text(&record.fields, "status")
+            && let Some(origin) = crate::workflow_runs::move_into(
+                &self.connection,
+                id,
+                status,
+                crate::sync_files::text(&record.fields, PROJECT_STATUS),
+            )?
+        {
+            chosen_status_origin = Some(origin);
+        }
         let missing = self.apply_sync_record_with_context(
             &record,
             ApplyContext {

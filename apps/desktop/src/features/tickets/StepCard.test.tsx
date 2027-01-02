@@ -270,3 +270,54 @@ test("a ticket moved on two computers says so and offers no Start", async () => 
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
 });
+
+test("a canceled blocker of a ticket that waits is named, with no Agent", async () => {
+  answer(
+    {
+      kind: "waits",
+      reason: { kind: "blocker_ended", tickets: ["T-52"] },
+    },
+    { agent: null, run: null, chat_id: null },
+  );
+  const waits = {
+    ...ticket,
+    place: {
+      ...ticket.place!,
+      step: {
+        ...ticket.place!.step,
+        name: "Waiting for fix",
+        who: { kind: "nobody" as const },
+      },
+    },
+  };
+  const select = vi.fn();
+  function Waiting() {
+    const step = useStepState(waits, true);
+    return step ? (
+      <StepCard
+        step={step}
+        ticket={waits}
+        compact={false}
+        active
+        onActed={() => {}}
+        select={select}
+      />
+    ) : null;
+  }
+  render(
+    <TestReads>
+      <ChatClientContext value={createMockChatClient()}>
+        <Waiting />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  expect(
+    await screen.findByText(
+      "T-52 was closed without being Done, so this ticket keeps waiting. Remove it as a blocker, or move this ticket yourself.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Waiting for fix")).toBeTruthy();
+  expect(screen.queryByText("The Agent")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Open T-52" }));
+  expect(select).toHaveBeenCalledWith("T-52");
+});

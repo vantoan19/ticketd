@@ -40,18 +40,20 @@ pub(super) fn elsewhere(
     ticket: &str,
     since: &str,
 ) -> Result<Option<(String, String)>, Error> {
+    let here = crate::sync::known_desktop_name(connection)?;
     let latest: Option<(String, Option<String>, String)> = connection
         .prepare_cached(
             "SELECT work_action, device_label, created_at FROM record_origins
               WHERE ticket_id = ?1 AND kind = 'activity' AND work_action IS NOT NULL
                 AND julianday(created_at) >= julianday(?2)
+                AND (device_label IS NOT ?3 OR work_action = ?4)
               ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 1",
         )?
-        .query_row(params![ticket, since], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
+        .query_row(
+            params![ticket, since, here, TicketWorkAction::Finish.key()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
         .optional()?;
-    let here = crate::sync::known_desktop_name(connection)?;
     Ok(match (latest, here) {
         (Some((action, Some(computer), at)), Some(here))
             if action != TicketWorkAction::Finish.key() && computer != here =>
@@ -182,4 +184,26 @@ pub(crate) fn first_move_wins(
                WHERE o.id = ?2 AND o.workflow_outcome IS NOT NULL)",
         )?
         .query_row(params![ticket, visit], |row| row.get(0))?)
+}
+
+/// The latest move of the ticket into this step, whichever computer made it: its
+/// visit. `None` for a step that no recorded move names.
+pub(crate) fn move_into(
+    connection: &Connection,
+    ticket: &str,
+    status: &str,
+    step: Option<&str>,
+) -> Result<Option<String>, Error> {
+    let Some(step) = step else {
+        return Ok(None);
+    };
+    Ok(connection
+        .prepare_cached(
+            "SELECT o.id FROM record_origins o
+              WHERE o.ticket_id = ?1 AND o.kind = 'status' AND o.to_status = ?2
+                AND o.to_status_id = ?3
+              ORDER BY julianday(o.created_at) DESC, o.rowid DESC LIMIT 1",
+        )?
+        .query_row(params![ticket, status, step], |row| row.get(0))
+        .optional()?)
 }
