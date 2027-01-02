@@ -32,6 +32,12 @@ const reasonSchema = lazySchema(() =>
     g.object({ kind: g.literal("trashed") }),
     g.object({ kind: g.literal("project_archived") }),
     g.object({ kind: g.literal("folder_held"), chats: g.array(g.string()) }),
+    g.object({
+      kind: g.literal("blocker_ended"),
+      tickets: g.array(g.string()),
+    }),
+    g.object({ kind: g.literal("nothing_blocks") }),
+    g.object({ kind: g.literal("no_way_on") }),
   ]),
 );
 

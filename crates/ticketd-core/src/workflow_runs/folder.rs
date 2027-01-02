@@ -96,7 +96,24 @@ impl Workspace {
             .iter()
             .filter(|item| !item.trashed && !item.unresolved)
             .map(|item| item.reference.as_str());
-        for reference in waited.chain(std::iter::once(ticket.reference.as_str())) {
+        // A fix starts where the problem was found: the work of a ticket that waits for this one.
+        let waiting = self
+            .connection
+            .prepare_cached(
+                "SELECT t.reference FROM dependencies d
+                   JOIN tickets t ON t.id = d.dependent_id AND t.trashed = 0
+                   JOIN workflow_steps w ON w.status_id = t.project_status_id
+                  WHERE d.blocker_id = ?1 AND json_extract(w.who, '$.kind') = 'nobody'
+                  ORDER BY t.number",
+            )?
+            .query_map([&ticket.id], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for reference in waiting
+            .iter()
+            .map(String::as_str)
+            .chain(waited)
+            .chain(std::iter::once(ticket.reference.as_str()))
+        {
             let mut evidence = self.evidence(reference, 500, 0)?;
             evidence.reverse();
             linked.extend(

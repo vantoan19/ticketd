@@ -100,7 +100,8 @@ export function StepWhoSettings({
   function changeOwner(value: string) {
     if (value === label && owner) return;
     if (!value.startsWith("agent:")) {
-      save({ who: { kind: value === "holder" ? "holder" : "you" } }, () => {});
+      const kind = value === "holder" || value === "nobody" ? value : "you";
+      save({ who: { kind } }, () => {});
       return;
     }
     const who: AgentWho = {
@@ -259,11 +260,15 @@ export function StepWhoSettings({
                 </span>
               </span>
             </SelectItem>
-            {owner?.kind === "nobody" && (
-              <SelectItem value="nobody" disabled>
-                Nobody
-              </SelectItem>
-            )}
+            <SelectItem value="nobody">
+              <span className="wf-who-choice">
+                <DesktopIcon name="Network" size={14} />
+                <span>
+                  Nobody
+                  <small>It waits for the tickets that block it.</small>
+                </span>
+              </span>
+            </SelectItem>
             {agentId && !chosen && (
               <SelectItem value={label} disabled>
                 Agent unavailable

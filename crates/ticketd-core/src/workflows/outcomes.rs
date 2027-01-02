@@ -888,10 +888,24 @@ pub struct WorkflowResultOrigin {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_visit: Option<String>,
+    // Set on the move of a ticket that stopped waiting for its blockers.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited: Option<WaitedFor>,
     // Set for a result given at a check step.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<crate::CheckRecord>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+// Where a ticket waited, and for which tickets: what brings it back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitedFor {
+    // The ID of the step of nobody.
+    pub at: String,
+    // The IDs of the blockers that were Done.
+    pub tickets: Vec<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -960,6 +974,7 @@ pub(crate) fn choose(
                 activity_id: None,
                 source_visit: None,
                 check: None,
+                waited: None,
             }),
             Some(selected.basis.clone()),
         )
@@ -975,6 +990,7 @@ pub(crate) fn choose(
                     activity_id: None,
                     source_visit: None,
                     check: None,
+                    waited: None,
                 }),
                 Some(way.basis.clone()),
             )
@@ -1027,6 +1043,7 @@ fn special_result(name: &str, kind: DecisionKind) -> WorkflowResultOrigin {
         activity_id: None,
         source_visit: None,
         check: None,
+        waited: None,
     }
 }
 
