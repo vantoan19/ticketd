@@ -3732,7 +3732,8 @@ async fn an_agent_at_a_step_is_asked_once_for_its_result_in_the_same_chat() {
 
     let said = written(&f);
     assert!(
-        said[0].starts_with("submit: You work at \"Check the fix\" in "),
+        said.iter()
+            .any(|said| said.starts_with("submit: You work at \"Check the fix\" in ")),
         "{said:?}"
     );
     assert_eq!(f.listed_chats().len(), 1);

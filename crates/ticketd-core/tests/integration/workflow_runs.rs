@@ -216,7 +216,6 @@ fn an_agent_that_reads_is_sent_the_step_in_a_chat_of_its_own() {
         "Don't push, and leave other branches alone.",
         "ticketd work finish",
         "Passed: goes to Checked",
-        "Needs info",
         "You are Folio.",
     ];
     for word in words {

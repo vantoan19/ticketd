@@ -652,7 +652,9 @@ impl Workspace {
                 return Ok(done);
             }
             crate::upload_destination::reject_reserved_request(scope, request_id)?;
-            let ticket = scope.editable_ticket(&start.reference)?;
+            // Refused for a ticket in Trash; the place and visit come with a full read.
+            scope.editable_ticket(&start.reference)?;
+            let ticket = read_ticket(scope, &start.reference)?;
             let (place, visit) = ticket
                 .place
                 .as_ref()
