@@ -4761,7 +4761,7 @@ impl Apply<'_> {
             let mut wanted = set(fields, field);
             if relation.target == "tags" {
                 for tag in &wanted {
-                    crate::tags::ensure_name(c, tag)?;
+                    ticket_tags::ensure_name(c, tag)?;
                 }
             } else {
                 for member in std::mem::take(&mut wanted) {
