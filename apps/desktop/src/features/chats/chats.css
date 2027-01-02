@@ -1344,6 +1344,10 @@
   margin-block: 8px 4px;
 }
 
+.chat-generated-image-strip .chat-step-pictures {
+  margin: 0;
+}
+
 .chat-step-picture,
 .chat-step-picture-more {
   overflow: hidden;

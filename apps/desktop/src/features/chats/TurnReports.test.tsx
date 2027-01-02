@@ -92,6 +92,88 @@ async function open(chat: MockChat) {
   return client;
 }
 
+test("a finished Turn groups only its generated images and opens each original", async () => {
+  const generated = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+  ].map((id) => ({
+    id,
+    kind: "generated_image" as const,
+    width: 180,
+    height: 255,
+  }));
+  await open({
+    chat: chatState({ id: "covers", title: "Draw four covers" }),
+    items: [
+      you,
+      {
+        id: "read-reference",
+        kind: "steps",
+        at,
+        steps: [
+          {
+            kind: "read",
+            target: "old-cover.png",
+            state: "done",
+            pictures: [
+              {
+                id: "00000000-0000-4000-8000-000000000003",
+                kind: "opened_image",
+                width: 180,
+                height: 255,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "draw-covers",
+        kind: "steps",
+        at,
+        steps: [
+          {
+            kind: "other",
+            target: "Drew two covers",
+            state: "done",
+            pictures: generated,
+          },
+          {
+            kind: "other",
+            target: "Reported the covers",
+            state: "done",
+            pictures: generated,
+          },
+        ],
+      },
+      reply,
+    ],
+  });
+
+  const result = within(
+    screen.getByRole("region", { name: "Generated images" }),
+  );
+  expect(
+    result.getAllByRole("button", { name: /^Open generated image/ }),
+  ).toHaveLength(2);
+  expect(result.queryByRole("button", { name: /opened image/ })).toBeNull();
+  fireEvent.click(
+    result.getByRole("button", { name: "Open generated image 2" }),
+  );
+  const viewer = within(await screen.findByRole("dialog"));
+  expect(
+    viewer.getByRole("heading", { name: "Generated image 2 of 2" }),
+  ).toBeTruthy();
+  fireEvent.click(viewer.getByRole("button", { name: "Previous picture" }));
+  expect(
+    viewer.getByRole("heading", { name: "Generated image 1 of 2" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(result.getByRole("button", { name: "2 images" }));
+  expect(
+    await screen.findByRole("heading", { name: "Generated image 1 of 2" }),
+  ).toBeTruthy();
+});
+
 test("Turn results keep the latest outcome of each check and open its output", async () => {
   await open({
     chat: chatState({ id: "latest-checks", title: "Check the dates" }),

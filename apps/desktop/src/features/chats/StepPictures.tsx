@@ -7,11 +7,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { ImageStage } from "@/features/attachments/ImageStage";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
-import { Image } from "@/lib/icons";
+import { ChevronRight, Image } from "@/lib/icons";
 import type { StepPicture } from "./client";
 import { ChatFilesContext } from "./files";
 import { usePictureSource } from "./step-picture-availability";
@@ -121,8 +122,10 @@ function Original({
 
 export function StepPictures({
   pictures,
+  turnResult = false,
 }: {
   pictures: readonly StepPicture[];
+  turnResult?: boolean;
 }) {
   const { chatId, preview } = useContext(ChatFilesContext);
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
@@ -160,7 +163,7 @@ export function StepPictures({
     opener.current = from;
     setActiveId(pictures[index]?.id);
   };
-  return (
+  const strip = (
     <div
       className="chat-step-pictures"
       ref={ref}
@@ -198,6 +201,32 @@ export function StepPictures({
           )}
         </button>
       ))}
+    </div>
+  );
+  return (
+    <>
+      {turnResult ? (
+        <Card variant="summary" asChild>
+          <section aria-label="Generated images">
+            <div className="chat-generated-image-strip bg-muted p-4">{strip}</div>
+            <div className="p-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="control"
+                className="w-full justify-start"
+                onClick={(event) => open(0, event.currentTarget)}
+              >
+                <Image aria-hidden />
+                {pictures.length} {pictures.length === 1 ? "image" : "images"}
+                <ChevronRight aria-hidden />
+              </Button>
+            </div>
+          </section>
+        </Card>
+      ) : (
+        strip
+      )}
       <Dialog
         open={Boolean(selected)}
         onOpenChange={(isOpen) => {
@@ -244,6 +273,6 @@ export function StepPictures({
           </DialogContent>
         )}
       </Dialog>
-    </div>
+    </>
   );
 }
