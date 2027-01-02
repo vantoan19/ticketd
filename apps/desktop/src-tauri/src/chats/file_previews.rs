@@ -617,6 +617,7 @@ impl Chats {
         &self,
         window: &str,
         receipt_id: &str,
+        consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
     ) -> Outcome<ticketd_core::CheckedChatFile> {
         let expired = || stale("Pick the original file again.");
         let id = Uuid::parse_str(receipt_id).map_err(|_| expired())?;
@@ -636,7 +637,7 @@ impl Chats {
                 .ok_or_else(expired)
         };
         let source = find(&lock(&self.restore_state))?;
-        let original = source.checked_original().ok_or_else(expired)?;
+        let original = source.checked_pick(consent).ok_or_else(expired)?;
         find(&lock(&self.restore_state))?;
         Ok(original)
     }

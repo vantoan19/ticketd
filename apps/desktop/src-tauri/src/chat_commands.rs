@@ -1456,7 +1456,11 @@ pub fn chat_open_file(
     let file = match (recording_id, refresh_id) {
         (Some(id), _) => bridge.chats.recording_original(&chat_id, &id)?,
         (_, Some(id)) if chat_id.is_empty() => {
-            std::sync::Arc::new(bridge.chats.picked_file_original(window.label(), &id)?)
+            std::sync::Arc::new(bridge.chats.picked_file_original(
+                window.label(),
+                &id,
+                |request| confirm_preview(&window, request),
+            )?)
         }
         (_, Some(id)) => std::sync::Arc::new(bridge.chats.file_preview_original(&chat_id, &id)?),
         (None, None) => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
