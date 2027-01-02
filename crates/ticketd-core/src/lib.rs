@@ -2303,12 +2303,12 @@ pub use workflow_runs::chat_task as workflow_chat_task;
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
-    ProjectTypeChoice, ProjectWorkflowEdit, ReviewedTicketsAnswer, ReviewedTicketsRequest,
-    SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepAccess,
-    StepEntries, StepStarts, StepWho, TagConversionChoice, TagConversionDecision,
-    TagConversionOffer, TagConversionPreview, TagConversionRow, TakeWorkflowOutcome,
-    TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
-    UndoneTickets, VisitChange, Workflow, WorkflowCounts, WorkflowDecision,
+    ProjectTypeChoice, ProjectWorkflowEdit, ResolvedWorkflowOutcome, ReviewedTicketsAnswer,
+    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
+    StatusChoice, StepAccess, StepEntries, StepStarts, StepWho, TagConversionChoice,
+    TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
+    TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef,
+    TypeEntries, UndoneTickets, VisitChange, Workflow, WorkflowCounts, WorkflowDecision,
     WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
     WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
 };

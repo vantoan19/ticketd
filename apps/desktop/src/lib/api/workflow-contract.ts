@@ -67,15 +67,20 @@ export const workflowSchema = lazySchema(() =>
     steps: g.array(workflowStepSchema),
   }),
 );
-export const waySchema = lazySchema(() =>
+export const resolvedWorkflowOutcomeSchema = lazySchema(() =>
   g.object({
     outcome: g.string(),
     name: g.string(),
     to: statusChoiceSchema,
     way: g.enum(["on", "back", "pause", "end"]),
     instead: g.boolean(),
-    basis: g.string(),
   }),
+);
+export type ResolvedWorkflowOutcome = Infer<
+  typeof resolvedWorkflowOutcomeSchema
+>;
+export const waySchema = lazySchema(() =>
+  resolvedWorkflowOutcomeSchema.extend({ basis: g.string() }),
 );
 export type Way = Infer<typeof waySchema>;
 

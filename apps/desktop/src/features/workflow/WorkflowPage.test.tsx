@@ -2170,3 +2170,183 @@ test("a Project’s first shared step edit copies the workflow and edits it in o
     ],
   ]);
 });
+
+test("the graph and list edit the same outcome and Try follows the saved route without writing", async () => {
+  const user = userEvent.setup();
+  const outcome = {
+    id: "request",
+    name: "Changes requested",
+    to: { kind: "step", id: "triage" },
+  };
+  const triage = {
+    ...status("Needs triage", "Todo"),
+    id: "triage",
+    start: true,
+    outcomes: [
+      { id: "submit", name: "Submitted", to: { kind: "step", id: "review" } },
+    ],
+  };
+  const review = {
+    ...status("Review", "In review"),
+    id: "review",
+    start: false,
+    outcomes: [outcome],
+  };
+  const done = { ...status("Done", "Done"), id: "done", start: false };
+  const setup = {
+    ticket_types: [],
+    workflows: [
+      {
+        id: "bugs",
+        name: "Bug Fixing",
+        about: "",
+        project_id: null,
+        copy_of: null,
+        steps: [triage, review, done],
+      },
+    ],
+    routes: {
+      triage: [
+        {
+          outcome: "submit",
+          name: "Submitted",
+          to: review,
+          way: "on",
+          instead: false,
+        },
+      ],
+      review: [
+        {
+          outcome: "request",
+          name: outcome.name,
+          to: triage,
+          way: "back",
+          instead: false,
+        },
+      ],
+    },
+  };
+  let current = setup;
+  bridge.answer = (command, args) => {
+    if (command === "workflow_setup") return current;
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "change_setup") {
+      const saves = args.request as {
+        changes: Array<{ entries: { outcomes: Array<typeof outcome> } }>;
+      };
+      const outcomes = saves.changes[0]!.entries.outcomes;
+      const savedReview = { ...review, outcomes };
+      current = {
+        ...setup,
+        workflows: [
+          { ...setup.workflows[0]!, steps: [triage, savedReview, done] },
+        ],
+        routes: {
+          ...setup.routes,
+          review: [{ ...setup.routes.review[0]!, name: outcomes[0]!.name }],
+        },
+      };
+      return {
+        kind: "applied",
+        change: "edited",
+        setup: current,
+        affected_tickets: 0,
+      };
+    }
+    if (command === "undo_setup") {
+      current = setup;
+      return { setup: current, restored_tickets: 0, skipped_tickets: [] };
+    }
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  for (const view of ["Graph", "List"]) {
+    await user.click(screen.getByRole("radio", { name: view }));
+    await user.click(
+      screen.getByRole("button", {
+        name: "Changes requested leads to Needs triage",
+      }),
+    );
+    const input = screen.getByRole("textbox", { name: "Outcome 1 name" });
+    await waitFor(() => expect(document.activeElement).toBe(input));
+    await user.clear(input);
+    await user.type(input, "Try again");
+    await user.click(screen.getByRole("button", { name: "Save outcomes" }));
+    await user.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(
+      await screen.findByRole("button", {
+        name: "Try again leads to Needs triage",
+      }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Focus" }));
+    await user.click(screen.getByRole("button", { name: "Review, 0 tickets" }));
+    expect(
+      screen.getByRole("button", { name: "Try again leads to Needs triage" }),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Board" }));
+    expect(
+      screen.getByRole("button", { name: "Review, In review, 0 tickets" }),
+    ).toBeTruthy();
+    if (view === "Graph")
+      await user.click(screen.getByRole("button", { name: "Undo" }));
+  }
+  const requests = bridge.calls
+    .filter(([command]) => command === "change_setup")
+    .map(([, args]) => args.request);
+  expect(requests).toEqual([requests[0], requests[0]]);
+  expect(requests[0]).toMatchObject({
+    changes: [
+      {
+        kind: "save_step",
+        id: "review",
+        entries: { outcomes: [{ id: "request", name: "Try again" }] },
+      },
+    ],
+  });
+  await user.click(screen.getByRole("radio", { name: "Graph" }));
+  const tryButton = screen.getByRole("button", { name: "Try it" });
+  await user.click(tryButton);
+  const active = () =>
+    screen.getByRole("button", { current: "step" }).getAttribute("aria-label");
+  expect(active()).toContain("Needs triage");
+  const trial = within(
+    screen.getByRole("complementary", { name: "Try Bug Fixing" }),
+  );
+  expect(trial.getByText("An example ticket")).toBeTruthy();
+  const beforeTrial = bridge.calls.filter(([command]) =>
+    /^(change_setup|create_ticket|decide_step|start_)/.test(command),
+  );
+  await user.click(
+    trial.getByRole("button", { name: "Submitted leads to Review" }),
+  );
+  await user.click(
+    trial.getByRole("button", { name: "Try again leads to Needs triage" }),
+  );
+  expect(trial.getByRole("status").textContent).toContain("Needs triage");
+  expect(active()).toContain("Needs triage");
+  await user.click(
+    trial.getByRole("button", { name: "Submitted leads to Review" }),
+  );
+  await user.click(trial.getByRole("button", { name: "Start again" }));
+  expect(active()).toContain("Needs triage");
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(tryButton);
+  expect(screen.queryByRole("button", { current: "step" })).toBeNull();
+  expect(
+    bridge.calls.filter(([command]) =>
+      /^(change_setup|create_ticket|decide_step|start_)/.test(command),
+    ),
+  ).toEqual(beforeTrial);
+  expect(
+    bridge.calls.filter(([command]) => command === "change_setup"),
+  ).toHaveLength(2);
+});

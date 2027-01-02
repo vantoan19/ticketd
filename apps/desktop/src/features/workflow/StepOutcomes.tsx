@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -42,13 +42,23 @@ export function StepOutcomes({
   steps,
   busy,
   save,
+  focusOutcome,
 }: {
   item: Step & OutcomeStepEntries;
   steps: readonly Step[];
   busy: boolean;
+  focusOutcome?: { id: string } | undefined;
   save: (entries: Draft, saved: () => void) => void;
 }) {
   const heading = useId();
+  const namesById = useRef(new Map<string, HTMLInputElement>());
+  useEffect(() => {
+    if (!focusOutcome) return;
+    const frame = requestAnimationFrame(() =>
+      namesById.current.get(focusOutcome.id)?.focus(),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [focusOutcome]);
   const [draft, setDraft] = useState<Draft>();
   const focusName = useRef<string | null>(null);
   const outcomes = draft?.outcomes ?? item.outcomes ?? [];
@@ -108,6 +118,8 @@ export function StepOutcomes({
               <li className="wf-outcome-row" key={outcome.id}>
                 <Input
                   ref={(node) => {
+                    if (node) namesById.current.set(outcome.id, node);
+                    else namesById.current.delete(outcome.id);
                     if (node && focusName.current === outcome.id) {
                       focusName.current = null;
                       node.focus();

@@ -373,6 +373,17 @@ pub struct WorkflowWay {
     pub basis: String,
 }
 
+/// A setup outcome's effective destination, without a live ticket decision basis.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvedWorkflowOutcome {
+    pub outcome: String,
+    pub name: String,
+    pub to: super::StatusChoice,
+    pub way: OutcomeWay,
+    pub instead: bool,
+}
+
 pub(super) fn needs_info() -> WorkflowStep {
     WorkflowStep {
         id: crate::statuses::NEEDS_INFO_STATUS_ID.into(),
@@ -394,6 +405,49 @@ pub(super) fn ways(
     steps: &[WorkflowStep],
     from: &WorkflowStep,
 ) -> Result<Vec<WorkflowWay>, Error> {
+    resolve_outcomes(connection, owner, steps, from)?
+        .into_iter()
+        .map(|(outcome, route)| {
+            Ok(WorkflowWay {
+                basis: decision_basis(&(owner, &from.id, outcome, &route.to.id, route.to.kind))?,
+                outcome: route.outcome,
+                name: route.name,
+                to: route.to,
+                way: route.way,
+                instead: route.instead,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn setup_routes<'a>(
+    connection: &Connection,
+    workflows: impl IntoIterator<Item = &'a super::Workflow>,
+) -> Result<BTreeMap<String, Vec<ResolvedWorkflowOutcome>>, Error> {
+    let mut routes = BTreeMap::new();
+    for workflow in workflows {
+        let owner = (workflow.id != super::definitions::EVERYDAY).then_some(workflow.id.as_str());
+        for from in workflow
+            .steps
+            .iter()
+            .filter(|step| !step.outcomes.is_empty())
+        {
+            let ways = resolve_outcomes(connection, owner, &workflow.steps, from)?;
+            routes.insert(
+                from.id.clone(),
+                ways.into_iter().map(|(_, route)| route).collect(),
+            );
+        }
+    }
+    Ok(routes)
+}
+
+fn resolve_outcomes<'a>(
+    connection: &Connection,
+    owner: Option<&str>,
+    steps: &[WorkflowStep],
+    from: &'a WorkflowStep,
+) -> Result<Vec<(&'a WorkflowOutcome, ResolvedWorkflowOutcome)>, Error> {
     use super::{StatusChoice, definitions, placement};
     let from_index = steps.iter().position(|step| step.id == from.id);
     let mut result = Vec::with_capacity(from.outcomes.len());
@@ -448,14 +502,16 @@ pub(super) fn ways(
         } else {
             OutcomeWay::On
         };
-        result.push(WorkflowWay {
-            outcome: outcome.id.clone(),
-            name: outcome.name.clone(),
-            basis: decision_basis(&(owner, &from.id, outcome, &to.id, to.kind))?,
-            to,
-            way,
-            instead,
-        });
+        result.push((
+            outcome,
+            ResolvedWorkflowOutcome {
+                outcome: outcome.id.clone(),
+                name: outcome.name.clone(),
+                to,
+                way,
+                instead,
+            },
+        ));
     }
     Ok(result)
 }

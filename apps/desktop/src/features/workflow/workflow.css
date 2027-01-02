@@ -1116,3 +1116,314 @@
   align-items: center;
   gap: calc(var(--spacing) * 1);
 }
+
+/* The graph owns its scroll area so zooming never shifts the Settings header. */
+.wf-graph {
+  position: relative;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.wf-graph-scroll {
+  position: absolute;
+  inset: 0 0 52px;
+  overflow: auto;
+}
+.wf-graph-room {
+  margin-inline: auto;
+}
+.wf-named-editor {
+  --wf-editor-height: calc(100dvh - 100px);
+  block-size: var(--wf-editor-height);
+  min-block-size: min(66vh, 440px);
+}
+@container cfg-column (width < 680px) {
+  .wf-named-editor > .flow-body[data-trial] {
+    block-size: calc(100dvh - 108px);
+    grid-template-rows: minmax(92px, 1fr) minmax(306px, 66%);
+  }
+}
+.wf-graph-room,
+.wf-graph-paper {
+  position: relative;
+  flex: none;
+}
+.wf-graph-paper {
+  transform: scale(var(--wf-graph-zoom));
+  transform-origin: top left;
+}
+.wf-graph-lines,
+.wf-graph-step,
+.wf-graph-outcome,
+.wf-graph-terminal {
+  position: absolute;
+}
+.wf-graph-lines {
+  inset: 0;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--muted-foreground);
+  stroke-width: 1.5;
+}
+.wf-graph-lines [data-way="pause"] {
+  stroke-dasharray: 4 4;
+}
+.wf-graph-guide {
+  stroke: var(--border);
+}
+.wf-graph-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-graph-step .wf-card {
+  cursor: grab;
+  inline-size: 100%;
+  min-block-size: 64px;
+  flex: none;
+  gap: 4px;
+}
+.wf-graph-title {
+  color: var(--foreground);
+}
+.wf-graph-title .wf-count,
+.wf-graph-detail {
+  color: var(--muted-foreground);
+}
+.wf-graph-detail {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-graph-start {
+  padding-inline: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.wf-graph-step :is([aria-pressed="true"], [aria-current="step"]),
+.wf-graph-terminal[aria-current="step"] {
+  box-shadow: 0 0 0 1.6px var(--foreground);
+}
+.wf-graph-step[data-drop-target] .wf-card {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-graph-step .wf-graph-insert {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  background: var(--popover);
+  inline-size: calc(28px / var(--wf-graph-zoom));
+  block-size: calc(28px / var(--wf-graph-zoom));
+  transform: translateX(-50%);
+  z-index: 1;
+  opacity: 0;
+}
+.wf-graph-step .wf-graph-insert:is(:focus-visible, :hover, [data-last]),
+.wf-graph-step:hover .wf-graph-insert {
+  opacity: 1;
+}
+.wf-graph-insert:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-graph-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+  block-size: calc(28px / var(--wf-graph-zoom));
+  min-inline-size: calc(28px / var(--wf-graph-zoom));
+  max-inline-size: 154px;
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  background: var(--background);
+  transform: translateY(-50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 1;
+}
+.wf-graph-terminal {
+  inline-size: 168px;
+  min-block-size: 56px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+}
+.wf-graph-terminal small,
+.wf-trace-intro p,
+.wf-trace-now p,
+.wf-trace-next p,
+.wf-focus p {
+  color: var(--muted-foreground);
+  margin: 0;
+}
+.wf-graph-terminal small {
+  display: block;
+}
+.wf-graph-zoom {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 12px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--popover);
+  box-shadow: var(--shadow-card-lift);
+  font-variant-numeric: tabular-nums;
+}
+.wf-graph-zoom > span {
+  min-inline-size: 32px;
+  text-align: center;
+}
+.wf-graph-outcome:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.wf-graph-outcome:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.wf-graph-outcome > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-focus {
+  padding: 16px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.wf-focus-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-block-end: 24px;
+}
+.wf-focus-navigation [aria-current] {
+  background: var(--muted);
+}
+.wf-focus-stories {
+  display: grid;
+  gap: 16px;
+  max-inline-size: 500px;
+  margin-inline: auto;
+}
+.wf-focus-stories > section > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wf-focus-stories section,
+.wf-trace-next {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.wf-focus-stories h3,
+.wf-focus-stories h4,
+.wf-trace-past h4,
+.wf-trace-now h4,
+.wf-trace-next h4 {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.wf-focus-step {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.wf-focus-stories section button,
+.wf-trace-next > button {
+  height: auto;
+  min-block-size: 28px;
+  padding-block: 4px;
+  text-align: start;
+  white-space: normal;
+  justify-content: space-between;
+}
+.wf-focus-stories :is(h3, h4),
+.wf-trace-now strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-trace-past ol {
+  padding: 0;
+  list-style: none;
+}
+.wf-trace-past li {
+  min-block-size: 28px;
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.wf-trace-past li > :last-child,
+.wf-trace-next button > :last-child {
+  color: var(--muted-foreground);
+}
+
+.wf-trace-intro,
+.wf-trace-past,
+.wf-trace-now,
+.wf-trace-next {
+  padding-block: 0;
+  gap: 5px;
+}
+.wf-trace-intro strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-named-editor [data-trial] > .flow-panel {
+  gap: 10px;
+}
+.wf-column:empty {
+  display: none;
+}
+.wf-focus-stories .wf-focus-step button {
+  align-self: start;
+}
+.wf-focus-stories .wf-column {
+  display: flex;
+}
+.wf-focus-stories .wf-column:empty {
+  display: none;
+}
+.wf-focus-navigation button {
+  min-inline-size: 30px;
+}
+.wf-focus-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.wf-graph-starts {
+  margin-inline-start: auto;
+}
+.wf-graph-detail > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

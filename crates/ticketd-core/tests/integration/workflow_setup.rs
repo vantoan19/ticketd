@@ -29,7 +29,7 @@ fn opening_a_workspace_adds_empty_ticket_type_storage() {
 }
 
 use ticketd_core::{
-    AgentChanges, AppliedSetup, ChangeTicketsRequest, FieldType, SetupAnswer, SetupChange,
+    AgentChanges, AppliedSetup, ChangeTicketsRequest, Error, FieldType, SetupAnswer, SetupChange,
     SetupRequest, Status, TicketFilter, TicketPatch, TicketTagColor, TypeEntries, WorkspaceActor,
     WorkspaceEventType, WriteRequest, WriteResult,
 };
@@ -72,6 +72,98 @@ fn patch(choice: Option<&str>) -> TicketPatch {
         ticket_type: Some(choice.map(str::to_owned)),
         ..Default::default()
     }
+}
+
+#[test]
+fn starting_descriptions_refuse_new_file_destinations() {
+    let (_dir, mut workspace) = work();
+    let created = applied(workspace.change_setup("create-bug", &named("Bug")).unwrap());
+    let id = created.setup.ticket_types[0].id.clone();
+    for (index, description) in [
+        "[Capture](ticketd://attachment/workspace/capture)",
+        "![Capture][example]\n\n[example]: ticketd://attachment/workspace/capture~version",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (case, type_id, name) in [
+            ("create", None, Some("Feature".into())),
+            ("edit", Some(id.clone()), None),
+        ] {
+            let request = save(
+                type_id,
+                TypeEntries {
+                    name,
+                    description: Some(description.into()),
+                    ..Default::default()
+                },
+            );
+            let error = workspace
+                .change_setup(&format!("reject-{case}-{index}"), &request)
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                Error::TicketType(message)
+                    if message == "Remove new attachment links from the starting description. Add attachments after creating the ticket."
+            ));
+        }
+        assert_eq!(workspace.workflow_setup().unwrap().ticket_types.len(), 1);
+        assert_eq!(workspace.ticket_type("Bug").unwrap().description, "");
+    }
+}
+
+#[test]
+fn starting_descriptions_keep_legacy_file_links_and_allow_removing_them() {
+    let (dir, mut workspace) = work();
+    let created = applied(workspace.change_setup("create-bug", &named("Bug")).unwrap());
+    let id = &created.setup.ticket_types[0].id;
+    let legacy = "[Capture](ticketd://attachment/workspace/capture)";
+    // Simulate a description saved before file destination validation.
+    let raw = Connection::open(dir.path().join("workspace.sqlite3")).unwrap();
+    raw.execute(
+        "UPDATE ticket_types SET description = ?1 WHERE id = ?2",
+        [legacy, id],
+    )
+    .unwrap();
+
+    let edit_description = |description: &str| {
+        save(
+            Some(id.clone()),
+            TypeEntries {
+                description: Some(description.into()),
+                ..Default::default()
+            },
+        )
+    };
+    let ordinary = concat!(
+        "[Steps](https://example.invalid/steps)\n\n",
+        "`[File example](ticketd://attachment/workspace/inline)`\n\n",
+        "```markdown\n![File example](ticketd://attachment/workspace/fenced)\n```",
+    );
+    let revised =
+        format!("[Previous capture](ticketd://attachment/workspace/capture)\n\n{ordinary}");
+    let kept = applied(
+        workspace
+            .change_setup("keep-legacy", &edit_description(&revised))
+            .unwrap(),
+    );
+    assert_eq!(kept.setup.ticket_types[0].description, revised);
+
+    let removed = applied(
+        workspace
+            .change_setup("remove-legacy", &edit_description(ordinary))
+            .unwrap(),
+    );
+    assert_eq!(removed.setup.ticket_types[0].description, ordinary);
+    assert_eq!(
+        workspace
+            .undo_setup("undo-removal", &removed.change)
+            .unwrap()
+            .setup
+            .ticket_types[0]
+            .description,
+        revised
+    );
 }
 
 #[test]
@@ -2251,6 +2343,16 @@ fn a_review_lists_its_named_outcome_after_reopen() {
     drop(workspace);
     let reopened = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let setup = serde_json::to_value(reopened.workflow_setup().unwrap()).unwrap();
+    assert_eq!(
+        setup["routes"][review],
+        serde_json::json!([{
+            "outcome": accept,
+            "name": "Accept the fix",
+            "to": { "id": BUG_DONE, "name": "Fixed", "kind": "Done", "color": "neutral" },
+            "way": "end",
+            "instead": false
+        }])
+    );
     let review = setup["workflows"]
         .as_array()
         .unwrap()
