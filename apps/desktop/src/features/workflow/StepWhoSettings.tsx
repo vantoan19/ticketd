@@ -53,7 +53,13 @@ export function StepWhoSettings({
   busy,
   project,
   save,
+  draft: template,
 }: {
+  /**
+   * Set when the step belongs to a template being built: its own Agents, and
+   * nothing about this computer.
+   */
+  draft?: { agents: readonly Agent[]; note: string | undefined } | undefined;
   step: StepOwnerEntries &
     OutcomeStepEntries & {
       id?: string | null | undefined;
@@ -67,7 +73,8 @@ export function StepWhoSettings({
     saved: () => void,
   ) => void;
 }) {
-  const agents = useRead(agentsRead, null).value ?? [];
+  const saved = useRead(agentsRead, null, { active: !template }).value;
+  const agents = template?.agents ?? saved ?? [];
   const catalog = useHarnessCatalog();
   const statusOf = useHarnessStatus();
   const settings = useContext(SettingsNavigation);
@@ -92,9 +99,13 @@ export function StepWhoSettings({
   const app = chosen && appOf(chosen);
   const appName = app?.name ?? chosen?.runs_with.harness;
   const notSetUp =
-    chosen && !harnessStanding(statusOf(chosen.runs_with.harness)).usable;
+    !template &&
+    chosen &&
+    !harnessStanding(statusOf(chosen.runs_with.harness)).usable;
   const noFolder = chosen && project && !project.path;
-  const automations = useStepAutomations(owner?.kind === "agent").value;
+  const automations = useStepAutomations(
+    !template && owner?.kind === "agent",
+  ).value;
   const automatic = owner?.kind === "agent" && owner.starts === "by_itself";
   const here = automations?.find(({ step_id }) => step_id === step.id);
   // Chosen, but not switched on for this computer with this Agent and access.
@@ -104,7 +115,8 @@ export function StepWhoSettings({
 
   function chooseStart(starts: AgentWho["starts"]) {
     if (owner?.kind !== "agent") return;
-    const raise = raisedAccess(owner);
+    // A template switches nothing on, so there is nothing to ask about.
+    const raise = template ? undefined : raisedAccess(owner);
     if (starts === "by_itself" && raise) return setAsking(raise);
     save({ who: { ...owner, starts } }, () => {});
   }
@@ -167,16 +179,21 @@ export function StepWhoSettings({
     (step.outcomes ?? []).filter(({ to }) => to.kind === "step").length > 1;
 
   const note = owner?.kind === "agent" && [
-    ACCESS.find(({ value }) => value === owner.access)?.does,
-    commandReach(app, owner.access),
-    app &&
+    template?.note,
+    // What the access reaches is said when it is allowed, not in a template.
+    !template && ACCESS.find(({ value }) => value === owner.access)?.does,
+    !template && commandReach(app, owner.access),
+    !template &&
+      app &&
       chosen &&
       (app.unattended === null
         ? `${app.name} works only in Chats you drive, so you start ${chosen.name} from the ticket.`
         : owner.access !== "read" && REFUSED),
     automatic &&
       !offHere &&
-      `${name} starts once for each ticket that arrives. Tickets already there stay as they are.`,
+      (template
+        ? "This start stays off until you turn it on."
+        : `${name} starts once for each ticket that arrives. Tickets already there stay as they are.`),
   ];
 
   return (
@@ -232,7 +249,9 @@ export function StepWhoSettings({
             {agents.length > 0 && (
               <>
                 <SelectGroup>
-                  <SelectLabel>Personal Agents</SelectLabel>
+                  <SelectLabel>
+                    {template ? "Its Agents" : "Personal Agents"}
+                  </SelectLabel>
                   {agents.map((agent) => (
                     <SelectItem key={agent.id} value={`agent:${agent.id}`}>
                       <span className="wf-who-choice">
@@ -437,9 +456,14 @@ export function StepWhoSettings({
               value={says}
               disabled={busy}
               onChange={(event) => setDraft(event.currentTarget.value)}
+              // A template's draft saves itself.
+              onBlur={() => {
+                if (template && draft !== undefined && says !== step.says)
+                  save({ says }, () => setDraft(undefined));
+              }}
             />
           </label>
-          {draft !== undefined && draft !== (step.says ?? "") && (
+          {!template && draft !== undefined && draft !== (step.says ?? "") && (
             <Button
               size="sm"
               variant="outline"

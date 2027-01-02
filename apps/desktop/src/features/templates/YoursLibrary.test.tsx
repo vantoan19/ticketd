@@ -49,6 +49,8 @@ function bridge(
         return library;
       case "saved_templates":
         return kept;
+      case "template_drafts":
+        return [];
       case "workflow_setup":
         return { ticket_types: [], workflows: [], follows: [] };
       case "open_template_file":
@@ -81,6 +83,17 @@ const page = () =>
     </TestReads>,
   );
 
+/** Saving your whole setup waits behind the bar's quiet button. */
+async function saveFromTheBar() {
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Your templates" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Save as template…" }),
+  );
+}
+
 const sent = (name: string) =>
   invoke.mock.calls
     .filter(([command]) => command === name)
@@ -89,9 +102,7 @@ const sent = (name: string) =>
 test("saving leaves a private text out until it is checked, then puts the file under Yours", async () => {
   bridge();
   page();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Save as template…" }),
-  );
+  await saveFromTheBar();
   const dialog = screen.getByRole("dialog");
   const box = await within(dialog).findByRole("checkbox", {
     name: `Keep ${link}`,
@@ -122,9 +133,7 @@ test("saving leaves a private text out until it is checked, then puts the file u
 test("a file that still holds an unchecked text is never saved", async () => {
   bridge();
   page();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Save as template…" }),
-  );
+  await saveFromTheBar();
   const dialog = screen.getByRole("dialog");
   const box = await within(dialog).findByRole("checkbox", {
     name: `Keep ${link}`,
