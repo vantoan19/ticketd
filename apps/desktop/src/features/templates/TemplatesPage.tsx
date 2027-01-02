@@ -41,7 +41,7 @@ export function TemplatesPage({
         projects={projects}
         meta={meta}
         onBack={() => setOpen(null)}
-        actions={builder.customize(chosen)}
+        actions={builder.actions(chosen)}
         others={templates}
         onOpen={setOpen}
       />

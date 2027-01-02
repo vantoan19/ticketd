@@ -10,6 +10,7 @@ import {
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
 import { useStatusLine } from "@/components/ui/use-status-line";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { Project } from "@/lib/api/client";
 import {
   describeFailure,
@@ -39,6 +40,7 @@ export function useBuilder(projects: readonly Project[]) {
   const line = useStatusLine();
   const yours = useSavedTemplates();
   const share = useShareTemplate();
+  const mobile = useIsMobile();
 
   async function start(file: string) {
     if (busy) return;
@@ -189,17 +191,57 @@ export function useBuilder(projects: readonly Project[]) {
         <small>Start from nothing, or from what you have.</small>
       </button>
     ),
-    /** A copy of a template to change, which leaves the template as it is. */
-    customize: (template: Template) => (
-      <Button
-        type="button"
-        variant="outline"
-        size="compact"
-        disabled={busy}
-        onClick={() => void start(template.file)}
-      >
-        Customize
-      </Button>
+    /**
+     * What a template's page offers beside "Use this template": "…", and
+     * "Customize" for a copy to change, which a narrow window keeps inside "…".
+     */
+    actions: (template: Template, onDelete?: () => void) => (
+      <>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <IconButton
+              label={`More for ${template.data.name}`}
+              size="icon-compact"
+            >
+              <DesktopIcon name="Ellipsis" size="inherit" />
+            </IconButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            {mobile && (
+              <DropdownMenuItem
+                disabled={busy}
+                onSelect={() => void start(template.file)}
+              >
+                <DesktopIcon name="PencilLine" size="inherit" />
+                Customize
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem
+              onSelect={() => void share(template.data.name, template.file)}
+            >
+              <DesktopIcon name="Upload" size="inherit" />
+              Share file…
+            </DropdownMenuItem>
+            {onDelete && (
+              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
+                <DesktopIcon name="Trash2" size="inherit" />
+                Delete
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {!mobile && (
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            disabled={busy}
+            onClick={() => void start(template.file)}
+          >
+            Customize
+          </Button>
+        )}
+      </>
     ),
   };
 }
