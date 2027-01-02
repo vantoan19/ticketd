@@ -164,3 +164,9 @@
   justify-self: center;
   width: min(480px, 100%);
 }
+/* The top bar holds your template's menu before "Use this template". */
+.tpl-bar-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

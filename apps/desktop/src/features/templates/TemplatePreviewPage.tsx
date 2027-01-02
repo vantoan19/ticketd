@@ -1,10 +1,13 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DesktopIcon,
+  type DesktopIconName,
+} from "@/components/ui/desktop-icon";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { AgentFace } from "@/features/agents/AgentFace";
-import { SettingsPage } from "@/features/settings/layout/SettingsPage";
+import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import type { SettingsPageMeta } from "@/features/settings/settings-sections";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import type { Project } from "@/lib/api/client";
@@ -77,32 +80,40 @@ export function TemplatePreviewPage({
       aria-current={view === id || undefined}
       onClick={() => setView(id)}
     >
-      <span aria-hidden="true" />
+      <DesktopIcon name={ICONS[id]} size={16} />
       <span>{label}</span>
       {count !== undefined && <span className="tpl-rail-count">{count}</span>}
     </button>
   );
 
   return (
-    <SettingsPage
-      {...meta}
+    <SettingsDrillIn
+      parent="templates"
+      onBack={onBack}
       label={template.data.name}
-      title={template.data.name}
-      lede={template.data.for}
-      drillIn={{ parent: meta.label, onBack }}
+      icon={meta.icon}
+      compactHeader
       headerAction={
-        <>
+        <span className="tpl-bar-action">
           {actions}
-          <Button type="button" size="compact" onClick={() => setUsing(true)}>
-            Use this template
+          <Button
+            type="button"
+            size="compact"
+            aria-label="Use this template"
+            onClick={() => setUsing(true)}
+          >
+            <span>
+              Use<span className="tpl-bar-long"> this template</span>
+            </span>
           </Button>
-        </>
+        </span>
       }
     >
       <div className="tpl tpl-page">
         {failure && <FailureAlert failure={failure} />}
         {banner}
         <div className="tpl-lead">
+          <p>{template.data.for}</p>
           <p>
             {plural(counts.types, "type")} ·{" "}
             {plural(counts.workflows, "workflow")} ·{" "}
@@ -132,9 +143,22 @@ export function TemplatePreviewPage({
                       aria-label="Ticket type"
                       value={type ?? ""}
                       onValueChange={setType}
-                      options={template.data.types.map(({ name }) => ({
-                        value: name,
-                        label: name,
+                      options={template.data.types.map((kind) => ({
+                        value: kind.name,
+                        label: kind.name,
+                        icon: (
+                          <span aria-hidden="true">
+                            <TicketTypeMark
+                              type={{
+                                id: kind.name,
+                                name: kind.name,
+                                icon: kind.icon ?? "shapes",
+                                color: kind.color ?? "neutral",
+                              }}
+                              iconOnly
+                            />
+                          </span>
+                        ),
                       }))}
                     />
                   </div>
@@ -233,9 +257,21 @@ export function TemplatePreviewPage({
           }}
         />
       )}
-    </SettingsPage>
+    </SettingsDrillIn>
   );
 }
+
+const ICONS: Record<View, DesktopIconName> = {
+  how: "Network",
+  result: "CircleCheck",
+  types: "Layers",
+  workflows: "Workflow",
+  fields: "Settings2",
+  tags: "Tag",
+  instructions: "FileText",
+  agents: "Bot",
+  examples: "FileText",
+};
 
 const ABOUT: Record<string, string> = {
   types: "What each kind of ticket asks for, and the workflow it follows.",

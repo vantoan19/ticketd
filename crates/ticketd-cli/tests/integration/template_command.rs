@@ -213,28 +213,17 @@ fn the_command_previews_what_core_gives_the_app_and_sends_taken_tickets_where_it
     for part in ["added", "existing", "unavailable", "conflicts"] {
         assert_eq!(command[part], app[part], "{part}");
     }
-    // Each preview picks the new Workflow's ids; everything else is the same.
-    let without_ids = |preview: &Value| {
+    // Each preview picks the new Workflow's id; everything else is the same.
+    let without_id = |preview: &Value| {
         let mut mappings = preview["setup"]["mappings"].clone();
         for mapping in mappings.as_array_mut().into_iter().flatten() {
             if let Some(mapping) = mapping.as_object_mut() {
-                for entry in ["key", "workflow_id", "suggested", "choices"] {
-                    mapping.remove(entry);
-                }
+                mapping.remove("workflow_id");
             }
         }
         mappings
     };
-    assert_eq!(without_ids(&command), without_ids(&app));
-    let offered = |preview: &Value| {
-        preview["setup"]["mappings"][0]["choices"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|choice| choice["name"].clone())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(offered(&command), offered(&app));
+    assert_eq!(without_id(&command), without_id(&app));
 
     let mapping = &command["setup"]["mappings"][0];
     let fixing = mapping["choices"]
