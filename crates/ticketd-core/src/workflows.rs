@@ -1584,6 +1584,12 @@ fn set_assignment(
         None,
         None,
     )?;
+    // Another type can mean another workflow, and so leave a person's review.
+    if moved.as_ref().is_some_and(|move_| {
+        move_.destination.type_id != previous.type_id || move_.destination.step != previous.step
+    }) {
+        outcomes::guard_review(connection, id, &assignment.reference, agent)?;
+    }
     let (destination, source) = moved
         .as_ref()
         .map_or((previous, previous.step.as_deref()), |move_| {
@@ -2723,8 +2729,22 @@ fn undo_change_tickets(connection: &Connection, change: &str) -> Result<UndoneTi
     for ticket in &tickets {
         outcomes::guard_review(connection, &ticket.after.id, &ticket.after.reference, None)?;
     }
+    // A ticket in Trash stays as it is until somebody restores it.
+    let mut live = Vec::with_capacity(tickets.len());
+    let mut trashed = Vec::new();
+    for ticket in tickets {
+        let (reference, in_trash): (String, bool) = connection
+            .prepare_cached("SELECT reference, trashed FROM tickets WHERE id = ?1")?
+            .query_row([&ticket.after.id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        if in_trash {
+            trashed.push(reference);
+        } else {
+            live.push(ticket);
+        }
+    }
     with_setup_actor(connection, || {
-        let (restored, skipped_tickets) = undo_assignments(connection, tickets, &BTreeMap::new())?;
+        let (restored, mut skipped_tickets) = undo_assignments(connection, live, &BTreeMap::new())?;
+        skipped_tickets.extend(trashed);
         let tickets = restored
             .iter()
             .map(|reference| crate::read_ticket(connection, reference))
