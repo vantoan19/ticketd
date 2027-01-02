@@ -1,5 +1,12 @@
 /** The panel of one field: its name, options, cards, ticket types, Projects and deletion. */
-import { useEffect, useId, useRef, useState, type RefObject, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";

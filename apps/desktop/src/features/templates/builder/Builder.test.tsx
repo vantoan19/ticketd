@@ -27,6 +27,26 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+// The rich editor takes its own test (`Builder.texts.test.tsx`); here a plain
+// box stands in for it, to see what the builder does with a change.
+vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
+  LazyMarkdownEditor: ({
+    label,
+    value,
+    onChange,
+  }: {
+    label: string;
+    value: string;
+    onChange: (text: string) => void;
+  }) => (
+    <textarea
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.currentTarget.value)}
+    />
+  ),
+}));
+
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -271,7 +291,10 @@ test("a save over a newer draft says so and shows the newer one", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain(
     "your last change was not saved",
   );
-  expect(screen.getByRole("heading", { name: "Theirs" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Template name" })).toHaveProperty(
+    "value",
+    "Theirs",
+  );
 });
 
 test("Build your own is the one name, and it starts with nothing", async () => {

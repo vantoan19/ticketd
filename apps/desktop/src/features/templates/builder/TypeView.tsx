@@ -94,15 +94,12 @@ function Row({
 
 function Add({ label, onAdd }: { label: string; onAdd: () => void }) {
   return (
-    <Button
-      variant="ghost"
-      size="compact"
-      className="tpl-add"
-      onClick={onAdd}
-    >
-      <DesktopIcon name="Plus" data-icon="inline-start" />
-      {label}
-    </Button>
+    <span className="tpl-add">
+      <Button variant="ghost" size="compact" onClick={onAdd}>
+        <DesktopIcon name="Plus" data-icon="inline-start" />
+        {label}
+      </Button>
+    </span>
   );
 }
 
@@ -291,11 +288,7 @@ export function TypeView({
               })
             }
           >
-            <SelectTrigger
-              size="sm"
-              variant="filled"
-              aria-label="Example tags"
-            >
+            <SelectTrigger size="sm" variant="filled" aria-label="Example tags">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -316,12 +309,14 @@ export function TypeView({
           </IconButton>
         </div>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="compact" className="tpl-add">
-              <DesktopIcon name="Plus" data-icon="inline-start" />
-              Add a field
-            </Button>
-          </DropdownMenuTrigger>
+          <span className="tpl-add">
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="compact">
+                <DesktopIcon name="Plus" data-icon="inline-start" />
+                Add a field
+              </Button>
+            </DropdownMenuTrigger>
+          </span>
           <DropdownMenuContent align="start">
             {others.length > 0 && (
               <>
@@ -462,24 +457,25 @@ function NameInput({
   onSave: (name: string) => void;
 }) {
   return (
-    <Input
-      variant="inline"
-      className="tpl-type-name"
-      aria-label="Name of this type"
-      defaultValue={value}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") {
-          event.currentTarget.value = value;
-          event.currentTarget.blur();
-        }
-      }}
-      onBlur={(event) => {
-        const name = event.target.value.trim();
-        if (name && name !== value && !refuse(name)) onSave(name);
-        else event.target.value = value;
-      }}
-    />
+    <span className="tpl-type-name">
+      <Input
+        variant="inline"
+        aria-label="Name of this type"
+        defaultValue={value}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") event.currentTarget.blur();
+          if (event.key === "Escape") {
+            event.currentTarget.value = value;
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={(event) => {
+          const name = event.target.value.trim();
+          if (name && name !== value && !refuse(name)) onSave(name);
+          else event.target.value = value;
+        }}
+      />
+    </span>
   );
 }
 

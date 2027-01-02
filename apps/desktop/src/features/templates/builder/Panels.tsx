@@ -332,8 +332,7 @@ export function AgentView({
     ? catalog
     : [...catalog, { id: agent.runs_with, name: agent.runs_with }];
   const steps = (workflow?.steps ?? []).filter(
-    (step) =>
-      typeof step.who === "object" && same(step.who.agent, agent.name),
+    (step) => typeof step.who === "object" && same(step.who.agent, agent.name),
   );
   const face = editorAgents([agent])[0]!;
   return (
@@ -450,19 +449,18 @@ export function TagsView({ editing, onClose }: PanelProps) {
       key={group ?? ""}
       heading={
         group ? (
-          <Input
-            key={group}
-            variant="inline"
-            className="tpl-group-name"
-            aria-label={`Name of the group ${group}`}
-            defaultValue={group}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
-            }}
-            onBlur={(event) =>
-              renameGroup(group, event.target.value.trim())
-            }
-          />
+          <span className="tpl-group-name">
+            <Input
+              key={group}
+              variant="inline"
+              aria-label={`Name of the group ${group}`}
+              defaultValue={group}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+              }}
+              onBlur={(event) => renameGroup(group, event.target.value.trim())}
+            />
+          </span>
         ) : groups.length ? (
           "Other tags"
         ) : (
@@ -534,15 +532,16 @@ export function TagsView({ editing, onClose }: PanelProps) {
             }}
           />
         ) : (
-          <Button
-            variant="ghost"
-            size="compact"
-            className="tpl-add"
-            onClick={() => setNaming(true)}
-          >
-            <DesktopIcon name="Plus" data-icon="inline-start" />
-            Add a group
-          </Button>
+          <span className="tpl-add">
+            <Button
+              variant="ghost"
+              size="compact"
+              onClick={() => setNaming(true)}
+            >
+              <DesktopIcon name="Plus" data-icon="inline-start" />
+              Add a group
+            </Button>
+          </span>
         )}
         <p className="flow-panel-note">
           Tags are for every ticket, whatever its type.

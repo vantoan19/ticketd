@@ -21,8 +21,7 @@ import { WorkflowStepOwner } from "@/features/workflow/WorkflowStepOwner";
 import { moved } from "@/features/workflow/drag";
 import type { Step } from "@/features/workflow/steps";
 import { useGraphPane } from "@/features/workflow/use-graph-pane";
-import { workflowGraphLayout } from "@/features/workflow/workflow-graph-layout";
-import { incomingHolder } from "@/features/workflow/workflow-routes";
+import { drawnGraphLayout } from "@/features/workflow/drawn-graph-layout";
 import type { Project } from "@/lib/api/client";
 import {
   describeFailure,
@@ -96,7 +95,6 @@ export function BuilderPage({
   const [shown, setShown] = useState<Shown>({ kind: "type" });
   const [using, setUsing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [renaming, setRenaming] = useState(false);
   const type = draft.types.find(({ id }) => id === typeId) ?? draft.types[0];
   const workflow = draft.types.length
     ? draft.workflows.find(
@@ -128,6 +126,9 @@ export function BuilderPage({
   }, [undo, redo]);
 
   const close = () => setShown({ kind: "type" });
+  /** The file is made from the stored draft, so it has to be there. */
+  const save = () =>
+    void editing.settled().then((done) => done && setSaving(true));
   const file = writeDraft(draft);
 
   function showType(id: string) {
@@ -146,16 +147,17 @@ export function BuilderPage({
         variant="responsive"
         title={draft.name}
         titleEditor={
-          renaming ? (
+          <span className="tpl-name">
             <Input
-              variant="title"
-              autoFocus
+              key={draft.name}
+              variant="inline"
               aria-label="Template name"
               defaultValue={draft.name}
               onBlur={(event) => {
                 const name = event.target.value.trim();
-                if (name) edit((next) => (next.name = name));
-                setRenaming(false);
+                if (name && name !== draft.name)
+                  edit((next) => (next.name = name));
+                else event.target.value = draft.name;
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") event.currentTarget.blur();
@@ -166,7 +168,8 @@ export function BuilderPage({
                 }
               }}
             />
-          ) : undefined
+            <DesktopIcon name="Pencil" size={14} />
+          </span>
         }
         leading={
           <>
@@ -174,6 +177,8 @@ export function BuilderPage({
               <DesktopIcon name="ChevronLeft" size={14} />
             </IconButton>
             <span className="tpl-crumbs">
+              <span>Workspace</span>
+              <span aria-hidden="true">/</span>
               <Button
                 type="button"
                 variant="ghost"
@@ -189,22 +194,24 @@ export function BuilderPage({
         actions={
           <>
             <span className="tpl-draft">Draft</span>
-            <IconButton
-              label="Undo"
-              size="sm"
-              disabled={!editing.canUndo}
-              onClick={undo}
-            >
-              <DesktopIcon name="Undo2" size={14} />
-            </IconButton>
-            <IconButton
-              label="Redo"
-              size="sm"
-              disabled={!editing.canRedo}
-              onClick={redo}
-            >
-              <DesktopIcon name="Undo2" size={14} className="-scale-x-100" />
-            </IconButton>
+            <span className="tpl-wide">
+              <IconButton
+                label="Undo"
+                size="sm"
+                disabled={!editing.canUndo}
+                onClick={undo}
+              >
+                <DesktopIcon name="Undo2" size={14} />
+              </IconButton>
+              <IconButton
+                label="Redo"
+                size="sm"
+                disabled={!editing.canRedo}
+                onClick={redo}
+              >
+                <DesktopIcon name="Undo2" size={14} className="-scale-x-100" />
+              </IconButton>
+            </span>
             {missing.length > 0 && !empty && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -224,36 +231,53 @@ export function BuilderPage({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            <span className="tpl-wide">
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={missing.length > 0}
+                onClick={save}
+              >
+                Save…
+              </Button>
+            </span>
+            <span className="tpl-narrow">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton label="More" size="sm">
+                    <DesktopIcon name="Ellipsis" size={14} />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem disabled={!editing.canUndo} onSelect={undo}>
+                    Undo
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={!editing.canRedo} onSelect={redo}>
+                    Redo
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={missing.length > 0}
+                    onSelect={save}
+                  >
+                    Save…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </span>
             <Button
               type="button"
-              variant="outline"
               size="compact"
               disabled={missing.length > 0}
-              // The file is made from the stored draft, so it has to be there.
-              onClick={() =>
-                void editing.settled().then((done) => done && setSaving(true))
-              }
-            >
-              Save…
-            </Button>
-            <Button
-              type="button"
-              size="compact"
-              disabled={missing.length > 0}
+              aria-label="Use this template"
               onClick={() => setUsing(true)}
             >
-              Use this template
+              <span className="tpl-wide">Use this template</span>
+              <span className="tpl-narrow">Use</span>
             </Button>
           </>
         }
       >
-        <IconButton
-          label="Rename the template"
-          size="icon-compact"
-          onClick={() => setRenaming(true)}
-        >
-          <DesktopIcon name="Pencil" size={14} />
-        </IconButton>
         <SegmentedControl
           aria-label="View"
           value={mode}
@@ -504,12 +528,12 @@ function EmptyDraft({
     <div className="tpl-empty">
       <div className="tpl-empty-art" aria-hidden="true">
         <span>
-          <DesktopIcon name="UserRound" size={18} />
+          <DesktopIcon name="UserRound" size={16} />
         </span>
         <i />
         <i />
         <b>
-          <DesktopIcon name="Sparkles" size={20} />
+          <DesktopIcon name="Sparkles" size={24} />
         </b>
       </div>
       <h2>Nothing here yet</h2>
@@ -537,7 +561,7 @@ function Canvas({
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const steps = editorSteps(workflow, draft.agents);
   const routes = editorRoutes(steps);
-  const layout = workflowGraphLayout(steps, routes);
+  const layout = drawnGraphLayout(steps, routes);
   const agents = editorAgents(draft.agents);
   const active = shown.kind === "step" ? shown.id : undefined;
   const selected = useRef(active);
@@ -593,12 +617,7 @@ function Canvas({
             <span className="wf-graph-start">Start</span>
           )}
         </span>
-        <WorkflowStepOwner
-          kind={step.kind}
-          who={step.who}
-          agents={agents}
-          holder={incomingHolder(step, steps, routes)}
-        />
+        <WorkflowStepOwner kind={step.kind} who={step.who} agents={agents} />
       </button>
     );
   }
@@ -611,6 +630,7 @@ function Canvas({
         layout={layout}
         paneWidth={paneWidth}
         paneHeight={paneHeight}
+        drawn
         activeStep={active}
         busy={false}
         card={card}

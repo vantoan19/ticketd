@@ -99,10 +99,7 @@ export function DraftText({
     },
   };
   return (
-    <label
-      className={bare ? "tpl-bare" : "flow-panel-section"}
-      htmlFor={id}
-    >
+    <label className={bare ? "tpl-bare" : "flow-panel-section"} htmlFor={id}>
       <span className={hideLabel || bare ? "sr-only" : undefined}>{label}</span>
       {area ? (
         <Textarea {...props} rows={4} />

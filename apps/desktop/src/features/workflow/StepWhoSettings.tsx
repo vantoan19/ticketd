@@ -400,38 +400,41 @@ export function StepWhoSettings({
             </p>
           )}
           {!template && (
-          <div className="wf-who-row">
-            <span id={accessHeading} className="text-muted-foreground">
-              Access
-            </span>
-            <Select
-              value={owner.access}
-              disabled={busy}
-              onValueChange={(access) =>
-                save({ who: { ...owner, access: access as Access } }, () => {})
-              }
-            >
-              <SelectTrigger
-                size="sm"
-                variant="filled"
-                className="w-full min-w-0"
-                aria-labelledby={accessHeading}
+            <div className="wf-who-row">
+              <span id={accessHeading} className="text-muted-foreground">
+                Access
+              </span>
+              <Select
+                value={owner.access}
+                disabled={busy}
+                onValueChange={(access) =>
+                  save(
+                    { who: { ...owner, access: access as Access } },
+                    () => {},
+                  )
+                }
               >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") event.stopPropagation();
-                }}
-              >
-                {ACCESS.map(({ value, label }) => (
-                  <SelectItem key={value} value={value}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+                <SelectTrigger
+                  size="sm"
+                  variant="filled"
+                  className="w-full min-w-0"
+                  aria-labelledby={accessHeading}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") event.stopPropagation();
+                  }}
+                >
+                  {ACCESS.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           )}
           <p className="flow-panel-note">
             {note && note.filter(Boolean).join(" ")}

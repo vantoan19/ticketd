@@ -128,10 +128,7 @@ export function StepView({
         <span className="wfl-opens">Name, kind and color</span>
         <span>
           {item.kind}
-          <DesktopIcon
-            name={open ? "ChevronDown" : "ChevronRight"}
-            size={14}
-          />
+          <DesktopIcon name={open ? "ChevronDown" : "ChevronRight"} size={14} />
         </span>
       </button>
       {open && (
@@ -165,9 +162,7 @@ export function StepView({
                 size="compact"
                 checked={!!stored.only_outcomes}
                 aria-label="Only move where its outcomes lead"
-                onCheckedChange={(only) =>
-                  saveStep({ only_outcomes: only })
-                }
+                onCheckedChange={(only) => saveStep({ only_outcomes: only })}
               />
               <small>Canceled and Duplicate stay possible.</small>
             </label>
@@ -218,10 +213,12 @@ export function StepView({
         }}
       />
       <div className="flow-panel-section tpl-end">
-        <Button variant="ghost" size="compact" className="tpl-add" onClick={remove}>
-          <DesktopIcon name="Trash2" data-icon="inline-start" />
-          Delete step
-        </Button>
+        <span className="tpl-add">
+          <Button variant="ghost" size="compact" onClick={remove}>
+            <DesktopIcon name="Trash2" data-icon="inline-start" />
+            Delete step
+          </Button>
+        </span>
       </div>
     </StepPanel>
   );

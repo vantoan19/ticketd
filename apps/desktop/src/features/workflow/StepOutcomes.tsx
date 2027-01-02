@@ -135,15 +135,12 @@ export function StepOutcomes({
     <Button
       variant="ghost"
       size={auto ? "compact" : "sm"}
-      className={auto ? "tpl-add" : "self-start"}
+      className="self-start"
       disabled={busy || outcomes.length >= 20}
       onClick={() => {
         const id = crypto.randomUUID();
         focusName.current = id;
-        replace([
-          ...outcomes,
-          { id, name: "", to: { kind: "step", id: "" } },
-        ]);
+        replace([...outcomes, { id, name: "", to: { kind: "step", id: "" } }]);
       }}
     >
       <DesktopIcon name="Plus" data-icon="inline-start" />
@@ -151,10 +148,10 @@ export function StepOutcomes({
     </Button>
   );
 
-  const nameBox = (outcome: Outcome, number: number, className: string) => (
+  const nameBox = (outcome: Outcome, number: number) => (
     <Input
       variant="inline"
-      className={className}
+      className="h-8"
       ref={(node) => {
         if (node) namesById.current.set(outcome.id, node);
         else namesById.current.delete(outcome.id);
@@ -179,11 +176,8 @@ export function StepOutcomes({
   const destinationSelect = (outcome: Outcome, number: number) => {
     const key = targetKey(outcome.to);
     const destination = destinations.find(({ id }) => key === `step:${id}`);
-    const missing =
-      key.startsWith("step:") && key !== "step:" && !destination;
-    const specialName = specialTargets.find(
-      ({ value }) => value === key,
-    )?.name;
+    const missing = key.startsWith("step:") && key !== "step:" && !destination;
+    const specialName = specialTargets.find(({ value }) => value === key)?.name;
     return (
       <Select
         value={key === "step:" ? "" : key}
@@ -263,15 +257,16 @@ export function StepOutcomes({
         {outcomes.length > 0 && (
           <ul className="wfl-outs">
             {outcomes.map((outcome, index) => {
-              const to =
-                outcome.to.kind === "step" ? outcome.to.id : undefined;
+              const to = outcome.to.kind === "step" ? outcome.to.id : undefined;
               const back =
                 to !== undefined &&
                 to !== "" &&
                 steps.findIndex((step) => step.id === to) < here;
               return (
                 <li className="wfl-out" key={outcome.id}>
-                  {nameBox(outcome, index + 1, "wfl-out-name")}
+                  <span className="wfl-out-name">
+                    {nameBox(outcome, index + 1)}
+                  </span>
                   <span className="wfl-out-arrow">
                     <DesktopIcon
                       name={back ? "CornerUpLeft" : "ArrowRight"}
@@ -279,23 +274,24 @@ export function StepOutcomes({
                     />
                   </span>
                   {destinationSelect(outcome, index + 1)}
-                  <Button
-                    variant="ghost"
-                    size="icon-compact"
-                    className="wfl-out-remove"
-                    aria-label={`Remove outcome ${index + 1}`}
-                    onClick={() =>
-                      replace(outcomes.filter(({ id }) => id !== outcome.id))
-                    }
-                  >
-                    <DesktopIcon name="X" size={12} />
-                  </Button>
+                  <span className="wfl-out-remove">
+                    <Button
+                      variant="ghost"
+                      size="icon-compact"
+                      aria-label={`Remove outcome ${index + 1}`}
+                      onClick={() =>
+                        replace(outcomes.filter(({ id }) => id !== outcome.id))
+                      }
+                    >
+                      <DesktopIcon name="X" size={12} />
+                    </Button>
+                  </span>
                 </li>
               );
             })}
           </ul>
         )}
-        {addButton}
+        <span className="tpl-add">{addButton}</span>
       </section>
     );
   }
@@ -322,7 +318,7 @@ export function StepOutcomes({
                   disabled={!outcome.name}
                   overflowOnly
                 >
-                  {nameBox(outcome, number, "h-8")}
+                  {nameBox(outcome, number)}
                 </Tooltip>
                 <span className="wf-outcome-arrow text-muted-foreground">
                   <DesktopIcon name="ArrowRight" size={14} />

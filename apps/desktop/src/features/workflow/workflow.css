@@ -1608,3 +1608,123 @@
   background: var(--muted);
   color: var(--muted-foreground);
 }
+
+/* The drawn graph of design version 9. Text keeps its size as the graph
+   shrinks; what the chosen step does not touch steps back. */
+.wf-graph[data-drawn] .wf-graph-scroll {
+  display: flex;
+  inset-block-end: 56px;
+}
+.wf-graph[data-drawn] .wf-graph-room {
+  flex: none;
+  margin: auto;
+}
+.wf-graph[data-drawn] .wf-graph-lines {
+  overflow: visible;
+  stroke: var(--control-boundary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+.wf-graph[data-drawn] marker path {
+  fill: none;
+  stroke: var(--control-boundary);
+}
+.wf-graph[data-drawn] :is(.wf-graph-lines, marker) [data-strong] {
+  stroke: var(--foreground);
+}
+.wf-graph[data-drawn] .wf-graph-lines [data-quiet] {
+  opacity: 0.4;
+}
+.wf-graph[data-drawn] .wf-graph-step .wf-card {
+  justify-content: center;
+  gap: 4px;
+  block-size: 64px;
+  padding: 0 10px;
+}
+.wf-graph[data-drawn] :is(.wf-card-kind, .wf-graph-detail) {
+  block-size: calc(18px * var(--flow-label-scale));
+  gap: 8px;
+  white-space: nowrap;
+}
+.wf-graph[data-drawn] .wf-card-kind > :first-child {
+  inline-size: 16px;
+  block-size: 16px;
+}
+.wf-graph[data-drawn] .wf-card-name {
+  display: block;
+  text-overflow: ellipsis;
+  font-size: calc(var(--text-ui) * var(--flow-label-scale));
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+}
+.wf-graph[data-drawn]
+  :is(.wf-graph-detail, .wf-graph-start, .wf-graph-starts, .wf-graph-outcome) {
+  font-size: calc(var(--text-caption) * var(--flow-label-scale));
+  line-height: calc(var(--text-caption-line) * var(--flow-label-scale));
+}
+.wf-graph[data-drawn] .wf-graph-start {
+  padding-inline: 6px;
+}
+.wf-graph[data-drawn] .wf-graph-detail > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 1px;
+}
+.wf-graph[data-drawn] .wf-graph-starts {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: auto;
+}
+.wf-graph[data-drawn] .wf-graph-outcome {
+  block-size: 22px;
+  min-inline-size: 0;
+  max-inline-size: 228px;
+  line-height: 22px;
+}
+.wf-graph[data-drawn] .wf-graph-outcome[data-centered] {
+  max-inline-size: 150px;
+  justify-content: center;
+  transform: translate(-50%, -50%);
+}
+.wf-graph[data-drawn] .wf-graph-outcome[data-strong] {
+  color: var(--foreground);
+}
+.wf-graph[data-drawn] .wf-graph-terminal {
+  min-block-size: 56px;
+  block-size: 56px;
+  padding: 0 10px;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--input);
+  background: var(--background);
+}
+.wf-graph[data-drawn] .wf-graph-terminal strong {
+  font-size: calc(var(--text-ui) * var(--flow-label-scale));
+  font-weight: 500;
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+  white-space: nowrap;
+}
+/* The second line steps aside once the graph has shrunk. */
+.wf-graph[data-drawn] .wf-graph-terminal small {
+  overflow: hidden;
+  max-block-size: calc((1.15 - var(--flow-label-scale)) * 999px);
+  font-size: calc(var(--text-caption) * var(--flow-label-scale));
+  white-space: nowrap;
+}
+.wf-graph[data-drawn] .wf-graph-step .wf-graph-insert {
+  top: calc(100% + 12px);
+  inline-size: 24px;
+  block-size: 24px;
+}
+.wf-graph[data-drawn]
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-card-name, strong) {
+  color: var(--muted-foreground);
+}
+.wf-graph[data-drawn]
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-tone, .agent-face, .wf-graph-detail > svg, .wf-graph-starts > svg) {
+  opacity: 0.45;
+}
