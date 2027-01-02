@@ -189,15 +189,22 @@ pub(crate) struct ArgsForTemplate {
 
 const BUILT_IN: &str = "built-in:";
 
-/// Each built-in template as its file says it, under the name `preview` takes.
-fn built_ins() -> Result<Vec<(String, serde_json::Value)>, Box<dyn std::error::Error>> {
+/// A template that ships with ticketd.
+struct BuiltIn {
+    /// What `preview` and `apply` take.
+    name: String,
+    text: &'static str,
+    data: serde_json::Value,
+}
+
+fn built_ins() -> Result<Vec<BuiltIn>, serde_json::Error> {
     built_in_templates()
         .iter()
-        .map(|file| {
-            let data: serde_json::Value = serde_json::from_str(file)?;
-            let name = data["name"].as_str().unwrap_or_default();
-            let short = name.to_lowercase().replace(' ', "-");
-            Ok((format!("{BUILT_IN}{short}"), data))
+        .map(|text| {
+            let data: serde_json::Value = serde_json::from_str(text)?;
+            let title = data["name"].as_str().unwrap_or_default();
+            let name = format!("{BUILT_IN}{}", title.to_lowercase().replace(' ', "-"));
+            Ok(BuiltIn { name, text, data })
         })
         .collect()
 }
@@ -205,7 +212,7 @@ fn built_ins() -> Result<Vec<(String, serde_json::Value)>, Box<dyn std::error::E
 fn list(output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     let listed: Vec<_> = built_ins()?
         .into_iter()
-        .map(|(file, data)| {
+        .map(|BuiltIn { name, data, .. }| {
             let each = |part: &str, keys: &[&str]| -> Vec<serde_json::Value> {
                 data[part]
                     .as_array()
@@ -220,7 +227,7 @@ fn list(output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
                     .collect()
             };
             serde_json::json!({
-                "file": file,
+                "file": name,
                 "name": data["name"],
                 "for": data["for"],
                 "category": data["category"],
@@ -234,13 +241,13 @@ fn list(output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
 
 fn read_template(file: &str) -> Result<Template, Box<dyn std::error::Error>> {
     if file.starts_with(BUILT_IN) {
-        let (_, data) = built_ins()?
+        let built_in = built_ins()?
             .into_iter()
-            .find(|(name, _)| name == file)
+            .find(|built_in| built_in.name == file)
             .ok_or_else(|| {
                 format!("No template is called {file:?}. See `ticketd template list`.")
             })?;
-        return Ok(Template::read(&serde_json::to_vec(&data)?)?);
+        return Ok(Template::read(built_in.text.as_bytes())?);
     }
     Ok(if file == "-" {
         Template::read_from(std::io::stdin().lock())?

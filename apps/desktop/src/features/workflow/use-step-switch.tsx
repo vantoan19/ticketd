@@ -101,12 +101,16 @@ export function useStepSwitch() {
             ]
           : [];
       });
-      const answer = await ticketTypesClient.changeSetup(crypto.randomUUID(), {
-        changes,
-      });
-      if (answer.kind === "review")
-        throw new Error("Open the workflow to apply this change.");
-      void wrote({ fills: [fillWorkflowSetup(answer.setup)] });
+      // Steps that already have their access change nothing in the workflow.
+      if (changes.length) {
+        const answer = await ticketTypesClient.changeSetup(
+          crypto.randomUUID(),
+          { changes },
+        );
+        if (answer.kind === "review")
+          throw new Error("Open the workflow to apply this change.");
+        void wrote({ fills: [fillWorkflowSetup(answer.setup)] });
+      }
       const raised = new Set(changes.map(({ id }) => id));
       const rest = steps.filter(({ step_id }) => !raised.has(step_id));
       if (rest.length)

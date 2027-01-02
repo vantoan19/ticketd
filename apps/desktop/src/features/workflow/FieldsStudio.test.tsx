@@ -102,7 +102,14 @@ beforeEach(() => {
     if (command === "ticket_tag_vocabulary")
       return {
         groups,
-        tags: typeTags.map((name) => ({ id: name, name, group_id: "g" })),
+        tags: typeTags.map((name) => ({
+          id: name,
+          name,
+          group_id: "g",
+          ...(ticketTypes.some((type) => type.name.toLowerCase() === name) && {
+            converted_to_type: true,
+          }),
+        })),
         read_only: false,
       };
     if (/^delete_/.test(command))
@@ -525,6 +532,8 @@ test("Fields shows and edits the same stable ticket type placement as Ticket typ
     workflow_id: null,
   };
   ticketTypes = [bug];
+  // Its tag stays in the vocabulary, marked as converted: it is not a second choice.
+  typeTags = ["incident", "task"];
   fields = [def("h", "Headline", { types: [bug.id, "task"] })];
 
   await open();
@@ -536,6 +545,9 @@ test("Fields shows and edits the same stable ticket type placement as Ticket typ
     name: "Incident",
   });
   expect(incident.getAttribute("aria-checked")).toBe("true");
+  expect(
+    screen.queryByRole("menuitemcheckbox", { name: "incident" }),
+  ).toBeNull();
   await userEvent.click(incident);
   expect(written()).toEqual([
     ["edit_project_field", { projectId: "p1", field: "h", types: ["task"] }],
