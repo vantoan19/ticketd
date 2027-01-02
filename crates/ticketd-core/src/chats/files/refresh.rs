@@ -252,9 +252,7 @@ impl ChatFilePreviewReceipt {
         if current.revision != self.revision {
             return Err(Changed);
         }
-        let bytes = opened
-            .read(self.revision.size)
-            .map_err(|error| Unavailable(error.into()))?;
+        let bytes = opened.read(self.revision.size).map_err(Unavailable)?;
         (current.finish(&opened.file, &bytes) && current.digest == self.digest)
             .then_some(bytes)
             .ok_or(Changed)
