@@ -242,6 +242,16 @@ pub fn automation_run_list(
     run_page(AutomationRunScope::Automation(automation_id), limit, offset)
 }
 
+/// The runs of the Agent at one Workflow step on this device, newest first.
+#[tauri::command]
+pub fn automation_run_list_for_step(
+    step_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<ListedRun>, String> {
+    run_page(AutomationRunScope::Step(step_id), limit, offset)
+}
+
 /// The runs of every Automation on this device, optionally restricted to active runs.
 #[tauri::command]
 pub fn automation_run_list_all(
@@ -554,6 +564,7 @@ command_family![
     automation_run_now: blocking,
     automation_run_dismiss: blocking,
     automation_run_taken_over_in: blocking,
+    automation_run_list_for_step: blocking,
     automation_run_list_for_ticket: blocking,
     step_states: blocking,
     step_automations: blocking,

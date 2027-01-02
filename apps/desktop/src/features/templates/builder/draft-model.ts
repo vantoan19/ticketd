@@ -637,3 +637,49 @@ export function addParts(draft: Draft, from: Draft) {
   add(draft.instructions, from.instructions);
   add(draft.agents, from.agents);
 }
+
+/** The draft's file as the window writes it, to compare two of them. */
+export const plainFile = (file: string) => writeDraft(readDraft(file));
+
+/**
+ * `next`, read anew from a file, with the IDs `previous` gave the parts of the
+ * same name, so that the open panel and the drawn lines stay where they are.
+ */
+export function keepIds(previous: Draft, next: Draft): Draft {
+  const carryIds = <T extends { id: string; name: string }>(
+    from: readonly T[],
+    to: T[],
+    inside?: (before: T, after: T) => void,
+  ) => {
+    for (const part of to) {
+      const before = from.find((one) => same(one.name, part.name));
+      if (!before) continue;
+      part.id = before.id;
+      inside?.(before, part);
+    }
+  };
+  carryIds(previous.types, next.types);
+  carryIds(previous.fields, next.fields, (before, after) =>
+    carryIds(before.options, after.options),
+  );
+  carryIds(previous.tags, next.tags);
+  carryIds(previous.instructions, next.instructions);
+  carryIds(previous.agents, next.agents);
+  carryIds(previous.workflows, next.workflows, (before, after) => {
+    const ids = new Map(after.steps.map((step) => [step.id, step.id]));
+    for (const step of after.steps) {
+      const old = before.steps.find((one) => same(one.name, step.name));
+      if (old) ids.set(step.id, old.id);
+    }
+    for (const step of after.steps) {
+      const old = before.steps.find((one) => same(one.name, step.name));
+      step.id = ids.get(step.id)!;
+      for (const outcome of step.outcomes) {
+        outcome.to = ids.get(outcome.to) ?? outcome.to;
+        const kept = old?.outcomes.find((one) => same(one.name, outcome.name));
+        if (kept) outcome.id = kept.id;
+      }
+    }
+  });
+  return next;
+}

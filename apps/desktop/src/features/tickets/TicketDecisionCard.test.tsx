@@ -251,6 +251,47 @@ function ticketView(
   );
 }
 
+test("a saved Agent's update shows its face, not its app's mark", async () => {
+  latest = {
+    ...update("Implemented the rail."),
+    editing_agent: "Iris",
+    origin: {
+      id: "origin-1",
+      created_at: "2026-11-28T03:00:00Z",
+      actor: "Iris",
+      agent_id: "iris",
+      device_label: "Studio",
+      checkout_label: null,
+      channel: "command_line",
+      source_label: null,
+    },
+  } as ReturnType<typeof update>;
+  const invoke = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) =>
+    command === "agent_list"
+      ? [
+          {
+            id: "iris",
+            name: "Iris",
+            handle: "iris",
+            handle_ambiguous: false,
+            avatar: "cat",
+            description: "",
+            instructions: "",
+            preferences: "",
+            runs_with: { harness: "claude-code", model: null },
+            advisers: [],
+          },
+        ]
+      : invoke(command, args),
+  );
+  open();
+  const card = await screen.findByRole("region", { name: "Ready for review" });
+  await waitFor(() =>
+    expect(card.querySelector('.agent-face[data-face="cat"]')).not.toBeNull(),
+  );
+});
+
 test("a report read failure offers Retry without claiming there is no report", async () => {
   reportFailure = "failed";
   open();

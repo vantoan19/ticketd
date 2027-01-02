@@ -854,6 +854,7 @@ impl Chats {
                     attachments: Vec::new(),
                     notes: Vec::new(),
                     new_design: false,
+                    template_draft: None,
                     board: None,
                     model: picks.model,
                     effort: picks.effort,

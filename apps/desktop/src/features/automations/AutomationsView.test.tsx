@@ -102,6 +102,8 @@ beforeEach(() => {
         return runs;
       case "step_automations":
         return steps;
+      case "automation_run_list_for_step":
+        return [];
       case "switch_steps":
         return null;
       case "automation_run_get":
@@ -1439,4 +1441,32 @@ test("the starts from workflows stand under one heading, closed at first, with t
       on: false,
     }),
   );
+});
+
+test("a step's start lists the runs of that step alone", async () => {
+  steps = [
+    {
+      step_id: "s-1",
+      step: "Needs triage",
+      workflow_id: "w-1",
+      workflow: "Bug Fixing",
+      agent: "tess",
+      access: "read",
+      on: true,
+      others: [],
+    },
+  ];
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", { name: /From workflows/ }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: /Bug Fixing: Needs triage/ }),
+  );
+  fireEvent.click(await screen.findByRole("radio", { name: "Runs" }));
+
+  expect(await screen.findByText("No runs yet.")).toBeTruthy();
+  expect(invoke).toHaveBeenCalledWith("automation_run_list_for_step", {
+    stepId: "s-1",
+  });
 });

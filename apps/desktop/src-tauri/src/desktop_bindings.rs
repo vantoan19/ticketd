@@ -172,6 +172,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanRequest,
         core::ReportWriting,
         core::WaitingPlanReport,
+        core::ReportSwitch,
         core::OpenPlanTicket,
         core::OnceFor,
         core::PlanReport,

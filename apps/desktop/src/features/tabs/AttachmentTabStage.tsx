@@ -1,5 +1,12 @@
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { AttachmentHistory } from "@/features/attachments/AttachmentHistory";
 import {
@@ -22,6 +29,34 @@ import { attachments, type AttachmentRevision } from "@/lib/api/attachments";
 import { homeRelative, withoutVerbatim } from "@/lib/paths";
 import "@/features/attachments/attachment-preview.css";
 import type { OwnerTab } from "./owner-tabs";
+
+/** The File's version before the one it has now, where that is still held. */
+function useEarlierVersion(id: string | undefined, attempt: number) {
+  const [found, setFound] = useState<{ id: string; pair: FileVersionPair }>();
+  useEffect(() => {
+    if (!id) return;
+    let ignore = false;
+    void attachments.history(id).then(
+      (revisions) => {
+        const held = revisions.filter((revision) => !revision.expired_at);
+        const now = held.find((revision) => revision.current);
+        const before = held
+          .filter((revision) => !revision.current)
+          .sort((a, b) =>
+            (b.saved_at ?? "").localeCompare(a.saved_at ?? ""),
+          )[0];
+        if (!ignore)
+          setFound(now && before ? { id, pair: { before, now } } : undefined);
+      },
+      // History says why it cannot be read; without it there is no Compare.
+      () => {},
+    );
+    return () => {
+      ignore = true;
+    };
+  }, [id, attempt]);
+  return found?.id === id ? found : undefined;
+}
 
 /** Read-only attachment preview stage shared by Ticket and Plan File tabs. */
 export function AttachmentTabStage({
@@ -73,6 +108,25 @@ export function AttachmentTabStage({
   const stage = useRef<HTMLDivElement>(null);
   const compareStage = useRef<HTMLDivElement>(null);
   const historyButton = useRef<HTMLButtonElement>(null);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const earlier = useEarlierVersion(
+    // Only a File opened to be compared looks for what it was before.
+    managed && tab.compare ? current.file?.id : undefined,
+    current.attempt,
+  );
+  const asked = useRef<number>(undefined);
+  const compare = (anchor: HTMLButtonElement | null) => {
+    if (earlier && anchor) setComparison({ ...earlier, anchor });
+  };
+  // Opened as a proof, the File shows what changed without another click.
+  const compareAsked = useEffectEvent(() => {
+    if (!tab.compare || asked.current === tab.compare || !earlier) return;
+    asked.current = tab.compare;
+    compare(compareButton.current);
+  });
+  useEffect(() => {
+    compareAsked();
+  }, [tab.compare, earlier]);
   const htmlCommands = useRef<HtmlStageCommands>(null);
   const dismissTextFind = useRef<() => boolean>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
@@ -168,17 +222,30 @@ export function AttachmentTabStage({
             {comparing ? (
               <FileCompareButton pressed onClick={closeComparison} />
             ) : (
-              managed && (
+              earlier &&
+              !history && (
                 <Button
-                  ref={historyButton}
+                  ref={compareButton}
                   variant="ghost"
                   size="compact"
-                  aria-expanded={history}
-                  onClick={() => (history ? closeHistory() : setHistory(true))}
+                  aria-pressed={false}
+                  onClick={(event) => compare(event.currentTarget)}
                 >
-                  History
+                  <DesktopIcon name="Columns2" size={14} />
+                  Compare
                 </Button>
               )
+            )}
+            {!comparing && managed && (
+              <Button
+                ref={historyButton}
+                variant="ghost"
+                size="compact"
+                aria-expanded={history}
+                onClick={() => (history ? closeHistory() : setHistory(true))}
+              >
+                History
+              </Button>
             )}
             <Button
               type="button"

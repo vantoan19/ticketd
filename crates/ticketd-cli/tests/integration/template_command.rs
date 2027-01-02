@@ -362,6 +362,121 @@ fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
     workspace.show_document(&guide.id).unwrap()
 }
 
+/// The real program, asked by a builder's Chat for each way out of its draft.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn a_builders_chat_changes_nothing_but_its_own_draft_through_the_command() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = directory.path().join("made-by-the-agent.ticketd.json");
+    let text = json!({
+        "ticketd": "template", "format": 1, "name": "Own file", "version": 1,
+        "author": "Agent", "tags": [{ "name": "added" }]
+    })
+    .to_string();
+    std::fs::write(&file, &text).unwrap();
+    let file = file.to_str().unwrap();
+    let template = ticketd_core::Template::read_draft(text.as_bytes()).unwrap();
+    let own = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let other = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: directory.path().to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap()
+        .id;
+    workspace
+        .open_template_builder_chat(&own.id, &chat)
+        .unwrap();
+    let ticket = workspace.create_ticket("Mine").unwrap();
+    let run = |args: &[&str]| {
+        cli(&path)
+            .current_dir(directory.path())
+            .env(CHAT_ID_VARIABLE, &chat)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let before = workspace.change_token().unwrap();
+
+    let refused: &[&[&str]] = &[
+        &["create", "Added"],
+        &["change", &ticket.reference, "--title", "Changed"],
+        &["add-tag", &ticket.reference, "added"],
+        &["activity", "add", &ticket.reference, "--brief", "Done"],
+        &["batch", file],
+        &["template", "apply", file, "--basis", "any"],
+        &["template", "undo", "any"],
+        &["template", "save", "stolen.ticketd.json"],
+        &["backup", "backup.sqlite3"],
+        &["export", "--file", "export.json"],
+        &["terminal", "list"],
+        &["chat", "rename", "Renamed"],
+    ];
+    for args in refused {
+        let output = run(args);
+        assert!(!output.status.success(), "{args:?}");
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(said.contains("one template draft"), "{args:?}: {said}");
+    }
+    let output = run(&[
+        "template",
+        "draft",
+        "save",
+        "--file",
+        file,
+        "--id",
+        &other.id,
+        "--revision",
+        "1",
+    ]);
+    assert!(!output.status.success());
+    assert_eq!(workspace.change_token().unwrap(), before);
+    assert!(!directory.path().join("stolen.ticketd.json").exists());
+    assert!(!directory.path().join("backup.sqlite3").exists());
+
+    let shown = success(run(&["template", "draft", "show"]));
+    assert_eq!(shown["id"], own.id.as_str());
+    success(run(&[
+        "template",
+        "draft",
+        "save",
+        "--file",
+        file,
+        "--revision",
+        "1",
+    ]));
+    assert_eq!(workspace.saved_template(&own.id).unwrap().revision, 2);
+    assert_eq!(workspace.saved_template(&other.id).unwrap().revision, 1);
+    assert!(run(&["skills", "get", "template"]).status.success());
+    assert!(run(&["show", &ticket.reference]).status.success());
+}
+
+/// The guide's example is what a builder's Chat copies, so it has to be a template.
+#[test]
+#[allow(clippy::unwrap_used)]
+fn the_template_guide_shows_a_finished_template() {
+    let guide = include_str!("../../skill-data/template.md");
+    let example = guide
+        .split("```json\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n```").next())
+        .unwrap();
+    ticketd_core::Template::read(example.as_bytes()).unwrap();
+}
+
 #[test]
 fn the_command_line_reads_who_waits_and_cannot_say_yes() {
     let directory = tempfile::tempdir().unwrap();

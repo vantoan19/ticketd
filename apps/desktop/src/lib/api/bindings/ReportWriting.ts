@@ -3,4 +3,8 @@
 /**
  * The report's Agent at work on this computer, or why it stopped.
  */
-export type ReportWriting = { run: string, chat_id?: string, stopped?: string, };
+export type ReportWriting = { run: string, chat_id?: string, stopped?: string, 
+/**
+ * In line to start by itself, so Undo still keeps it from starting.
+ */
+starting: boolean, };

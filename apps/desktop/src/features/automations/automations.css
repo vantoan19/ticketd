@@ -1860,3 +1860,10 @@
   gap: 4px;
   margin-block-start: 16px;
 }
+
+/* The runs of one step, under its header. */
+.auto-step-runs {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}

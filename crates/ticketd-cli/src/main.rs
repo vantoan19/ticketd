@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod builder_gate;
 mod connector;
 mod design;
 mod instructions;
@@ -1926,7 +1927,7 @@ enum PlanCommand {
         /// The result in one line, then what proves it
         #[arg(long)]
         brief: String,
-        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the ticket may be left out)
+        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the last part is a ticket or file:ID, and may be left out)
         #[arg(long, value_parser = report_point)]
         point: Vec<ticketd_core::ReportPoint>,
         /// Something you did not try
@@ -4073,11 +4074,16 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .command
         }
     };
+    let mut builder = false;
     let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
         let path = match ticketd_core::test_workspace_env() {
             Some(path) => path,
             None => ticketd_core::default_workspace_path()?,
         };
+        if path.try_exists()? && Workspace::is_template_builder_chat_in_file(&path, chat)? {
+            builder_gate::check(&raw_args)?;
+            builder = true;
+        }
         if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
             let workspace = Workspace::open_existing(path)?;
             let claim =
@@ -4287,7 +4293,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     if let Command::Template(args) = command {
         return template::run(args, origin, output);
     }
-    let may_write = command.may_write();
+    // A builder's Chat always says who it is, so that core closes the Workspace to it.
+    let may_write = command.may_write() || builder;
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
         if may_write || planning.is_some() {
@@ -6611,13 +6618,17 @@ fn report_point(text: &str) -> Result<ticketd_core::ReportPoint, String> {
     let Some(asked) = parts.next().filter(|asked| !asked.is_empty()) else {
         return Err("say what was asked after the first |".into());
     };
+    let proof = parts.next().unwrap_or_default().to_owned();
+    let last = parts.next().filter(|last| !last.is_empty());
     Ok(ticketd_core::ReportPoint {
         met,
         asked: asked.to_owned(),
-        proof: parts.next().unwrap_or_default().to_owned(),
-        ticket: parts
-            .next()
-            .filter(|ticket| !ticket.is_empty())
+        proof,
+        ticket: last
+            .filter(|last| !last.starts_with("file:"))
+            .map(str::to_owned),
+        file: last
+            .and_then(|last| last.strip_prefix("file:"))
             .map(str::to_owned),
     })
 }

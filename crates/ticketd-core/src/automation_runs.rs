@@ -216,6 +216,8 @@ pub enum AutomationRunScope {
     /// Queued and running runs, for Working now.
     Active,
     Automation(String),
+    /// The runs of the Agent at the Workflow step with this ID.
+    Step(String),
     /// The runs that acted on the ticket with this reference.
     Ticket(String),
 }
@@ -1489,6 +1491,7 @@ impl Workspace {
                 "",
             ),
             AutomationRunScope::Automation(id) => ("r.automation_id = ?1", id.as_str()),
+            AutomationRunScope::Step(id) => ("r.step_id = ?1", id.as_str()),
             AutomationRunScope::Ticket(reference) => (
                 "r.ticket_id = (SELECT id FROM tickets WHERE reference = ?1)",
                 reference.as_str(),

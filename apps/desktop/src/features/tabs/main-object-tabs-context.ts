@@ -119,7 +119,8 @@ export function useMainObjectTabStore(
 
 export type MainObjectAttachmentOpener = (
   attachment: Attachment,
-  options?: { keep?: boolean },
+  /** `compare` shows it against its version before. */
+  options?: { keep?: boolean; compare?: boolean },
 ) => void;
 
 /**

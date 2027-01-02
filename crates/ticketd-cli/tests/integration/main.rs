@@ -24,6 +24,7 @@ mod memory_command;
 mod output;
 mod path_errors;
 mod plan_records;
+mod plan_report;
 #[cfg(debug_assertions)]
 mod plugin_command;
 mod proposal_command;

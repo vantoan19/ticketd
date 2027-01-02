@@ -18,6 +18,7 @@ use crate::events::WorkspaceEvent;
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::git::{Hooks, command};
 use crate::managed_worktrees::WorktreeOwner;
+use crate::plan_reviews::SeenTicket;
 use crate::{
     AutomationAgent, ChangeBaseline, ChangeTarget, Error, NewManagedWorktree, PreparedWorktree,
     Status, StepAccess, Ticket, Workspace, read_ticket, write_scope,
@@ -43,6 +44,21 @@ pub(crate) const MIGRATION: Migration = Migration {
             Moves,
         ),
     ],
+};
+
+/// What the Agent's folder held when it was prepared: the report is about that, not
+/// about what is linked by the time it is given.
+pub(crate) const SAW: Migration = Migration {
+    id: "plan-reviews.run-saw",
+    requires: &["plan-reviews.runs"],
+    apply: |transaction| {
+        transaction.execute_batch(
+            "ALTER TABLE plan_report_runs ADD COLUMN saw TEXT;
+             ALTER TABLE plan_report_runs ADD COLUMN version TEXT;",
+        )?;
+        Ok(())
+    },
+    tables: &[],
 };
 
 fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
@@ -144,9 +160,8 @@ pub(crate) fn follow_review_choice(
     Ok(())
 }
 
-/// A ticket of a Plan moved on this computer. A report at work on another list of
-/// tickets stops; if the move closed the last open ticket, the report starts, once for
-/// each such list.
+/// A ticket of a Plan moved on this computer. If that closed the last open ticket, the
+/// report starts, once for each such list.
 pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error> {
     let moved: Option<(Option<String>, String)> = connection
         .prepare_cached("SELECT plan_id, status FROM tickets WHERE id = ?1 AND trashed = 0")?
@@ -155,7 +170,6 @@ pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<
     let Some((Some(plan), status)) = moved else {
         return Ok(false);
     };
-    stop_stale(connection, &plan)?;
     if status != Status::Done.to_string() {
         return Ok(false);
     }
@@ -188,21 +202,38 @@ pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<
     Ok(true)
 }
 
-/// Ends the runs that write about a list of tickets the Plan no longer holds.
-fn stop_stale(connection: &Connection, plan: &str) -> Result<(), Error> {
-    let list = crate::plan_reviews::ticket_list(connection, plan)?;
-    let stale = connection
-        .prepare_cached(
-            "SELECT r.id FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
-              WHERE p.plan_id = ?1 AND p.list <> ?2 AND r.outcome IS NULL
-                AND r.status IN ('queued', 'running')",
-        )?
-        .query_map(params![plan, list], |row| row.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    for run in stale {
+/// Ends the runs that write about a list of tickets their Plan no longer holds,
+/// whoever changed it: a move here, on another computer, or the Trash.
+pub(crate) fn stop_stale(connection: &Connection) -> Result<(), Error> {
+    for run in stale(connection)? {
         end(connection, &run, Cause::TurnedOff)?;
     }
     Ok(())
+}
+
+/// Those runs. Sync can bring a second visit of Done and no move to tell of it.
+pub(crate) fn stale(connection: &Connection) -> Result<Vec<String>, Error> {
+    let live = connection
+        .prepare_cached(
+            "SELECT r.id, p.plan_id, p.list
+               FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
+              WHERE r.outcome IS NULL AND r.status IN ('queued', 'running')",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut stale = Vec::new();
+    for (run, plan, list) in live {
+        if crate::plan_reviews::ticket_list(connection, &plan)? != list {
+            stale.push(run);
+        }
+    }
+    Ok(stale)
 }
 
 /// Puts the report's run in line. One that starts by itself waits as long as Undo shows.
@@ -251,6 +282,79 @@ pub struct ReportWriting {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
+    /// In line to start by itself, so Undo still keeps it from starting.
+    pub starting: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// A Plan whose report can start by itself, and whether it does on this computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportSwitch {
+    pub plan_id: String,
+    pub plan: String,
+    pub agent: String,
+    pub on: bool,
+}
+
+/// The name of an Agent whose app a person drives, which writes no report alone.
+pub(crate) fn needs_driving(connection: &Connection, agent: &str) -> Result<Option<String>, Error> {
+    let agent = step_agent(connection, agent)?;
+    Ok((!runs_unattended(&agent)).then_some(agent.settings.name))
+}
+
+impl Workspace {
+    /// The Plans reviewed once, by name, as Settings lists their switches.
+    pub fn plan_report_switches(&self) -> Result<Vec<ReportSwitch>, Error> {
+        self.read(|workspace| {
+            let connection = &workspace.connection;
+            let plans = connection
+                .prepare_cached("SELECT id, name FROM plans WHERE archived = 0 ORDER BY name, id")?
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut switches = Vec::new();
+            for (plan_id, plan) in plans {
+                if !crate::plan_reviews::reviewed_once(connection, &plan_id)? {
+                    continue;
+                }
+                let Some(agent) = crate::plan_reviews::report_agent(connection, &plan_id)? else {
+                    continue;
+                };
+                let agent = match step_agent(connection, &agent) {
+                    Err(Error::AutomationAgentNotFound(_)) => continue,
+                    other => other?,
+                };
+                if !runs_unattended(&agent) {
+                    continue;
+                }
+                let on = starts_here(connection, &plan_id)?;
+                switches.push(ReportSwitch {
+                    plan_id,
+                    plan,
+                    agent: agent.settings.name,
+                    on,
+                });
+            }
+            Ok(switches)
+        })
+    }
+
+    /// Switches a Plan's report on or off on this computer. Only a person does.
+    pub fn switch_plan_report(&mut self, plan: &str, on: bool) -> Result<(), Error> {
+        write_scope::run(&self.connection, |scope| {
+            if !crate::workflows::outcomes::person_decides(scope, None)? {
+                return Err(Error::ProjectStatus(
+                    "Only a person switches a Plan's report, in ticketd.".into(),
+                ));
+            }
+            follow_review_choice(
+                scope,
+                plan,
+                on && crate::plan_reviews::reviewed_once(scope, plan)?,
+            )
+        })
+    }
 }
 
 /// The newest start of this Plan's report here, while it still has something to say.
@@ -258,7 +362,7 @@ pub(crate) fn writing(connection: &Connection, plan: &str) -> Result<Option<Repo
     Ok(connection
         .prepare_cached(
             "SELECT r.id, p.chat_id, r.status, COALESCE(r.reason, ''), r.attention_cleared,
-                    r.outcome IS NOT NULL
+                    r.outcome IS NOT NULL, r.by_hand
                FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
               WHERE p.plan_id = ?1 ORDER BY r.rowid DESC LIMIT 1",
         )?
@@ -274,6 +378,7 @@ pub(crate) fn writing(connection: &Connection, plan: &str) -> Result<Option<Repo
                     run: row.get(0)?,
                     chat_id: row.get(1)?,
                     stopped,
+                    starting: status == "queued" && !row.get::<_, bool>(6)?,
                 }),
             )
         })
@@ -292,6 +397,9 @@ pub(crate) struct ReportRun {
     reported: bool,
     chat_id: Option<String>,
     baseline: Option<String>,
+    /// The tickets and linked work the folder was prepared from.
+    saw: Option<String>,
+    version: Option<String>,
 }
 
 fn report_run(
@@ -302,7 +410,7 @@ fn report_run(
     Ok(connection
         .prepare_cached(&format!(
             "SELECT r.id, COALESCE(r.owner_name, 'Agent'), p.plan_id, p.agent_id, r.status,
-                    r.asked, r.outcome IS NOT NULL, p.chat_id, p.baseline
+                    r.asked, r.outcome IS NOT NULL, p.chat_id, p.baseline, p.saw, p.version
                FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
               WHERE {filter} = ?1 ORDER BY r.rowid DESC LIMIT 1"
         ))?
@@ -317,6 +425,8 @@ fn report_run(
                 reported: row.get(6)?,
                 chat_id: row.get(7)?,
                 baseline: row.get(8)?,
+                saw: row.get(9)?,
+                version: row.get(10)?,
             })
         })
         .optional()?)
@@ -341,8 +451,9 @@ fn command_line(plan: &str) -> String {
         "  ticketd plan report {plan} --brief \"The result in one line, then what proves it\" \\\n    \
          --point \"met|What was asked|What shows it|T-1\" --not-tried \"What you did not try\"\n\
          Give one --point for each point of the spec, or of the Plan's purpose: met, failed or \
-         not_tried. Name the ticket whose check or evidence is the proof; leave the last part out \
-         when there is none."
+         not_tried. The last part is the proof: the ticket whose check or evidence shows it, or \
+         file:ID for a File that does (`ticketd attachment list --ticket T-1`); leave it out when \
+         there is none."
     )
 }
 
@@ -386,6 +497,22 @@ fn first_message(
 
 fn reason(words: impl Into<String>) -> Error {
     Error::AutomationRun(words.into())
+}
+
+/// The tickets of a Plan and the work linked on them.
+pub(crate) type LookedAt = (Vec<SeenTicket>, Vec<String>);
+
+impl ReportRun {
+    /// The tickets and linked work this run's report is about.
+    pub(crate) fn looked_at(&self) -> Result<Option<LookedAt>, Error> {
+        let (Some(saw), Some(version)) = (&self.saw, &self.version) else {
+            return Ok(None);
+        };
+        Ok(Some((
+            serde_json::from_str(saw)?,
+            serde_json::from_str(version)?,
+        )))
+    }
 }
 
 impl Workspace {
@@ -586,6 +713,8 @@ impl Workspace {
             })?;
             return Ok(RunAction::Ended);
         }
+        // Read before the folder is made, so what is linked meanwhile counts as newer.
+        let (saw, version) = crate::plan_reviews::looked_at(&self.connection, &run.plan)?;
         let done = done_tickets(&self.connection, &run.plan)?;
         // All of this runs Git, so never under the write lock.
         let folder = match self.prepare_plan_folder(&run.plan, &done) {
@@ -646,8 +775,15 @@ impl Workspace {
                 params![chat.id, run_id],
             )?;
             connection.execute(
-                "UPDATE plan_report_runs SET chat_id = ?2, baseline = ?3 WHERE run_id = ?1",
-                params![run_id, chat.id, baseline],
+                "UPDATE plan_report_runs SET chat_id = ?2, baseline = ?3, saw = ?4, version = ?5
+                  WHERE run_id = ?1",
+                params![
+                    run_id,
+                    chat.id,
+                    baseline,
+                    serde_json::to_string(&saw)?,
+                    serde_json::to_string(&version)?
+                ],
             )?;
             connection.execute(
                 "UPDATE automation_runs SET definition = ?2 WHERE id = ?1",

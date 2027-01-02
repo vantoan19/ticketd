@@ -85,6 +85,16 @@ impl Workspace {
         Ok(())
     }
 
+    /// An undone acceptance: the Plan's worktree stays.
+    pub(crate) fn forget_plan_report_accepted(&mut self, plan_id: &str) -> Result<(), Error> {
+        self.connection.execute(
+            "UPDATE disk_storage_plan_times SET accepted_at = NULL, revision = revision + 1
+              WHERE id = ?1 AND accepted_at IS NOT NULL",
+            [plan_id],
+        )?;
+        Ok(())
+    }
+
     pub fn keep_worktree(&mut self, id: Uuid, keep: bool) -> Result<(), Error> {
         self.connection.execute(
             "INSERT INTO disk_storage_worktree_preferences(id, keep)
