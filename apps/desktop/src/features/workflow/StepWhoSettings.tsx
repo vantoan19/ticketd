@@ -1,4 +1,4 @@
-import { useContext, useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import { open as chooseFolder } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -63,7 +63,20 @@ export function StepWhoSettings({
   busy,
   project,
   save,
+  draft: template,
 }: {
+  /**
+   * Set when the step belongs to a template being built: its own Agents, and
+   * nothing about this computer.
+   */
+  draft?:
+    | {
+        agents: readonly Agent[];
+        note: string | undefined;
+        /** When its Agent starts, shown with the access it asks for. */
+        starting?: ReactNode;
+      }
+    | undefined;
   step: StepOwnerEntries & OutcomeStepEntries & { kind?: TicketStatus };
   busy: boolean;
   /** The Project whose steps are shown; none for the Workspace's. */
@@ -73,7 +86,8 @@ export function StepWhoSettings({
     saved: () => void,
   ) => void;
 }) {
-  const agents = useRead(agentsRead, null).value ?? [];
+  const saved = useRead(agentsRead, null, { active: !template }).value;
+  const agents = template?.agents ?? saved ?? [];
   const catalog = useHarnessCatalog();
   const statusOf = useHarnessStatus();
   const settings = useContext(SettingsNavigation);
@@ -94,7 +108,9 @@ export function StepWhoSettings({
   const app = chosen && appOf(chosen);
   const appName = app?.name ?? chosen?.runs_with.harness;
   const notSetUp =
-    chosen && !harnessStanding(statusOf(chosen.runs_with.harness)).usable;
+    !template &&
+    chosen &&
+    !harnessStanding(statusOf(chosen.runs_with.harness)).usable;
   const noFolder = chosen && project && !project.path;
 
   function changeOwner(value: string) {
@@ -149,6 +165,7 @@ export function StepWhoSettings({
   }
 
   const note = owner?.kind === "agent" && [
+    template?.note,
     ACCESS.find(({ value }) => value === owner.access)?.does,
     app &&
       app.unattended !== null &&
@@ -216,7 +233,9 @@ export function StepWhoSettings({
             {agents.length > 0 && (
               <>
                 <SelectGroup>
-                  <SelectLabel>Personal Agents</SelectLabel>
+                  <SelectLabel>
+                    {template ? "Its Agents" : "Personal Agents"}
+                  </SelectLabel>
                   {agents.map((agent) => (
                     <SelectItem key={agent.id} value={`agent:${agent.id}`}>
                       <span className="wf-who-choice">
@@ -344,6 +363,7 @@ export function StepWhoSettings({
           <p className="flow-panel-note">
             {note && note.filter(Boolean).join(" ")}
           </p>
+          {template?.starting}
         </>
       )}
       {(owner?.kind === "agent" || owner?.kind === "holder") && (
@@ -356,9 +376,14 @@ export function StepWhoSettings({
               value={says}
               disabled={busy}
               onChange={(event) => setDraft(event.currentTarget.value)}
+              // A template's draft saves itself.
+              onBlur={() => {
+                if (template && draft !== undefined && says !== step.says)
+                  save({ says }, () => setDraft(undefined));
+              }}
             />
           </label>
-          {draft !== undefined && draft !== (step.says ?? "") && (
+          {!template && draft !== undefined && draft !== (step.says ?? "") && (
             <Button
               size="sm"
               variant="outline"

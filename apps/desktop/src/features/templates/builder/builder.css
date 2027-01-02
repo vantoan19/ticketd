@@ -1,0 +1,240 @@
+/* The template builder, drawn as in design version 9. It takes the window: the
+   Settings sections are out of the way until you go back. */
+body:has(.tpl-builder) aside.settings-nav {
+  display: none;
+}
+
+.settings-page:has(> .tpl-builder) {
+  display: flex;
+  overflow: hidden;
+}
+
+.tpl-builder {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  container: builder / inline-size;
+}
+
+.tpl-crumb {
+  color: var(--muted-foreground);
+}
+
+.tpl-draft {
+  font-size: var(--text-ui);
+  color: var(--muted-foreground);
+}
+
+.tpl-builder-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.tpl-builder-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.tpl-builder-main > .tpl-window-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--border);
+}
+
+.tpl-builder-main .tpl-types {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tpl-builder-main .tpl-canvas {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tpl-builder-main > .tpl-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tpl-builder-body > .flow-panel {
+  display: flex;
+  width: 360px;
+  flex: none;
+  min-height: 0;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--border);
+}
+
+.tpl-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-panel-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.tpl-builder .tpl-row {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.tpl-row > small {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.tpl-builder .tpl-add {
+  align-self: flex-start;
+}
+
+.tpl-field-row {
+  grid-template-columns: minmax(0, 96px) minmax(0, 1fr) auto;
+}
+
+.tpl-value {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tpl-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tpl-swatch {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-full);
+}
+.tpl-swatch[data-state="checked"] {
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+
+.tpl-missing {
+  max-width: 360px;
+}
+
+.tpl-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--recessed);
+}
+
+.tpl-hint {
+  margin: auto;
+  color: var(--muted-foreground);
+}
+
+.tpl-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+.tpl-empty h2 {
+  font-size: var(--text-title);
+  font-weight: 500;
+}
+.tpl-empty p {
+  max-width: 420px;
+  color: var(--muted-foreground);
+}
+
+.tpl-empty-art {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-block-end: 24px;
+}
+.tpl-empty-art > span,
+.tpl-empty-art > i,
+.tpl-empty-art > b {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--radius-full);
+  border: 2px dashed var(--border);
+}
+.tpl-empty-art > span {
+  border: 0;
+  background: var(--foreground);
+  color: var(--background);
+}
+.tpl-empty-art > b {
+  width: 120px;
+  height: 120px;
+  border-radius: var(--radius-card);
+  color: var(--muted-foreground);
+}
+
+.tpl-own-art {
+  display: grid;
+  aspect-ratio: 2 / 1;
+  place-items: center;
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.tpl-draft-card {
+  position: relative;
+  list-style: none;
+}
+.tpl-draft-card > .cover {
+  width: 100%;
+}
+.tpl-draft-card > button:last-child {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  background: var(--surface);
+}
+
+.tpl-shelf-title {
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+
+/* Narrow: the Workflow on top, what belongs to it below. */
+@container builder (width < 760px) {
+  .tpl-builder-body {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .tpl-builder-main {
+    flex: none;
+    height: 360px;
+  }
+  .tpl-builder-body > .flow-panel {
+    width: auto;
+    min-height: 320px;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}

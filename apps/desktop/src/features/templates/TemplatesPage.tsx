@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { SearchInput } from "@/components/ui/search-input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -6,6 +6,7 @@ import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
 import type { Project } from "@/lib/api/client";
 import { takeAskedTemplate } from "./added";
+import { useBuilder } from "./builder/useBuilder";
 import { useTemplateLibrary } from "./api";
 import { RouteArt } from "./RouteArt";
 import { CATEGORIES, type Template } from "./template-file";
@@ -26,7 +27,9 @@ export function TemplatesPage({
   const templates = library.value ?? [];
   const chosen = templates.find(({ id }) => id === open);
   const meta = sectionMeta("templates");
+  const builder = useBuilder(projects);
 
+  if (builder.page) return builder.page;
   if (chosen)
     return (
       <TemplatePreviewPage
@@ -35,6 +38,7 @@ export function TemplatesPage({
         projects={projects}
         meta={meta}
         onBack={() => setOpen(null)}
+        actions={builder.customize(chosen)}
       />
     );
 
@@ -47,7 +51,7 @@ export function TemplatesPage({
   );
 
   return (
-    <SettingsPage {...meta}>
+    <SettingsPage {...meta} endSlot={builder.action}>
       <div className="tpl tpl-page">
         {library.failure && (
           <FailureAlert failure={library.failure} onRetry={library.retry} />
@@ -71,7 +75,12 @@ export function TemplatesPage({
             />
           </div>
         </div>
-        <Covers templates={shown} onOpen={setOpen} />
+        {!words && category === ALL && builder.shelf}
+        <Covers
+          templates={shown}
+          onOpen={setOpen}
+          last={!words && category === ALL && builder.tile}
+        />
         {library.value && !shown.length && (
           <p className="text-muted-foreground">
             {templates.length
@@ -87,9 +96,12 @@ export function TemplatesPage({
 function Covers({
   templates,
   onOpen,
+  last,
 }: {
   templates: readonly Template[];
   onOpen: (id: string) => void;
+  /** The tile that ends the library. */
+  last?: ReactNode;
 }) {
   return (
     <div className="covers">
@@ -109,6 +121,7 @@ function Covers({
           {template.data.for && <small>{template.data.for}</small>}
         </button>
       ))}
+      {last}
     </div>
   );
 }

@@ -54,7 +54,9 @@ export function StepSettings({
   outcomes,
   who,
   disclosure,
+  deleteLabel = "Delete status",
 }: {
+  deleteLabel?: string;
   starts: ReactNode;
   outcomes?: ReactNode;
   who?: ReactNode;
@@ -215,7 +217,8 @@ export function StepSettings({
       <div className="flow-panel-section wf-panel-end">
         <Button variant="ghost" size="sm" disabled={needed} onClick={onDelete}>
           <DesktopIcon name="Trash2" data-icon="inline-start" />
-          Delete status{item.tickets > 0 && "…"}
+          {deleteLabel}
+          {item.tickets > 0 && "…"}
         </Button>
         {needed && (
           <p className="flow-panel-note">

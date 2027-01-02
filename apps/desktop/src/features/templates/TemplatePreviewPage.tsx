@@ -30,11 +30,17 @@ export function TemplatePreviewPage({
   projects,
   meta,
   onBack,
+  banner,
+  actions,
 }: {
   template: Template;
   projects: readonly Project[];
   meta: SettingsPageMeta;
   onBack: () => void;
+  /** Said above the template, such as where an opened file came from. */
+  banner?: ReactNode;
+  /** More actions beside "Use this template". */
+  actions?: ReactNode;
 }) {
   const [view, setView] = useState<View>("how");
   const [type, setType] = useState(template.data.types[0]?.name);
@@ -84,13 +90,17 @@ export function TemplatePreviewPage({
       lede={template.data.for}
       drillIn={{ parent: meta.label, onBack }}
       headerAction={
-        <Button type="button" size="compact" onClick={() => setUsing(true)}>
-          Use this template
-        </Button>
+        <>
+          {actions}
+          <Button type="button" size="compact" onClick={() => setUsing(true)}>
+            Use this template
+          </Button>
+        </>
       }
     >
       <div className="tpl tpl-page">
         {failure && <FailureAlert failure={failure} />}
+        {banner}
         <div className="tpl-lead">
           <p>
             {plural(counts.types, "type")} ·{" "}

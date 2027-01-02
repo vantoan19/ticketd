@@ -2274,7 +2274,7 @@ impl Workspace {
     }
 
     /// Trashed state for each existing reference in `refs`, in a single cached query.
-    /// Missing references are absent from the returned map.
+    /// TemplateMissing references are absent from the returned map.
     pub fn ticket_trashed_by_references<'a>(
         &self,
         refs: impl IntoIterator<Item = &'a str>,
@@ -2366,8 +2366,9 @@ pub use workflow_runs::{CheckRecord, PlaceCheck};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,
-    TemplateChoice, TemplateEntry, TemplateError, TemplateFrom, TemplatePart, TemplatePreview,
-    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate, built_in_templates,
+    TemplateChoice, TemplateEntry, TemplateError, TemplateFrom, TemplateMissing, TemplatePart,
+    TemplatePreview, TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate,
+    built_in_templates,
 };
 
 mod workflows;
