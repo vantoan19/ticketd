@@ -13,6 +13,28 @@ Native Chats are available at launch for your installed harnesses (**Claude Code
 2. Open **Chats → New Chat**, choose a harness, a working folder (or Project checkout), and optionally link tickets, Documents, or a Plan.
 3. Send a message. Your harness runs a **Turn**, displaying normalized **Steps**, **Progress notes**, and **Turn reports** (reasoning, plan, changed files, context usage when reported).
 
+### Hand off a Chat or switch Harnesses
+
+An **Agent** is a saved profile with its own role and instructions. A **Harness** is the installed program that runs the work, such as Codex, Claude Code, or Antigravity.
+
+1. **Pick.** Open the recipient menu in the message box and choose **Hand off to Agent**, then pick the Agent who should take over. To switch Harnesses, open the model picker and choose a model under another Harness. The Chat menu also offers **Hand off to Agent** and **Switch Harness** when available. If an option is unavailable, read the reason beside it.
+2. **Write.** Use the same message box to say what should happen next. Any text already there stays. The line above the draft names who will take over and when. Open **What Reviewer gets** (with your chosen destination's name) to see what will go with the message. You can edit excerpts or leave them out. The panel also shows what the destination can open under its existing access, including the folder, linked records, visible terminals, and connected services. Leaving out a record only changes what goes with the message.
+3. **Send.** Use **Send**, or **Queue** while a Turn is running. This authorizes the handoff. The message waits above the box until ticketd confirms that the outgoing work has ended, then starts the destination in a fresh session.
+
+The Chat keeps its history, links, and working folder or worktree. A divider shows the change once the destination accepts the message. Under that message, expand the count of things sent with it to see the context that went along. After a handoff, follow-ups go to the new Agent. A Harness switch keeps the same Agent and uses the new Harness for this Chat only. A Chat without a saved Agent can switch Harnesses too.
+
+Earlier queued messages stay on hold. Expand the messages on hold to edit them, remove them, or send them individually to the current recipient. Handoff and Harness switching are available in Chats you control. If an Automation owns the Chat, take it over from **Automations** first.
+
+#### While the message waits
+
+- **Take over now** or **Switch now** asks ticketd to stop the current Turn and wait for any outstanding work. Existing file edits and changes already made to outside services stay in place. To change or cancel the waiting message, use the pencil to bring it back to the message box or **Remove** to discard it.
+- If you press **Stop** on the Chat or quit ticketd, the handoff message stays saved. Use **Start** followed by the destination's name on the waiting row when you are ready. If the Turn fails or hits a usage limit, follow the action on the row. Use **Sign in** if the destination is signed out or **Choose folder** if the working folder moved.
+- If the row says the destination may have started, use **Check again** to look for confirmation. **Stop waiting** sets the attempt aside while ticketd confirms the destination has stopped. **Try again** is available when the destination refused the message before accepting it.
+
+#### Switch after a usage limit
+
+Choose **Switch Harness** on the usage-limit card or scheduled restart row, pick the new Harness, and send your next instruction. The message box tells you if sending will cancel a scheduled restart on the previous Harness.
+
 ### Review files in Chat
 
 Select a file in a message to read it beside the conversation. You can keep typing while you read. In a narrow window, the file opens in a drawer. Use **Previous file** and **Next file** to move between files in the same message.

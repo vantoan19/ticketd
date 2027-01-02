@@ -41,3 +41,9 @@
 .ui-menu [data-slot="dropdown-menu-check"] svg {
   color: var(--foreground);
 }
+
+/* Keep the parent mounted so Back can restore focus to the opening row. */
+.ui-menu[data-covered] {
+  opacity: 0;
+  pointer-events: none;
+}

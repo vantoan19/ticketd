@@ -1,5 +1,7 @@
 //! Authenticated Connector discovery, dispatch, and result pickup.
 
+mod access;
+pub use access::ChatService;
 mod automation;
 pub use automation::AutomationConnector;
 mod changes;
@@ -1032,11 +1034,7 @@ impl ReadBroker {
         };
         let connector = canonical.as_str();
         let tool = tool.trim();
-        let Some(shape) = server
-            .tools()
-            .into_iter()
-            .find(|entry| entry.connector == connector && entry.tool == tool)
-        else {
+        let Some(shape) = read_shape(server.as_ref(), connector, tool) else {
             admission.refuse(
                 &format!("use {}", self.service_name(connector)),
                 "This connector has no reviewed tool with that name.",
@@ -1584,6 +1582,14 @@ struct ReadRequest {
     again: bool,
     id: Uuid,
     step_hint: Option<String>,
+}
+
+/// The read a call by this name reaches.
+fn read_shape(server: &dyn ReadServer, connector: &str, tool: &str) -> Option<ReadTool> {
+    server
+        .tools()
+        .into_iter()
+        .find(|entry| entry.connector == connector && entry.tool == tool)
 }
 
 fn present_tool(mut tool: ReadTool, aliases: &HashMap<String, String>) -> ReadTool {

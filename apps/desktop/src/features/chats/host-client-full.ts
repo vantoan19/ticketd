@@ -8,6 +8,14 @@ import { sectionSchema } from "@/lib/api/agent-requests";
 import { ticketAgentsSchema } from "@/features/chats/ticket-agents";
 import { chatOverviewSchema } from "@/features/chats/chat-overview";
 import {
+  handoverCheckSchema,
+  handoverChoicesSchema,
+  handoverPreviewSchema,
+  handoverSentSchema,
+  handoverSetAsideSchema,
+  takenBackSchema,
+} from "@/features/chats/handover/commands";
+import {
   ChatError,
   attentionChatsSchema,
   backgroundTaskOutputSchema,
@@ -97,6 +105,12 @@ const followedChatSchema = z.object({
   agent_name: z.string(),
 });
 
+const agentInputSchema = z.object({
+  message_id: z.string(),
+  agent_id: z.string(),
+  agent_name: z.string(),
+});
+
 const chatAgentsSchema = z.object({
   follows: followedChatSchema.nullish(),
   followed_by: z.array(followedChatSchema).optional(),
@@ -108,13 +122,8 @@ const chatAgentsSchema = z.object({
   skipped: z
     .array(z.object({ message_id: z.string(), excluded: z.array(z.string()) }))
     .optional(),
-  inputs: z.array(
-    z.object({
-      message_id: z.string(),
-      agent_id: z.string(),
-      agent_name: z.string(),
-    }),
-  ),
+  inputs: z.array(agentInputSchema),
+  unaddressed: z.array(agentInputSchema).optional(),
 });
 
 const failureSchema = z.object({
@@ -126,6 +135,7 @@ const failureSchema = z.object({
   prepared_worktree: worktreeFolderSchema
     .pick({ id: true, path: true })
     .optional(),
+  restart_at: z.string().optional(),
 });
 const invalidAttachment = z.object({
   code: z.literal("invalid_attachment"),
@@ -172,6 +182,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
             failure.data.code,
             failure.data.message,
             failure.data.prepared_worktree,
+            failure.data.restart_at,
           )
         : new ChatError(
             "failed",
@@ -478,6 +489,48 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(notes?.length && { notes }),
         ...(commentGuard && { commentGuard }),
       }),
+    handoverChoices: async (chatId) =>
+      handoverChoicesSchema.parse(
+        await call("chat_handover_choices", { chatId }),
+      ),
+    previewHandover: async (input) =>
+      handoverPreviewSchema.parse(
+        await call("preview_chat_handover", { input }),
+      ),
+    sendHandover: async (input) =>
+      z.string().parse(await call("send_chat_handover", { input })),
+    takeOverNow: async (handoverId) => {
+      await call("take_over_chat_now", { handoverId });
+    },
+    startHandover: async (handoverId, expectedRevision) => {
+      await call("start_chat_handover", { handoverId, expectedRevision });
+    },
+    takeBackHandover: async (handoverId) =>
+      takenBackSchema.parse(
+        await call("take_back_chat_handover", { handoverId }),
+      ),
+    checkHandover: async (chatId) =>
+      handoverCheckSchema.parse(await call("check_chat_handover", { chatId })),
+    cancelHandover: async (handoverId) => {
+      await call("cancel_chat_handover", { handoverId });
+    },
+    setAsideHandover: async (handoverId) =>
+      handoverSetAsideSchema.parse(
+        await call("set_aside_chat_handover", { handoverId }),
+      ),
+    stopHandoverWork: async (chatId, workId) =>
+      handoverCheckSchema.parse(
+        await call("stop_chat_handover_work", { chatId, workId }),
+      ),
+    handoverSent: async (handoverId) =>
+      handoverSentSchema.parse(
+        await call("chat_handover_sent", { handoverId }),
+      ),
+    sendHeld: async (input) => {
+      await call("chat_send_held", { input });
+    },
+    readWaitingReply: async (chatId, adviceId) =>
+      z.string().parse(await call("read_waiting_reply", { chatId, adviceId })),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input, commentGuard) =>

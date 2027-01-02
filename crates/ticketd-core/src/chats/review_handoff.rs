@@ -39,6 +39,9 @@ pub enum ReviewHandoff {
 struct Target {
     chat_id: String,
     native_session_id: String,
+    /// The person sent the held feedback to somebody: it is their own message now.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    released: bool,
 }
 
 const KEY_PREFIX: &str = "review-handoff:";
@@ -54,6 +57,28 @@ fn target(connection: &Connection, activity_id: &str) -> Result<Option<Target>, 
         return Ok(None);
     };
     Ok(Some(serde_json::from_str(&request)?))
+}
+
+/// The target of feedback that still belongs to the session that was credited.
+fn tied_target(connection: &Connection, activity_id: &str) -> Result<Option<Target>, Error> {
+    Ok(target(connection, activity_id)?.filter(|target| !target.released))
+}
+
+pub(super) fn is_tied(connection: &Connection, activity_id: &str) -> Result<bool, Error> {
+    Ok(tied_target(connection, activity_id)?.is_some())
+}
+
+/// Ends the tie to that session; the ticket's own state reads as withdrawn, as it
+/// does after an edit.
+pub(super) fn untie(connection: &Connection, activity_id: &str) -> Result<(), Error> {
+    if let Some(mut target) = tied_target(connection, activity_id)? {
+        target.released = true;
+        connection.execute(
+            "UPDATE request_outcomes SET request = ?2 WHERE id = ?1",
+            params![key(activity_id), serde_json::to_string(&target)?],
+        )?;
+    }
+    Ok(())
 }
 
 fn unavailable(
@@ -77,7 +102,10 @@ fn standing(
     activity_id: &str,
     chat_id: String,
 ) -> Result<ReviewHandoff, Error> {
-    let standing = read_message(connection, activity_id)?.map(|message| message.standing());
+    let released = target(connection, activity_id)?.is_some_and(|target| target.released);
+    let standing = read_message(connection, activity_id)?
+        .filter(|_| !released)
+        .map(|message| message.standing());
     Ok(match standing {
         Some(ChatInputStanding::Queued) => ReviewHandoff::Queued { chat_id },
         Some(ChatInputStanding::Delivered) => ReviewHandoff::Sent { chat_id },
@@ -90,8 +118,9 @@ fn standing(
 /// A review handoff's input uses the Activity ID, a Workspace-generated UUID. The
 /// receipt keeps its identity even after the person withdraws or edits the input.
 pub(crate) fn withdraw(connection: &Connection, activity_id: &str) -> Result<(), Error> {
-    if let Some(Target { chat_id, .. }) = target(connection, activity_id)?
-        && read_message(connection, activity_id)?.is_some_and(|message| message.queued)
+    if let Some(Target { chat_id, .. }) = tied_target(connection, activity_id)?
+        && read_message(connection, activity_id)?
+            .is_some_and(|message| message.queued || message.held)
     {
         delete_user_input(connection, activity_id)?;
         log(connection, &chat_id, "chat", &chat_id)?;
@@ -118,7 +147,7 @@ pub(super) fn require_original_session(
     chat: &Chat,
     message_id: &str,
 ) -> Result<(), Error> {
-    if let Some(target) = target(connection, message_id)?
+    if let Some(target) = tied_target(connection, message_id)?
         && (target.chat_id != chat.id
             || chat.native_session_id.as_deref() != Some(&target.native_session_id)
             || unavailable(connection, chat)?.is_some())
@@ -180,6 +209,7 @@ impl Workspace {
             let request = serde_json::to_string(&Target {
                 chat_id: chat.id.clone(),
                 native_session_id,
+                released: false,
             })?;
             save_outcome(connection, &key(activity_id), &request, activity_id)?;
             trim(connection, &chat.id)?;
@@ -204,7 +234,7 @@ impl Workspace {
 
     /// Queue opening must preserve native history for this input.
     pub fn is_review_handoff(&self, message_id: &str) -> Result<bool, Error> {
-        Ok(target(&self.connection, message_id)?.is_some())
+        is_tied(&self.connection, message_id)
     }
 
     /// The running session can differ from the last session saved on the Chat.
@@ -213,7 +243,7 @@ impl Workspace {
         message_id: &str,
         native_session_id: Option<&str>,
     ) -> Result<(), Error> {
-        if let Some(target) = target(&self.connection, message_id)?
+        if let Some(target) = tied_target(&self.connection, message_id)?
             && Some(target.native_session_id.as_str()) != native_session_id
             && read_message(&self.connection, message_id)?.is_some()
         {
@@ -230,6 +260,7 @@ impl Workspace {
                     SELECT 1 FROM chat_messages m
                     JOIN request_outcomes r ON r.id = ?2 || m.id
                     WHERE m.chat_id = ?1 AND {QUEUED_CHAT_INPUT}
+                      AND COALESCE(json_extract(r.request, '$.released'), 0) = 0
                 )"
             ),
             params![chat_id, KEY_PREFIX],

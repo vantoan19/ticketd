@@ -25,7 +25,8 @@ export function ResumeDialog({
   open,
   onOpenChange,
   harness,
-  messageCount,
+  messageCount: all,
+  sinceHandover,
   onResume,
   onPickMessages,
   pickReturnFocus,
@@ -34,6 +35,8 @@ export function ResumeDialog({
   onOpenChange: (open: boolean) => void;
   harness: string;
   messageCount: number;
+  /** In a Chat that was handed over, the only messages a new session is given. */
+  sinceHandover?: number | undefined;
   onResume: (history: HistorySelection) => Promise<void>;
   /** "Let me pick messages…" hands over to the transcript's pick mode. */
   onPickMessages: () => void;
@@ -42,6 +45,7 @@ export function ResumeDialog({
   const [choice, setChoice] = useState<Choice>("last_response");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<FailureDescription | null>(null);
+  const messageCount = sinceHandover ?? all;
   const recent = Math.min(RECENT, messageCount);
   const choices: { id: Choice; label: string; hint?: string }[] = [
     {
@@ -60,8 +64,15 @@ export function ResumeDialog({
       : []),
     {
       id: "all",
-      label: "Text from the whole conversation",
-      hint: `${messageCount} ${messageCount === 1 ? "message" : "messages"} in this Chat`,
+      ...(sinceHandover === undefined
+        ? {
+            label: "Text from the whole conversation",
+            hint: `${messageCount} ${messageCount === 1 ? "message" : "messages"} in this Chat`,
+          }
+        : {
+            label: "Text since the handoff",
+            hint: `${messageCount} ${messageCount === 1 ? "message" : "messages"} since then`,
+          }),
     },
     { id: "picked", label: "Let me pick messages…" },
   ];

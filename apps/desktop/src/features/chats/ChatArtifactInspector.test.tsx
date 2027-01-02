@@ -32,6 +32,11 @@ import {
   createMockChatClient,
   type MockChat,
 } from "@/features/chats/mock-client";
+import { pickHandover } from "@/features/chats/handover/use-handover";
+import {
+  handoverSituation,
+  SITUATION_PARTIES,
+} from "@/features/chats/handover/situations";
 import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { useChatFeature } from "@/features/chats/use-chats";
 import { closeBackLayer } from "@/lib/back-layers";
@@ -872,6 +877,107 @@ test("Maximize hides center stream with inert, shares live draft in floating com
   );
 });
 
+test("the small composer over a maximized inspector hands off as the main one does", async () => {
+  const user = userEvent.setup();
+  const { client } = setup(inspectorChat());
+  const sendHandover = vi.spyOn(client, "sendHandover");
+  const send = vi.spyOn(client, "send");
+  await openChat("Inspector conversation", 1600);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", { name: "Tabs" });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
+  );
+  const choices = await client.handoverChoices!("chat-insp");
+  act(() =>
+    pickHandover(client, "chat-insp", choices.agents[0]!.to, choices.from),
+  );
+
+  const pill = within(
+    inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+  );
+  expect(await pill.findByText(/takes over with this message/)).toBeTruthy();
+  const box = pill.getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(box, { target: { value: "Check the retry." } });
+  fireEvent.keyDown(box, { key: "Enter" });
+
+  await waitFor(() => expect(sendHandover).toHaveBeenCalledTimes(1));
+  expect(sendHandover.mock.calls[0]![0]).toMatchObject({
+    text: "Check the retry.",
+    to: { agent_id: "mock-reviewer" },
+  });
+  expect(send).not.toHaveBeenCalled();
+});
+
+test.each(["Reviewer", "Codex"])(
+  "the Full access alert in a maximized inspector names %s",
+  async (recipient) => {
+    const user = userEvent.setup();
+    const { client } = setup(inspectorChat());
+    await openChat("Inspector conversation", 1600);
+    const rail = await screen.findByRole("complementary", {
+      name: "Chat details",
+    });
+    await user.click(
+      within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+    );
+    const inspector = await screen.findByRole("complementary", {
+      name: "Tabs",
+    });
+    await user.click(
+      within(inspector).getByRole("button", { name: "Expand Tabs" }),
+    );
+
+    const choices = await client.handoverChoices!("chat-insp");
+    const plain = recipient === "Codex";
+    const from = plain ? { ...choices.from, agent: undefined } : choices.from;
+    const to = plain
+      ? { ...choices.harnesses[0]!.to, agent: undefined }
+      : choices.agents[0]!.to;
+    act(() => pickHandover(client, "chat-insp", to, from));
+
+    const pill = within(
+      inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+    );
+    const normalPermission = plain ? "Codex settings" : "Ask before edits";
+    const permission = await pill.findByRole("button", {
+      name: new RegExp(`^Permissions: ${normalPermission}`),
+    });
+    fireEvent.keyDown(permission, { key: "Enter" });
+    fireEvent.click(
+      await screen.findByRole("menuitemradio", { name: /^Full access/ }),
+    );
+    const alert = await screen.findByRole("alertdialog", {
+      name: "Allow full access?",
+    });
+    expect
+      .soft(alert.textContent)
+      .toContain(
+        `${recipient} could change files and run commands without asking`,
+      );
+    fireEvent.click(
+      within(alert).getByRole("button", { name: "Allow full access" }),
+    );
+    expect(
+      await pill.findByRole("button", { name: /^Permissions: Full access/ }),
+    ).toBeTruthy();
+
+    // Even on the same Harness, the next destination needs its own approval.
+    const other = { ...to, agent: choices.agents[1]!.to.agent };
+    act(() => pickHandover(client, "chat-insp", other, from));
+    expect(
+      await pill.findByRole("button", {
+        name: new RegExp(`^Permissions: ${normalPermission}`),
+      }),
+    ).toBeTruthy();
+  },
+);
+
 test.each([false, true])(
   "a maximized Artifact inspector keeps the unsent draft during recovery (can restore: %s)",
   async (canRestore) => {
@@ -1271,6 +1377,99 @@ test("re-clicking an already-active artifact from transcript while viewing Ticke
   await user.keyboard("{Enter}");
   expect(
     within(inspector).getByRole("tab", { name: "T-KQ29", selected: true }),
+  ).toBeTruthy();
+});
+
+test("the floating composer sends Builder's answer while Reviewer waits", async () => {
+  const base = inspectorChat();
+  const handover = handoverSituation("queued", {
+    to: {
+      ...SITUATION_PARTIES.security,
+      agent: SITUATION_PARTIES.reviewer.agent,
+    },
+  });
+  const { client } = setup({
+    chat: {
+      ...base.chat,
+      harness: SITUATION_PARTIES.builder.harness,
+      activity: "waiting",
+      turn_running: true,
+      handover,
+    },
+    items: [
+      ...(base.items ?? []),
+      {
+        id: "req-question",
+        kind: "request",
+        request: "question",
+        title: "Builder asks what to do when Redis is unreachable",
+        options: [{ id: "open", label: "Fail open" }],
+        free_text: true,
+        state: "pending",
+        at: "2026-12-08T12:00:00Z",
+      },
+    ],
+  });
+  const answer = vi.spyOn(client, "answer");
+  const queue = vi.spyOn(client, "queue");
+  const send = vi.spyOn(client, "send");
+  const sendHandover = vi.spyOn(client, "sendHandover");
+  const user = userEvent.setup();
+  await openChat("Inspector conversation", 1600);
+  const rail = await screen.findByRole("complementary", {
+    name: "Chat details",
+  });
+  await user.click(
+    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
+  );
+  const inspector = await screen.findByRole("complementary", { name: "Tabs" });
+  await user.click(
+    within(inspector).getByRole("button", { name: "Expand Tabs" }),
+  );
+  const floating = within(
+    inspector.querySelector<HTMLElement>(".floating-composer-pill")!,
+  );
+  const box = floating.getByRole("textbox") as HTMLTextAreaElement;
+  const text = "Wait up to ten seconds";
+  expect(box.placeholder).toBe("Answer, or pick above");
+  box.focus();
+  await user.keyboard(text);
+  expect(floating.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    false,
+  );
+  expect(
+    floating.getByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  expect(
+    within(floating.getByRole("group", { name: "Harness settings" })).getByRole(
+      "button",
+      { name: /^Codex/ },
+    ),
+  ).toBeTruthy();
+  await user.keyboard("{Enter}");
+
+  await waitFor(() =>
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      "chat-insp",
+      "req-question",
+      { text },
+    ),
+  );
+  expect(queue).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(sendHandover).not.toHaveBeenCalled();
+  expect((await client.openChat("chat-insp")).chat.queue).toEqual([]);
+  await waitFor(() => expect(box.placeholder).toBe("Reply to Reviewer…"));
+  expect(box.getAttribute("aria-label")).toBe("Reply to Reviewer…");
+  expect(
+    floating.getByText("Reviewer takes over after this turn"),
+  ).toBeTruthy();
+  expect(
+    within(floating.getByRole("group", { name: "Harness settings" })).getByRole(
+      "button",
+      { name: /^Claude Code/ },
+    ),
   ).toBeTruthy();
 });
 

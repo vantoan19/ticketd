@@ -208,7 +208,6 @@ import {
 import {
   addressedItems,
   onlyAgent,
-  recipientsByMessage,
   type ChatAgents,
   type ComposerContext,
 } from "@/features/chats/recipient";
@@ -230,6 +229,18 @@ import {
   draftOf,
   type SaveResult,
 } from "@/features/chats/drafts";
+import { HandoverChatContext } from "@/features/chats/handover/chat-context";
+import {
+  HeldMessages,
+  HeldReplyStatus,
+  PrivateReplies,
+} from "@/features/chats/handover/Afterwards";
+import {
+  HandOffRows,
+  SwitchHarnessButton,
+} from "@/features/chats/handover/HandoverMenu";
+import { useChatHandover } from "@/features/chats/handover/use-chat-handover";
+import { useContinuePrefill } from "@/features/chats/handover/use-continue-prefill";
 import {
   clearQuotes,
   isComment,
@@ -460,6 +471,7 @@ export function ProblemNotice({
   flat = false,
   inPicker = false,
   canStop = false,
+  interrupted = false,
 }: {
   problem: Problem;
   harness: string;
@@ -471,6 +483,7 @@ export function ProblemNotice({
   inPicker?: boolean;
   /** Stop can still reach the agent. */
   canStop?: boolean;
+  interrupted?: boolean;
 }) {
   const notice = problemNotice(
     problem.path
@@ -529,7 +542,9 @@ export function ProblemNotice({
       (problem.past
         ? "The last turn stopped there; your work so far is kept."
         : "Your work so far is kept.")
-    : notice.body;
+    : interrupted
+      ? (problem.message ?? notice.body)
+      : notice.body;
   const content = (
     <>
       {inPicker ? (
@@ -866,6 +881,7 @@ function createInspectorComposerBridge() {
     | "accountNotice"
     | "agents"
     | "context"
+    | "handoff"
   >;
   let handlers: BridgeHandlers | null = null;
   let current: InspectorComposerBridge | null = null;
@@ -908,6 +924,7 @@ function createInspectorComposerBridge() {
         current.stopping === state.stopping &&
         current.accountNotice === state.accountNotice &&
         current.context === state.context &&
+        current.handoff === state.handoff &&
         current.agents?.agents === state.agents?.agents &&
         current.agents?.elsewhere === state.agents?.elsewhere &&
         Boolean(current.onStop) === hasStop
@@ -1344,7 +1361,7 @@ function Conversation({
   const agentParts = useAgentChatParts(chat, all, chatAgents, homeAgent);
   const allRoot = textDeltaRoot(all);
   const rawAddressed = useMemo(() => {
-    const next = addressedItems(allRoot, recipientsByMessage(chatAgents));
+    const next = addressedItems(allRoot, chatAgents);
     return next.size === 0 ? EMPTY_ADDRESSED : next;
   }, [allRoot, chatAgents]);
   const [stableAddressed, setStableAddressed] = useState(EMPTY_ADDRESSED);
@@ -1356,9 +1373,13 @@ function Conversation({
   }
   // The running Turn answers whoever its latest input was for.
   const lastInput = lastOf(all, (item) => item.kind === "user");
-  const turnRecipient = turnRuns(chat)
-    ? ((lastInput && addressed.get(lastInput.id)?.id) ?? null)
-    : undefined;
+  const turnAgent = (lastInput && addressed.get(lastInput.id)?.id) ?? null;
+  // Once handed over, words that name nobody go to the Agent who took over.
+  const turnRecipient = !turnRuns(chat)
+    ? undefined
+    : chat.agent_name && turnAgent === chatAgents?.answering?.id
+      ? null
+      : turnAgent;
   const mentions = useMemo<ComposerMentions>(
     () => ({
       agents: chatAgents?.choices,
@@ -1438,6 +1459,11 @@ function Conversation({
   const paused =
     issue.paused ??
     (discussion && pending.length === 0 ? agentParts.paused : undefined);
+  const interruptedRecovery =
+    chat.activity === "interrupted" &&
+    problem?.kind === "failed" &&
+    problem.past === true;
+  const pausedForAdvice = paused === "Interrupted" && interruptedRecovery;
   let newestAnswer: string | undefined;
   // Results wait for a running turn to end; an answer that broke has its card.
   if (discussion && chat.activity !== "failed" && !chat.turn_running)
@@ -1522,6 +1548,7 @@ function Conversation({
   const question =
     shown?.request === "question" && shown.free_text ? shown : undefined;
   const draft = draftOf(client, id);
+  useContinuePrefill(chat, draft);
   const [editingBranch, setEditingBranch] = useState<{
     messageId: string;
     draft: ComposerDraft;
@@ -1900,7 +1927,7 @@ function Conversation({
         }, READ_THROUGH_MS);
       },
     });
-  const jumpToMessage = useEffectEvent((messageId: string) => {
+  const showMessage = (messageId: string) => {
     if (!root.current) return false;
     const escaped =
       typeof CSS !== "undefined" && typeof CSS.escape === "function"
@@ -1915,7 +1942,8 @@ function Conversation({
     if (reading.jump) reading.jump(target);
     else target.scrollIntoView?.({ block: "center" });
     return true;
-  });
+  };
+  const jumpToMessage = useEffectEvent(showMessage);
   const jumpedMessage = useRef(0);
   useEffect(() => {
     if (!messageTarget || jumpedMessage.current === messageTarget.n) return;
@@ -2464,33 +2492,6 @@ function Conversation({
     }
     void changeSetting(setting, value).catch(() => {});
   };
-  useLayoutEffect(() => {
-    if (!composerBridge) return;
-    composerBridge.set(
-      {
-        onSend: sendFromComposer,
-        onQueue: queueFromComposer,
-        ...(canStopFromComposer && { onStop: stopTurn }),
-        onChangeSetting: changeSetting,
-      },
-      {
-        agents: {
-          agents: chatAgents?.choices,
-          elsewhere: chatAgents?.elsewhere,
-        },
-        context,
-        answering,
-        ...(answering &&
-          question?.id !== undefined && {
-            answeringQuestion: question.id,
-          }),
-        questionPending: Boolean(questionDraft?.pending),
-        denied: denied && pending.length === 0,
-        stopping: chat.stopping || unconfirmedStart,
-        accountNotice: inspectorMaximized ? accountNotice : null,
-      },
-    );
-  });
   useLayoutEffect(
     () => () => {
       composerBridge?.set(null, null);
@@ -2630,9 +2631,6 @@ function Conversation({
     follow();
     if (fromKeyboard) messageBox.current?.focus();
   });
-  // Let styles read the composer mode without matching :has() across the
-  // transcript whenever the textarea changes.
-  const showComposer = !picked && !trashed && chat.has_composer && !paused;
   const openDockAsker = useSteady((agent: SubAgent, opener: string) =>
     showSubAgent(agent.id, opener),
   );
@@ -2801,6 +2799,88 @@ function Conversation({
       steadyResumeQueue,
     ],
   );
+  // The box a person is in: the small one over a maximized inspector, if shown.
+  const typingBox = useMemo(
+    () => ({
+      get current() {
+        return composerBridge?.store.inputRef.current ?? messageBox.current;
+      },
+    }),
+    [composerBridge],
+  );
+  const handoff = useChatHandover({
+    chat,
+    draft,
+    agents: chatAgents?.choices,
+    addresses: addressed,
+    turnRecipient,
+    messageBox: typingBox,
+    editing: Boolean(editingBranch),
+    run,
+    quietly,
+    onEditQueued: steadyEditQueued,
+    onRemoveQueued: steadyRemoveQueued,
+    onShow: (source) => {
+      if ("message" in source) showMessage(source.message);
+      else {
+        const turn = all.find(
+          (item) => item.kind === "turn" && item.turn_id === source.turn,
+        );
+        if (turn) showMessage(turn.id);
+      }
+    },
+    onFolderFailure: (reason) =>
+      setFailure(chatFailure(reason, "change the folder")),
+  });
+  const handingOff = handoff.picking || handoff.held;
+  const composerPaused = paused && !(pausedForAdvice && handingOff);
+  // Let styles read the composer mode without matching :has() across the
+  // transcript whenever the textarea changes.
+  const showComposer =
+    !picked && !trashed && chat.has_composer && !composerPaused;
+  const pausedCard = useRef<HTMLDivElement>(null);
+  const wasPickingFromPause = useRef(false);
+  useEffect(() => {
+    if (wasPickingFromPause.current && !handingOff) pausedCard.current?.focus();
+    wasPickingFromPause.current = pausedForAdvice && handoff.picking;
+  }, [handingOff, handoff.picking, pausedForAdvice]);
+  const heldForMenu = handoff.held || Boolean(editingBranch) || trashed;
+  const handoverChat = useMemo(
+    () => ({ chatId: id, held: heldForMenu }),
+    [id, heldForMenu],
+  );
+  /** Sending is the handoff: the words leave with it, or stay with why. */
+  const sendHandoff = (
+    send: NonNullable<typeof handoff.send>,
+    text: string,
+    linksToSend: LinkRef[],
+    attachmentsToSend?: ChatAttachmentInput[],
+  ) => {
+    if (hasCommentDraft)
+      return run(
+        Promise.reject(
+          new LineCommentSendError(
+            "To send these review comments, cancel the handoff and send them in this Chat. To hand off now, remove the comments from your draft.",
+          ),
+        ),
+        "send the message",
+      );
+    return run(
+      sent(
+        send(
+          quotedMessage(quotes, text),
+          [...linksToSend, ...quoteLinks(quotes)],
+          attachmentsToSend,
+        ).then((result) => {
+          if (result !== "keep_draft" && draft.belongsToWorkspace())
+            clearQuotes(id, quotes);
+          return result;
+        }),
+      ),
+      "send the message",
+      () => retrySend.current?.(),
+    );
+  };
   const steadyCancelBranchEdit = useSteady(cancelBranchEdit);
   const steadyAdoptTransfer = useSteady(() =>
     quietly(
@@ -2922,20 +3002,64 @@ function Conversation({
     ) =>
       editingBranch
         ? sendBranchFromComposer(text, linksToSend, attachmentsToSend)
-        : sendFromComposer(
-            text,
-            linksToSend,
-            attachmentsToSend,
-            recipient,
-            excluded,
-          ),
+        : handoff.send
+          ? sendHandoff(handoff.send, text, linksToSend, attachmentsToSend)
+          : sendFromComposer(
+              text,
+              linksToSend,
+              attachmentsToSend,
+              recipient,
+              excluded,
+            ),
   );
-  const steadyComposerQueue = useSteady(queueFromComposer);
+  const steadyComposerQueue = useSteady(
+    (...message: Parameters<typeof queueFromComposer>) =>
+      handoff.send
+        ? sendHandoff(handoff.send, message[0], message[1], message[2])
+        : queueFromComposer(...message),
+  );
+  const answeringQuestion =
+    answering && !handoff.picking ? question?.id : undefined;
+  const inlineQuestion = answeringForComposer ? answeringQuestion : undefined;
+  const handoffPlaceholder = inlineQuestion ? undefined : handoff.placeholder;
+  useLayoutEffect(() => {
+    if (!composerBridge) return;
+    composerBridge.set(
+      {
+        // It shares the draft, so it hands off whenever the main box would.
+        onSend: handoff.send
+          ? (text, links, attachments) =>
+              sendHandoff(handoff.send!, text, links, attachments)
+          : sendFromComposer,
+        onQueue: handoff.send
+          ? (text, links, attachments) =>
+              sendHandoff(handoff.send!, text, links, attachments)
+          : queueFromComposer,
+        ...(canStopFromComposer && { onStop: stopTurn }),
+        onChangeSetting: changeSetting,
+      },
+      {
+        agents: {
+          agents: chatAgents?.choices,
+          elsewhere: chatAgents?.elsewhere,
+        },
+        context,
+        answering,
+        answeringQuestion,
+        questionPending: !handoff.picking && Boolean(questionDraft?.pending),
+        denied: denied && pending.length === 0,
+        stopping: chat.stopping || unconfirmedStart,
+        accountNotice: inspectorMaximized ? accountNotice : null,
+        handoff: handingOff ? handoff : undefined,
+      },
+    );
+  });
   const steadySteerHead = useSteady(() => {
     const head = steerableQueued(chat);
     if (
       !editingBranch &&
       !recoverAccount &&
+      !handingOff &&
       head &&
       turnRuns(chat) &&
       (addressed.get(head.id)?.id ?? null) === turnRecipient
@@ -2973,6 +3097,16 @@ function Conversation({
       composerShortcutActive,
       steadyChangeSettingFromComposer,
     ],
+  );
+  const handoffLeading = !inlineQuestion && handoff.shownChat && (
+    <MemoComposerControls
+      agentName={handoff.destinationName}
+      chat={handoff.shownChat}
+      inputRef={messageBox}
+      openers={openers}
+      shortcutActive={composerShortcutActive}
+      onChange={(setting, value) => handoff.onSetting({ [setting]: value })}
+    />
   );
   const chatContext = chat.context;
   const composerBeforeStop = useMemo(
@@ -3157,20 +3291,29 @@ function Conversation({
                       folderPicker={folderPicker}
                     />
                   )
-                ) : paused ? (
-                  <Card variant="composer" data-agent-paused="">
+                ) : composerPaused ? (
+                  <Card
+                    variant="composer"
+                    data-agent-paused=""
+                    {...(pausedForAdvice && { ref: pausedCard, tabIndex: -1 })}
+                  >
                     <span>{paused}</span>
-                    {onDiscussion && (
-                      <Button
-                        type="button"
-                        variant="edge"
-                        size="control"
-                        onClick={onDiscussion}
-                      >
-                        <DesktopIcon name="MessageSquare" />
-                        Comment only
-                      </Button>
-                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {pausedForAdvice && (
+                        <SwitchHarnessButton chatId={id} size="compact" />
+                      )}
+                      {onDiscussion && (
+                        <Button
+                          type="button"
+                          variant="edge"
+                          size="control"
+                          onClick={onDiscussion}
+                        >
+                          <DesktopIcon name="MessageSquare" />
+                          Comment only
+                        </Button>
+                      )}
+                    </div>
                   </Card>
                 ) : (
                   // One composed tray (CH-22): the problem notice, the request, the
@@ -3305,6 +3448,7 @@ function Conversation({
                         </WaitingCard>
                       )}
                       {chat.continue_at &&
+                        !handingOff &&
                         (() => {
                           const full = scheduledContinueText(chat.continue_at);
                           const splitAt = full.indexOf(". ");
@@ -3330,6 +3474,7 @@ function Conversation({
                                 {rest}
                               </span>
                               <span className="chat-spacer" />
+                              <SwitchHarnessButton chatId={id} size="compact" />
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -3356,7 +3501,16 @@ function Conversation({
                           )}
                         />
                       )}
+                      <HeldReplyStatus chat={chat} />
+                      {!handingOff && (
+                        <PrivateReplies
+                          chat={chat}
+                          run={quietly}
+                          onLeft={() => messageBox.current?.focus()}
+                        />
+                      )}
                       {problem &&
+                        !handingOff &&
                         !needsCodexSignIn &&
                         issue.handles !== "problem" &&
                         !(
@@ -3369,7 +3523,14 @@ function Conversation({
                             onAction={onNotice}
                             resumeButton={resumeButton}
                             canStop={canStopFromComposer}
+                            interrupted={interruptedRecovery}
                             folderPicker={folderPicker}
+                            {...((problem.kind === "usage_limit" ||
+                              problem.kind === "failed") && {
+                              alternativeAction: (
+                                <SwitchHarnessButton chatId={id} />
+                              ),
+                            })}
                           />
                         )}
                       <MemoActivityDock
@@ -3395,51 +3556,88 @@ function Conversation({
                       />
                       {!inspectorMaximized && accountNotice}
                     </DockSlot>
-                    <MemoComposer
-                      retryRef={retrySend}
-                      key={
-                        editingBranch ? `branch:${editingBranch.messageId}` : id
-                      }
-                      inputRef={messageBox}
-                      placeholderFor={composerPlaceholderFor}
-                      placeholder={composerPlaceholder(
-                        chat,
-                        answeringForComposer,
-                        deniedWithoutPending,
-                        hasImages,
-                      )}
-                      draft={editingBranch ? editingBranch.draft : draft}
-                      allowEmptySubmit={branchHasKeptAttachments}
-                      hasLineComments={!isEditingBranch && hasCommentDraft}
-                      pictureComments={!isEditingBranch && hasPictureComments}
-                      hasQuotes={!isEditingBranch && quotes.length > 0}
-                      answeringQuestion={
-                        answeringForComposer ? question?.id : undefined
-                      }
-                      mentions={mentions}
-                      context={context}
-                      turnRecipient={turnRecipient}
-                      queue={composerQueue}
-                      above={composerAbove}
-                      controls={composerControlsFn}
-                      onSend={steadyComposerSend}
-                      {...(!isEditingBranch && {
-                        onQueue: steadyComposerQueue,
-                      })}
-                      onSteerHead={steadySteerHead}
-                      {...(canArrowUpFromEmpty && {
-                        onArrowUpFromEmpty: steadyArrowUpFromEmpty,
-                      })}
-                      {...(!isEditingBranch &&
-                        canStopFromComposer && { onStop: steadyStop })}
-                      stopLabel={stopWords(chat)}
-                      stopKey={turnRuns(chat)}
-                      stopping={chat.stopping || unconfirmedStart}
-                      leading={composerLeading}
-                      {...(composerBeforeStop && {
-                        beforeStop: composerBeforeStop,
-                      })}
-                    />
+                    <HandoverChatContext value={handoverChat}>
+                      <MemoComposer
+                        retryRef={retrySend}
+                        key={
+                          editingBranch
+                            ? `branch:${editingBranch.messageId}`
+                            : id
+                        }
+                        inputRef={messageBox}
+                        placeholderFor={
+                          handoffPlaceholder
+                            ? undefined
+                            : composerPlaceholderFor
+                        }
+                        placeholder={
+                          handoffPlaceholder ??
+                          composerPlaceholder(
+                            chat,
+                            answeringForComposer,
+                            deniedWithoutPending,
+                            hasImages,
+                          )
+                        }
+                        draft={editingBranch ? editingBranch.draft : draft}
+                        allowEmptySubmit={branchHasKeptAttachments}
+                        hasLineComments={!isEditingBranch && hasCommentDraft}
+                        pictureComments={!isEditingBranch && hasPictureComments}
+                        hasQuotes={!isEditingBranch && quotes.length > 0}
+                        answeringQuestion={inlineQuestion}
+                        mentions={mentions}
+                        context={context}
+                        turnRecipient={turnRecipient}
+                        addressed={handoff.addressed}
+                        queue={
+                          handoff.queue ??
+                          (chat.held?.length && !handoff.picking ? (
+                            <>
+                              <HeldMessages
+                                chat={chat}
+                                run={quietly}
+                                onEdit={steadyEditQueued}
+                                onRemove={steadyRemoveQueued}
+                                onLeft={() => messageBox.current?.focus()}
+                              />
+                              {composerQueue}
+                            </>
+                          ) : (
+                            composerQueue
+                          ))
+                        }
+                        above={
+                          <>
+                            {composerAbove}
+                            {handoff.line}
+                          </>
+                        }
+                        controls={
+                          handingOff && !inlineQuestion
+                            ? (text, hasAttachments) =>
+                                handoff.controls(text, hasAttachments) ??
+                                composerControlsFn(text, hasAttachments)
+                            : composerControlsFn
+                        }
+                        onSend={steadyComposerSend}
+                        {...(!isEditingBranch && {
+                          onQueue: steadyComposerQueue,
+                        })}
+                        onSteerHead={steadySteerHead}
+                        {...(canArrowUpFromEmpty && {
+                          onArrowUpFromEmpty: steadyArrowUpFromEmpty,
+                        })}
+                        {...(!isEditingBranch &&
+                          canStopFromComposer && { onStop: steadyStop })}
+                        stopLabel={stopWords(chat)}
+                        stopKey={turnRuns(chat)}
+                        stopping={chat.stopping || unconfirmedStart}
+                        leading={handoffLeading || composerLeading}
+                        {...(composerBeforeStop && {
+                          beforeStop: composerBeforeStop,
+                        })}
+                      />
+                    </HandoverChatContext>
                     {(() => {
                       const whisper: ReactNode[] = [];
                       // An Agent's Chat names the account in its menu.
@@ -3493,6 +3691,7 @@ function Conversation({
                 onOpenChange={setResuming}
                 harness={harness}
                 messageCount={messageCount}
+                sinceHandover={chat.messages_since_handover}
                 onResume={(history) => client.resume(id, history)}
                 onPickMessages={() => {
                   if (!pickInFlight.current) setPicked(new Set());
@@ -4915,6 +5114,11 @@ export const ChatDetail = memo(function ChatDetail({
                 chat={chat}
                 label="Chat actions"
                 onResult={setFailure}
+                {...(chat.retention !== "trashed" && {
+                  handOff: (
+                    <HandOffRows chatId={id} held={Boolean(chat.handover)} />
+                  ),
+                })}
                 {...((onDiscussion || homeAgent) && {
                   extra: (
                     <AgentSettingsMenu

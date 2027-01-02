@@ -28,6 +28,11 @@ struct SubAgentNote {
     spawned_in: Option<String>,
 }
 
+pub(super) struct News {
+    finished: Vec<Finished>,
+    names: Vec<(String, SubAgentNote)>,
+}
+
 pub(super) struct SubAgents {
     /// The sub-agents running in this runtime, by native ID, and whether each runs in the
     /// background. One in the foreground ends with its turn.
@@ -88,6 +93,14 @@ impl SubAgents {
 
     pub(super) fn is_empty(&self) -> bool {
         self.running.is_empty()
+    }
+
+    /// The running ones by native ID, with what the Chat calls each.
+    pub(super) fn running_titles(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.running.keys().map(|native| {
+            let title = self.sub_agent_notes.get(native).map(|note| &*note.title);
+            (native.as_str(), title)
+        })
     }
 
     pub(super) fn len(&self) -> usize {
@@ -170,6 +183,22 @@ impl SubAgents {
             self.wake_after = None;
         }
         finished
+    }
+
+    /// The finished results not yet told, with the names they are told by, across a
+    /// close that forgets this runtime's sub-agents.
+    pub(super) fn set_news_aside(&mut self) -> News {
+        let finished = self.take_finished();
+        let names = finished
+            .iter()
+            .filter_map(|one| self.sub_agent_notes.remove_entry(&one.native))
+            .collect();
+        News { finished, names }
+    }
+
+    pub(super) fn bring_news_back(&mut self, news: News) {
+        self.sub_agent_notes.extend(news.names);
+        self.restore_finished(news.finished);
     }
 
     pub(super) fn restore_finished(&mut self, finished: Vec<Finished>) {
@@ -530,6 +559,22 @@ impl Supervisor {
         }
     }
 
+    /// The name of the model that answers in the live session: the one that answered
+    /// when not the chosen one, by the session's own list of names, else by its ID. The
+    /// harness's default choice is named by the model it runs, which changes over time.
+    pub(super) fn answering_model(&self) -> Option<String> {
+        let model = self.runtime.as_ref()?.settings.reported()?.model.as_ref()?;
+        let id = model.answered_by.as_deref().or(model.current.as_deref());
+        let id = id.filter(|id| !id.is_empty())?;
+        let id = model
+            .options
+            .iter()
+            .find(|option| option.is_default && option.id == id)
+            .and_then(|option| option.resolved.as_deref())
+            .unwrap_or(id);
+        Some(crate::model_display_name(id, &model.options).unwrap_or_else(|| id.to_owned()))
+    }
+
     pub(super) fn late_sub_agent_run(&self, native: &str, run: &Option<String>) -> bool {
         matches!(
             (self.sub_agents.sub_agent_runs.get(native), run),
@@ -618,6 +663,9 @@ impl Supervisor {
             || !self.commands.ordinary.is_empty()
             || !self.commands.control.is_empty()
             || chat.queue_paused
+            || self.held()
+            // A Stop marked but not yet processed here.
+            || self.stop_not_yet_processed()
             || self.unattended.is_some()
             || self.shutting_down
             || self.active.is_some()
@@ -637,6 +685,18 @@ impl Supervisor {
             return;
         };
         let (handle, generation) = (runtime.handle.clone(), runtime.generation);
+        // Checked again at the write. It starts no Turn of the person's, so it keeps
+        // the session's Stop marks as they are.
+        let Some(admission) = crate::advice::ChatPromptAdmission::register(
+            &self.lifecycle,
+            &self.chat_id,
+            None,
+            false,
+            None,
+            None,
+        ) else {
+            return;
+        };
         let finished = std::mem::take(&mut self.sub_agents.unreported);
         self.sub_agents.wake_after = None;
         self.sub_agents.wakes += 1;
@@ -653,7 +713,7 @@ impl Supervisor {
             starts_turn: true,
             early_rejection: None,
             preamble: None,
-            finished: Vec::new(),
+            finished,
         });
         let submission = Submission {
             submission: SubmissionId(attempt),
@@ -668,7 +728,7 @@ impl Supervisor {
             let attempt_id = submission.submission.0.clone();
             let outcome = timeout(
                 HARNESS_CALL_TIMEOUT,
-                handle.submit_with_admission(submission, None),
+                handle.submit_with_admission(submission, Some(PromptAdmission::Chat(admission))),
             )
             .await
             .ok();
@@ -755,8 +815,14 @@ impl Supervisor {
         attempt: String,
         current: bool,
         outcome: DispatchOutcome,
+        finished: Vec<Finished>,
     ) {
         match outcome {
+            DispatchOutcome::NotSent(Refusal::Held) => {
+                // Not told after all: the news goes with what comes after the hold.
+                self.sub_agents.wake_sent = None;
+                self.sub_agents.restore_finished(finished);
+            }
             DispatchOutcome::NotSent(refusal) => self.wake_failed(refusal.reason()),
             DispatchOutcome::Rejected { reason } => self.wake_failed(&reason),
             DispatchOutcome::Written => {
@@ -1169,16 +1235,23 @@ impl Supervisor {
         }
         // Confirm process exit even when there is no native turn to interrupt.
         // The next message opens the session again.
-        self.sub_agents.stopping_for_person = Some(running);
-        let unconfirmed = self.stop_runtime(StopReason::Quit).await;
-        self.sub_agents.stopping_for_person = None;
-        match unconfirmed {
+        match self.close_for_person(running).await {
             Some(reason) => {
                 self.notice(format!("Stopping the harness was not confirmed: {reason}"));
                 Err(HostError::SubAgentNotStopped(reason))
             }
             None => Ok(()),
         }
+    }
+
+    /// Closes the harness because the person asked: what still runs is recorded as
+    /// stopped by them once the exit is confirmed. `running` is how many sub-agents the
+    /// Chat says were stopped, when no turn says it was.
+    pub(super) async fn close_for_person(&mut self, running: usize) -> Option<String> {
+        self.sub_agents.stopping_for_person = Some(running);
+        let unconfirmed = self.stop_runtime(StopReason::Quit).await;
+        self.sub_agents.stopping_for_person = None;
+        unconfirmed
     }
 
     /// Records a sub-agent's reasoning or files as the tool record that keeps it, owned by

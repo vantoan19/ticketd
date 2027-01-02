@@ -23,6 +23,7 @@ const MISSING_RESUME: &str =
     include_str!("../../tests/fixtures/antigravity/resume-missing-session.jsonl");
 const SIGNED_OUT: &str = include_str!("../../tests/fixtures/antigravity/signed-out.jsonl");
 const QUOTA_DIAGNOSTIC: &str = "\n⚠ agent executor error: generating and executing: Error 429, Message: Synthetic fixture quota exhausted for this test., Status: RESOURCE_EXHAUSTED, Details: []\n";
+const INDIVIDUAL_QUOTA_WARNING: &str = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 123h55m49s.\n";
 const PNG_BASE64: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aensAAAAASUVORK5CYII=";
 
@@ -654,6 +655,44 @@ async fn recorded_acp_quota_diagnostic_ends_the_turn_with_native_wording() {
 }
 
 #[tokio::test]
+async fn acp_individual_quota_warning_ends_the_turn_with_native_wording() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    // The live transcript captured this warning as the entire answer. These ACP frames
+    // are synthetic because the transcript does not preserve the original chunk boundaries.
+    let warning = INDIVIDUAL_QUOTA_WARNING;
+    let (first, second) = warning.split_at(warning.find("55m").unwrap());
+    for (id, chunks) in [
+        ("whole-quota-warning", vec![warning]),
+        ("split-quota-warning", vec![first, second]),
+    ] {
+        assert_eq!(
+            opened.runtime.submit(start_turn(id)).await,
+            DispatchOutcome::Written
+        );
+        let outgoing = peer.written().await;
+        for chunk in chunks {
+            send(&mut peer, &text_update("agent_message_chunk", chunk)).await;
+        }
+        reply(&mut peer, &outgoing, "end_turn").await;
+
+        let events = drain(&mut opened.events).await;
+        assert!(
+            matches!(
+                events.as_slice(),
+                [.., EventKind::MessageCompleted { text, .. },
+                    EventKind::TurnEnded { outcome: TurnOutcome::Failed(problem), .. }]
+                    if text == warning
+                        && problem.kind == ProblemKind::QuotaExhausted
+                        && problem.message == warning
+                        && problem.resets_at.is_none()
+            ),
+            "{id}: {events:?}"
+        );
+    }
+    close(opened, peer).await;
+}
+
+#[tokio::test]
 async fn acp_quota_diagnostic_respects_chunk_boundaries_and_explicit_outcomes() {
     let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
     let prose = format!("This is an example of an HTTP 429 warning:{QUOTA_DIAGNOSTIC}");
@@ -712,6 +751,90 @@ async fn acp_quota_diagnostic_respects_chunk_boundaries_and_explicit_outcomes() 
         send(&mut peer, &reply).await;
         let events = drain(&mut opened.events).await;
         assert_eq!(crate::outcome::read_end(&events), Some(expected), "{id}");
+    }
+    close(opened, peer).await;
+}
+
+#[tokio::test]
+async fn acp_individual_quota_warning_requires_a_standalone_main_answer_and_end_turn() {
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    let warning = text_update("agent_message_chunk", INDIVIDUAL_QUOTA_WARNING);
+    let tool_output = session_update(json!({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "tool-warning",
+        "title": "Read a log",
+        "kind": "read",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": INDIVIDUAL_QUOTA_WARNING}}]
+    }));
+    let with_prose = text_update("agent_message_chunk", "Here is what the log says:");
+    let later_answer = text_update("agent_message_chunk", "Here is the answer.");
+    let partial = text_update(
+        "agent_message_chunk",
+        INDIVIDUAL_QUOTA_WARNING.trim_end_matches("49s.\n"),
+    );
+    let invalid_duration = text_update(
+        "agent_message_chunk",
+        &INDIVIDUAL_QUOTA_WARNING.replace("55m", "60m"),
+    );
+    let thought = text_update("agent_thought_chunk", INDIVIDUAL_QUOTA_WARNING);
+    let cases: &[(&str, &[&Value], &str, TurnOutcome)] = &[
+        (
+            "earlier-prose",
+            &[&with_prose, &warning],
+            "end_turn",
+            TurnOutcome::Completed,
+        ),
+        (
+            "later-prose",
+            &[&warning, &later_answer],
+            "end_turn",
+            TurnOutcome::Completed,
+        ),
+        ("partial", &[&partial], "end_turn", TurnOutcome::Completed),
+        (
+            "invalid-duration",
+            &[&invalid_duration],
+            "end_turn",
+            TurnOutcome::Completed,
+        ),
+        ("thought", &[&thought], "end_turn", TurnOutcome::Completed),
+        (
+            "tool-output",
+            &[&tool_output],
+            "end_turn",
+            TurnOutcome::Completed,
+        ),
+        (
+            "earlier-message",
+            &[&with_prose, &tool_output, &warning],
+            "end_turn",
+            TurnOutcome::Completed,
+        ),
+        (
+            "cancelled",
+            &[&warning],
+            "cancelled",
+            TurnOutcome::Interrupted,
+        ),
+    ];
+    for (id, updates, stop, expected) in cases {
+        assert_eq!(
+            opened.runtime.submit(start_turn(id)).await,
+            DispatchOutcome::Written
+        );
+        let outgoing = peer.written().await;
+        for update in *updates {
+            send(&mut peer, update).await;
+        }
+        reply(&mut peer, &outgoing, stop).await;
+
+        let events = drain(&mut opened.events).await;
+        assert_eq!(
+            crate::outcome::read_end(&events).as_ref(),
+            Some(expected),
+            "{id}"
+        );
     }
     close(opened, peer).await;
 }

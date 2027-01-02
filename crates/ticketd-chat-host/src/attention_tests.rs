@@ -1,6 +1,6 @@
 use super::*;
 use crate::turn_ending::recorded_turn;
-use crate::{LiveInteraction, ProblemKind, StopReason};
+use crate::{LiveInteraction, OutstandingKind, OutstandingWork, ProblemKind, StopReason};
 
 fn idle() -> ChatLive {
     ChatLive::idle()
@@ -65,6 +65,7 @@ fn facts<'a>(chat: &'a Chat, live: &'a ChatLive, last_turn: Option<&'a ChatTurn>
         stopped_sub_agents: None,
         asking: &[],
         background_tasks: &[],
+        handover: None,
     }
 }
 
@@ -683,6 +684,8 @@ fn a_turn_ticketd_stopped_reads_stopped_then_its_cause_for_every_reason() {
         assert_eq!(shown(&status(&facts(&chat(3), &live, Some(&stopped)))), row);
         // Settled by lost contact instead of the harness's report, it reads the same.
         let unreported = ChatTurn {
+            model: None,
+            harness: String::new(),
             state: ChatTurnState::Unknown,
             ..stopped
         };
@@ -701,6 +704,8 @@ fn a_turn_ticketd_stopped_before_endings_existed_reads_stopped_then_its_cause() 
     let live = idle();
     for (reason, cause) in STOP_CAUSES {
         let old = ChatTurn {
+            model: None,
+            harness: String::new(),
             ending: None,
             state: ChatTurnState::Unknown,
             detail: Some(reason.detail().to_owned()),
@@ -869,4 +874,102 @@ fn moves_inside_one_kind_net_by_their_project_statuses() {
         ]),
         []
     );
+}
+
+fn held<'a>(chat: &'a Chat, live: &'a ChatLive, phase: HandoverPhase, waits: bool) -> Facts<'a> {
+    Facts {
+        handover: Some(HandingOver { phase, waits }),
+        ..facts(chat, live, None)
+    }
+}
+
+#[test]
+fn a_held_chat_asks_for_the_person_only_when_the_message_waits_or_may_have_arrived() {
+    let chat = chat(0);
+    let mut live = idle();
+    let said = |facts: Facts<'_>| {
+        let status = status(&facts);
+        (status.rank, status.line())
+    };
+    let waiting = "Handoff is waiting";
+    let cases = [
+        (HandoverPhase::Review, true, Rank::Question, waiting),
+        (HandoverPhase::Waiting, true, Rank::Question, waiting),
+        (HandoverPhase::Review, false, Rank::Working, "Working"),
+        (HandoverPhase::Waiting, false, Rank::Working, "Working"),
+        (HandoverPhase::Starting, true, Rank::Working, "Working"),
+        (HandoverPhase::Sending, false, Rank::Working, "Working"),
+        (
+            HandoverPhase::Unknown,
+            false,
+            Rank::Question,
+            "Not confirmed",
+        ),
+    ];
+    for (phase, waits, rank, line) in cases {
+        assert_eq!(
+            said(held(&chat, &live, phase, waits)),
+            (rank, line.to_owned()),
+            "{phase:?}"
+        );
+    }
+
+    let outstanding = |id: &str, kind| OutstandingWork {
+        id: id.into(),
+        kind,
+        title: String::new(),
+        stoppable: false,
+        stopping: false,
+    };
+    live.outstanding = vec![
+        outstanding("task", OutstandingKind::BackgroundTask),
+        outstanding("program", OutstandingKind::Program),
+    ];
+    // What still runs comes before the reason.
+    assert_eq!(
+        said(held(&chat, &live, HandoverPhase::Waiting, true)),
+        (Rank::Working, "Working".to_owned())
+    );
+
+    // The outgoing side's own question still comes first.
+    live.interactions = vec![approval("approve", "npm test")];
+    assert_eq!(
+        said(held(&chat, &live, HandoverPhase::Waiting, false)).0,
+        Rank::Approval
+    );
+}
+
+#[test]
+fn a_handoff_notifies_once_when_it_begins_to_need_the_person_and_not_when_it_goes_on() {
+    let chat = chat(0);
+    let live = idle();
+    let mut notifier = Notifier::default();
+    let now = Instant::now();
+    let mut seen = |phase, waits| {
+        let status = status(&held(&chat, &live, phase, waits));
+        let row = Row {
+            id: "chat",
+            title: "Retry the payment",
+            status: &status,
+            muted: false,
+        };
+        notifier.update(&[row], &HashSet::new(), true, now)
+    };
+    assert_eq!(seen(HandoverPhase::Waiting, false), []);
+    for phase in [
+        HandoverPhase::Review,
+        HandoverPhase::Starting,
+        HandoverPhase::Sending,
+    ] {
+        assert_eq!(seen(phase, false), [], "{phase:?}");
+    }
+    assert_eq!(
+        seen(HandoverPhase::Review, true),
+        [Alert::Show {
+            chat_id: "chat".into(),
+            title: "Retry the payment".into(),
+            body: "Handoff is waiting".into(),
+        }]
+    );
+    assert_eq!(seen(HandoverPhase::Review, true), []);
 }

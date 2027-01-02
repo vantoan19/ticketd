@@ -8,6 +8,12 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { ChatSummaryListContext } from "@/features/chats/chat-contexts";
+import { ChatClientContext } from "@/features/chats/client";
+import { chatState, createMockChatClient } from "@/features/chats/mock-client";
+import { openChatTab } from "@/features/chats/chat-tab";
+import { useChatTabs } from "./chat-tab-items";
+import { createOwnerTabsRegistry } from "./owner-tabs";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { TABS_PANEL_WIDTH_STORAGE_KEY } from "@/features/tabs/tabs-storage";
 
@@ -32,6 +38,56 @@ const longTab: TabsPanelItem = {
   title: "rate-limiter-config.ts", // 22 chars -> >=13 long
   preview: false,
 };
+
+test("a board's Chat tab names the current Agent on hover", async () => {
+  const chat = chatState({
+    id: "c1",
+    title: "Checkout",
+    agent_name: "Reviewer",
+    harness: { id: "claude-code", name: "Claude Code" },
+  });
+  const client = createMockChatClient({ chats: [{ chat }] });
+  const activeChats = await client.listChats("active");
+  const owner = { kind: "board", id: "b1" } as const;
+  const store = createOwnerTabsRegistry().forOwner(owner);
+  openChatTab(store, chat.id, chat.title);
+  const { open, active } = store.snapshot();
+
+  function BoardChatTabs() {
+    const { tabItem } = useChatTabs(owner, store);
+    return (
+      <TabsPanel
+        open
+        tabs={open.map((tab) => ({ ...tab, ...tabItem(tab) }))}
+        activeKey={active}
+        width={520}
+        canvasWidth={1300}
+        expanded={false}
+        onToggleExpand={() => {}}
+        onSelectTab={() => {}}
+        onCloseTab={() => {}}
+        onResizeWidth={() => {}}
+      />
+    );
+  }
+
+  render(
+    <ChatClientContext value={client}>
+      <ChatSummaryListContext
+        value={{
+          summaries: { active: activeChats, archived: [] },
+          error: null,
+          retry: () => {},
+        }}
+      >
+        <BoardChatTabs />
+      </ChatSummaryListContext>
+    </ChatClientContext>,
+  );
+  await userEvent.setup().hover(screen.getByRole("tab", { name: "Checkout" }));
+  const tooltip = await screen.findByRole("tooltip", {}, { timeout: 1500 });
+  expect(tooltip.textContent).toContain("Reviewer");
+});
 
 describe("TabsPanel shell, geometry & interactions", () => {
   test("renders nothing when closed and shows 'No tabs yet' with + and Expand when empty", () => {

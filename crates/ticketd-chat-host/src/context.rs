@@ -40,7 +40,7 @@ fn records_for_chat(
         if cli.path.is_none() || cli.version.is_none() || cli.problem().is_some() {
             return Ok(context(cli, &chat.harness, &[], &[], None));
         }
-        let records = workspace.chat_linked_records_for(&chat)?;
+        let records = workspace.chat_records_to_tell(&chat)?;
         let project = workspace.resolve_chat_project_for(&chat)?;
         let project_id = project.as_ref().map(|project| project.id.as_str());
         let topics = workspace.effective_instruction_topics(project_id)?;

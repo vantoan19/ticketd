@@ -822,17 +822,39 @@ impl Workspace {
         if !folder.is_dir() {
             return Ok(false);
         }
-        if let Some(id) = self.chat_worktree_id(&chat.id)?
-            && let Some(stored) = self.stored_worktree(id)?
-            && (stored.worktree.path == folder
-                || folder.canonicalize().as_ref().ok() == Some(&stored.worktree.path))
-        {
+        if let Some(stored) = self.folder_worktree(&chat.id, folder)? {
             return Ok(stored.ready
                 && self.worktree_root_path()?.canonicalize().ok().as_deref()
                     == stored.worktree.path.parent()
                 && stored.worktree.still_at_original_folder(&stored.creation));
         }
         Ok(true)
+    }
+
+    /// The Chat's managed worktree, when `folder` is that worktree.
+    fn folder_worktree(
+        &self,
+        chat_id: &str,
+        folder: &Path,
+    ) -> Result<Option<StoredWorktree>, Error> {
+        let Some(id) = self.chat_worktree_id(chat_id)? else {
+            return Ok(None);
+        };
+        Ok(self.stored_worktree(id)?.filter(|stored| {
+            stored.worktree.path == folder
+                || folder.canonicalize().as_ref().ok() == Some(&stored.worktree.path)
+        }))
+    }
+
+    /// The managed worktree a Chat's folder is, if ticketd manages it.
+    pub(crate) fn chat_folder_worktree(
+        &self,
+        chat: &Chat,
+    ) -> Result<Option<ManagedWorktree>, Error> {
+        let folder = Path::new(&chat.execution_folder);
+        Ok(self
+            .folder_worktree(&chat.id, folder)?
+            .map(|stored| stored.worktree))
     }
 
     /// Batched [`Self::chat_execution_folder_available`] for a slice of Chats, deduplicating

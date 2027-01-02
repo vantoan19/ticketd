@@ -42,8 +42,9 @@ use serde_json::{Value, json};
 use crate::cli::{HarnessBinary, Locator};
 use crate::stdio::{Serving, opening_worktree_use, spawn_configured};
 use crate::{
-    Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
-    OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
+    HandoverAccountProbe, Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage,
+    Inspection, LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail,
+    Refusal, Setting, Unattended, UsageState,
 };
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
@@ -1107,6 +1108,41 @@ impl HarnessAdapter for CodexAdapter {
             }
             None => self.probe_system_target().await,
         }
+    }
+
+    async fn probe_handover_account(&self, nonce: uuid::Uuid) -> HandoverAccountProbe {
+        // A warm app-server may still hold its previous login. Use a fresh process,
+        // in the same app-server mode as the destination thread.
+        let Some(executable) = self.executable().await else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let Ok(io) = self.account_server(&executable) else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let Some(reply) = runtime::probe_account(io, Options::default(), true, None)
+            .await
+            .ok()
+            .flatten()
+        else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let login = match runtime::login_state(&reply) {
+            LoginState::Unknown if reply["requiresOpenaiAuth"].as_bool() == Some(false) => {
+                LoginState::NonSubscription
+            }
+            login => login,
+        };
+        let identity = (login == LoginState::SignedIn)
+            .then(|| usage::handover_identity(&reply))
+            .flatten();
+        let user = reply["userId"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty());
+        let email = reply["account"]["email"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty());
+        let account = [user.or(email), runtime::account_workspace(&reply)];
+        HandoverAccountProbe::with_binding(login, identity, nonce, &account)
     }
 
     async fn inspect_target(&self, target: crate::HarnessTarget) -> Inspection {

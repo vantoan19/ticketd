@@ -2,9 +2,9 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 use clap::Subcommand;
-use ticketd_core::AdviceState;
 use ticketd_core::app_channel::{self, AppCommand, AppReply, CallerClaims, SessionSecret};
 use ticketd_core::terminal_ipc::TerminalIpcError;
+use ticketd_core::{Advice, AdviceState};
 use uuid::Uuid;
 
 use super::{Origin, open_workspace};
@@ -80,7 +80,19 @@ pub(super) fn run(
         }
     };
     writeln!(output, "{}", serde_json::to_string(&advice)?)?;
+    output.flush()?;
+    note_read(origin, &advice);
     Ok(())
+}
+
+/// Saves that the asking Turn has the answer. A failure only means the next Agent of
+/// the Chat may be given it too, so it neither fails the command nor says anything.
+fn note_read(origin: &Origin, advice: &Advice) {
+    if let (Some(chat), Some(_)) = (&origin.chat_id, &advice.answer)
+        && let Ok(mut workspace) = open_workspace()
+    {
+        let _ = workspace.read_advice_as_asker(chat, &advice.id);
+    }
 }
 
 fn mutate(

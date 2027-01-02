@@ -126,7 +126,10 @@ export function applyChange(
       return { ...snapshot, cursor, items };
     }
   }
-  return { ...snapshot, cursor, items: [...snapshot.items, change.item] };
+  const at = snapshot.items.findIndex((item) => item.id === change.before);
+  const items = snapshot.items.slice();
+  items.splice(at < 0 ? items.length : at, 0, change.item);
+  return { ...snapshot, cursor, items };
 }
 
 /**
@@ -742,6 +745,8 @@ export type Turn = {
   summaryLabel?: string;
   /** Elapsed phrase alone (used in Summary detail mode). */
   summarySpan?: string;
+  /** The Harness that wrote it; absent from older hosts. */
+  harness?: ItemOf<"turn">["harness"];
   rows: TurnRow[];
   /**
    * What the turn changed in ticketd as its records row says it: the host's netted
@@ -785,6 +790,7 @@ export type TranscriptPart =
       key: string;
       by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
+      harness: ItemOf<"turn">["harness"];
       /** The turn before this one ended at a usage limit. */
       afterLimit: boolean;
     };
@@ -1224,7 +1230,11 @@ export function turns(
       continue;
     }
     if (item.kind === "request" && item.state === "pending") continue;
-    if (item.kind === "user" || item.kind === "session") {
+    if (
+      item.kind === "user" ||
+      item.kind === "session" ||
+      item.kind === "handover"
+    ) {
       // A steer ends the segment it joined; the turn goes on in a new one.
       const steered = item.kind === "user" && item.steer ? open : undefined;
       if (steered) steered.until = item.at;
@@ -1298,6 +1308,7 @@ export function turns(
               key: `started:${timing.id}`,
               by: origin.by,
               subAgent: origin.sub_agent ?? undefined,
+              harness: timing.harness,
               afterLimit,
             },
           ]
@@ -1338,6 +1349,7 @@ export function turns(
             key: `started:${timing?.id ?? first.id}`,
             by: origin.by,
             subAgent: origin.sub_agent ?? undefined,
+            harness: timing?.harness,
             afterLimit,
           },
         ]
@@ -1474,6 +1486,7 @@ export function turns(
     const endedAt = part.until ?? timing?.ended_at;
     const turn: Turn = {
       key: first.id,
+      ...(timing?.harness && { harness: timing.harness }),
       ...(startedAt && time(startedAt) !== undefined && { started: startedAt }),
       ...(!unconfirmed &&
         endedAt &&

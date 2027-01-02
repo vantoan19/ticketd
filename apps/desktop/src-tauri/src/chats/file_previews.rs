@@ -681,6 +681,7 @@ impl Chats {
                         code: "not_regular_file",
                         message: "Choose an ordinary file to preview.".into(),
                         prepared_worktree: None,
+                        restart_at: None,
                     }
                 }
                 ticketd_core::Error::Directory(ref io)
@@ -885,6 +886,7 @@ impl Chats {
             code: "log_changed",
             message: "The log changed. Open it again to read earlier lines.".into(),
             prepared_worktree: None,
+            restart_at: None,
         };
         let id = Uuid::parse_str(refresh_id).map_err(|_| expired())?;
         let (generation, receipt) = {
@@ -978,11 +980,13 @@ impl Chats {
                         code: "gone",
                         message: "The original file was removed or moved.".into(),
                         prepared_worktree: None,
+                        restart_at: None,
                     },
                     ChatFileRefreshError::Replaced => ChatFailure {
                         code: "replaced",
                         message: "Another file replaced the original. Open the file again.".into(),
                         prepared_worktree: None,
+                        restart_at: None,
                     },
                     ChatFileRefreshError::Changed | ChatFileRefreshError::Unavailable(_) => {
                         failed("The file could not be refreshed safely. Open the file again.")

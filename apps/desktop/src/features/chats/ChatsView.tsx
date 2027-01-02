@@ -389,7 +389,9 @@ const ChatRow = memo(function ChatRow({
               <RowTitle
                 title={chat.title}
                 query={query}
-                identityName={identity?.name ?? chat.harness_name}
+                identityName={
+                  chat.started_agent_name ?? identity?.name ?? chat.harness_name
+                }
               />
               <span className="chat-row-time">
                 {chat.muted && <BellOff size={14} aria-hidden="true" />}
@@ -398,7 +400,6 @@ const ChatRow = memo(function ChatRow({
               <span className="chat-row-sub">
                 <ChatStatus
                   status={displayStatus}
-                  activity={chat.activity}
                   spinner
                   preserveDetail={Boolean(
                     currentWork && displayStatus.detail === currentWork,
