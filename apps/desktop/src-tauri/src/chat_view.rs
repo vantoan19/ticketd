@@ -6863,7 +6863,7 @@ mod tests {
         let client = include_str!("../../src/features/chats/client.ts");
         let transcript = include_str!("../../src/features/chats/model.ts");
         let list = client
-            .split("reason: z.enum([")
+            .split(" reason: z.enum([")
             .nth(1)
             .and_then(|rest| rest.split("]),").next())
             .expect("the marker reasons in client.ts");

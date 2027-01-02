@@ -10099,6 +10099,7 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
         serde_json::to_value(relative).unwrap(),
         json!({
             "path": "file.txt", "binary": false,
+            "revision": absolute.revision.expect("editable diff carries its revision"),
             "hunks": [{"old_start": 1, "old_count": 2, "new_start": 1, "new_count": 2,
                 "lines": [{"kind": "context", "text": "same"}, {"kind": "remove", "text": "old"}, {"kind": "add", "text": "new"}]}]
         })
