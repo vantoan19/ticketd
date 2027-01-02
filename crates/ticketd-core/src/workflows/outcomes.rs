@@ -560,13 +560,13 @@ pub(crate) fn waiting_origin_sql(ticket: &str) -> String {
     )
 }
 
-pub(super) fn returns_to(
+pub(super) fn waiting_return(
     connection: &Connection,
     ticket: &crate::Ticket,
     visit: &WorkflowVisit,
     workflow: &str,
     steps: &[WorkflowStep],
-) -> Result<Option<super::StatusChoice>, Error> {
+) -> Result<Option<(super::StatusChoice, bool)>, Error> {
     let asked_by = connection
         .prepare_cached(
             "SELECT from_status_id FROM record_origins
@@ -588,14 +588,14 @@ pub(super) fn returns_to(
     } else {
         None
     };
-    Ok(Some(
-        previous
-            .or_else(|| super::placement::start(steps))
-            .map_or_else(
-                || super::placement::virtual_choice(crate::Status::Todo),
-                super::StatusChoice::from,
-            ),
-    ))
+    let instead = previous.is_none();
+    let target = previous
+        .or_else(|| super::placement::start(steps))
+        .map_or_else(
+            || super::placement::virtual_choice(crate::Status::Todo),
+            super::StatusChoice::from,
+        );
+    Ok(Some((target, instead)))
 }
 
 pub(super) fn has_outcomes(connection: &Connection, step: &str) -> Result<bool, Error> {
