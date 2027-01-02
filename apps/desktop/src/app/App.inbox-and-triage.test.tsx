@@ -3078,6 +3078,8 @@ test("a Plan's report row takes J, K and E as the other Inbox rows do", async ()
         seen = null;
         return null;
       }
+      // J onto the entry opens its ticket beside the list.
+      if (command === "show_ticket") return bulkTicket(1);
       if (command === "inbox_attention")
         return {
           entries: [
