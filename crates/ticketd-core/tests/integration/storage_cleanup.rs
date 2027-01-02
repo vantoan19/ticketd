@@ -847,3 +847,85 @@ fn cleanup_keeps_a_finished_checkout_with_an_ignored_bare_repository() {
         .unwrap();
     assert_eq!(git(&mirror, &["rev-parse", "HEAD"]), head);
 }
+
+#[test]
+fn a_chat_goes_on_after_its_empty_folder_was_cleared() {
+    use ticketd_core::{NewChat, StorageDepth};
+
+    let mut fixture = Fixture::new();
+    let root = fixture.workspace.managed_chat_folders().unwrap();
+    let mut chat = |folder: PathBuf, folder_managed| {
+        fs::create_dir_all(&folder).unwrap();
+        fixture
+            .workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some("Scratch fixture".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: folder.to_str().unwrap().into(),
+                    folder_managed,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+    };
+    let tidied_id = Uuid::new_v4();
+    let tidied = chat(root.join(tidied_id.to_string()), true);
+    let chosen = chat(fixture.temp.path().join("chosen"), false);
+    // Marked as ticketd's own, but outside this Workspace's folder, as after a restore.
+    let elsewhere = chat(
+        fixture
+            .temp
+            .path()
+            .join("old.chats")
+            .join(Uuid::new_v4().to_string()),
+        true,
+    );
+    let by_hand_id = Uuid::new_v4();
+    let by_hand = chat(root.join(by_hand_id.to_string()), true);
+    fs::write(root.join(by_hand_id.to_string()).join("note"), "x").unwrap();
+
+    fixture.workspace.tidy_storage(Utc::now()).unwrap();
+    let item = [StorageItem::ChatFolder(by_hand_id)];
+    let review = fixture
+        .workspace
+        .review_storage(&item, StorageDepth::Everything)
+        .unwrap();
+    fixture.workspace.free_storage(&review).unwrap();
+    for gone in [&chosen, &elsewhere] {
+        fs::remove_dir(&gone.execution_folder).unwrap();
+    }
+
+    let workspace = &fixture.workspace;
+    for chat in [&tidied, &by_hand] {
+        let folder = PathBuf::from(&chat.execution_folder);
+        assert!(!folder.exists());
+        assert!(workspace.chat_can_request_execution_folder(chat).unwrap());
+        assert!(workspace.chat_execution_folder_available(chat).unwrap());
+        let batch = workspace
+            .chat_can_request_execution_folder_batch(std::slice::from_ref(chat))
+            .unwrap();
+        assert!(batch[&chat.id]);
+        workspace.prepare_chat_execution_folder(chat).unwrap();
+        assert!(folder.is_dir());
+        workspace.admit_managed_worktree_runtime(&folder).unwrap();
+    }
+    for chat in [&chosen, &elsewhere] {
+        assert!(!workspace.chat_can_request_execution_folder(chat).unwrap());
+        workspace.prepare_chat_execution_folder(chat).unwrap();
+        assert!(!PathBuf::from(&chat.execution_folder).exists());
+    }
+
+    #[cfg(unix)]
+    {
+        let folder = PathBuf::from(&tidied.execution_folder);
+        fs::remove_dir(&folder).unwrap();
+        std::os::unix::fs::symlink(fixture.temp.path().join("nowhere"), &folder).unwrap();
+        assert!(
+            !workspace
+                .chat_can_request_execution_folder(&tidied)
+                .unwrap()
+        );
+    }
+}

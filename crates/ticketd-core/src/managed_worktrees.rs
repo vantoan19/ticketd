@@ -858,7 +858,7 @@ impl Workspace {
     pub fn chat_execution_folder_available(&self, chat: &Chat) -> Result<bool, Error> {
         let folder = Path::new(&chat.execution_folder);
         if !folder.is_dir() {
-            return Ok(false);
+            return self.chat_folder_can_return(chat);
         }
         if let Some(stored) = self.folder_worktree(&chat.id, folder)? {
             return Ok(stored.ready
@@ -879,7 +879,7 @@ impl Workspace {
                 && self.local_usage_root(&stored)?.is_some()
                 && stored.execution_folder_admissible(true));
         }
-        Ok(folder.is_dir())
+        Ok(folder.is_dir() || self.chat_folder_can_return(chat)?)
     }
 
     /// The Chat's managed worktree, when `folder` is that worktree.
@@ -943,7 +943,7 @@ impl Workspace {
             if is_dir || allow_recovery {
                 existing_ids.push(chat.id.as_str());
             } else {
-                result.insert(chat.id.clone(), false);
+                result.insert(chat.id.clone(), self.chat_folder_can_return(chat)?);
             }
         }
         if existing_ids.is_empty() {
@@ -1002,7 +1002,8 @@ impl Workspace {
                 .get(chat.execution_folder.as_str())
                 .copied()
                 .unwrap_or(false);
-            result.insert(chat.id.clone(), is_dir);
+            let available = is_dir || self.chat_folder_can_return(chat)?;
+            result.insert(chat.id.clone(), available);
         }
         Ok(result)
     }

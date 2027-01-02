@@ -53,7 +53,7 @@ impl WorktreeOwner {
         }
     }
 
-    fn one_worktree(&self) -> bool {
+    pub(super) fn one_worktree(&self) -> bool {
         match self {
             Self::Ticket(_) | Self::Plan(_) => true,
             Self::Chat(_) | Self::Delegate(_) => false,
@@ -62,6 +62,14 @@ impl WorktreeOwner {
 }
 
 impl StoredWorktree {
+    /// A Ticket or Plan has no one to choose another folder, so once ticketd has
+    /// finished removing its checkout, its branch is taken as it is now.
+    pub(super) fn can_start_again(&self) -> bool {
+        self.owner.as_ref().is_some_and(WorktreeOwner::one_worktree)
+            && self.creation.removed_branch.is_some()
+            && self.creation.removing_branch.is_none()
+    }
+
     pub(super) fn hooks(&self) -> Hooks {
         match self.owner.as_ref() {
             Some(
@@ -114,6 +122,20 @@ impl Workspace {
             .optional()?
             .map(StoredWorktree::decode)
             .transpose()
+    }
+
+    /// The ID a Ticket or Plan's checkout has in this Workspace, starting from its
+    /// usual one. A record made for another Workspace folder is history, so this
+    /// Workspace takes an ID of its own and leaves that record alone (ADR 0088).
+    pub(crate) fn local_worktree_id(&self, mut id: Uuid) -> Result<Uuid, Error> {
+        let root = self.worktree_root()?;
+        while self
+            .stored_worktree(id)?
+            .is_some_and(|stored| stored.worktree.path.parent() != Some(root.as_path()))
+        {
+            id = Uuid::new_v5(&id, root.as_os_str().as_encoded_bytes());
+        }
+        Ok(id)
     }
 
     /// The local path of a Ticket or Plan's existing checkout, without starting it.

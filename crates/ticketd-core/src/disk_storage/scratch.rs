@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::{Inspection, StorageDepth, StorageEntryReview, StorageFreed, StorageItem};
 use crate::{
-    Error, Workspace, WorktreeRemovalBlocker,
+    Chat, Error, Workspace, WorktreeRemovalBlocker,
     managed_worktrees::FileIdentity,
     worktree_storage::boundary::{self, BareRepositories, Entry},
 };
@@ -184,6 +184,45 @@ impl Workspace {
             params![&aliases[0], aliases.get(1)],
             |row| row.get(0),
         )?)
+    }
+
+    /// Whether the Chat's folder is one ticketd made itself that is no longer there,
+    /// so it can be made again: this Workspace's own root, the Chat's own folder,
+    /// and nothing, not even a link, in its place. A chosen folder is never made.
+    pub(crate) fn chat_folder_can_return(&self, chat: &Chat) -> Result<bool, Error> {
+        let folder = Path::new(&chat.execution_folder);
+        let root = self.managed_chat_folders()?;
+        let absent = |cause: std::io::Error| cause.kind() == std::io::ErrorKind::NotFound;
+        Ok(chat.folder_managed
+            && folder.parent().is_some_and(|parent| {
+                crate::projects::paths_match(parent, &root) && scratch_id(parent, folder).is_some()
+            })
+            && std::fs::symlink_metadata(folder).is_err_and(absent)
+            && FileIdentity::read(&root).map_or_else(absent, |_| true)
+            && self.is_managed_scratch_folder(folder)?)
+    }
+
+    /// Makes an empty Chat folder again after the tidy or "Free up space" removed it.
+    pub(crate) fn restore_chat_folder(&self, chat: &Chat) -> Result<(), Error> {
+        if !self.chat_folder_can_return(chat)? {
+            return Ok(());
+        }
+        let folder = Path::new(&chat.execution_folder);
+        std::fs::create_dir_all(self.managed_chat_folders()?)?;
+        match std::fs::create_dir(folder) {
+            Err(cause) if cause.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(cause.into());
+            }
+            _ => {}
+        }
+        // A folder recorded as removed is never measured again.
+        if let Some(name) = folder.file_name().and_then(|name| name.to_str()) {
+            self.connection.execute(
+                "DELETE FROM disk_storage_measurements WHERE kind = 'chat_folder' AND id = ?1",
+                [name],
+            )?;
+        }
+        Ok(())
     }
 
     fn scratch_has_active_chat(&self, folder: &Folder) -> Result<bool, Error> {

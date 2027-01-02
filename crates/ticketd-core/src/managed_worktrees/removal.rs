@@ -596,7 +596,7 @@ impl Workspace {
         Ok(())
     }
 
-    fn finish_removal_if_absent(
+    pub(super) fn finish_removal_if_absent(
         &self,
         stored: &mut StoredWorktree,
     ) -> Result<Option<String>, Error> {

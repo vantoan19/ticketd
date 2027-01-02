@@ -148,6 +148,34 @@ fn branch_tip(stored: &StoredWorktree, branch: &str) -> Result<String, Error> {
     Ok(output(&result)?.to_owned())
 }
 
+pub(super) fn branch_is_gone(stored: &StoredWorktree, branch: &str) -> Result<bool, Error> {
+    let found = repository_git(stored, stored.hooks())?
+        .args(["show-ref", "--verify", "--quiet"])
+        .arg(format!("refs/heads/{branch}"))
+        .output()?;
+    Ok(found.status.code() == Some(1))
+}
+
+/// Make the branch a new start asked for. The all-zero old value refuses to touch
+/// a branch that exists, and `verify_tip` then says whether it is the expected one.
+pub(super) fn create_branch(stored: &StoredWorktree, intent: &RestoreIntent) -> Result<(), Error> {
+    repository_git(stored, stored.hooks())?
+        .args(["update-ref", "--create-reflog"])
+        .arg(format!("refs/heads/{}", intent.branch))
+        .arg(&intent.commit)
+        .arg("0".repeat(intent.commit.len()))
+        .output()?;
+    Ok(())
+}
+
+/// Whether a saved intent that published nothing now names an old branch tip.
+pub(super) fn is_outdated(stored: &StoredWorktree, intent: &RestoreIntent) -> Result<bool, Error> {
+    if branch_is_gone(stored, &intent.branch)? {
+        return Ok(!intent.start);
+    }
+    Ok(branch_tip(stored, &intent.branch)? != intent.commit)
+}
+
 pub(super) fn verify_tip(stored: &StoredWorktree, intent: &RestoreIntent) -> Result<(), Error> {
     if branch_tip(stored, &intent.branch)? != intent.commit {
         return Err(branch_changed(&intent.branch));
@@ -391,11 +419,12 @@ pub(in crate::managed_worktrees) fn recovery_branch(
         )));
     }
     let commit = branch_tip(stored, &branch)?;
-    if stored
-        .creation
-        .removal_commit
-        .as_ref()
-        .is_some_and(|saved| saved != &commit)
+    if !stored.can_start_again()
+        && stored
+            .creation
+            .removal_commit
+            .as_ref()
+            .is_some_and(|saved| saved != &commit)
     {
         return Err(branch_changed(&branch));
     }

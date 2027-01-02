@@ -815,3 +815,44 @@ fn a_closed_tickets_folder_with_work_nobody_saved_stays() {
 
     assert!(folder.join("later").exists());
 }
+
+#[test]
+fn a_restored_workspace_starts_a_ticket_in_a_folder_of_its_own() {
+    let (mut f, folder) = worked_to_done();
+    let project = f.temp.path().join("project");
+    let branch = format!("ticketd/{}", f.ticket.to_lowercase());
+    let head = git(&folder, &["rev-parse", "HEAD"]);
+    let step = f.step.clone();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let backup = f.temp.path().join("backup.sqlite3");
+    f.workspace.backup(&backup).unwrap();
+    // The first Workspace and its folder are still there, as for a copy.
+    let restored = f.temp.path().join("restored.sqlite3");
+    Workspace::restore(&restored, &backup).unwrap();
+    f.workspace = Workspace::open(&restored).unwrap();
+
+    let request = f.request();
+    let StepStarted::Runs { run, .. } = f.workspace.start_step("again", &request).unwrap() else {
+        panic!("a run starts");
+    };
+    let RunAction::RunAgent(start) = f.begin(&run) else {
+        panic!("the Agent is to be run");
+    };
+
+    let own = PathBuf::from(f.workspace.chat(&start.chat_id).unwrap().execution_folder);
+    assert_ne!(own, folder);
+    assert_eq!(
+        git(&own, &["rev-parse", "--abbrev-ref", "HEAD"]),
+        format!("{branch}-2")
+    );
+    assert_eq!(git(&folder, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&project, &["rev-parse", &branch]), head);
+}

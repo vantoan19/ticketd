@@ -5408,7 +5408,13 @@ impl Chats {
     fn live_surroundings(&self, chat: &Chat) -> Surroundings {
         Surroundings {
             checked_turn: self.checked(&chat.id),
-            folder_missing: !Path::new(&chat.execution_folder).is_dir(),
+            // A folder ticketd made is only missing when the last read said so: it
+            // makes a tidied one again.
+            folder_missing: if chat.folder_managed {
+                lock(&self.missing_folders).contains(&chat.id)
+            } else {
+                !Path::new(&chat.execution_folder).is_dir()
+            },
             project: chat_project(chat, &self.projects.borrow()),
             ..Surroundings::default()
         }

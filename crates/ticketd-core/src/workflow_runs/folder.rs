@@ -183,7 +183,7 @@ impl Workspace {
         if !is_checkout(&project) {
             return Ok(without_git(shared));
         }
-        let id = folder_id(&ticket.id);
+        let id = self.local_worktree_id(folder_id(&ticket.id))?;
         let existing = self
             .managed_worktrees()?
             .into_iter()

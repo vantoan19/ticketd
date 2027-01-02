@@ -7,7 +7,7 @@ use std::process::Command;
 use tempfile::TempDir;
 use ticketd_core::{
     ChatLink, ChatLinkKind, ChatStartPicks, ManagedWorktree, NewChat, NewManagedWorktree,
-    Workspace, WorktreeRemovalBlocker, WorktreeRemovalOutcome,
+    Workspace, WorktreeOwner, WorktreeRemovalBlocker, WorktreeRemovalOutcome,
 };
 use uuid::Uuid;
 
@@ -1214,6 +1214,109 @@ fn removal_blocks_a_checkout_with_a_git_submodule_entry() {
     );
     assert!(preview.review.is_none());
     assert!(checkout.path.exists());
+}
+
+#[test]
+fn a_cleaned_up_tickets_checkout_takes_its_branch_as_it_is_now() {
+    // What happened to the branch, and what a crash left behind.
+    for case in [
+        "moved",
+        "gone",
+        "no receipt",
+        "moved mid-restore",
+        "gone mid-restore",
+    ] {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("removal-source");
+        repository(&source);
+        let db = temp.path().join("removal.sqlite3");
+        let mut workspace = Workspace::open(&db).unwrap();
+        let project = workspace
+            .create_project("Example", source.to_str().unwrap())
+            .unwrap();
+        let ticket = workspace
+            .create_ticket_in_project("Start again", Some(&project.id))
+            .unwrap();
+        let owner = WorktreeOwner::Ticket(ticket.id.clone());
+        let checkout = workspace
+            .prepare_owned_worktree(
+                &owner,
+                Uuid::new_v4(),
+                &source,
+                &NewManagedWorktree {
+                    base_ref: "main".into(),
+                    branch: "ticketd/cleanup".into(),
+                },
+            )
+            .unwrap();
+        let commit = |message: &str| {
+            git(&source, &["config", "user.name", "Fixture"]);
+            git(&source, &["config", "user.email", "fixture@example.test"]);
+            git(&source, &["config", "commit.gpgSign", "false"]);
+            git(&source, &["commit", "--allow-empty", "-m", message]);
+            git(&source, &["rev-parse", "HEAD"])
+        };
+        let preview = workspace
+            .preview_managed_worktree_removal(checkout.id)
+            .unwrap();
+        workspace
+            .remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+            .unwrap();
+        let newer = commit("newer");
+        let fault = rusqlite::Connection::open(&db).unwrap();
+        match case {
+            "moved" => {
+                git(&source, &["branch", "-f", &checkout.branch, &newer]);
+            }
+            "gone" => {
+                git(&source, &["branch", "-D", &checkout.branch]);
+            }
+            "no receipt" => {
+                fault
+                    .execute(
+                        "UPDATE managed_worktrees SET creation = json_remove(
+                           json_set(creation, '$.removing_branch', branch),
+                           '$.removed_branch', '$.removed_at')",
+                        [],
+                    )
+                    .unwrap();
+                git(&source, &["branch", "-f", &checkout.branch, &newer]);
+            }
+            _ => {
+                let reference = format!("refs/heads/{}", checkout.branch);
+                if case == "gone mid-restore" {
+                    git(&source, &["update-ref", "-d", &reference]);
+                }
+                // The restore stops after Git registered the folder, before that is saved.
+                fault
+                    .execute_batch(
+                        "CREATE TRIGGER stop_restore BEFORE UPDATE OF creation ON managed_worktrees
+                         WHEN json_extract(NEW.creation, '$.restoring.admin') IS NOT NULL
+                         BEGIN SELECT RAISE(ABORT, 'interrupted recovery'); END;",
+                    )
+                    .unwrap();
+                assert!(workspace.restore_owned_worktree(&owner).is_err(), "{case}");
+                fault.execute_batch("DROP TRIGGER stop_restore").unwrap();
+                let newest = commit("newest");
+                git(&source, &["update-ref", &reference, &newest]);
+            }
+        }
+        let expected = if case == "gone" {
+            newer.clone()
+        } else {
+            git(&source, &["rev-parse", &checkout.branch])
+        };
+
+        let restored = workspace.restore_owned_worktree(&owner).unwrap().unwrap();
+        assert_eq!(restored.path, checkout.path, "{case}");
+        assert_eq!(restored.branch, checkout.branch, "{case}");
+        assert_eq!(
+            git(&restored.path, &["rev-parse", "HEAD"]),
+            expected,
+            "{case}"
+        );
+        assert_eq!(git(&source, &["rev-parse", &checkout.branch]), expected);
+    }
 }
 
 #[test]

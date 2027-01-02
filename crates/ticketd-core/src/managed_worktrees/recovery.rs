@@ -10,17 +10,18 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    AdminIdentity, FileIdentity, ManagedWorktree, StoredWorktree, Workspace, WorktreeAvailability,
-    admin_target, error, pending,
+    AdminIdentity, Creation, FileIdentity, ManagedWorktree, StoredWorktree, Workspace,
+    WorktreeAvailability, WorktreeOwner, admin_target, error, pending, resolve_commit,
 };
 use crate::{Chat, Error};
 
 mod registration;
-pub(super) use registration::{clear_original_registration, recovery_branch};
 use registration::{
-    prepare_registration, recovery_admin, restore_missing_gitfile, retire_unpublished_registration,
-    unlock_recovery_registration, verify_tip,
+    branch_is_gone, create_branch, is_outdated, prepare_registration, recovery_admin,
+    restore_missing_gitfile, retire_unpublished_registration, unlock_recovery_registration,
+    verify_tip,
 };
+pub(super) use registration::{clear_original_registration, recovery_branch};
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct RestoreIntent {
@@ -30,6 +31,9 @@ pub(super) struct RestoreIntent {
     commit: String,
     nonce: Uuid,
     admin: Option<AdminIdentity>,
+    /// The branch was gone, so this recovery makes it as a first start does.
+    #[serde(default)]
+    start: bool,
 }
 
 impl RestoreIntent {
@@ -53,6 +57,7 @@ impl RestoreIntent {
                 commit,
                 nonce: Uuid::new_v4(),
                 admin: None,
+                start: false,
             },
             stage,
         ))
@@ -115,8 +120,9 @@ impl Workspace {
             && stored.matches_execution_folder(folder)
         {
             self.restore_managed_worktree(id)?;
+            return Ok(());
         }
-        Ok(())
+        self.restore_chat_folder(chat)
     }
 
     /// Restore this Workspace's recorded checkout, or report what prevents it.
@@ -168,6 +174,17 @@ impl Workspace {
             ));
         }
 
+        // A crash can leave a finished removal without its receipt.
+        if !stored.creation.cleanup_staged
+            && stored
+                .owner
+                .as_ref()
+                .is_some_and(WorktreeOwner::one_worktree)
+        {
+            self.finish_removal_if_absent(&mut stored)?;
+        }
+        self.drop_outdated_intent(&mut stored, root)?;
+
         if stored.creation.restoring.is_none() {
             if stored.creation.removing_branch.is_none()
                 && stored.creation.removed_branch.is_none()
@@ -192,12 +209,32 @@ impl Workspace {
                 )));
             }
             require_absent(&stored.worktree.path)?;
-            let (branch, commit) = recovery_branch(&stored)?;
+            let removed = stored.creation.removed_branch.clone();
+            let gone = match removed {
+                Some(branch) if stored.can_start_again() && branch_is_gone(&stored, &branch)? => {
+                    Some((branch, self.first_start_commit(&stored.creation)?))
+                }
+                _ => None,
+            };
+            let start = gone.is_some();
+            let (branch, commit) = match gone {
+                Some(found) => found,
+                None => recovery_branch(&stored)?,
+            };
             self.check_worktree_space(root)?;
-            let (intent, stage) = RestoreIntent::stage(root, branch, commit)?;
+            let (mut intent, stage) = RestoreIntent::stage(root, branch, commit)?;
+            intent.start = start;
             stored.creation.restoring = Some(intent);
             self.save_recovery_receipt(&stored)?;
             let _ = stage.keep();
+        }
+        if let Some(intent) = stored
+            .creation
+            .restoring
+            .as_ref()
+            .filter(|intent| intent.start)
+        {
+            create_branch(&stored, intent)?;
         }
         self.reserve_after_interrupted_git_cleanup(&mut stored, root)?;
         let intent = stored
@@ -278,6 +315,38 @@ impl Workspace {
         Ok(stored.with_available_checkout())
     }
 
+    /// Where a first start would begin a branch now.
+    fn first_start_commit(&self, creation: &Creation) -> Result<String, Error> {
+        let base = self
+            .worktree_branch_choices(&creation.source)?
+            .map_or_else(|| creation.base_ref.clone(), |choices| choices.default_ref);
+        resolve_commit(&creation.source, &base)
+    }
+
+    /// An interrupted recovery of a Ticket or Plan's checkout must not hold it to a
+    /// branch that has changed since. Nothing is published until the registration
+    /// is saved, so only this recovery's own empty folders are cleared.
+    fn drop_outdated_intent(&self, stored: &mut StoredWorktree, root: &Path) -> Result<(), Error> {
+        if !stored.can_start_again() {
+            return Ok(());
+        }
+        let Some(intent) = &stored.creation.restoring else {
+            return Ok(());
+        };
+        if intent.admin.is_some() || !is_outdated(stored, intent)? {
+            return Ok(());
+        }
+        retire_unpublished_registration(stored, intent)?;
+        for folder in [&stored.worktree.path, &intent.staged_path] {
+            if folder.parent() == Some(root) && intent.identity.matches(folder) {
+                // Refuses a folder that holds anything.
+                fs::remove_dir(folder)?;
+            }
+        }
+        stored.creation.restoring = None;
+        self.save_recovery_receipt(stored)
+    }
+
     fn reserve_after_interrupted_git_cleanup(
         &self,
         stored: &mut StoredWorktree,
@@ -297,8 +366,9 @@ impl Workspace {
         }
         verify_tip(stored, intent)?;
         retire_unpublished_registration(stored, intent)?;
-        let (replacement, stage) =
+        let (mut replacement, stage) =
             RestoreIntent::stage(root, intent.branch.clone(), intent.commit.clone())?;
+        replacement.start = intent.start;
         stored.creation.restoring = Some(replacement);
         self.save_recovery_receipt(stored)?;
         let _ = stage.keep();

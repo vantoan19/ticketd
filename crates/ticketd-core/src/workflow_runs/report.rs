@@ -659,10 +659,10 @@ impl Workspace {
         {
             linked.extend(self.linked_commits(ticket)?);
         }
-        let id = Uuid::new_v5(
+        let id = self.local_worktree_id(Uuid::new_v5(
             &Uuid::NAMESPACE_OID,
             format!("plan-folder:{plan}").as_bytes(),
-        );
+        ))?;
         let existing = self
             .managed_worktrees()?
             .into_iter()
