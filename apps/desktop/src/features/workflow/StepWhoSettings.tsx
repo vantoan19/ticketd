@@ -61,7 +61,11 @@ export function StepWhoSettings({
           >
             <SelectValue />
           </SelectTrigger>
-          <SelectContent>
+          <SelectContent
+            onKeyDown={(event) => {
+              if (event.key === "Escape") event.stopPropagation();
+            }}
+          >
             <SelectItem value="you">You</SelectItem>
             <SelectItem value="holder">Whoever has it</SelectItem>
             {owner?.kind === "nobody" && (
