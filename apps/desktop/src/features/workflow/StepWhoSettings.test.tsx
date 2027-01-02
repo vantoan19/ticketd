@@ -78,7 +78,7 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
     expect(author.querySelector('[data-face="fox"]')).not.toBeNull(),
   );
 
-  fireEvent.keyDown(screen.getByRole("combobox", { name: "Who has it?" }), {
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Who" }), {
     key: "Enter",
   });
   await user.click(
@@ -93,12 +93,12 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
     },
   });
   await user.type(
-    screen.getByRole("textbox", { name: "What the Agent is told" }),
+    screen.getByRole("textbox", { name: "Instructions for this step" }),
     "Check the export.",
   );
   await user.click(screen.getByRole("button", { name: "Save instructions" }));
   expect(save).toHaveBeenLastCalledWith({ says: "Check the export." });
 
-  const choice = screen.getByRole("combobox", { name: "Who has it?" });
+  const choice = screen.getByRole("combobox", { name: "Who" });
   expect(within(choice).queryByText("Folio · @folio-review")).not.toBeNull();
 });

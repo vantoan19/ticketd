@@ -51,39 +51,45 @@ export function StepWhoSettings({
 
   return (
     <section className="flow-panel-section" aria-labelledby={heading}>
-      <h3 id={heading}>Who has it?</h3>
-      <Select value={label} disabled={busy} onValueChange={changeOwner}>
-        <SelectTrigger aria-labelledby={heading}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="you">You</SelectItem>
-          <SelectItem value="holder">Whoever has it</SelectItem>
-          {owner?.kind === "nobody" && (
-            <SelectItem value="nobody" disabled>
-              Nobody
-            </SelectItem>
-          )}
-          {(agents.length > 0 || agentId) && <SelectSeparator />}
-          {agentId && !agents.some(({ id }) => id === agentId) && (
-            <SelectItem value={label} disabled>
-              Agent unavailable
-            </SelectItem>
-          )}
-          {agents.map((agent) => (
-            <SelectItem key={agent.id} value={`agent:${agent.id}`}>
-              <span className="flex items-center gap-2">
-                <AgentFace agent={agent} size={18} />
-                {agent.name} · @{agent.handle}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <div className="flex items-center gap-3">
+        <span id={heading}>Who</span>
+        <Select value={label} disabled={busy} onValueChange={changeOwner}>
+          <SelectTrigger
+            size="compact"
+            className="min-w-0 flex-1"
+            aria-labelledby={heading}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="you">You</SelectItem>
+            <SelectItem value="holder">Whoever has it</SelectItem>
+            {owner?.kind === "nobody" && (
+              <SelectItem value="nobody" disabled>
+                Nobody
+              </SelectItem>
+            )}
+            {(agents.length > 0 || agentId) && <SelectSeparator />}
+            {agentId && !agents.some(({ id }) => id === agentId) && (
+              <SelectItem value={label} disabled>
+                Agent unavailable
+              </SelectItem>
+            )}
+            {agents.map((agent) => (
+              <SelectItem key={agent.id} value={`agent:${agent.id}`}>
+                <span className="flex items-center gap-2">
+                  <AgentFace agent={agent} size={18} />
+                  {agent.name} · @{agent.handle}
+                </span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       {(owner?.kind === "agent" || owner?.kind === "holder") && (
         <>
           <label className="flow-panel-section">
-            <span>What the Agent is told</span>
+            <span>Instructions for this step</span>
             <Textarea
               value={says}
               disabled={busy}

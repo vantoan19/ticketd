@@ -180,8 +180,8 @@ export function StepSettings({
           </small>
         </label>
       )}
-      {who}
       {outcomes}
+      {who}
       {starts}
       <div className="flow-panel-section wf-panel-end">
         <Button variant="ghost" size="sm" disabled={needed} onClick={onDelete}>
