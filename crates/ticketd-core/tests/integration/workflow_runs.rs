@@ -401,6 +401,57 @@ fn an_undone_move_leaves_the_agent_at_work() {
 }
 
 #[test]
+fn an_agent_before_whoever_has_the_ticket_picks_it_up_once_it_has_started() {
+    let mut f = Fixture::new("read");
+    let after = f
+        .workspace
+        .add_workspace_status("Theirs", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Theirs")
+        .unwrap()
+        .id
+        .unwrap();
+    let request = serde_json::from_value(serde_json::json!({ "changes": [
+        { "kind": "save_step", "workflow": EVERYDAY, "id": after,
+          "entries": { "who": {"kind": "holder"} } },
+        { "kind": "save_step", "workflow": EVERYDAY, "id": f.step,
+          "entries": { "outcomes": [{
+              "id": "398a7d4b-648d-482c-bdb0-3350e9cc5d38", "name": "Picked up",
+              "to": {"kind": "step", "id": after}
+          }]}}
+    ]}))
+    .unwrap();
+    f.workspace.change_setup("hand-over", &request).unwrap();
+    let (run, _) = f.running();
+    assert_eq!(
+        f.workspace
+            .show_ticket(&f.ticket)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .name,
+        "Check the fix"
+    );
+
+    f.workspace.automation_agent_began(&run).unwrap();
+    f.workspace.automation_agent_began(&run).unwrap();
+
+    let ticket = f.workspace.show_ticket(&f.ticket).unwrap();
+    assert_eq!(ticket.place.unwrap().step.name, "Theirs");
+    assert_eq!(ticket.assigned_agent.unwrap().id, f.agent);
+    assert!(
+        f.workspace
+            .settle_step_runs(Some(LATER))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(matches!(f.standing(), Standing::Working { .. }));
+}
+
+#[test]
 fn a_deleted_agent_is_the_reason_a_step_waits() {
     let mut f = Fixture::new("read");
     f.workspace.delete_automation_agent(&f.agent).unwrap();
