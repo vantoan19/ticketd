@@ -21,6 +21,9 @@ import { ConnectorLogosContext } from "@/features/settings/plugins/connector-log
 import { NoteSentence } from "@/features/chats/note-receipt";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { SentNotes } from "@/features/chats/shared-notes";
+import { SentDesign } from "@/features/artifacts/design/comments/sent-design";
+import { useSentDesigns } from "@/features/artifacts/design/comments/use-sent-designs";
+import type { DesignSentLine } from "@/lib/api/design-requests";
 import { useSharedNotes } from "@/features/chats/use-shared-notes";
 import {
   useAskedAgent,
@@ -293,6 +296,8 @@ const UserMessageContext = createContext<{
   interruptsTools: boolean;
   /** The Whiteboard notes each message shared. */
   notes?: ReadonlyMap<string, ChatSharedNotes["notes"]> | undefined;
+  /** What each message carried from a Design. */
+  designs?: ReadonlyMap<string, DesignSentLine> | undefined;
   /** What an unsent message's actions depend on. */
   chat?: Pick<ChatState, "queue" | "activity" | "steering">;
   editable?: ReadonlySet<string>;
@@ -596,11 +601,13 @@ function UserMessage({
     editable,
     onEditMessage,
     notes,
+    designs,
   } = useContext(UserMessageContext);
   const canEdit = Boolean(
     !item.steer && editable?.has(item.id) && onEditMessage,
   );
   const shared = notes?.get(item.id);
+  const design = designs?.get(item.id);
   const asked = useAskedAgent(item.id);
   const { homeAgent, paused } = useAgentChat();
   const named = asked && asked.id !== homeAgent?.id ? asked : undefined;
@@ -690,6 +697,7 @@ function UserMessage({
             </div>
           </div>
         )}
+        {design && <SentDesign design={design} />}
         {shared && <SentNotes notes={shared} />}
         {!item.text && canEdit && onEditMessage && (
           <div className="chat-you-actions chat-you-actions-alone">
@@ -3263,6 +3271,7 @@ function StartedLine({
   by,
   finished,
   continued,
+  afterLimit,
   agent,
   opener,
   onOpen,
@@ -3270,6 +3279,7 @@ function StartedLine({
   by: string;
   finished: boolean;
   continued: boolean;
+  afterLimit: boolean;
   agent: SubAgent | undefined;
   opener: string;
   onOpen: ShowSubAgent | undefined;
@@ -3287,7 +3297,7 @@ function StartedLine({
         </span>
         <span>
           {continued
-            ? "Continued by ticketd after your usage limit reset"
+            ? `Continued by ticketd${afterLimit ? " after your usage limit reset" : ""}`
             : finished
               ? `Started by ${by}: sub-agent finished`
               : `Started by ${by}`}
@@ -3831,6 +3841,11 @@ export const Transcript = memo(function Transcript({
     () => new Map(shared?.map((each) => [each.message_id, each.notes])),
     [shared],
   );
+  const sentDesigns = useSentDesigns(client, chat.id, userIds);
+  const designs = useMemo(
+    () => new Map(sentDesigns?.map((each) => [each.message_id, each])),
+    [sentDesigns],
+  );
   const editableKey =
     readOnly || !editableList?.length ? "" : editableList.join("\0");
   const editable = useMemo(
@@ -3845,6 +3860,7 @@ export const Transcript = memo(function Transcript({
       interruptsTools: steeringInterruptsTools === true,
       chat: { queue: stableQueue, activity, steering: stableSteering },
       notes,
+      designs,
       editable,
       ...(onEditMessage && !readOnly && { onEditMessage }),
     }),
@@ -3860,6 +3876,7 @@ export const Transcript = memo(function Transcript({
       onEditMessage,
       readOnly,
       notes,
+      designs,
     ],
   );
   const subAgentBranch = useMemo(
@@ -4007,6 +4024,7 @@ export const Transcript = memo(function Transcript({
                                   : harness
                               }
                               continued={part.by === "ticketd_continue"}
+                              afterLimit={part.afterLimit}
                               finished={
                                 part.by === "ticketd" ||
                                 part.subAgent !== undefined

@@ -278,8 +278,10 @@ async fn named_codex_profiles_stay_separate_and_resume_under_the_original_home()
         ticketd_cli: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let native_id = |account: &ticketd_core::CodexAccount| format!("profile-{}", account.id);
     let (personal, work) = tokio::join!(
@@ -641,8 +643,10 @@ async fn a_downloaded_release_becomes_the_executable_of_the_next_chat() {
             codex_account: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
             recorded_settings: None,
             settings: StartSettings::default(),
+            design_tool: false,
         })
         .await
         .unwrap();
@@ -913,8 +917,10 @@ async fn a_managed_update_preserves_the_old_runtime_and_can_retry() {
         ticketd_cli: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let mut original = adapter.open(request()).await.unwrap();
     assert!(
@@ -1033,8 +1039,10 @@ async fn version_probe_is_reused_across_installations_sign_in_and_open() {
             ticketd_cli: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
             recorded_settings: None,
             settings: StartSettings::default(),
+            design_tool: false,
         })
         .await
         .unwrap();

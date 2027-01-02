@@ -180,6 +180,7 @@ export const PanelLeftOpen = desktopGlyph("PanelLeftOpen");
 export const PanelTopOpen = desktopGlyph("PanelTopOpen");
 export const Paperclip = desktopGlyph("Paperclip");
 export const Pencil = desktopGlyph("Pencil");
+export const PenTool = desktopGlyph("PenTool");
 export const Pin = desktopGlyph("Pin");
 export const PinOff = desktopGlyph("PinOff");
 export const Play = desktopGlyph("Play");

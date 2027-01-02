@@ -1,0 +1,84 @@
+/* The mark of an Agent at work: it turns only where motion is allowed. */
+.design-agent {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  position: relative;
+}
+/* A screen somebody is at reads as strongly as the open one. */
+.design-screen-name:has(> .design-agent) {
+  color: var(--foreground);
+}
+.design-agent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1.5px solid transparent;
+  border-top-color: var(--icon-foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* A screen somebody is at reads as strongly as the open one. */
+  .design-screen-name:has(> .design-agent) {
+    color: var(--foreground);
+  }
+  .design-agent::after {
+    animation: ui-spin var(--dur-spin) steps(36) infinite;
+  }
+}
+.design-since {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.design-queue {
+  list-style: none;
+  border-bottom: 1px solid var(--hairline);
+}
+.design-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-queue p {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-queue p > span {
+  color: var(--muted-foreground);
+}
+.design-asks {
+  width: min(620px, calc(100vw - 48px));
+  max-width: 100%;
+  border-bottom: 1px solid var(--hairline);
+}
+/* The card is the field's own: the Chat's dock frame goes. */
+.design-asks .chat-activity {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.design-asks .chat-activity > :not(.sr-only) {
+  box-shadow: none;
+}
+.design-asks-stop {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 8px 8px;
+}
+/* The mark is a span too; only the actions go to the end of the line. */
+.design-line > :is(.harness-mark, .agent-face) {
+  margin-left: 0;
+}

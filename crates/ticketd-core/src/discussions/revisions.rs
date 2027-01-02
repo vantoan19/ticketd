@@ -12,6 +12,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use super::outcomes::{self, DiscussionOutcomeKind};
 use super::{find, touch};
 use crate::artifacts::{VersionKey, read_artifact, read_version, version_key};
+use crate::chats::addressing::turns_answering;
 use crate::chats::artifacts::writing_turn;
 use crate::participation::input_of;
 use crate::{
@@ -30,6 +31,8 @@ pub(crate) struct Asked {
     withdrawn: bool,
     /// The draft already kept aside for the person's decision.
     draft: Option<String>,
+    /// The unfinished version that waits for the person's decision.
+    waiting: Option<String>,
 }
 
 /// What an earlier save of this request recorded.
@@ -43,22 +46,27 @@ fn not_verified(message: &str) -> Error {
     Error::Artifact(message.to_owned())
 }
 
-/// The request behind the current writer's turn that targets `artifact_id`, if any.
-/// The writer is the lead only when its turn was given the request's input and was run
-/// for the Agent the request names.
-pub(crate) fn answering(conn: &Connection, artifact_id: &str) -> Result<Option<Asked>, Error> {
-    let Some((chat, turn)) = writing_turn(conn)? else {
-        return Ok(None);
-    };
-    let requests = conn
+/// One request made from a discussion for one Artifact, as a Chat holds it.
+pub(crate) struct Request {
+    pub(crate) asked: Asked,
+    pub(crate) agent_id: String,
+    /// The Chat input that carries it.
+    message: String,
+    /// What the person asked, as it was sent.
+    pub(crate) question: String,
+}
+
+/// The requests of `chat` for `artifact_id` whose input the Chat has, newest first.
+fn requests(conn: &Connection, chat: &str, artifact_id: &str) -> Result<Vec<Request>, Error> {
+    let rows = conn
         .prepare_cached(
             "SELECT r.id, r.discussion_id, r.agent_id, r.agent_name, r.stopped, r.generation,
-                    c.baseline, c.draft_version_id
+                    c.baseline, c.draft_version_id, c.draft_attempt_id, r.question
              FROM agent_requests r
              JOIN discussion_change_requests c ON c.request_id = r.id
              WHERE r.chat_id = ?1 ORDER BY r.rowid DESC",
         )?
-        .query_map([&chat], |row| {
+        .query_map([chat], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -68,11 +76,24 @@ pub(crate) fn answering(conn: &Connection, artifact_id: &str) -> Result<Option<A
                 row.get::<_, String>(5)?,
                 row.get::<_, String>(6)?,
                 row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+                row.get::<_, String>(9)?,
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (request_id, discussion_id, agent_id, agent, stopped, generation, baseline, draft) in
-        requests
+    let mut found = Vec::new();
+    for (
+        request_id,
+        discussion_id,
+        agent_id,
+        agent,
+        stopped,
+        generation,
+        baseline,
+        draft,
+        waiting,
+        question,
+    ) in rows
     {
         let baseline: ChangeBaseline = serde_json::from_str(&baseline)?;
         let ChangeTarget::Artifact { id, version_id } = baseline.target else {
@@ -84,31 +105,183 @@ pub(crate) fn answering(conn: &Connection, artifact_id: &str) -> Result<Option<A
         let Some(message) = input_of(conn, &request_id)? else {
             continue;
         };
+        let withdrawn = stopped || generation != crate::chats::journal::workspace_generation(conn)?;
+        found.push(Request {
+            asked: Asked {
+                request_id,
+                discussion_id,
+                agent,
+                artifact_id: id,
+                base: version_id,
+                withdrawn,
+                draft,
+                waiting,
+            },
+            agent_id,
+            message,
+            question,
+        });
+    }
+    Ok(found)
+}
+
+/// The requests for `artifact_id` that this turn answers: its first input and every one
+/// that joined it, and those of the turns it goes on with. Who may answer them is the caller's question.
+pub(crate) fn requests_of_turn(
+    conn: &Connection,
+    chat: &str,
+    turn: &str,
+    artifact_id: &str,
+) -> Result<Vec<Request>, Error> {
+    let turns = serde_json::to_string(&turns_answering(conn, chat, turn)?)?;
+    let mut found = Vec::new();
+    for request in requests(conn, chat, artifact_id)? {
+        let answered_here: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts
+             WHERE message_id = ?1 AND turn_id IN (SELECT value FROM json_each(?2))
+               AND delivery NOT IN ('not_delivered', 'rejected'))",
+            params![request.message, turns],
+            |row| row.get(0),
+        )?;
+        if answered_here {
+            found.push(request);
+        }
+    }
+    Ok(found)
+}
+
+/// The request behind the current writer's turn that targets `artifact_id`, if any.
+/// The writer is the lead only when its turn was given the request's input and was run
+/// for the Agent the request names.
+pub(crate) fn answering(conn: &Connection, artifact_id: &str) -> Result<Option<Asked>, Error> {
+    let Some((chat, turn)) = writing_turn(conn)? else {
+        return Ok(None);
+    };
+    for request in requests(conn, &chat, artifact_id)? {
         let lead: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM chat_submission_attempts a
              JOIN chat_context_receipts x ON x.attempt_id = a.id
              WHERE a.message_id = ?1 AND a.turn_id = ?2 AND x.participant = ?3)",
-            params![message, turn, agent_id],
+            params![request.message, turn, request.agent_id],
             |row| row.get(0),
         )?;
-        if !lead {
-            continue;
+        if lead {
+            return Ok(Some(request.asked));
         }
-        let withdrawn = stopped || generation != crate::chats::journal::workspace_generation(conn)?;
-        return Ok(Some(Asked {
-            request_id,
-            discussion_id,
-            agent,
-            artifact_id: id,
-            base: version_id,
-            withdrawn,
-            draft,
-        }));
     }
     Ok(None)
 }
 
+/// An unfinished version a request waits on became a version, or was saved already: that
+/// is the request's result, once. The person's own saves only.
+pub(crate) fn decided_attempt(
+    conn: &Connection,
+    attempt_id: &str,
+    artifact_id: &str,
+    version_id: Option<&str>,
+) -> Result<(), Error> {
+    if writing_turn(conn)?.is_some() {
+        return Ok(());
+    }
+    let waiting = conn
+        .prepare_cached(
+            "SELECT r.id, r.discussion_id FROM agent_requests r
+             JOIN discussion_change_requests c ON c.request_id = r.id
+             WHERE c.draft_attempt_id = ?1
+               AND NOT EXISTS(SELECT 1 FROM discussion_outcomes o WHERE o.id = r.id)",
+        )?
+        .query_map([attempt_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    crate::design_messages::decided_attempt(conn, attempt_id, version_id)?;
+    for (request_id, discussion_id) in waiting {
+        record(
+            conn,
+            &request_id,
+            &discussion_id,
+            artifact_id,
+            version_id,
+            None,
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether a request waits for the person to decide about this unfinished version.
+pub(crate) fn waits_on(conn: &Connection, attempt_id: &str) -> Result<bool, Error> {
+    if crate::design_messages::waits_on(conn, attempt_id)? {
+        return Ok(true);
+    }
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_change_requests c
+         WHERE c.draft_attempt_id = ?1
+           AND NOT EXISTS(SELECT 1 FROM discussion_outcomes o WHERE o.id = c.request_id))",
+        [attempt_id],
+        |row| row.get(0),
+    )?)
+}
+
 impl Asked {
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    /// The Agent the request names.
+    pub(crate) fn agent(&self) -> &str {
+        &self.agent
+    }
+
+    pub(crate) fn discussion_id(&self) -> &str {
+        &self.discussion_id
+    }
+
+    /// The version the person asked to start from.
+    pub(crate) fn base(&self) -> &str {
+        &self.base
+    }
+
+    pub(crate) fn withdrawn(&self) -> bool {
+        self.withdrawn
+    }
+
+    /// The result this request has: the version, or none where nothing was added.
+    pub(crate) fn result(&self, conn: &Connection) -> Result<Option<Option<String>>, Error> {
+        Ok(match self.recorded(conn)? {
+            Some(Recorded::Result(version)) => Some(version),
+            Some(Recorded::Draft(_)) | None => None,
+        })
+    }
+
+    /// Whether the person still has to decide about a save that met a newer version.
+    pub(crate) fn awaits_person(&self, conn: &Connection) -> Result<bool, Error> {
+        if matches!(self.recorded(conn)?, Some(Recorded::Result(_))) {
+            return Ok(false);
+        }
+        let Some(attempt) = &self.waiting else {
+            return Ok(self.draft.is_some());
+        };
+        // A discarded unfinished version leaves nothing to decide.
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM artifact_attempts WHERE id = ?1)",
+            [attempt],
+            |row| row.get(0),
+        )?)
+    }
+
+    /// Current moved on: the unfinished version waits for the person.
+    pub(crate) fn waits_on_attempt(
+        &self,
+        conn: &Connection,
+        attempt_id: &str,
+    ) -> Result<(), Error> {
+        conn.execute(
+            "UPDATE discussion_change_requests SET draft_attempt_id = ?2 WHERE request_id = ?1",
+            params![self.request_id, attempt_id],
+        )?;
+        touch(conn, &self.discussion_id)
+    }
+
     fn recorded(&self, conn: &Connection) -> Result<Option<Recorded>, Error> {
         let outcome: Option<Option<String>> = conn
             .query_row(
@@ -241,7 +414,7 @@ impl Asked {
     }
 }
 
-fn record(
+pub(crate) fn record(
     conn: &Connection,
     request_id: &str,
     discussion_id: &str,
@@ -321,6 +494,19 @@ impl Workspace {
                     number: number.unwrap_or_default(),
                 },
             });
+        }
+        let waiting: Option<(String, u32)> = self
+            .connection
+            .query_row(
+                "SELECT a.id, a.number FROM discussion_change_requests c
+                 JOIN artifact_attempts a ON a.id = c.draft_attempt_id
+                 WHERE c.request_id = ?1 AND a.state <> 'finished'",
+                [request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((attempt_id, number)) = waiting {
+            return Ok(ChangeCheck::ArtifactWaiting { attempt_id, number });
         }
         let draft: Option<String> = self.connection.query_row(
             "SELECT draft_version_id FROM discussion_change_requests WHERE request_id = ?1",

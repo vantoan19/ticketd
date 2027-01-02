@@ -682,6 +682,9 @@ export const attachmentsLazy = {
       await invoke("open_html_preview", { workspace, id }),
     );
   },
+  async renewHtmlPreview(token: string) {
+    return z.boolean().parse(await invoke("renew_html_preview", { token }));
+  },
   async closeHtmlPreview(token: string) {
     await invoke("close_html_preview", { token });
   },

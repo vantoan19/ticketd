@@ -183,6 +183,16 @@ export class ComposerAttachments {
 export const NO_ATTACHMENTS = new ComposerAttachments(() =>
   Promise.reject(new Error("Attachment capture is unavailable.")),
 );
+/** The files on the clipboard. Its file list and file items can describe the same data. */
+export function pastedFiles(clipboard: DataTransfer) {
+  const files = Array.from(clipboard.files ?? []);
+  if (files.length) return files;
+  return Array.from(clipboard.items ?? []).flatMap((item) => {
+    const file = item.kind === "file" ? item.getAsFile() : null;
+    return file ? [file] : [];
+  });
+}
+
 export async function captureChatAttachment(
   file: File,
   limit: number,

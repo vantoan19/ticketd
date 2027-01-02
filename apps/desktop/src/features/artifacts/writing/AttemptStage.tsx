@@ -1,7 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
+import { useChatClient } from "@/features/chats/client-core";
+import { artifactDesign } from "@/lib/api/artifact-design";
 import {
   artifactAttempts,
   type ArtifactAttempt,
@@ -13,10 +15,14 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useRead, useWrote } from "@/lib/workspace-reads";
-import { DesignBoard } from "../design/DesignViewer";
+import type { CanvasSlots } from "../design/canvas/canvas-context";
+import { DesignBoard } from "../design/canvas/DesignBoard";
 import type { FrameState } from "../design/design-model";
+import { NewDesignHold } from "../new-design/NewDesignHold";
+import { WritingMark } from "../design/work/WorkMarks";
 import { DiscardDialog, NewerDialog } from "./AttemptDialogs";
 import { AttemptStrip } from "./AttemptStrip";
+import { NewerDesign } from "./NewerDesign";
 import { useAttemptPreview } from "./use-attempt-preview";
 import { artifactAttemptRead, useReadWhileWriting } from "./writing-reads";
 import "./writing.css";
@@ -38,7 +44,7 @@ export function AttemptStage({
   attempt,
   view,
   children,
-  outline,
+  besideChat = false,
   ...actions
 }: AttemptActions & {
   attempt: ArtifactAttempt;
@@ -46,16 +52,27 @@ export function AttemptStage({
   view: ArtifactView | null;
   /** The current version's viewer, for a type without a partial preview. */
   children?: ReactNode;
-  outline: boolean;
+  /** Its Chat is beside it and already says what runs, with Stop. */
+  besideChat?: boolean;
 }) {
   const detail = useRead(artifactAttemptRead, attempt.id);
   const wrote = useWrote();
+  const chats = useChatClient();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const [newer, setNewer] = useState<ArtifactView | null>(null);
+  // The person put the notice about a newer version aside.
+  const [later, setLater] = useState(false);
   useReadWhileWriting(attempt.state === "writing", detail.retry);
   const current = view ? view.current_number : null;
+  const design = detail.value?.design;
+  // A Design whose save met a newer version is combined with it screen by screen.
+  const overtaken =
+    attempt.reason === "save_failed" &&
+    !!design &&
+    !!view &&
+    view.current_version_id !== attempt.starting_version_id;
 
   async function act(change: () => Promise<unknown>, action: string) {
     setBusy(true);
@@ -70,6 +87,21 @@ export function AttemptStage({
     }
   }
 
+  /**
+   * One Stop: where a turn of a Chat on this computer writes this, it is that Chat's
+   * own, and it keeps what was made. Only the unfinished version otherwise.
+   */
+  async function stop() {
+    const writer = attempt.chat_id
+      ? (await chats.listChats("active")).find(
+          (chat) => chat.id === attempt.chat_id,
+        )
+      : undefined;
+    if (writer?.activity === "working" || writer?.activity === "waiting")
+      await chats.stop(writer.id);
+    await artifactAttempts.stop(attempt.id);
+  }
+
   async function saveAgain() {
     try {
       const status = await artifactAttempts.saveAgain(attempt.id);
@@ -82,43 +114,63 @@ export function AttemptStage({
     }
   }
 
-  const strip = (
-    <AttemptStrip
-      attempt={attempt}
-      current={current}
-      hasChat={Boolean(detail.value?.chat)}
-      busy={busy}
-      onOpenCurrent={actions.onOpenCurrent}
-      onStop={() => {
-        actions.onKeep();
-        void act(() => artifactAttempts.stop(attempt.id), "stop the writing");
-      }}
-      onSaveAgain={() => void act(saveAgain, `save v${attempt.number}`)}
-      onOpenChat={() =>
-        detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
-      }
-      onDiscard={() => setDiscarding(true)}
-    />
-  );
+  // A save that failed has its own way on, which only this strip offers.
+  const strip =
+    besideChat && attempt.reason !== "save_failed" ? null : (
+      <AttemptStrip
+        attempt={attempt}
+        current={current}
+        hasChat={Boolean(detail.value?.chat)}
+        busy={busy}
+        onOpenCurrent={actions.onOpenCurrent}
+        onStop={() => {
+          actions.onKeep();
+          void act(stop, "stop the writing");
+        }}
+        onSaveAgain={() =>
+          overtaken
+            ? setLater(false)
+            : void act(saveAgain, `save v${attempt.number}`)
+        }
+        onOpenChat={() =>
+          detail.value?.chat && actions.onOpenChat(detail.value.chat.chat_id)
+        }
+        onDiscard={() => setDiscarding(true)}
+      />
+    );
   // An attempt ended for another reason says so above the whole viewer.
   const calm =
     attempt.state === "unfinished" && attempt.reason !== "save_failed";
-  const design = detail.value?.design;
 
   return (
     <div className="attempt-stage">
-      {(calm || (detail.value && !design)) && strip}
+      {(calm || (detail.value && !design)) &&
+        (!view && !besideChat && attempt.artifact_type === "design" && calm ? (
+          <NewDesignHold chatId={attempt.chat_id} fallback={strip} />
+        ) : (
+          strip
+        ))}
       {failure && <FailureAlert size="compact" failure={failure} />}
       {detail.failure && !detail.value ? (
         <FailureState failure={detail.failure} onRetry={detail.retry} />
       ) : !detail.value ? (
         <PreviewLoading />
+      ) : overtaken && !later ? (
+        <NewerDesign
+          key={attempt.id}
+          detail={{ ...detail.value, design }}
+          view={view}
+          onLater={() => setLater(true)}
+          onSaved={actions.onSaved}
+        >
+          <div className="artifact-stage">{children}</div>
+        </NewerDesign>
       ) : design ? (
         <Places
           key={attempt.id}
           detail={detail.value}
-          outline={outline}
           calm={calm}
+          besideChat={besideChat}
           strip={calm ? null : strip}
         />
       ) : view ? (
@@ -156,16 +208,60 @@ export function AttemptStage({
   );
 }
 
+const NO_SCREENS: ReadonlySet<string> = new Set();
+
+/** The screens of the version this one started from, once it stopped. */
+function useScreensBefore({
+  artifact_id,
+  starting_version_id,
+  state,
+}: ArtifactAttemptDetail) {
+  const stopped = state !== "writing";
+  const [read, setRead] = useState(NO_SCREENS);
+  useEffect(() => {
+    if (!stopped || !artifact_id || !starting_version_id) return;
+    let wanted = true;
+    artifactDesign.status(artifact_id, starting_version_id).then(
+      (found) => {
+        if (wanted && found.status === "ready")
+          setRead(new Set(found.design.screens.map(({ id }) => id)));
+      },
+      // Without it every screen that was not written says so.
+      () => {},
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [artifact_id, starting_version_id, stopped]);
+  return read;
+}
+
+/** The Agent's mark beside the screen it writes now, as on any other Design. */
+function useWritingMarks(
+  { chat_id, agent, design }: ArtifactAttemptDetail,
+  writing: string | undefined,
+) {
+  return useMemo<CanvasSlots | undefined>(() => {
+    if (!chat_id || !writing) return;
+    const states = design!.states.filter((each) => each.screen === writing);
+    const marked = new Set([writing, ...states.map((each) => each.id)]);
+    return {
+      besideName: (id) =>
+        marked.has(id) ? <WritingMark chatId={chat_id} agent={agent} /> : null,
+    };
+  }, [chat_id, agent, design, writing]);
+}
+
 /** Every declared screen in its place, over a preview of those that arrived. */
 function Places({
   detail,
-  outline,
   calm,
+  besideChat,
   strip,
 }: {
   detail: ArtifactAttemptDetail;
-  outline: boolean;
   calm: boolean;
+  besideChat: boolean;
   strip: ReactNode;
 }) {
   const design = detail.design!;
@@ -180,35 +276,50 @@ function Places({
       ]),
   );
   const preview = useAttemptPreview(detail.id, contents);
+  const had = useScreensBefore(detail);
   const screenOf = (id: string) =>
     design.states.find((state) => state.id === id)?.screen ?? id;
+  const slots = useWritingMarks(
+    detail,
+    detail.state === "writing" ? detail.missing[0] : undefined,
+  );
   const stateOf = (id: string): FrameState => {
     const screen = screenOf(id);
     if (preview.screens.has(screen)) return "ready";
     if (contents.has(screen)) return "loading";
-    if (detail.state !== "writing") return "missing";
+    if (detail.state !== "writing") return had.has(screen) ? "kept" : "missing";
     return screen === detail.missing[0] ? "writing" : "planned";
   };
   return (
     <>
-      {preview.failed && (
+      {preview.failure && (
         <FailureAlert
           size="compact"
           failure={describeFailure(
-            new Error("The preview could not be opened."),
+            preview.failure.reason,
             "preview the finished screens",
           )}
           onRetry={preview.retry}
         />
       )}
       <DesignBoard
+        slots={slots}
         design={design}
         session={preview.session}
         frameStateOf={stateOf}
-        frameKeyOf={(id) => preview.screens.get(screenOf(id)) ?? ""}
-        outline={outline}
-        places
-        focused={calm}
+        frameKeyOf={(id) => preview.keyOf(screenOf(id))}
+        pictures={null}
+        pictureOf={(id) => {
+          const written = contents.get(screenOf(id));
+          return {
+            source:
+              written === undefined
+                ? null
+                : { attemptId: detail.id, contents: written },
+            runs: true,
+          };
+        }}
+        screen={calm && !besideChat ? design.screens[0]?.id : undefined}
         incomplete={calm || contents.size === 0}
         playHint={
           calm

@@ -61,6 +61,22 @@ test("an element is described by a selector, its words, the heading above and it
   expect(place.excerpt).toBe("Retry automatically after three failures.");
 });
 
+test("the words of parts on their own lines are read apart", () => {
+  document.body.innerHTML = `<div>Expires<span style="display:block">08 / 28</span></div>`;
+  const place = previewAnchors(document).describe(
+    document.querySelector("div")!,
+  )!;
+  expect(place.quote).toBe("Expires 08 / 28");
+});
+
+test("a place kept when separate lines were read together is still found", () => {
+  document.body.innerHTML = `<table><tr><td>A4</td><td>matte</td></tr></table>`;
+  const row = document.querySelector("tr")!;
+  expect(
+    previewAnchors(document).find({ selector: "nav", quote: "A4matte" }),
+  ).toBe(row);
+});
+
 test("a text selection keeps the selected words with the block around them", () => {
   const range = document.createRange();
   range.selectNodeContents(document.querySelector("em")!);
@@ -258,4 +274,32 @@ test("a step that would submit a form is not taken", async () => {
   });
   expect(result.restored).toBe(false);
   expect(submitted).not.toHaveBeenCalled();
+});
+
+test("a card is a thing of its own, named by its title", () => {
+  document.body.innerHTML = `
+    <div id="card" style="border: 1px solid">
+      <strong>Fern print</strong><p>A4, matte.</p>
+    </div>
+    <div><p>Not drawn as a box.</p><p>So only its lines are things.</p></div>`;
+  for (const element of document.body.querySelectorAll("*"))
+    element.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 200,
+        bottom: 90,
+        width: 200,
+        height: 90,
+      }) as DOMRect;
+  const picker = previewPicker(document, {
+    send: () => {},
+    trusted: () => true,
+  }) as unknown as { targets: () => { name?: string; box: boolean }[] };
+  expect(
+    picker
+      .targets()
+      .filter((each) => each.box)
+      .map((each) => each.name),
+  ).toEqual(["Fern print card"]);
 });

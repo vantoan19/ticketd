@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
-    AgentRequest, AgentRequestState, ChangeTarget, DiscussionSource, DiscussionSourceKind,
-    FileLocator, FirstMessage, NewAgentRequest, NewChat, NewSelection, TicketStart,
+    AgentRequest, AgentRequestState, ChangeTarget, ChatAttachmentContent, DesignChanges,
+    DesignLooking, DiscussionSource, DiscussionSourceKind, FileLocator, FirstMessage,
+    NewAgentRequest, NewChat, NewSelection, TicketStart, Workspace,
 };
 
 use super::{
-    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, NewChatInput, Outcome,
-    RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
+    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, MAX_BACKUP_FILE_BYTES,
+    NewChatInput, Outcome, RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 
@@ -94,6 +95,72 @@ pub(super) enum Follows {
         agent_id: String,
         expected_status: Option<ticketd_core::Status>,
     },
+    /// A new Chat for words or comments sent from a Design.
+    Design {
+        changes: Box<DesignChanges>,
+        continues: Option<String>,
+        /// The Design's title, which names a Chat that continues no other.
+        title: String,
+    },
+}
+
+/// Comments of a Design that the person sends together, or words typed on the canvas.
+#[derive(Clone, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesignSendInput {
+    /// A UUID made once per send and repeated on a retry.
+    pub request_id: String,
+    pub artifact_id: String,
+    /// The version on screen.
+    pub version_id: String,
+    pub discussion_ids: Vec<String>,
+    /// An existing Chat to ask. Without one, `agent_id` or `harness_id` starts a new
+    /// Chat.
+    pub chat_id: Option<String>,
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    pub harness_id: Option<String>,
+    /// The Chat the new one continues.
+    #[serde(default)]
+    pub continues: Option<String>,
+    /// Typed in the field.
+    #[serde(default)]
+    pub words: Option<String>,
+    /// What was in front of the person, with words and no comments.
+    #[serde(default)]
+    pub looking: Option<DesignLooking>,
+    /// The design question that `words` answer.
+    #[serde(default)]
+    pub answers: Option<String>,
+    /// Send this earlier request again as it was stored, to `chat_id`, `agent_id` or
+    /// `harness_id`; the words, comments, files and answer above say nothing then.
+    #[serde(default)]
+    pub again: Option<String>,
+    /// Pictures and sketches added in the field; ordinary attachments of the message.
+    #[serde(default)]
+    pub attachments: Vec<AttachmentInput>,
+    /// The harness's last choices on this computer, for a new Chat.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+    #[serde(default)]
+    pub permission: Option<String>,
+}
+
+/// The request's pictures as the message takes them, refused while nothing is written
+/// where `harness` cannot take them. Core checks the upload limit as the message is saved.
+fn request_files(
+    host: &ChatHost,
+    harness: &str,
+    files: Vec<AttachmentInput>,
+) -> Outcome<Vec<ChatAttachmentContent>> {
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let files = Chats::decode_message_attachments("", files, MAX_BACKUP_FILE_BYTES)?;
+    host.check_attachment_input(harness, &files)?;
+    Ok(files)
 }
 
 /// Starts the Agent assigned to a ticket.
@@ -125,6 +192,22 @@ pub(super) fn ticket_start_admission(
     })
 }
 
+/// The person's edits by hand leave with the request, as a version of their own. What
+/// stops that stops the request, and says why in words for the field.
+fn save_hand_edits(
+    workspace: &mut Workspace,
+    request_id: &str,
+    changes: &mut DesignChanges,
+) -> Outcome<()> {
+    changes.version_id = workspace
+        .design_hand_for_send(request_id, &changes.artifact_id, &changes.version_id)
+        .map_err(|error| match error {
+            ticketd_core::Error::Artifact(why) => failed(why),
+            other => other.into(),
+        })?;
+    Ok(())
+}
+
 /// The record a new discussion is on.
 pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) -> DiscussionSource {
     source
@@ -133,6 +216,159 @@ pub fn asked_on(document_id: Option<&str>, source: Option<&DiscussionSource>) ->
 }
 
 impl Chats {
+    /// The person's Send from a Design: one ordinary Chat message that carries the
+    /// Design and its comments. Repeating `request_id` cannot send it twice. It also
+    /// sends an earlier request again, whose held message then leaves its queue.
+    pub async fn send_design_changes(self: &Arc<Self>, input: DesignSendInput) -> Outcome<Created> {
+        let from = match &input.again {
+            Some(from) => self.workspace()?.design_request_chat(from)?,
+            None => None,
+        };
+        let created = self.send_design_message(input).await?;
+        if let Some(chat_id) = from {
+            self.host_async().await?.notify_changed(&chat_id).await?;
+            self.resync(&chat_id);
+        }
+        Ok(created)
+    }
+
+    async fn send_design_message(self: &Arc<Self>, mut input: DesignSendInput) -> Outcome<Created> {
+        let mut changes = DesignChanges {
+            artifact_id: input.artifact_id,
+            version_id: input.version_id,
+            discussion_ids: input.discussion_ids,
+            agent_id: input.agent_id.filter(|_| input.chat_id.is_none()),
+            words: input.words,
+            looking: input.looking,
+            answers: input.answers,
+            again: input.again,
+        };
+        let chats = Arc::clone(self);
+        let host = self.host_async().await?;
+        if changes.again.is_some() {
+            input.attachments = self
+                .workspace()?
+                .design_again_files(&input.request_id, &changes)?
+                .into_iter()
+                .map(AttachmentInput::from_content)
+                .collect();
+        }
+        match input.chat_id {
+            Some(chat_id) => {
+                let request_id = input.request_id.clone();
+                let target = chat_id.clone();
+                let sender = host.clone();
+                let (words, files) = blocking(move || -> Outcome<_> {
+                    let mut workspace = chats.workspace()?;
+                    let harness = workspace.chat(&target)?.harness;
+                    let files = request_files(&sender, &harness, input.attachments)?;
+                    save_hand_edits(&mut workspace, &request_id, &mut changes)?;
+                    workspace.prepare_design_changes(&request_id, &target, &changes)?;
+                    let words = workspace.design_changes_message(&request_id, &changes)?;
+                    Ok((words, files))
+                })
+                .await
+                .map_err(|error| failed(error.to_string()))??;
+                host.send_identified(
+                    &chat_id,
+                    &input.request_id,
+                    &words,
+                    // A request made during work waits as "Next".
+                    SendMode::AfterTurn,
+                    files,
+                    Vec::new(),
+                )
+                .await?;
+                self.resync(&chat_id);
+                Ok(Created {
+                    chat_id,
+                    send_error: None,
+                })
+            }
+            None => {
+                let request_id = input.request_id.clone();
+                let new = blocking(move || -> Outcome<_> {
+                    let mut workspace = chats.workspace()?;
+                    let (harness, model) = match changes.agent_id.as_deref() {
+                        Some(id) => {
+                            let agent = workspace.agent(id)?;
+                            let harness = agent.runs_with.harness.as_str().to_owned();
+                            (harness, agent.runs_with.model)
+                        }
+                        None => (
+                            input
+                                .harness_id
+                                .ok_or_else(|| failed("choose who to ask"))?,
+                            input.model,
+                        ),
+                    };
+                    chats.check_agent_app(&harness)?;
+                    // The new Chat's first message decodes them again, by the same rules.
+                    request_files(&host, &harness, input.attachments.clone())?;
+                    save_hand_edits(&mut workspace, &request_id, &mut changes)?;
+                    let message = workspace.design_changes_message(&request_id, &changes)?;
+                    let found = workspace.design_answerers(&changes.artifact_id)?;
+                    let continues = input.continues;
+                    // As "Continue with": the earlier Chat's folder and links. Else the
+                    // Design's links and Project, else a folder of its own.
+                    let (folder, worktree_id, links, board) = match &continues {
+                        Some(id) => {
+                            let earlier = workspace.chat(id)?;
+                            let gone = !earlier.folder_managed
+                                && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                            let folder = if earlier.folder_managed || gone {
+                                found.project_folder
+                            } else {
+                                Some(earlier.execution_folder)
+                            };
+                            let worktree = if gone {
+                                None
+                            } else {
+                                workspace.chat_worktree_id(&earlier.id)?
+                            };
+                            let links = earlier.links.into_iter().map(LinkRef::from).collect();
+                            let board = workspace.chat_board(&earlier.id)?.map(|board| board.id);
+                            (folder, worktree, links, board)
+                        }
+                        None => {
+                            let links = found.links.into_iter().map(LinkRef::from).collect();
+                            (found.project_folder, None, links, None)
+                        }
+                    };
+                    let new = NewChatInput {
+                        home: None,
+                        command_id: input.request_id,
+                        harness_id: harness,
+                        codex_account_id: None,
+                        folder,
+                        new_worktree: None,
+                        worktree_id,
+                        links,
+                        message,
+                        attachments: input.attachments,
+                        notes: Vec::new(),
+                        new_design: false,
+                        board,
+                        model,
+                        effort: input.effort,
+                        permission: input.permission,
+                    };
+                    let title = workspace.artifact(&changes.artifact_id, None)?.title;
+                    let changes = Box::new(changes);
+                    let follows = Follows::Design {
+                        changes,
+                        continues,
+                        title,
+                    };
+                    Ok((new, follows))
+                })
+                .await
+                .map_err(|error| failed(error.to_string()))??;
+                self.create_following(new.0, Some(new.1), None).await
+            }
+        }
+    }
+
     /// Continues a Chat with an Agent on another Chat app: a new Chat in the same
     /// folder with the same linked records, whose first message is this one. The
     /// earlier Chat is only read.
@@ -163,6 +399,7 @@ impl Chats {
                 message: input.message,
                 attachments: input.attachments,
                 notes: input.notes,
+                new_design: false,
                 board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
@@ -229,6 +466,7 @@ impl Chats {
                 message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
                 attachments: Vec::new(),
                 notes: Vec::new(),
+                new_design: false,
                 board: None,
                 model: agent.runs_with.model,
                 effort: None,

@@ -1,0 +1,1136 @@
+/*
+ * The Design canvas. `--k` is one screen pixel in canvas units. What must keep
+ * its size on screen (names, titles, notes, pins) is scaled by it and carries
+ * `data-keep-size`, so that it is exact in every frame (`use-keep-size.ts`).
+ * Edges and rings multiply by it too, and follow a zoom in steps.
+ */
+.design-viewer {
+  outline: none;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--background);
+}
+.design-own-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.design-own-head > [data-play-button] {
+  margin-left: auto;
+}
+.design-body,
+.design-under {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.design-canvas {
+  --desk: var(--column);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  background-color: var(--desk);
+  background-image: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--foreground) 13%, transparent) 0.8px,
+    transparent 1.3px
+  );
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  outline: none;
+  user-select: none;
+  touch-action: none;
+  transition: background-color var(--spring-smooth-t) var(--ease-out);
+}
+/* Opening a screen turns the lights down: the desk darkens, its neighbors step back. */
+.design-canvas[data-open] {
+  --desk: var(--track);
+}
+[data-theme="dark"] .design-canvas {
+  --desk: var(--background);
+}
+[data-theme="dark"] .design-canvas[data-open] {
+  --desk: var(--desk-lights-out);
+}
+.design-canvas[data-at="screen"] {
+  cursor: zoom-in;
+}
+.design-canvas[data-at="out"] {
+  cursor: zoom-out;
+}
+.design-canvas[data-space] {
+  cursor: grab;
+}
+.design-canvas[data-panning][data-panning] {
+  cursor: grabbing;
+}
+.design-canvas .react-flow {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  background: transparent;
+}
+/* The canvas decides every pointer event itself. */
+.design-canvas .react-flow__pane {
+  cursor: inherit;
+}
+.design-canvas .react-flow__renderer,
+.design-canvas .react-flow__viewport-portal {
+  overflow: visible;
+}
+/*
+ * No `will-change` while the view moves: making a layer for the world and for
+ * each name, at the moment a movement starts, holds that frame for 100 ms and
+ * more in WebKit.
+ */
+.design-canvas .react-flow__node {
+  cursor: inherit;
+}
+/* Boxes and outlines stay above the screens that pins raise. */
+.design-canvas .react-flow__viewport-portal {
+  z-index: 1000;
+}
+
+/* A screen: its name strip over its page. */
+.design-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  /* The focus ring over the page follows its corners. */
+  border-radius: var(--radius-tray);
+}
+.design-screen-page {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-tray);
+  /* The page is paper in both themes. */
+  background: var(--screen-paper);
+  box-shadow: var(--shadow-screen);
+  transition: box-shadow var(--dur-4) var(--ease-out);
+}
+.design-screen-page > :is(img, .design-page, .design-screen-blank) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+.design-screen-page > img {
+  object-fit: cover;
+  object-position: top;
+}
+/* A screen an Agent is changing. */
+.design-screen-page > :is(img, .design-page) {
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-screen[data-busy]
+  .design-screen-page
+  > :is(img, .design-page[data-drawn]) {
+  opacity: 0.5;
+}
+/* The sheen that runs over it: a wider box that slides, clipped to the page. */
+.design-screen-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.design-screen-sheen::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 260%;
+  background: linear-gradient(
+    100deg,
+    transparent 34%,
+    color-mix(in srgb, var(--screen-paper) 85%, transparent) 50%,
+    transparent 66%
+  );
+  animation: design-screen-sheen var(--dur-shimmer) linear infinite;
+}
+.design-screen[data-busy] .design-screen-page {
+  background: var(--picture-paper, var(--screen-paper));
+}
+.design-screen-page[style*="--picture-paper"] .design-screen-sheen {
+  opacity: 0.35;
+}
+.design-canvas[data-moving] .design-screen-sheen::before {
+  animation-play-state: paused;
+}
+@keyframes design-screen-sheen {
+  from {
+    transform: translateX(-80%);
+  }
+  to {
+    transform: translateX(18.46%);
+  }
+}
+.design-screen[data-busy] .design-screen-name {
+  color: var(--foreground);
+}
+/*
+ * WebKit resamples every picture anew at each scale of a zoom. Doing that well
+ * holds frames for over 50 ms with a hundred screens, so while the view moves
+ * over screens too small to read it is done roughly. Higher up it shows, and
+ * costs nothing, since few screens are in sight.
+ */
+.design-canvas[data-moving][data-cramped] .design-screen-page > img {
+  image-rendering: -webkit-optimize-contrast;
+}
+.design-page {
+  display: block;
+  border: 0;
+  pointer-events: none;
+}
+.design-screen-page > .design-page:not([data-drawn]) {
+  opacity: 0;
+}
+/* A drawn page stands on white paper as in a browser, in both themes: one with
+   no background of its own would show the loading bars through. */
+.design-screen-page > .design-page[data-drawn] {
+  background: var(--screen-paper);
+  color-scheme: light;
+}
+.design-screen-blank {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 16px;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+/* Words keep their size on the screen, as names do. */
+.design-screen-words {
+  font-size: var(--text-ui);
+  scale: var(--k);
+  text-align: center;
+}
+.design-screen-blank i {
+  width: 210px;
+  height: 14px;
+  border-radius: var(--radius);
+  background: var(--accent);
+}
+.design-screen-blank i:nth-child(2) {
+  width: 260px;
+}
+.design-screen-blank i:nth-child(3) {
+  width: 150px;
+}
+/* The edge of the paper, always one pixel. */
+.design-screen-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 calc(1px * var(--k)) var(--screen-edge);
+  pointer-events: none;
+  /* Over the version before too, so that it is dimmed like the page. */
+  z-index: 1;
+  transition: background-color var(--dur-4) var(--ease-out);
+}
+.design-screen[data-hover] .design-screen-page {
+  box-shadow: var(--shadow-screen-hover);
+}
+.design-canvas[data-open] .design-screen[data-here] .design-screen-page {
+  box-shadow: var(--shadow-screen-open);
+}
+.design-canvas[data-open]
+  .design-screen:not([data-here], [data-hover])
+  .design-screen-page {
+  box-shadow: none;
+}
+.design-canvas[data-open]
+  .design-screen:not([data-here], [data-hover])
+  .design-screen-page::after {
+  background: color-mix(in srgb, var(--desk) 66%, transparent);
+}
+/* No shadows on a dark desk, but the screen you are at keeps its own. */
+[data-theme="dark"] .design-canvas .design-screen-page {
+  box-shadow: none;
+}
+[data-theme="dark"]
+  .design-canvas[data-open]
+  .design-screen:not([data-here], [data-hover])
+  .design-screen-page::after {
+  background: color-mix(in srgb, var(--desk) 80%, transparent);
+}
+.design-screen-pick {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  cursor: inherit;
+}
+.design-screen-pick:focus-visible {
+  outline: calc(2px * var(--k)) solid var(--ring);
+  outline-offset: calc(3px * var(--k));
+}
+/* The strip over a page: the name from the left, count and menu at the right. */
+.design-screen-name,
+.design-screen-end {
+  position: absolute;
+  bottom: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  scale: var(--k);
+}
+.design-screen-name {
+  left: 0;
+  width: calc(100% / var(--k));
+  padding: 0 2px;
+  transform-origin: 0 100%;
+}
+/* The name has the whole width until something stands beside it: the count, or
+   the menu of the screen you point at or are at. */
+.design-screen-name[data-counted] {
+  padding-right: 40px;
+}
+.design-screen:is([data-here], [data-hover], :focus-within)
+  .design-screen-name {
+  padding-right: 32px;
+}
+.design-screen:is([data-here], [data-hover], :focus-within)
+  .design-screen-name[data-counted] {
+  padding-right: 72px;
+}
+.design-screen-end {
+  right: 0;
+  padding-right: 2px;
+  transform-origin: 100% 100%;
+}
+.design-screen-name > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+.design-screen:is([data-here], [data-hover]) .design-screen-name > b {
+  color: var(--foreground);
+}
+.design-screen-number {
+  display: none;
+  font-size: var(--text-caption);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.design-screen-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.design-screen-count svg {
+  color: var(--tag-purple-glyph);
+}
+.design-screen-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.design-screen-actions .ui-button {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  color: var(--icon-foreground);
+}
+/* Out of sight until wanted, but still in the keyboard's way. */
+.design-screen:not([data-hover], [data-here], :focus-within)
+  .design-screen-actions:not(:has([data-state="open"])),
+.design-canvas[data-small]
+  .design-screen-actions:not(:has([data-state="open"])) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/*
+ * A note: paper in both themes. Its letters keep their size on screen, drawn at a
+ * step of the type scale and scaled, as titles are. Its width is in canvas units.
+ */
+.design-note {
+  /* A title below takes its full height: a note knows no title's room. */
+  --title-above: 100000;
+  /* Never larger than the words fit into the note's box at (arrange.ts). */
+  --note-scale: min(var(--k), var(--note-fit));
+  /* What its place leaves, up to the next screen's name and the next title. */
+  --note-avail: min(
+    var(--note-room),
+    var(--note-under) - (var(--name-need) + 4px) * var(--k),
+    var(--note-under-title) - var(--title-need)
+  );
+  width: calc(100% / var(--note-scale));
+  max-height: calc(var(--note-avail) / var(--note-scale));
+  /* With no room for a line it is not drawn; else only its shadow leaves it. */
+  clip-path: inset(
+    calc(
+      clamp(0px, 30px * var(--note-scale) - var(--note-avail), 0.01px) *
+        1000000 - 30px
+    )
+  );
+  overflow: hidden;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--face-yellow);
+  box-shadow: var(--shadow-screen);
+  /* Under 5px nobody reads them: only the colored area stays. */
+  color: color-mix(
+    in srgb,
+    var(--paper-ink)
+      calc(clamp(0, (var(--note-fit) - 0.38 * var(--k)) * 1000, 1) * 100%),
+    transparent
+  );
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scale: var(--note-scale);
+  transform-origin: 0 0;
+  outline: none;
+  transition: opacity var(--dur-4) var(--ease-out);
+}
+.design-note:focus {
+  outline: calc(1.5px * var(--k) / var(--note-scale)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k) / var(--note-scale));
+}
+.design-canvas[data-open] .design-note {
+  opacity: 0.35;
+}
+/* From far away a note is a small picture, like the screens. */
+.design-canvas[data-small] .design-note {
+  --note-scale: min(2.77, var(--note-fit));
+}
+.design-left-out {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.design-left-out li + li {
+  margin-top: 12px;
+}
+/* The names of what a screen lacks, on the screen itself. */
+.design-screen-missing {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% / var(--k));
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 0 var(--radius) 0 0;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  transform-origin: 0 100%;
+  scale: var(--k);
+  pointer-events: auto;
+}
+.design-screen-missing > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-screen-missing > svg {
+  flex: none;
+}
+.design-left-out small {
+  color: var(--muted-foreground);
+}
+.design-left-out p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * What stands between two rows gives way in one order: screens, their names,
+ * section titles, notes, "Missing ...". `arrange.ts` says how much room each
+ * has, in canvas units; here that is only compared with its size on the glass.
+ */
+/* How far over its screen a name's words reach, in its 30px or 21px strip. */
+.design-canvas {
+  --name-need: 24px;
+}
+.design-canvas[data-small] {
+  --name-need: 19px;
+}
+:is(.design-section-title, .design-note) {
+  /*
+   * In canvas units, as plain numbers. A title stands 32px over its place and is
+   * 32.4px high at a scale of 1. Where its room is less it comes closer and gets
+   * smaller, down to an 18px line on the glass.
+   */
+  --title-off: max(
+    var(--k) * 26,
+    min(var(--k) * 32, var(--title-above) - var(--k) * 18)
+  );
+  --title-scale: max(
+    var(--k) * 0.5625,
+    min(
+      max(44 / 24, var(--k) * 0.75),
+      (var(--title-above) - var(--title-off)) / 32.4
+    )
+  );
+  /* From a title's place up to its top. */
+  --title-need: calc(1px * (var(--title-off) + 32.4 * var(--title-scale)));
+}
+.design-canvas[data-small] :is(.design-section-title, .design-note) {
+  --title-off: calc(var(--k) * 19);
+  --title-scale: var(--k);
+  /* A 16px line and 19px of clearance above the screen. */
+  --title-need: calc(35px * var(--k));
+}
+.design-screen-name,
+.design-screen-end {
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--name-need) * var(--k) - var(--above), 0.01px) * 1000000 -
+        12px
+    )
+  );
+}
+/* Canvas text is drawn at a step of the type scale and scaled to size. */
+.design-section-title {
+  position: absolute;
+  margin: 0;
+  /* It shows only while it has its whole height under the row above. */
+  clip-path: inset(
+    calc(
+      clamp(0px, var(--title-need) - 1px * var(--title-above), 0.01px) *
+        1000000 - 12px
+    )
+  );
+  max-width: calc((var(--title-across) - 24px * var(--k)) / var(--title-scale));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  translate: 0 calc(-100% - 1px * var(--title-off));
+  scale: var(--title-scale);
+  transform-origin: 0 100%;
+  background: var(--desk);
+  box-shadow: 0 0 0 calc(6px * var(--k) / var(--title-scale)) var(--desk);
+  color: var(--foreground);
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.design-canvas[data-open] .design-section-title {
+  opacity: 0.35;
+}
+/* What is being written or has the keys is shown wherever it stands. */
+.design-canvas
+  :is(.design-section-title, .design-note):is(:focus, :focus-within) {
+  max-width: none;
+  clip-path: none;
+}
+/* From far away names and titles step back. */
+.design-canvas[data-small] :is(.design-screen-name, .design-screen-end) {
+  height: 21px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.design-canvas[data-small] .design-section-title {
+  box-shadow: none;
+  font-size: var(--text-ui);
+  line-height: var(--text-caption-line);
+  letter-spacing: 0;
+}
+.design-canvas[data-small] .design-screen-name {
+  overflow: hidden;
+}
+/* A large Design shows numbers from far away, and names once you are at one. */
+.design-canvas[data-small]:not([data-open]) .design-screen-number {
+  display: inline;
+}
+/* A number alone sits on its screen, in the little room between two rows. */
+.design-canvas[data-small]:not([data-open]) .design-screen-name[data-numbered],
+.design-canvas[data-small]:not([data-open])
+  .design-screen-name[data-numbered]
+  + .design-screen-end {
+  --name-need: 13px;
+  height: 13px;
+}
+/* Its menu is hidden here, so a name has that room. */
+.design-canvas[data-small] .design-screen .design-screen-name {
+  padding-right: 2px;
+}
+/* The menu that is not shown there leaves the count at the corner. */
+.design-canvas[data-small]
+  .design-screen-actions:not(:has([data-state="open"])) {
+  position: absolute;
+  right: 0;
+}
+/* Where a screen is small the name stays and the number of comments goes. A
+   screen known by its number alone has room for both. */
+.design-canvas[data-small]
+  .design-screen-name:not([data-numbered])
+  + .design-screen-end
+  .design-screen-count,
+.design-canvas[data-small][data-open]
+  .design-screen-name
+  + .design-screen-end
+  .design-screen-count {
+  display: none;
+}
+.artifact-tab
+  .design-canvas[data-small]:not([data-open])
+  .design-screen-name:not([data-numbered])
+  + .design-screen-end
+  .design-screen-count {
+  display: inline-flex;
+}
+/* What shows nothing is not drawn at all. */
+.design-canvas[data-cramped] .design-screen-end,
+.design-canvas[data-packed]:not([data-open]) .design-screen-name[data-numbered],
+.design-canvas[data-crowded]:not([data-open])
+  :is(.design-screen-name:not([data-numbered]), .design-screen-end) {
+  display: none;
+}
+.design-canvas[data-small]:not([data-open]) .design-screen-number ~ b {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.design-zoom.wb-zoom {
+  bottom: 16px;
+  left: 16px;
+  height: 44px;
+  padding: 8px;
+  border-radius: var(--radius-tray);
+}
+
+/* The same actions open from the screen title or a click on its page. */
+.ui-menu:has([data-design-screen-menu]) {
+  width: min(200px, calc(100vw - 32px));
+}
+
+/* The close control has the same weight on each floating surface. */
+:is(.canvas-notice, .design-line, .design-time-actions, .canvas-panel)
+  .ui-button[data-size="icon-compact"] {
+  gap: 8px;
+  color: var(--icon-foreground);
+}
+
+/* The notice at the top center. */
+.canvas-notice {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: var(--shadow-canvas-notice);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  transform: translateX(-50%);
+}
+.canvas-notice strong {
+  font-size: var(--text-row);
+  line-height: 21px;
+  font-weight: 500;
+}
+.canvas-notice p {
+  margin: 0;
+  line-height: 19px;
+  color: var(--muted-foreground);
+}
+.canvas-notice > span {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+@media (max-width: 870px) {
+  .canvas-notice {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .canvas-notice > span {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+
+/* The panel over the canvas at the right. */
+.canvas-panel {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 296px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 142px);
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--background);
+  box-shadow: var(--shadow-canvas-notice);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  cursor: auto;
+}
+.canvas-panel > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: -3px -4px -2px 0;
+}
+.canvas-panel > header > strong {
+  min-width: 0;
+  font-size: var(--text-row);
+  line-height: 21px;
+  font-weight: 500;
+}
+@media (max-width: 870px) {
+  .canvas-panel {
+    width: 256px;
+  }
+}
+.canvas-panel input[type="search"] {
+  flex: none;
+  width: 100%;
+  height: 33px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+  line-height: var(--text-row-line);
+}
+.canvas-panel input:focus-visible,
+.design-results button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.design-results {
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+.design-results button {
+  width: 100%;
+  padding: 8px 9px;
+  line-height: var(--text-row-line);
+  border-radius: var(--radius-segment);
+  text-align: left;
+}
+.design-results button:hover {
+  background: var(--muted);
+}
+.design-results [role="status"] {
+  padding: 8px 9px;
+  color: var(--muted-foreground);
+}
+
+/* The path to a screen, in the header. */
+.design-header-state {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  white-space: nowrap;
+}
+/* Keep the canvas tab at the same scale as the New Design placeholder. */
+.tabs-panel[data-presentation="chat"] .tabs-tab:has(.design-tab-icon) {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tabs-tab.on .design-tab-icon {
+  color: var(--foreground);
+}
+.artifact-tab .design-header-state {
+  margin-inline-end: 12px;
+}
+.design-header-state:empty {
+  display: none;
+}
+
+.design-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.design-path:empty,
+.design-header-actions:empty {
+  display: none;
+}
+.design-header-actions {
+  display: inline-flex;
+}
+.design-slash {
+  color: var(--faint);
+}
+[data-path-list] {
+  flex-shrink: 1;
+  gap: 6px;
+  min-width: 0;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+[data-path-list] > span {
+  max-width: 22ch;
+}
+/* The heading pulls a control left by a button's inset: this is that inset. */
+.design-title {
+  padding-inline: 8px;
+  color: inherit;
+  font: inherit;
+}
+[data-play-button] {
+  margin-right: 6px;
+}
+
+[data-screens] {
+  min-width: 248px;
+  max-height: min(480px, var(--radix-dropdown-menu-content-available-height));
+}
+[data-screens] [role="menuitem"] > span:not(.design-list-thumb) {
+  flex: 1;
+  min-width: 0;
+}
+[data-screens] small {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted-foreground);
+}
+.design-list-thumb {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  overflow: hidden;
+  border-radius: var(--radius-segment);
+  background: var(--screen-paper);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.design-list-thumb > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+/* Comments: the pin's point is its square corner. */
+.design-anchor {
+  position: absolute;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border-bottom-left-radius: var(--radius-sm);
+  background: var(--tag-purple-solid);
+  box-shadow:
+    0 0 0 2px var(--tag-solid-foreground),
+    var(--shadow-large);
+  color: var(--tag-solid-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  translate: -2px -95%;
+  scale: var(--k);
+  transform-origin: 2px 95%;
+}
+.design-canvas[data-small] .design-anchor {
+  display: none;
+}
+/* Several comments on one spot stand as a stack. */
+.design-anchor[data-many] {
+  box-shadow:
+    0 0 0 2px var(--tag-solid-foreground),
+    5px -3px 0 1px
+      color-mix(
+        in srgb,
+        var(--tag-purple-solid) 57%,
+        var(--tag-solid-foreground)
+      ),
+    5px -3px 0 2.5px var(--tag-solid-foreground),
+    var(--shadow-large);
+}
+/* The page under it is paper in both themes. */
+.design-anchor[aria-current] {
+  background: var(--tooltip);
+  color: var(--tooltip-foreground);
+}
+.design-anchor:focus-visible,
+.design-comment:focus-visible {
+  outline: calc(2px * var(--k)) solid var(--ring);
+  outline-offset: calc(2px * var(--k));
+}
+/* A pin is scaled already, so its ring is in its own pixels. */
+.design-anchor:focus-visible {
+  outline-width: 2px;
+  outline-offset: 2px;
+}
+.design-comment {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  cursor: crosshair;
+  touch-action: none;
+}
+.design-comment-target {
+  position: absolute;
+  outline: calc(1px * var(--k)) solid var(--foreground);
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-canvas,
+  .design-screen-page,
+  .design-screen-page::after {
+    transition: none;
+  }
+}
+
+/* Asked how tall a page is, before it stands on the canvas. */
+.design-solo-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  visibility: hidden;
+}
+
+/*
+ * The path in a header keeps every step, and words turn into marks. On the full page
+ * both names give way evenly; beside a Chat the Design's name goes first, since the
+ * tab over it says it too.
+ */
+/* The Design path has the inset of a pane title, including its return button. */
+.artifacts-viewer > .ui-pane-header[data-leading]:has(.design-path) {
+  padding-inline-start: 16px;
+}
+.artifacts-viewer
+  > .ui-pane-header:has(.design-path)
+  > .ui-return-crumb
+  > .ui-button {
+  gap: 6px;
+  padding-inline: 8px;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+@container artifact-main (width < 600px) {
+  .artifacts-page
+    .artifacts-viewer
+    > .ui-pane-header[data-slot][data-leading]:has(.design-path) {
+    padding-inline-start: 12px;
+  }
+}
+@container artifact-main (width <= 560px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    > .ui-return-crumb
+    > .ui-button {
+    padding-inline: 6px;
+  }
+}
+.ui-pane-header-title:has(> .design-path) > [data-control],
+.ui-pane-header-title > .design-path,
+.artifact-tab-bar > .design-path {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  flex: 0 1000 auto;
+  min-width: 0;
+}
+/*
+ * The path beside a Chat: the Design's name is strong while all its
+ * screens are in view, and steps back once one of them is open.
+ */
+.artifact-tab-bar:has(> .design-path) > .artifact-tab-title {
+  height: 28px;
+  padding-inline: 6px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  font-weight: 500;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > .artifact-tab-title {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.artifact-tab:has(.design-canvas[data-open])
+  .artifact-tab-bar
+  > button.artifact-tab-title:hover {
+  color: var(--foreground);
+}
+.artifact-tab-bar [data-path-list] {
+  height: 28px;
+  padding-inline: 6px;
+}
+.artifact-tab [data-play-button] {
+  width: 28px;
+  min-width: 28px;
+  margin-right: 0;
+  padding: 0;
+  gap: 8px;
+  border: 0;
+  color: var(--icon-foreground);
+  background: transparent;
+  box-shadow: none;
+}
+.artifact-tab [data-play-button] .design-word,
+.artifact-tab [data-tweaks-button] .design-word {
+  display: none;
+}
+.artifact-tab [data-tweaks-button] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  color: var(--icon-foreground);
+}
+.artifact-tab-bar .design-header-actions {
+  flex: none;
+}
+.artifact-tab :is([data-play-button], [data-tweaks-button]) > svg {
+  width: calc(var(--spacing) * 4);
+  height: calc(var(--spacing) * 4);
+}
+.artifact-tab [data-play-button]:hover {
+  color: var(--foreground);
+  background: var(--ghost-hover);
+}
+@container artifact-main (width < 480px) {
+  .artifacts-viewer [data-tweaks-button] .design-word {
+    display: none;
+  }
+  .artifacts-viewer [data-tweaks-button] {
+    width: 28px;
+    min-width: 28px;
+    padding: 0;
+  }
+}
+@container artifact-main (width < 600px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    [data-artifact-discussion]:has(> .ui-count) {
+    width: auto;
+    padding-inline: calc(var(--spacing) * 2);
+  }
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    [data-artifact-discussion]:not(:has(> .ui-count))
+    > .talk-asks {
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
+  }
+  .artifacts-viewer [data-play-button] .design-word,
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    .ui-return-crumb-origin {
+    display: none;
+  }
+}
+/* Beside a Chat the zoom keeps out of the way. */
+.artifact-tab .design-zoom.wb-zoom {
+  bottom: 12px;
+  left: 12px;
+}
+
+/* Beside the list it is only a picture: one click opens it. */
+.design-canvas[data-picture],
+.design-canvas[data-picture] * {
+  cursor: zoom-in;
+}
+.design-canvas[data-picture] .design-screen-end {
+  display: none;
+}
+.design-canvas[data-picture] .design-screen .design-screen-name {
+  padding-right: 2px;
+}
+
+/* The count of pictures never lies over a notice that says something. */
+.design-viewer:has(.canvas-notice:not([data-count]))
+  .canvas-notice[data-count] {
+  display: none;
+}
+
+.design-screen-new {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-unread);
+}
+
+/* At one screen the Design's name is the way back, so it steps back. */
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.artifacts-viewer:has(.design-canvas[data-open])
+  > .ui-pane-header
+  .design-title:hover {
+  color: var(--foreground);
+}
+/* In a narrow window the slash keeps its room before the title. */
+@container artifact-main (width < 600px) {
+  .artifacts-viewer
+    > .ui-pane-header:has(.design-path)
+    > .ui-pane-header-title
+    > [data-control] {
+    margin-inline-start: 0;
+  }
+}

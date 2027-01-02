@@ -4,6 +4,7 @@
 //! Everything here is synchronous and runs on the protocol reader in arrival order.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
@@ -58,6 +59,8 @@ pub(super) struct Session {
     limit_resets_at: Option<i64>,
     /// Nobody approves for this session: a tool Claude Code denied fails the turn.
     unattended: bool,
+    /// The Agent's scratchpad, where removing a file needs no question.
+    pub scratchpad: Option<PathBuf>,
     reports: Reports,
     /// The sub-agents of this session, by task ID, and the tool uses frames name them by.
     sub_agents: SubAgents,
@@ -460,7 +463,7 @@ impl Session {
             "compacted" => events.push(EventKind::Compacted),
             "assistant_content" => self.assistant_content(event, &mut events),
             "tool_result" => self.tool_result(event, &mut events),
-            "permission_request" => self.permission_request(event, &mut events),
+            "permission_request" => decline = self.permission_request(event, &mut events),
             "question_request" => decline = self.question_request(event, &mut events),
             "request_resolved" => {
                 self.request_gone(event, InteractionResolution::Answered, &mut events)
@@ -1329,14 +1332,16 @@ impl Session {
         self.foreground_agent_returned(tool_use, failed, after_interrupt, error.as_deref(), events);
     }
 
-    fn permission_request(&mut self, event: &Value, events: &mut Vec<EventKind>) {
+    /// Returns the answer ticketd gives itself: a command that only removes files in
+    /// the Agent's scratchpad, which Claude Code asks about whatever rule it has.
+    fn permission_request(&mut self, event: &Value, events: &mut Vec<EventKind>) -> Option<Value> {
         let Some(request) = text(event, "request_id").map(NativeRequestId::new) else {
             events.push(unknown(
                 "a permission request without an id",
                 "permission_request",
                 event,
             ));
-            return;
+            return None;
         };
         let tool = text(event, "display_name")
             .or_else(|| text(event, "tool_name"))
@@ -1377,6 +1382,15 @@ impl Session {
                 (None, _) => {}
             }
         }
+        if text(event, "tool_name") == Some("Bash")
+            && let (Some(folder), Some(command)) = (
+                &self.scratchpad,
+                event.get("input").and_then(|input| text(input, "command")),
+            )
+            && crate::scratchpad::only_removes_inside(folder, command)
+        {
+            return Some(json!({"request_id": request.0, "decision": {"kind": "allow"}}));
+        }
         let payload = Request {
             questions: None,
             tool_use: text(event, "tool_use_id").map(str::to_owned),
@@ -1391,7 +1405,7 @@ impl Session {
                 .register_request(request.clone(), turn.as_ref(), payload),
         };
         if !registered {
-            return;
+            return None;
         }
         let mut kind = InteractionKind::approval(
             subject,
@@ -1418,6 +1432,7 @@ impl Session {
                 &detail.to_string(),
             )),
         }));
+        None
     }
 
     /// Returns the decision to send when the question cannot be shown: it is
@@ -1847,6 +1862,7 @@ fn tool_detail(title: &str, kind: &str, input: &Value) -> ProviderDetail {
         ],
         "WebSearch" => &["query"],
         "WebFetch" => &["url"],
+        super::steps::DESIGN_CALL => &["arguments"],
         _ => &[],
     };
     let mut compact = Map::new();

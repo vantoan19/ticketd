@@ -266,6 +266,7 @@ test("the actions menu captions the update and orders the available actions", as
     "Unfollow",
     "Remind me…",
     "Chat about this ticket",
+    "New Design",
     "",
     "Open in graph",
     "History…",

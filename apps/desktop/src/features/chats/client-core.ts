@@ -58,7 +58,8 @@ export const unavailableChatClient: ChatClient = new Proxy({} as ChatClient, {
       method === "onQuitRequested" ||
       method === "onOpenRequested" ||
       method === "onHarnessReadiness" ||
-      method === "onHarnessSnapshot"
+      method === "onHarnessSnapshot" ||
+      method === "onDroppedFiles"
     )
       return () => () => {};
     return async () => {

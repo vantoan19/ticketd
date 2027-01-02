@@ -12,8 +12,8 @@ use serde::Serialize;
 use tauri::http::StatusCode;
 use tauri_plugin_opener::OpenerExt;
 use ticketd_core::{
-    ArtifactDesignStatus, AttachmentHtmlBundle, AttachmentHtmlEntry, AttachmentHtmlPreview, Error,
-    Workspace,
+    ArtifactAttemptHtmlSession, ArtifactDesignStatus, ArtifactHtmlSession, AttachmentHtmlBundle,
+    AttachmentHtmlEntry, AttachmentHtmlPreview, DesignVersionChanges, Error, Workspace,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -28,6 +28,7 @@ use crate::{
 };
 
 mod html_response;
+pub(crate) use html_response::ANCHOR;
 mod link;
 use html_response::HtmlResponse;
 use link::preview_link;
@@ -49,7 +50,10 @@ const ATTACHMENT_DELIVERY_BURST_BYTES: usize = 1024 * 1024;
 const ATTEMPT_DELIVERY_BURST_BYTES: usize = 256 * 1024;
 
 type EntryReader = Arc<dyn Fn(&str) -> Result<CheckedEntry, Error> + Send + Sync>;
-type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, EntryReader)>;
+type Availability = Arc<dyn Fn() -> Result<(), Error> + Send + Sync>;
+/// Whether a preview has seen that it may serve nothing more.
+type Ended = Arc<dyn Fn() -> bool + Send + Sync>;
+type PreviewAuthorization = AttachmentHtmlPreview<(AttachmentHtmlBundle, PreviewSource)>;
 type DeliveryGuard =
     dyn Fn(&mut dyn FnMut() -> io::Result<usize>) -> Result<io::Result<usize>, Error> + Send + Sync;
 
@@ -58,9 +62,19 @@ struct Delivery {
     max_burst_bytes: usize,
 }
 
+/// How a session reads its pages, and whether it still may.
+#[derive(Clone)]
+struct PreviewSource {
+    read: EntryReader,
+    available: Availability,
+    ended: Ended,
+}
+
 struct CheckedEntry {
     entry: AttachmentHtmlEntry,
     delivery: Option<Delivery>,
+    /// The page shows a fixed version, so it may be used again while the preview is open.
+    reusable: bool,
 }
 
 /// What a preview's pages may load from beyond their own origin.
@@ -76,8 +90,8 @@ enum Network {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PreviewSession {
     pub(crate) url: String,
-    origin: String,
-    token: String,
+    pub(crate) origin: String,
+    pub(crate) token: String,
     nonce: String,
     link_nonce: String,
     pages: Vec<String>,
@@ -111,7 +125,35 @@ pub(crate) struct PreviewHost {
     registry: Mutex<Registry>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    /// Whether a page may be the whole document, as in the window that takes
+    /// pictures. In the app itself a preview is only ever an iframe.
+    top_level: bool,
 }
+
+/// How far the picture being drawn has got.
+#[derive(Default)]
+enum Draw {
+    #[default]
+    Idle,
+    /// Its first document has not been asked for.
+    Fresh,
+    Asked,
+    Served,
+    /// One of its documents was not answered with its page, or a request was too large
+    /// to read, so what the window shows is not the screen.
+    Refused,
+}
+
+const CLEAR_SITE_DATA: &[u8] = b"Clear-Site-Data: \"cookies\", \"storage\"\r\n\r\n";
+
+/// Adds the header that clears the origin's data to a finished head.
+fn clear_site_data(headers: &mut Vec<u8>) {
+    headers.truncate(headers.len().saturating_sub(2));
+    headers.extend_from_slice(CLEAR_SITE_DATA);
+}
+
+/// How many files a page asked for in vain are remembered for one preview.
+const MISSING: usize = 20;
 
 impl Default for PreviewHost {
     fn default() -> Self {
@@ -119,11 +161,78 @@ impl Default for PreviewHost {
             registry: Mutex::default(),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             reads: Arc::new(Semaphore::new(MAX_READS)),
+            top_level: false,
         }
     }
 }
 
 impl PreviewHost {
+    /// The host of the window that takes pictures. Its own sessions leave the
+    /// ones people look at alone.
+    pub(crate) fn for_pictures() -> Self {
+        Self {
+            top_level: true,
+            ..Self::default()
+        }
+    }
+
+    /// A preview of one version's pages to take pictures of, with no network. The
+    /// Artifact session says afterwards whether a picture may still be kept.
+    pub(crate) async fn open_for_pictures<W: std::ops::Deref<Target = Workspace>>(
+        &self,
+        open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+        artifact: String,
+        version: String,
+    ) -> Result<(PreviewSession, Arc<ArtifactHtmlSession>), BridgeFailure> {
+        let slot = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&slot);
+        let authorize = move || -> Result<PreviewAuthorization, Error> {
+            let (pages, session) = open()?.open_artifact_html_preview(&artifact, &version)?;
+            let session = Arc::new(session);
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(Arc::clone(&session));
+            }
+            Ok(version_source(pages, session, open))
+        };
+        self.opened_for_pictures(authorize, slot).await
+    }
+
+    /// The same of an unfinished Design, over the version it started from.
+    pub(crate) async fn open_attempt_for_pictures<W: std::ops::Deref<Target = Workspace>>(
+        &self,
+        open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+        attempt: String,
+    ) -> Result<(PreviewSession, Arc<ArtifactAttemptHtmlSession>), BridgeFailure> {
+        let slot = Arc::new(Mutex::new(None));
+        let kept = Arc::clone(&slot);
+        let authorize = move || -> Result<PreviewAuthorization, Error> {
+            let (pages, session) = open()?.open_design_look_preview(&attempt)?;
+            let session = Arc::new(session);
+            if let Ok(mut kept) = kept.lock() {
+                *kept = Some(Arc::clone(&session));
+            }
+            Ok(attempt_source(pages, session, open))
+        };
+        self.opened_for_pictures(authorize, slot).await
+    }
+
+    async fn opened_for_pictures<S>(
+        &self,
+        authorize: impl FnOnce() -> Result<PreviewAuthorization, Error> + Send + 'static,
+        slot: Arc<Mutex<Option<Arc<S>>>>,
+    ) -> Result<(PreviewSession, Arc<S>), BridgeFailure> {
+        let preview = self
+            .open_with_network(authorize, "tauri://localhost".to_owned(), Network::None)
+            .await?;
+        let session = slot.lock().ok().and_then(|mut slot| slot.take());
+        match (preview, session) {
+            (AttachmentHtmlPreview::Session(preview), Some(session)) => Ok((preview, session)),
+            _ => Err(BridgeFailure::plain(
+                "This version has no HTML pages to preview.",
+            )),
+        }
+    }
+
     /// A live preview session whose pages are never read, for tests that need
     /// one of this host's loopback origins.
     #[cfg(test)]
@@ -138,7 +247,11 @@ impl PreviewHost {
                             default_entry: "index.html".into(),
                             pages: Vec::new(),
                         },
-                        read,
+                        PreviewSource {
+                            read,
+                            available: Arc::new(|| Ok(())),
+                            ended: Arc::new(|| false),
+                        },
                     )))
                 },
                 "tauri://localhost".into(),
@@ -177,7 +290,7 @@ impl PreviewHost {
         .map_err(|_| BridgeFailure::plain("Could not check the HTML preview."))?
         .map_err(BridgeFailure::from)?;
 
-        let (manifest, read) = match preview {
+        let (manifest, source) = match preview {
             AttachmentHtmlPreview::Session(authorized) => authorized,
             AttachmentHtmlPreview::Archive {
                 archive_status,
@@ -217,9 +330,12 @@ impl PreviewHost {
             },
             pages: pages.clone(),
             lease: lease.clone(),
-            read: Mutex::new(Some(read)),
+            source: Mutex::new(Some(source)),
             connections: Arc::clone(&self.connections),
             reads: Arc::clone(&self.reads),
+            top_level: self.top_level,
+            missing: Mutex::default(),
+            draw: Mutex::default(),
         });
 
         let mut registry = self
@@ -279,7 +395,7 @@ impl PreviewHost {
         ))
     }
 
-    fn close(&self, token: &str) {
+    pub(crate) fn close(&self, token: &str) {
         if let Ok(registry) = self.registry.lock()
             && let Some(entry) = registry.listeners.iter().find(|entry| entry.token == token)
         {
@@ -288,6 +404,85 @@ impl PreviewHost {
                 .lease
                 .send_if_modified(|activity| activity.take().is_some());
         }
+    }
+
+    fn server(&self, token: &str) -> Option<Arc<Server>> {
+        self.registry.lock().ok().and_then(|registry| {
+            registry
+                .listeners
+                .iter()
+                .find(|entry| entry.token == token)
+                .and_then(|entry| entry.server.upgrade())
+        })
+    }
+
+    /// A picture is about to be drawn: its first document clears the cookies and storage
+    /// that an earlier picture left, of this Design or another.
+    pub(crate) fn begin_draw(&self, token: &str) {
+        if let Some(server) = self.server(token) {
+            if let Ok(mut draw) = server.draw.lock() {
+                *draw = Draw::Fresh;
+            }
+            if let Ok(mut missing) = server.missing.lock() {
+                missing.clear();
+            }
+        }
+    }
+
+    /// Whether the document of this draw was answered with its page.
+    pub(crate) fn document_served(&self, token: &str) -> bool {
+        self.server(token).is_some_and(|server| server.served())
+    }
+
+    /// [`Self::document_served`] for the window, which asks once the page has drawn.
+    pub(crate) fn served_check(&self, token: &str) -> Box<dyn Fn() -> bool + Send + Sync> {
+        let server = self.server(token);
+        Box::new(move || server.as_ref().is_some_and(|server| server.served()))
+    }
+
+    /// The files the preview's pages asked for and it did not give, since last asked.
+    /// Only the window that takes pictures remembers them.
+    pub(crate) fn take_missing(&self, token: &str) -> Vec<String> {
+        self.server(token)
+            .and_then(|server| {
+                server
+                    .missing
+                    .lock()
+                    .ok()
+                    .map(|mut missing| std::mem::take(&mut *missing))
+            })
+            .unwrap_or_default()
+    }
+
+    /// Keep the preview a viewer still shows, unless it has ended or what it shows was
+    /// removed. `false` asks the viewer to open a new one.
+    async fn renew(&self, token: &str) -> bool {
+        let server = self.registry.lock().ok().and_then(|registry| {
+            registry
+                .listeners
+                .iter()
+                .find(|entry| entry.token == token)
+                .and_then(|entry| entry.server.upgrade())
+        });
+        let Some((server, source)) = server.and_then(|server| {
+            let source = server.source()?;
+            Some((server, source))
+        }) else {
+            return false;
+        };
+        let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
+            return false;
+        };
+        let checked = blocking(move || {
+            let _permit = permit;
+            (source.available)()
+        })
+        .await;
+        let served = matches!(checked, Ok(Ok(()))) && server.touch();
+        if !served {
+            self.close(token);
+        }
+        served
     }
 
     fn authorize_external_link(&self, token: &str) -> Result<(), BridgeFailure> {
@@ -326,7 +521,11 @@ impl PreviewHost {
         for entry in &registry.listeners {
             entry.lease.send_replace(None);
             if let Some(server) = entry.server.upgrade() {
-                server.read.lock().unwrap_or_else(|e| e.into_inner()).take();
+                server
+                    .source
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
             }
         }
     }
@@ -393,9 +592,12 @@ struct Server {
     page_response: HtmlResponse,
     pages: Vec<String>,
     lease: watch::Sender<Option<Instant>>,
-    read: Mutex<Option<EntryReader>>,
+    source: Mutex<Option<PreviewSource>>,
     connections: Arc<Semaphore>,
     reads: Arc<Semaphore>,
+    top_level: bool,
+    missing: Mutex<Vec<String>>,
+    draw: Mutex<Draw>,
 }
 
 impl Server {
@@ -409,9 +611,9 @@ impl Server {
                 _ = activity.changed() => {
                     let last = *activity.borrow_and_update();
                     if last.is_none()
-                        && let Ok(mut read) = self.read.lock()
+                        && let Ok(mut source) = self.source.lock()
                     {
-                        read.take();
+                        source.take();
                     }
                     deadline = Self::deadline(last);
                 }
@@ -436,6 +638,37 @@ impl Server {
         }
     }
 
+    fn served(&self) -> bool {
+        self.draw
+            .lock()
+            .is_ok_and(|draw| matches!(*draw, Draw::Served))
+    }
+
+    /// The picture being drawn, if one is, is not of its screen.
+    fn refuse_draw(&self) {
+        if let Ok(mut draw) = self.draw.lock()
+            && !matches!(*draw, Draw::Idle)
+        {
+            *draw = Draw::Refused;
+        }
+    }
+
+    /// Restart the idle time of a preview that has not ended.
+    fn touch(&self) -> bool {
+        self.lease.send_if_modified(|activity| {
+            if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
+                *activity = Some(Instant::now());
+                true
+            } else {
+                false
+            }
+        })
+    }
+
+    fn source(&self) -> Option<PreviewSource> {
+        self.source.lock().ok().and_then(|source| source.clone())
+    }
+
     fn deadline(activity: Option<Instant>) -> Instant {
         match activity {
             Some(last) => last + SESSION_IDLE_TIMEOUT,
@@ -445,27 +678,31 @@ impl Server {
 
     async fn respond(&self, mut stream: TcpStream) -> io::Result<()> {
         let deadline = Instant::now() + REQUEST_TIMEOUT;
-        let Some(head) = read_head(&mut stream).await? else {
-            return response(
-                &mut stream,
-                StatusCode::BAD_REQUEST,
-                ResponseBody::Empty,
-                false,
-            )
-            .await;
+        let head = match read_head(&mut stream).await {
+            Ok(Some(head)) => head,
+            Err(error) if error.kind() != io::ErrorKind::FileTooLarge => return Err(error),
+            unread => {
+                // Cookies make every request of a page too large, its document's too.
+                if unread.is_err() {
+                    self.refuse_draw();
+                }
+                return response(
+                    &mut stream,
+                    StatusCode::BAD_REQUEST,
+                    ResponseBody::Empty,
+                    false,
+                )
+                .await;
+            }
         };
         let request = match parse_request(&head, &self.host, &self.token) {
             Ok(request) => request,
             Err(status) => return response(&mut stream, status, ResponseBody::Empty, true).await,
         };
-        if !self.lease.send_if_modified(|activity| {
-            if activity.is_some_and(|last| Instant::now() < Self::deadline(Some(last))) {
-                *activity = Some(Instant::now());
-                true
-            } else {
-                false
+        if !self.touch() {
+            if request.document {
+                self.refuse_draw();
             }
-        }) {
             return response(
                 &mut stream,
                 StatusCode::NOT_FOUND,
@@ -475,7 +712,7 @@ impl Server {
             .await;
         }
 
-        if request.document {
+        if request.document && !self.top_level {
             // A 204 aborts the navigation without replacing the trusted app document.
             return response(
                 &mut stream,
@@ -491,20 +728,45 @@ impl Server {
             let Ok(permit) = Arc::clone(&self.reads).acquire_owned().await else {
                 return Ok(());
             };
-            let Some(read) = self.read.lock().ok().and_then(|read| read.clone()) else {
+            let Some(PreviewSource { read, ended, .. }) = self.source() else {
                 return Ok(());
             };
             let known_page = self.pages.contains(&request.path);
+            // The first document a draw asks for; the window never keeps it for the next.
+            let drawn = self.top_level && request.document;
+            let clear = drawn
+                && self.draw.lock().is_ok_and(|mut draw| {
+                    let fresh = matches!(*draw, Draw::Fresh);
+                    if fresh {
+                        *draw = Draw::Asked;
+                    }
+                    fresh
+                });
+            // What was asked for before this document was for the page before it.
+            if drawn && let Ok(mut missing) = self.missing.lock() {
+                missing.clear();
+            }
+            let asked = self.top_level.then(|| request.path.clone());
             let result = blocking(move || (read(&request.path), permit)).await;
             if let Ok((Ok(checked), _permit)) = result {
+                if clear
+                    && let Ok(mut draw) = self.draw.lock()
+                    && matches!(*draw, Draw::Asked)
+                {
+                    *draw = Draw::Served;
+                }
                 if let Some(delivery) = checked.delivery {
-                    let segments = ResponseSegments::from_entry(
+                    let mut segments = ResponseSegments::from_entry(
                         checked.entry,
                         &self.page_response,
                         request.range,
                         request.iframe_navigation,
                         request.head,
+                        checked.reusable && !drawn,
                     );
+                    if clear {
+                        clear_site_data(&mut segments.headers);
+                    }
                     response_with_lease(
                         stream,
                         segments,
@@ -521,9 +783,17 @@ impl Server {
                         range: request.range,
                         iframe_navigation: request.iframe_navigation,
                     };
-                    response(&mut stream, StatusCode::OK, body, request.head).await
+                    let (headers, parts) = response_parts(StatusCode::OK, body, request.head);
+                    let mut headers = headers.into_bytes();
+                    if clear {
+                        clear_site_data(&mut headers);
+                    }
+                    send(&mut stream, &headers, parts).await
                 }
-            } else if known_page {
+            } else if known_page && !ended() {
+                if drawn {
+                    self.refuse_draw();
+                }
                 response(
                     &mut stream,
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -532,6 +802,16 @@ impl Server {
                 )
                 .await
             } else {
+                if drawn {
+                    self.refuse_draw();
+                }
+                if let Some(asked) = asked
+                    && let Ok(mut missing) = self.missing.lock()
+                    && missing.len() < MISSING
+                    && !missing.contains(&asked)
+                {
+                    missing.push(asked);
+                }
                 response(
                     &mut stream,
                     StatusCode::NOT_FOUND,
@@ -577,7 +857,7 @@ pub(crate) async fn read_head(stream: &mut TcpStream) -> io::Result<Option<Vec<u
             return Ok(Some(head));
         }
     }
-    Ok(None)
+    Err(io::ErrorKind::FileTooLarge.into())
 }
 
 struct Request<'a> {
@@ -710,12 +990,22 @@ fn format_headers(
     supports_range: bool,
     content_range: Option<&str>,
     csp: Option<&str>,
+    reusable: bool,
 ) -> String {
     let mut headers = format!(
         "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: {media_type}\r\n\
          X-Content-Type-Options: nosniff\r\n\
-         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\n",
+         Referrer-Policy: no-referrer\r\n",
     );
+    // A preview's origin is new each time, so nothing kept outlives its use.
+    if reusable && matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+        headers.push_str(&format!(
+            "Cache-Control: private, max-age={}\r\n",
+            SESSION_IDLE_TIMEOUT.as_secs()
+        ));
+    } else {
+        headers.push_str("Cache-Control: no-store\r\n");
+    }
     if status != StatusCode::NO_CONTENT {
         headers.push_str(&format!("Content-Length: {content_length}\r\n"));
     }
@@ -783,6 +1073,7 @@ fn response_parts(
         supports_range,
         content_range.as_deref(),
         csp,
+        false,
     );
     if head || status == StatusCode::NO_CONTENT {
         parts = [&[], &[], &[]];
@@ -806,6 +1097,7 @@ impl ResponseSegments {
         range: Option<&str>,
         iframe_navigation: bool,
         head: bool,
+        reusable: bool,
     ) -> Self {
         let mut status = StatusCode::OK;
         let media_type = entry.media_type;
@@ -845,6 +1137,7 @@ impl ResponseSegments {
             supports_range,
             content_range.as_deref(),
             csp,
+            reusable,
         );
         if head || status == StatusCode::NO_CONTENT {
             Self {
@@ -894,7 +1187,11 @@ async fn response(
     head: bool,
 ) -> io::Result<()> {
     let (headers, parts) = response_parts(status, body, head);
-    stream.write_all(headers.as_bytes()).await?;
+    send(stream, headers.as_bytes(), parts).await
+}
+
+async fn send(stream: &mut TcpStream, headers: &[u8], parts: [&[u8]; 3]) -> io::Result<()> {
+    stream.write_all(headers).await?;
     for bytes in parts {
         stream.write_all(bytes).await?;
     }
@@ -1015,47 +1312,69 @@ fn authorize_attachment<W: std::ops::Deref<Target = Workspace>>(
         let open = Arc::clone(&open);
         Arc::new(move |write| session.with_delivery(&*open()?, write))
     };
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        let open = Arc::clone(&open);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        Ok(CheckedEntry {
+            entry: session.read(&*open()?, path)?,
+            delivery: Some(Delivery {
+                guard: Arc::clone(&delivery),
+                max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
+            }),
+            reusable: false,
+        })
+    });
     Ok(AttachmentHtmlPreview::Session((
         pages,
-        Arc::new(move |path| {
-            Ok(CheckedEntry {
-                entry: session.read(&*open()?, path)?,
-                delivery: Some(Delivery {
-                    guard: Arc::clone(&delivery),
-                    max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
-                }),
-            })
-        }),
+        PreviewSource {
+            read,
+            available,
+            ended: Arc::new(|| false),
+        },
     )))
 }
 
-/// An Artifact's or an attempt's pages, each read and delivery checked against the
-/// Workspace again. A macro, because the two sessions are separate types.
-macro_rules! artifact_session {
-    ($open:ident, $started:expr, $max_burst_bytes:expr) => {{
-        let (pages, session) = $started;
-        let session = Arc::new(session);
-        let open = Arc::new($open);
-        AttachmentHtmlPreview::Session((
-            pages,
-            Arc::new(move |path| {
-                let entry = session.read(&*open()?, path)?;
-                let delivery: Arc<DeliveryGuard> = {
-                    let session = Arc::clone(&session);
-                    let open = Arc::clone(&open);
-                    let path = path.to_owned();
-                    Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
-                };
-                Ok(CheckedEntry {
-                    entry,
-                    delivery: Some(Delivery {
-                        guard: delivery,
-                        max_burst_bytes: $max_burst_bytes,
-                    }),
-                })
+/// A version's pages come from what was checked when it opened, and reach no database.
+fn version_source<W: std::ops::Deref<Target = Workspace>>(
+    pages: AttachmentHtmlBundle,
+    session: Arc<ArtifactHtmlSession>,
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+) -> PreviewAuthorization {
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let ended: Ended = {
+        let session = Arc::clone(&session);
+        Arc::new(move || session.ended())
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        let entry = session.read(path)?;
+        let delivery: Arc<DeliveryGuard> = {
+            let session = Arc::clone(&session);
+            let path = path.to_owned();
+            Arc::new(move |write| session.with_delivery(&path, write))
+        };
+        Ok(CheckedEntry {
+            entry,
+            delivery: Some(Delivery {
+                guard: delivery,
+                max_burst_bytes: ATTACHMENT_DELIVERY_BURST_BYTES,
             }),
-        ))
-    }};
+            reusable: true,
+        })
+    });
+    AttachmentHtmlPreview::Session((
+        pages,
+        PreviewSource {
+            read,
+            available,
+            ended,
+        },
+    ))
 }
 
 fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
@@ -1063,23 +1382,68 @@ fn authorize_artifact<W: std::ops::Deref<Target = Workspace>>(
     artifact: &str,
     version: &str,
 ) -> Result<PreviewAuthorization, Error> {
-    let started = open()?.open_artifact_html_preview(artifact, version)?;
-    Ok(artifact_session!(
-        open,
-        started,
-        ATTACHMENT_DELIVERY_BURST_BYTES
-    ))
+    let (pages, session) = open()?.open_artifact_html_preview(artifact, version)?;
+    Ok(version_source(pages, Arc::new(session), open))
 }
 
+/// An attempt's screens change while they are written, so each read and delivery is
+/// checked against the Workspace again.
 fn authorize_artifact_attempt<W: std::ops::Deref<Target = Workspace>>(
     open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
     attempt: &str,
+    candidate: Option<&str>,
 ) -> Result<PreviewAuthorization, Error> {
-    let started = open()?.open_artifact_attempt_html_preview(attempt)?;
-    Ok(artifact_session!(
-        open,
-        started,
-        ATTEMPT_DELIVERY_BURST_BYTES
+    let (pages, session) = if let Some(expected) = candidate {
+        open()?.open_artifact_combined_html_preview(attempt, expected)?
+    } else {
+        open()?.open_artifact_attempt_html_preview(attempt)?
+    };
+    Ok(attempt_source(pages, Arc::new(session), open))
+}
+
+fn authorize_play_attempt<W: std::ops::Deref<Target = Workspace>>(
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+    attempt: &str,
+) -> Result<PreviewAuthorization, Error> {
+    let (pages, session) = open()?.open_design_look_preview(attempt)?;
+    Ok(attempt_source(pages, Arc::new(session), open))
+}
+
+fn attempt_source<W: std::ops::Deref<Target = Workspace>>(
+    pages: AttachmentHtmlBundle,
+    session: Arc<ArtifactAttemptHtmlSession>,
+    open: impl Fn() -> Result<W, Error> + Send + Sync + 'static,
+) -> PreviewAuthorization {
+    let open = Arc::new(open);
+    let available: Availability = {
+        let session = Arc::clone(&session);
+        let open = Arc::clone(&open);
+        Arc::new(move || session.ensure_available(&*open()?))
+    };
+    let read: EntryReader = Arc::new(move |path| {
+        let entry = session.read(&*open()?, path)?;
+        let delivery: Arc<DeliveryGuard> = {
+            let session = Arc::clone(&session);
+            let open = Arc::clone(&open);
+            let path = path.to_owned();
+            Arc::new(move |write| session.with_delivery(&*open()?, &path, write))
+        };
+        Ok(CheckedEntry {
+            entry,
+            delivery: Some(Delivery {
+                guard: delivery,
+                max_burst_bytes: ATTEMPT_DELIVERY_BURST_BYTES,
+            }),
+            reusable: false,
+        })
+    });
+    AttachmentHtmlPreview::Session((
+        pages,
+        PreviewSource {
+            read,
+            available,
+            ended: Arc::new(|| false),
+        },
     ))
 }
 
@@ -1101,6 +1465,18 @@ pub(crate) async fn artifact_design(
     version_id: String,
 ) -> Result<ArtifactDesignStatus, BridgeFailure> {
     blocking(move || open_workspace()?.artifact_design(&artifact_id, Some(&version_id)))
+        .await
+        .map_err(|_| BridgeFailure::plain("Could not read the Design."))?
+        .map_err(BridgeFailure::from)
+}
+
+/// What one version of a Design changed from the one before it.
+#[tauri::command]
+pub(crate) async fn design_changes(
+    artifact_id: String,
+    version_id: String,
+) -> Result<Option<DesignVersionChanges>, BridgeFailure> {
+    blocking(move || open_workspace()?.design_changes(&artifact_id, &version_id))
         .await
         .map_err(|_| BridgeFailure::plain("Could not read the Design."))?
         .map_err(BridgeFailure::from)
@@ -1129,16 +1505,46 @@ pub(crate) async fn open_artifact_preview(
     }
 }
 
-/// A live preview of the screens an attempt has delivered, with no network.
+/// A live preview with no network. Play can also follow links to starting-version pages.
 #[tauri::command]
 pub(crate) async fn open_artifact_attempt_preview(
     webview: tauri::WebviewWindow,
     host: tauri::State<'_, PreviewHost>,
     attempt_id: String,
+    for_play: Option<bool>,
 ) -> Result<PreviewSession, BridgeFailure> {
     let preview = host
         .open_with_network(
-            move || authorize_artifact_attempt(open_workspace, &attempt_id),
+            move || {
+                if for_play == Some(true) {
+                    authorize_play_attempt(open_workspace, &attempt_id)
+                } else {
+                    authorize_artifact_attempt(open_workspace, &attempt_id, None)
+                }
+            },
+            parent_origin(&webview)?,
+            Network::None,
+        )
+        .await?;
+    match preview {
+        AttachmentHtmlPreview::Session(session) => Ok(session),
+        AttachmentHtmlPreview::Archive { .. } => Err(BridgeFailure::plain(
+            "This version has no HTML pages to preview.",
+        )),
+    }
+}
+
+/// A live preview of one exact combination of an attempt and a saved version.
+#[tauri::command]
+pub(crate) async fn open_artifact_combined_preview(
+    webview: tauri::WebviewWindow,
+    host: tauri::State<'_, PreviewHost>,
+    attempt_id: String,
+    candidate: String,
+) -> Result<PreviewSession, BridgeFailure> {
+    let preview = host
+        .open_with_network(
+            move || authorize_artifact_attempt(open_workspace, &attempt_id, Some(&candidate)),
             parent_origin(&webview)?,
             Network::None,
         )
@@ -1164,6 +1570,15 @@ pub(crate) async fn open_html_preview(
         parent_origin,
     )
     .await
+}
+
+/// Keep a preview whose viewer is still open.
+#[tauri::command]
+pub(crate) async fn renew_html_preview(
+    host: tauri::State<'_, PreviewHost>,
+    token: String,
+) -> Result<bool, BridgeFailure> {
+    Ok(host.renew(&token).await)
 }
 
 #[tauri::command]
@@ -1192,8 +1607,11 @@ mod tests;
 command_family![
     open_html_preview,
     close_html_preview,
+    renew_html_preview,
     open_html_preview_link: blocking,
     artifact_design,
+    design_changes,
     open_artifact_preview,
     open_artifact_attempt_preview,
+    open_artifact_combined_preview,
 ];

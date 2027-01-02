@@ -784,6 +784,8 @@ export type TranscriptPart =
       key: string;
       by: "harness" | "ticketd" | "ticketd_continue";
       subAgent: string | undefined;
+      /** The turn before this one ended at a usage limit. */
+      afterLimit: boolean;
     };
 
 // Fresh history skips attachment-only messages in the desktop command.
@@ -1275,8 +1277,14 @@ export function turns(
     histories.set(part.turnId, history);
   }
   const sharedRetries = new Map<TranscriptItem[], ReadonlyMap<string, Retry>>();
+  let limited = false;
   const built = parts.flatMap((part): TranscriptPart[] => {
     if ("kind" in part) return [part];
+    const afterLimit = limited;
+    if (part.members.length > 0)
+      limited = part.members.some(
+        (each) => each.kind === "marker" && each.usage_limit,
+      );
     const first = part.members[0];
     const timing = part.turnId ? timings.get(part.turnId) : undefined;
     if (first === undefined) {
@@ -1289,6 +1297,7 @@ export function turns(
               key: `started:${timing.id}`,
               by: origin.by,
               subAgent: origin.sub_agent ?? undefined,
+              afterLimit,
             },
           ]
         : [];
@@ -1328,6 +1337,7 @@ export function turns(
             key: `started:${timing?.id ?? first.id}`,
             by: origin.by,
             subAgent: origin.sub_agent ?? undefined,
+            afterLimit,
           },
         ]
       : [];

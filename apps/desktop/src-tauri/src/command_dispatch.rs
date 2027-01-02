@@ -24,8 +24,9 @@ use crate::{
     artifact_attempt_commands, artifact_commands, artifact_organize_commands,
     artifact_view_commands, attachment_commands, automation_commands, browser_commands,
     chat_commands, chat_drop, cli_status, codex_install_commands, codex_sign_in_commands,
-    diagnostics_commands, discussion_commands, document_commands, drive_commands, github_commands,
-    graph_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
+    design_draft_pictures, design_hand_commands, design_pictures, diagnostics_commands,
+    discussion_commands, document_commands, drive_commands, github_commands, graph_commands,
+    html_preview, inbox_commands, instruction_commands, notification_permission,
     participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
     plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
     proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
@@ -36,6 +37,7 @@ use crate::{
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
+    design_hand_commands::COMMAND_FAMILY,
     advice_commands::COMMAND_FAMILY,
     agent_commands::COMMAND_FAMILY,
     agent_memory_commands::COMMAND_FAMILY,
@@ -53,6 +55,8 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     cli_status::COMMAND_FAMILY,
     codex_install_commands::COMMAND_FAMILY,
     codex_sign_in_commands::COMMAND_FAMILY,
+    design_draft_pictures::COMMAND_FAMILY,
+    design_pictures::COMMAND_FAMILY,
     diagnostics_commands::COMMAND_FAMILY,
     discussion_commands::COMMAND_FAMILY,
     participation_commands::COMMAND_FAMILY,

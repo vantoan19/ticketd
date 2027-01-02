@@ -222,11 +222,11 @@ impl Revision {
             params![attachment_id, entry.id, self.payload_id, entry.filename, entry.size_bytes,
                 entry.first_saved_at, entry.saved_at, entry.author, entry.label, entry.replaced_at, entry.expired_at],
         )?;
-        if updated > 0
-            && entry.expired_at.is_some()
-            && crate::attachment_previews::is_live_html_name(&entry.filename)
-        {
-            crate::attachment_previews::authorization::drain_delivery(tx)?;
+        if updated > 0 && entry.expired_at.is_some() {
+            crate::attachment_previews::authorization::expire(
+                tx,
+                &[(attachment_id.to_owned(), entry.id.clone())],
+            )?;
         }
         Ok(())
     }

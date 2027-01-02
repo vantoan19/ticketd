@@ -297,6 +297,47 @@ fn exists(tx: &Connection, sql: &str, id: &str) -> Result<bool, Error> {
     Ok(tx.query_row(sql, [id], |_| Ok(())).optional()?.is_some())
 }
 
+/// Link an Artifact from a record, inside the caller's write.
+pub(crate) fn link(
+    tx: &Connection,
+    id: &str,
+    owner: &ArtifactOwner,
+    pin: &ArtifactPin,
+    agent: Option<&str>,
+) -> Result<ArtifactReference, Error> {
+    let (kind, owner_id) = owner_key(tx, owner, true)?;
+    let cites = !matches!(
+        owner,
+        ArtifactOwner::Ticket(_) | ArtifactOwner::Plan(_) | ArtifactOwner::Document(_)
+    );
+    let version = match pin {
+        ArtifactPin::Version(version) => version.clone(),
+        ArtifactPin::Current => pin_current(tx, id)?,
+        ArtifactPin::Default if cites => pin_current(tx, id)?,
+        ArtifactPin::Default => String::new(),
+    };
+    check_target(
+        tx,
+        id,
+        Some(version.as_str()).filter(|version| !version.is_empty()),
+    )?;
+    let time = provenance::now(tx)?;
+    let origin = RecordOrigin::capture(tx, time, agent, Some("Artifact"))?;
+    tx.execute(
+        "INSERT OR IGNORE INTO artifact_references(owner_kind, owner_id, artifact_id, version_id, via, origin)
+         VALUES (?1, ?2, ?3, ?4, 'link', ?5)",
+        params![kind, owner_id, id, version, serde_json::to_string(&origin)?],
+    )?;
+    references(
+        tx,
+        "owner_kind=?1 AND owner_id=?2 AND artifact_id=?3 AND version_id=?4 AND via='link'",
+        params![kind, owner_id, id, version],
+    )?
+    .pop()
+    .map(|(_, reference)| reference)
+    .ok_or_else(|| Error::NotFound(owner_id.clone()))
+}
+
 /// The stored kind and ID of an owner that exists. A write also needs it out of Trash.
 pub(crate) fn owner_key(
     tx: &Connection,
@@ -787,39 +828,7 @@ impl Workspace {
         pin: &ArtifactPin,
         agent: Option<&str>,
     ) -> Result<ArtifactReference, Error> {
-        write_scope::run(&self.connection, |tx| {
-            let (kind, owner_id) = owner_key(tx, owner, true)?;
-            let cites = !matches!(
-                owner,
-                ArtifactOwner::Ticket(_) | ArtifactOwner::Plan(_) | ArtifactOwner::Document(_)
-            );
-            let version = match pin {
-                ArtifactPin::Version(version) => version.clone(),
-                ArtifactPin::Current => pin_current(tx, id)?,
-                ArtifactPin::Default if cites => pin_current(tx, id)?,
-                ArtifactPin::Default => String::new(),
-            };
-            check_target(
-                tx,
-                id,
-                Some(version.as_str()).filter(|version| !version.is_empty()),
-            )?;
-            let time = provenance::now(tx)?;
-            let origin = RecordOrigin::capture(tx, time, agent, Some("Artifact"))?;
-            tx.execute(
-                "INSERT OR IGNORE INTO artifact_references(owner_kind, owner_id, artifact_id, version_id, via, origin)
-                 VALUES (?1, ?2, ?3, ?4, 'link', ?5)",
-                params![kind, owner_id, id, version, serde_json::to_string(&origin)?],
-            )?;
-            references(
-                tx,
-                "owner_kind=?1 AND owner_id=?2 AND artifact_id=?3 AND version_id=?4 AND via='link'",
-                params![kind, owner_id, id, version],
-            )?
-            .pop()
-            .map(|(_, reference)| reference)
-            .ok_or_else(|| Error::NotFound(owner_id.clone()))
-        })
+        write_scope::run(&self.connection, |tx| link(tx, id, owner, pin, agent))
     }
 
     /// Remove an owner's explicit links to an Artifact, all of them or one pinned version.

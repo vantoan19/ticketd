@@ -19,7 +19,9 @@ use uuid::Uuid;
 mod files;
 pub use feedback::{ArtifactFeedback, ArtifactFeedbackComment};
 pub(crate) use files::pin as pin_file;
-pub use files::{ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE};
+pub use files::{
+    ArtifactSpot, FileAnchor, FileLocator, FileRevisionRef, HtmlStep, REGION_SCALE, WishedSize,
+};
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::{Error, Workspace, read_scope};
@@ -839,6 +841,22 @@ pub(crate) fn source_of(conn: &Connection, id: &str) -> Result<DiscussionSource,
         .ok_or_else(|| Error::DiscussionNotFound(id.to_owned()))
 }
 
+pub(crate) fn exists(conn: &Connection, id: &str) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussions WHERE id = ?1)",
+        [id],
+        |row| row.get(0),
+    )?)
+}
+
+/// Mark a discussion as changed, where it is still there.
+pub(crate) fn touch_known(conn: &Connection, id: &str) -> Result<(), Error> {
+    if exists(conn, id)? {
+        touch(conn, id)?;
+    }
+    Ok(())
+}
+
 fn find(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     conn.query_row(
         &format!("SELECT {COLUMNS} FROM discussions d WHERE d.id = ?1"),
@@ -947,7 +965,7 @@ fn get(conn: &Connection, id: &str) -> Result<Discussion, Error> {
     Ok(discussion)
 }
 
-fn comment_body(body: &str) -> Result<&str, Error> {
+pub(crate) fn comment_body(body: &str) -> Result<&str, Error> {
     let body = body.trim();
     if body.is_empty() {
         return Err(Error::EmptyComment);
@@ -990,6 +1008,68 @@ fn insert_entry(
         [&id],
         entry_row,
     )?)
+}
+
+/// The person's answer to a question: one more entry, unless it says this already.
+pub(crate) fn add_answer(conn: &Connection, id: &str, body: &str) -> Result<(), Error> {
+    let said: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_entries
+         WHERE discussion_id = ?1 AND editing_agent IS NULL AND body = ?2)",
+        params![id, body],
+        |row| row.get(0),
+    )?;
+    if !said {
+        insert_entry(conn, id, None, body, None)?;
+        touch(conn, id)?;
+    }
+    Ok(())
+}
+
+/// The newest entry the person wrote, not an Agent.
+pub(crate) fn newest_by_person(conn: &Connection, id: &str) -> Result<Option<String>, Error> {
+    Ok(conn
+        .prepare_cached(
+            "SELECT body FROM discussion_entries
+             WHERE discussion_id = ?1 AND editing_agent IS NULL
+             ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?)
+}
+
+pub(crate) fn set_resolved(conn: &Connection, id: &str, resolved: bool) -> Result<(), Error> {
+    conn.execute(
+        "UPDATE discussions SET
+           resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+         WHERE id = ?1 AND (resolved_at IS NOT NULL) <> ?2",
+        params![id, resolved],
+    )?;
+    Ok(())
+}
+
+/// A comment that reached nobody goes again. One that a sync folder already holds,
+/// or that somebody has since replied to, cannot be removed: it is resolved instead,
+/// so that no Send takes it up.
+pub(crate) fn take_away(conn: &Connection, id: &str) -> Result<(), Error> {
+    let stays: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM sync_files WHERE kind = 'discussion' AND id = ?1)
+                 OR EXISTS (SELECT 1 FROM discussion_outcomes WHERE discussion_id = ?1)
+                 OR (SELECT COUNT(*) FROM discussion_entries WHERE discussion_id = ?1) > 1",
+        )?
+        .query_row([id], |row| row.get(0))?;
+    if stays {
+        return set_resolved(conn, id, true);
+    }
+    for sql in [
+        "DELETE FROM discussion_file_anchors WHERE discussion_id = ?1",
+        "DELETE FROM discussion_entries WHERE discussion_id = ?1",
+        "DELETE FROM discussions WHERE id = ?1",
+    ] {
+        conn.execute(sql, [id])?;
+    }
+    Ok(())
 }
 
 fn touch(conn: &Connection, id: &str) -> Result<(), Error> {
@@ -1107,13 +1187,7 @@ impl Workspace {
             let conn = &workspace.connection;
             let source = source_of(conn, id)?;
             ensure_writable(conn, &source)?;
-            conn.execute(
-                "UPDATE discussions SET
-                   resolved_at = CASE WHEN ?2 THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END,
-                   updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE id = ?1 AND (resolved_at IS NOT NULL) <> ?2",
-                params![id, resolved],
-            )?;
+            set_resolved(conn, id, resolved)?;
             get(conn, id)
         })
     }
@@ -1194,7 +1268,7 @@ impl Workspace {
                     "SELECT {COLUMNS} FROM discussions d
                      WHERE d.source_kind = ?1 AND d.source_id = ?2
                        AND (?3 OR d.resolved_at IS NULL)
-                     ORDER BY d.created_at, d.id LIMIT ?4 OFFSET ?5"
+                     ORDER BY d.created_at, d.rowid LIMIT ?4 OFFSET ?5"
                 ))?;
                 statement
                     .query_map(

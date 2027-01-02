@@ -71,14 +71,14 @@ struct OpenRequest {
 /// The linked-record reference text a new harness session starts with (#266). It is
 /// built when the session starts, so it names the CLI and the records as they are then.
 fn context_source(app_version: String) -> ContextSource {
-    Arc::new(move |chat_id| {
+    Arc::new(move |chat_id, scratchpad| {
         let context = || {
             let path = crate::workspace_session()?.path().to_path_buf();
             // Blocking: runs the CLI with a deadline, once per new session. The host
             // calls this off the async threads.
             let status = cli::locate(&app_version, Some(&path));
             let workspace = crate::open_workspace()?;
-            context::for_chat(&workspace, chat_id, &status)
+            context::for_chat(&workspace, chat_id, &status, scratchpad)
         };
         context().map(Some).map_err(|error| error.to_string())
     })
