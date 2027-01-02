@@ -625,6 +625,23 @@ fn edit_returning_id(
     } else {
         asked_status(scope, &found, patch, type_id.as_deref(), ctx.as_deref_mut())?
     };
+    // An Agent stops at Needs info with its question, or not at all.
+    if mode != Mode::UndoDecision
+        && asked.as_ref().and_then(|asked| asked.id.as_deref())
+            == Some(statuses::NEEDS_INFO_STATUS_ID)
+        && stored_status_id.as_deref() != Some(statuses::NEEDS_INFO_STATUS_ID)
+        && patch
+            .outcome
+            .as_ref()
+            .and_then(|outcome| outcome.words.as_deref())
+            .is_none_or(|words| words.trim().is_empty())
+        && !crate::workflows::outcomes::person_decides(scope, patch.editing_agent.as_deref())?
+    {
+        return Err(Error::ProjectStatus(format!(
+            "{reference} needs a question to wait at Needs info. Give it with your step's result: \
+             ticketd work finish {reference} --outcome \"NAME\" --brief \"Your question\""
+        )));
+    }
     if mode == Mode::Bulk {
         refuse_leaving_duplicate(scope, &found, asked.as_ref().map(|asked| asked.kind))?;
     }
@@ -1487,7 +1504,7 @@ pub(crate) fn saved_review_handoff_decision(
     }
     if let Ok(result) =
         crate::workflows::outcomes::saved_decision(connection, reference, send_request_id)
-        && result.review_back
+        && result.hands_off_review()
         && let (Some(activity), Some(review_number)) =
             (result.activity, result.previous_status_number)
     {

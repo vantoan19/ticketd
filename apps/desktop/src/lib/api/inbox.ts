@@ -84,6 +84,8 @@ const needsInfoSchema = g.object({
   visit: g.string(),
   since: g.string(),
   question: g.string().nullish(),
+  asked_by: g.string().optional(),
+  agent_id: g.string().optional(),
 });
 
 export type NeedsInfoAttention = Infer<typeof needsInfoSchema>;
