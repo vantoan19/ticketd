@@ -87,6 +87,15 @@ const routes: WorkflowRoutes = {
 const meta = {
   title: "Workflow/Graph",
   component: WorkflowGraph,
+  tags: ["autodocs"],
+  parameters: {
+    docs: {
+      description: {
+        component:
+          "Use the graph to see a Workflow’s steps in order and where each named outcome leads. In this example, Accepted leads to Done and Changes requested returns to Drafting.",
+      },
+    },
+  },
   args: {
     name: "Editorial review",
     steps,

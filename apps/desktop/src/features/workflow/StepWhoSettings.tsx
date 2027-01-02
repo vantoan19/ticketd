@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -25,6 +25,8 @@ export function StepWhoSettings({
 }) {
   const agents = useRead(agentsRead, null).value ?? [];
   const heading = useId();
+  const picker = useRef<HTMLButtonElement>(null);
+  const returnToPicker = useRef(false);
   const [draft, setDraft] = useState<string>();
   const owner = step.who;
   const agentId = owner?.kind === "agent" ? owner.agent : undefined;
@@ -55,6 +57,7 @@ export function StepWhoSettings({
         <span id={heading}>Who</span>
         <Select value={label} disabled={busy} onValueChange={changeOwner}>
           <SelectTrigger
+            ref={picker}
             size="compact"
             className="min-w-0 flex-1"
             aria-labelledby={heading}
@@ -62,6 +65,15 @@ export function StepWhoSettings({
             <SelectValue />
           </SelectTrigger>
           <SelectContent
+            onEscapeKeyDown={() => {
+              returnToPicker.current = true;
+            }}
+            onCloseAutoFocus={(event) => {
+              if (!returnToPicker.current) return;
+              returnToPicker.current = false;
+              event.preventDefault();
+              picker.current?.focus({ preventScroll: true });
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") event.stopPropagation();
             }}
