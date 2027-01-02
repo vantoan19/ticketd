@@ -50,6 +50,7 @@ async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
         (screenshot.width, screenshot.height),
         (Some(800), Some(200))
     );
+    assert!(screenshot.capture.is_none());
     let id = screenshot.id.clone();
     let chat_id = chat.chat_id().to_owned();
     let (_, generated) = read_tool(chat.items(), "Generate image");

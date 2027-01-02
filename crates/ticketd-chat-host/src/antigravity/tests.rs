@@ -1530,36 +1530,59 @@ async fn step_pictures_use_completed_inline_evidence_and_keep_offloads_unavailab
             .replace('\\', "/")
             .trim_start_matches('/')
     );
-    for (call, status, content, expected_source) in [
+    for (call, status, content, expected_source, reports_offload) in [
         (
             "pending",
             "in_progress",
             json!({"type": "image", "mimeType": "image/png", "data": data}),
             None,
+            false,
         ),
         (
             "typed",
             "completed",
             json!({"type": "image", "mimeType": "image/png", "data": data}),
             Some(StepPictureSource::Inline),
+            false,
         ),
         (
             "offload",
             "completed",
             json!({"type": "text", "text": offload}),
             Some(StepPictureSource::UnverifiedFile),
+            true,
+        ),
+        (
+            "offload",
+            "completed",
+            json!({"type": "image", "mimeType": "image/jpeg", "data": data}),
+            Some(StepPictureSource::UnverifiedFile),
+            false,
+        ),
+        (
+            "offload",
+            "",
+            json!({"type": "image", "mimeType": "image/png", "data": data}),
+            Some(StepPictureSource::Inline),
+            false,
         ),
     ] {
-        send(&mut peer, &json!({
-            "jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": "session-1", "update": {
-                    "sessionUpdate": "tool_call_update", "toolCallId": call,
-                    "name": "mcp__browser__take_screenshot", "title": "Take screenshot", "status": status,
-                    "rawOutput": (call == "offload").then_some(&offload),
-                    "content": [{"type": "content", "content": content}]
+        send(
+            &mut peer,
+            &json!({
+                "jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "session-1", "update": {
+                        "sessionUpdate": "tool_call_update", "toolCallId": call,
+                        "name": (!status.is_empty()).then_some("mcp__browser__take_screenshot"),
+                        "title": (!status.is_empty()).then_some("Take screenshot"),
+                        "status": (!status.is_empty()).then_some(status),
+                        "rawOutput": reports_offload.then_some(&offload),
+                        "content": [{"type": "content", "content": content}]
+                    }
                 }
-            }
-        })).await;
+            }),
+        )
+        .await;
         let (detail, output) = drain(&mut opened.events)
             .await
             .into_iter()
@@ -1587,11 +1610,13 @@ async fn step_pictures_use_completed_inline_evidence_and_keep_offloads_unavailab
             );
             assert_eq!(pictures.read("unrelated chat", &picture.id, true), None);
         }
-        if call == "offload" {
+        if expected_source == Some(StepPictureSource::UnverifiedFile) {
             assert_eq!(
                 output.as_deref(),
                 Some("Antigravity did not provide a verified image preview.")
             );
+        } else if expected_source == Some(StepPictureSource::Inline) {
+            assert!(output.as_deref().is_none_or(str::is_empty));
         }
     }
     assert!(read_step_pictures(r#"{"name":"take_screenshot","status":"completed"}"#).is_empty());

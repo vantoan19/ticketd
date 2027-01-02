@@ -364,7 +364,7 @@ impl Tool {
     ) {
         let Some(cache) = cache else { return };
         if update.status.unwrap_or(self.native.status) != acp::ToolCallStatus::Completed
-            || !self.pictures.is_empty()
+            || self.has_verified_picture()
         {
             return;
         }
@@ -397,10 +397,17 @@ impl Tool {
                 }
                 _ => None,
             });
-        self.pictures = cache.record(kind, images);
+        let pictures = cache.record(kind, images);
+        if self.pictures.is_empty() || pictures.iter().any(|picture| picture.width.is_some()) {
+            self.pictures = pictures;
+        }
         if self.pictures.is_empty() && kind == StepPictureKind::Screenshot {
             self.pictures.push(StepPicture::unverified_file(kind));
         }
+    }
+
+    fn has_verified_picture(&self) -> bool {
+        self.pictures.iter().any(|picture| picture.width.is_some())
     }
 
     pub(super) fn title(&self) -> &str {
@@ -764,8 +771,11 @@ impl Tool {
                 status,
                 output: self
                     .raw_output
-                    .as_ref()
-                    .or(self.content_output.as_ref())
+                    .iter()
+                    .chain(self.content_output.iter())
+                    .find(|output| {
+                        output.as_str() != UNVERIFIED_IMAGE || !self.has_verified_picture()
+                    })
                     .cloned(),
                 detail: Some(detail),
             },
@@ -1022,10 +1032,12 @@ pub(super) fn content_text(content: &[acp::ToolCallContent]) -> Option<String> {
     (!texts.is_empty()).then(|| texts.join("\n"))
 }
 
+const UNVERIFIED_IMAGE: &str = "Antigravity did not provide a verified image preview.";
+
 fn safe_output(text: &str) -> &str {
     // ACP reports offloads as text, with no independent source authorization.
     if text.contains("[Resource offloaded to file:") {
-        "Antigravity did not provide a verified image preview."
+        UNVERIFIED_IMAGE
     } else {
         text
     }
