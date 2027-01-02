@@ -721,6 +721,14 @@ fn a_started_report_is_written_by_its_own_chat_in_a_folder_of_the_plan() {
         .writing
         .expect("at work");
     assert_eq!(writing.chat_id.as_deref(), Some(start.chat_id.as_str()));
+    // The Chat shows under its Agent, as the Chat of a step does.
+    let agents = desk.workspace.agent_chats().unwrap();
+    assert!(
+        agents
+            .iter()
+            .any(|agent| agent.name == "Folio" && agent.chat_ids.contains(&start.chat_id)),
+        "{agents:?}"
+    );
 
     let mut chat = Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
     chat.act_for_chat_call(&start.chat_id, None).unwrap();
