@@ -1985,6 +1985,20 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
         String::from_utf8_lossy(&replay.stderr)
     );
     assert_eq!(replay.stdout, first.stdout);
+    // A retry after the ticket went to Trash returns the saved result.
+    workspace
+        .set_trashed(&ticket.reference, true, None)
+        .unwrap();
+    let after_trash = in_chat(&finish);
+    assert!(
+        after_trash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&after_trash.stderr)
+    );
+    assert_eq!(after_trash.stdout, first.stdout);
+    workspace
+        .set_trashed(&ticket.reference, false, None)
+        .unwrap();
 
     let receipt: Value = serde_json::from_slice(&first.stdout).unwrap();
     if harness == "codex" {
