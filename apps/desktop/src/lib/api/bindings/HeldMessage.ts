@@ -9,7 +9,7 @@ export type HeldMessage = { id: string, text: string, attachments?: Array<ChatAt
 /**
  * `message`, `review` or `reply`.
  */
-kind: string,
+kind: string, from_design?: boolean,
 /**
  * Why it cannot be sent as it is.
  */
