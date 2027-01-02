@@ -378,8 +378,12 @@ fn a_builders_chat_changes_nothing_but_its_own_draft_through_the_command() {
     std::fs::write(&file, &text).unwrap();
     let file = file.to_str().unwrap();
     let template = ticketd_core::Template::read_draft(text.as_bytes()).unwrap();
-    let own = workspace.save_template_draft(None, None, &template).unwrap();
-    let other = workspace.save_template_draft(None, None, &template).unwrap();
+    let own = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let other = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
     let chat = workspace
         .create_chat(
             None,
@@ -393,7 +397,9 @@ fn a_builders_chat_changes_nothing_but_its_own_draft_through_the_command() {
         )
         .unwrap()
         .id;
-    workspace.open_template_builder_chat(&own.id, &chat).unwrap();
+    workspace
+        .open_template_builder_chat(&own.id, &chat)
+        .unwrap();
     let ticket = workspace.create_ticket("Mine").unwrap();
     let run = |args: &[&str]| {
         cli(&path)
@@ -426,7 +432,15 @@ fn a_builders_chat_changes_nothing_but_its_own_draft_through_the_command() {
         assert!(said.contains("one template draft"), "{args:?}: {said}");
     }
     let output = run(&[
-        "template", "draft", "save", "--file", file, "--id", &other.id, "--revision", "1",
+        "template",
+        "draft",
+        "save",
+        "--file",
+        file,
+        "--id",
+        &other.id,
+        "--revision",
+        "1",
     ]);
     assert!(!output.status.success());
     assert_eq!(workspace.change_token().unwrap(), before);
@@ -436,7 +450,13 @@ fn a_builders_chat_changes_nothing_but_its_own_draft_through_the_command() {
     let shown = success(run(&["template", "draft", "show"]));
     assert_eq!(shown["id"], own.id.as_str());
     success(run(&[
-        "template", "draft", "save", "--file", file, "--revision", "1",
+        "template",
+        "draft",
+        "save",
+        "--file",
+        file,
+        "--revision",
+        "1",
     ]));
     assert_eq!(workspace.saved_template(&own.id).unwrap().revision, 2);
     assert_eq!(workspace.saved_template(&other.id).unwrap().revision, 1);

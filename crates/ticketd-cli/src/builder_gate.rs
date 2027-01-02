@@ -89,11 +89,7 @@ mod tests {
         ];
         let mut every = Vec::new();
         paths(&Arguments::command(), "", &mut every);
-        assert!(
-            every.len() > 100,
-            "the walk found {} commands",
-            every.len()
-        );
+        assert!(every.len() > 100, "the walk found {} commands", every.len());
         for name in &may {
             assert!(every.iter().any(|path| path == name), "no command {name}");
         }

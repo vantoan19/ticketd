@@ -40,8 +40,13 @@ export function PlanOverviewWrapUp({
     dialog,
   } = usePlanArchive(view.plan, state);
   const review = useRead(planReviewRead, view.plan.id).value;
-  // A report that waits for your answer comes first.
-  const waiting = Boolean(review?.report?.current && !review.accepted);
+  // A Plan reviewed once asks for its report and your answer before anything else.
+  const waiting = Boolean(
+    review &&
+    !review.accepted &&
+    (review.report?.current ||
+      (review.once && review.open.length === 0 && review.done > 0)),
+  );
   const remaining = view.work?.wrap_up;
   if (!remaining || waiting) return null;
 

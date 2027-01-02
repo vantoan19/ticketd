@@ -3,6 +3,8 @@ import type { OpenPlanTicket } from "./OpenPlanTicket";
 import type { PlanAcceptance } from "./PlanAcceptance";
 import type { PlanChangedSince } from "./PlanChangedSince";
 import type { PlanReport } from "./PlanReport";
+import type { PlanRequest } from "./PlanRequest";
+import type { ReportWriting } from "./ReportWriting";
 
 export type PlanReview = { plan_id: string, once: boolean, 
 /**
@@ -12,4 +14,16 @@ agent: string | null,
 /**
  * Whether "once at the end" can be chosen on this version.
  */
-can_choose: boolean, open: Array<OpenPlanTicket>, done: number, report: PlanReport | null, accepted: PlanAcceptance | null, changed: PlanChangedSince | null, };
+can_choose: boolean, open: Array<OpenPlanTicket>, done: number, report: PlanReport | null, accepted: PlanAcceptance | null, changed: PlanChangedSince | null, 
+/**
+ * A request for a change that no report answered yet.
+ */
+request: PlanRequest | null, 
+/**
+ * The report's Agent at work on this computer, or why it stopped.
+ */
+writing: ReportWriting | null, 
+/**
+ * Whether the report starts by itself on this computer.
+ */
+starts_here: boolean, };

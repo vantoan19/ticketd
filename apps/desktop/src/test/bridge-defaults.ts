@@ -83,6 +83,9 @@ export function bridgeDefault(
         report: null,
         accepted: null,
         changed: null,
+        request: null,
+        writing: null,
+        starts_here: false,
       };
     case "waiting_plan_reports":
       return [];
@@ -241,6 +244,7 @@ export function bridgeDefault(
       return { ticket_types: [] };
     case "template_library":
     case "template_drafts":
+    case "saved_templates":
       return [];
     case "send_back_destination":
       return "In progress";

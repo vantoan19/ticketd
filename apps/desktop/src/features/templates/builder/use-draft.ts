@@ -72,7 +72,7 @@ export function useDraft(stored: StoredDraft) {
   const base = useRef(plainFile(stored.file));
   const latest = useRef(stored);
   const waiting = useRef<{ file: string; before: string | null } | null>(null);
-  const saving = useRef(false);
+  const saving = useRef<Promise<void> | null>(null);
 
   const show = useCallback((next: History) => {
     current.current = next;
@@ -121,9 +121,7 @@ export function useDraft(stored: StoredDraft) {
     [show],
   );
 
-  const flush = useCallback(async () => {
-    if (saving.current) return;
-    saving.current = true;
+  const write = useCallback(async () => {
     let failed = false;
     while (!failed && waiting.current !== null) {
       const next: { file: string; before: string | null } = waiting.current;
@@ -156,8 +154,15 @@ export function useDraft(stored: StoredDraft) {
       )
         adopt(latest.current);
     }
-    saving.current = false;
   }, [adopt]);
+
+  const flush = useCallback(
+    () =>
+      (saving.current ??= write().finally(() => {
+        saving.current = null;
+      })),
+    [write],
+  );
 
   useEffect(() => {
     latest.current = stored;
@@ -165,6 +170,12 @@ export function useDraft(stored: StoredDraft) {
     adopt(stored);
     void flush();
   }, [stored, adopt, flush]);
+
+  /** Waits for what is being saved. False when something could not be. */
+  const settled = useCallback(async () => {
+    await flush();
+    return waiting.current === null;
+  }, [flush]);
 
   const save = useCallback(
     ({ draft, before }: Snapshot) => {
@@ -266,6 +277,7 @@ export function useDraft(stored: StoredDraft) {
     canRedo: history.future.length > 0,
     failure,
     retry: () => void flush(),
+    settled,
   };
 }
 

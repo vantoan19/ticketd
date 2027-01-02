@@ -4828,6 +4828,12 @@ impl Apply<'_> {
             relation.replace(c, id, &wanted)?;
             if field == "blocked_by" {
                 self.write_edge_times()?;
+                // No status changed, yet a ticket that waits may now be free to go on.
+                c.execute(
+                    "INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
+                     VALUES ('ticket.updated', ?1, '{}', '{}', 'workspace_sync')",
+                    [id],
+                )?;
             }
             return Ok(());
         }

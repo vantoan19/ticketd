@@ -33,6 +33,8 @@ pub enum TemplateSource {
     Type(String),
     /// What one Project's tickets go through, by Project ID.
     Project(String),
+    /// A draft of the builder, by its ID: what it holds, under the given name.
+    Draft(String),
 }
 
 #[derive(Debug, Clone)]
@@ -175,18 +177,39 @@ impl Workspace {
         self.read(|workspace| workspace.build_template(from))
     }
 
+    /// The draft as a finished template. It is refused while something is missing.
+    fn template_of_draft(&self, id: &str, from: &TemplateFrom) -> Result<Template, Error> {
+        let saved = self.saved_template(id)?;
+        if !saved.draft {
+            return Err(refusal("That template is not a draft."));
+        }
+        let mut template = saved.template;
+        template.name = from.name.clone();
+        template.audience = from.audience.clone();
+        template.author = from.author.clone();
+        template
+            .validate()
+            .map_err(|error| refusal(error.to_string()))?;
+        Ok(template)
+    }
+
     fn build_template(&self, from: &TemplateFrom) -> Result<Template, Error> {
+        if let TemplateSource::Draft(id) = &from.source {
+            return self.template_of_draft(id, from);
+        }
         let setup = self.workflow_setup()?;
         let project = match &from.source {
             TemplateSource::Project(project) => {
                 crate::projects::ensure_active_id(&self.connection, project)?;
                 Some(project.as_str())
             }
-            TemplateSource::Everything | TemplateSource::Type(_) => None,
+            TemplateSource::Everything | TemplateSource::Type(_) | TemplateSource::Draft(_) => None,
         };
         let one_type = match &from.source {
             TemplateSource::Type(name) => Some(self.ticket_type(name)?),
-            TemplateSource::Everything | TemplateSource::Project(_) => None,
+            TemplateSource::Everything | TemplateSource::Project(_) | TemplateSource::Draft(_) => {
+                None
+            }
         };
         let types: Vec<&TicketType> = setup
             .ticket_types
@@ -262,7 +285,9 @@ impl Workspace {
             .filter(|field| field.kind != FieldType::Agent)
             .filter(|field| match from.source {
                 TemplateSource::Type(_) => types.iter().any(|kind| asked_by(field, kind)),
-                TemplateSource::Everything | TemplateSource::Project(_) => true,
+                TemplateSource::Everything
+                | TemplateSource::Project(_)
+                | TemplateSource::Draft(_) => true,
             })
             .collect();
 

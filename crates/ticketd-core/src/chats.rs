@@ -2086,15 +2086,18 @@ fn list_scope(filter: ChatListFilter) -> &'static str {
     match filter {
         ChatListFilter::Active => {
             "trashed = 0 AND archived = 0 AND (automation_run_id IS NULL
-               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
         }
         ChatListFilter::Archived => {
             "trashed = 0 AND archived = 1 AND (automation_run_id IS NULL
-               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
         }
         ChatListFilter::Trashed => {
             "trashed = 1 AND (automation_run_id IS NULL
-               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
         }
     }
 }

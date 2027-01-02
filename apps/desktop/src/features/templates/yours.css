@@ -1,0 +1,172 @@
+/* Your templates: saving, opening a file and the ones you keep. */
+
+.tpl-shelf {
+  display: grid;
+  gap: 12px;
+  margin-block-end: 40px;
+}
+.tpl-shelf > h2 {
+  margin: 0;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+.tpl-opened {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block-end: 16px;
+  padding: 10px 12px 10px 16px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-opened > svg {
+  color: var(--icon-foreground);
+}
+.tpl-opened > p {
+  flex: 1 1 260px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.tpl-opened strong {
+  font-weight: 500;
+}
+.tpl-drop {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 28px 16px;
+  text-align: center;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tpl-drop > p {
+  margin: 0;
+}
+.tpl-drop > .text-muted-foreground {
+  margin-block-end: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-save {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.tpl-save-field {
+  display: grid;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-save-field > :not(span) {
+  width: 100%;
+  color: var(--foreground);
+}
+.tpl-save-part {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.tpl-save-note,
+.tpl-save-counts {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-save-counts {
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tpl-private {
+  display: grid;
+  margin: 0;
+  padding: 4px 0;
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+  list-style: none;
+}
+.tpl-private label {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 32px;
+  padding: 4px 16px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-private svg {
+  color: var(--icon-foreground);
+}
+.tpl-private code {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-private code[data-out] {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.tpl-private small {
+  max-width: 200px;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-file {
+  max-height: min(468px, calc(100dvh - 300px));
+  margin: 0;
+  padding: 16px;
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+  font-family: var(--font-mono);
+  font-size: var(--text-ui);
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tpl-file:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (max-width: 767px) {
+  .tpl-private label {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .tpl-private small {
+    grid-column: 3;
+    max-width: none;
+    text-align: start;
+  }
+}
+.tpl-shelf-title {
+  margin: 0 0 12px;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+/* A saved template holds no example, so its steps take the whole stage. */
+.tpl-story > .tpl-way:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(480px, 100%);
+}
+/* The top bar holds your template's menu before "Use this template". */
+.tpl-bar-action {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

@@ -17,6 +17,8 @@ import {
 } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { RouteArt } from "../RouteArt";
+import { useShareTemplate } from "../use-share";
+import { useSavedTemplates, yoursClient } from "../yours-api";
 import { readTemplate, type Template } from "../template-file";
 import { BuilderPage } from "./BuilderPage";
 import { draftsClient, useDrafts, type StoredDraft } from "./draft-client";
@@ -35,6 +37,8 @@ export function useBuilder(projects: readonly Project[]) {
   const [busy, setBusy] = useState(false);
   const wrote = useWrote();
   const line = useStatusLine();
+  const yours = useSavedTemplates();
+  const share = useShareTemplate();
 
   async function start(file: string) {
     if (busy) return;
@@ -65,6 +69,37 @@ export function useBuilder(projects: readonly Project[]) {
       });
     } catch (reason) {
       setFailure(describeFailure(reason, "delete the draft"));
+    }
+  }
+
+  /**
+   * A saved draft is one of your templates, so the draft goes. Undo brings it
+   * back, with what saving left out.
+   */
+  async function saved(
+    draftId: string,
+    kept: { id: string; name: string; file: string; draftFile: string },
+  ) {
+    // Yours as it was: the same template kept before is not Undo's to delete.
+    const had = yours.value?.some(({ id }) => id === kept.id);
+    setOpen(null);
+    try {
+      await draftsClient.remove(draftId);
+      void wrote();
+      line.show({
+        message: `Saved ${kept.name} to Yours`,
+        undo: async () => {
+          await draftsClient.save(null, kept.draftFile);
+          if (!had) await yoursClient.remove(kept.id);
+          await wrote();
+        },
+        secondaryAction: {
+          label: "Share…",
+          run: () => share(kept.name, kept.file),
+        },
+      });
+    } catch (reason) {
+      setFailure(describeFailure(reason, "delete the saved draft"));
     }
   }
 
@@ -134,6 +169,7 @@ export function useBuilder(projects: readonly Project[]) {
         key={open.id}
         stored={list.find(({ id }) => id === open.id) ?? open}
         projects={projects}
+        onSaved={(kept) => void saved(open.id, kept)}
         onBack={() => {
           setOpen(null);
           void wrote();
@@ -141,18 +177,7 @@ export function useBuilder(projects: readonly Project[]) {
       />
     ) : null,
     shelf,
-    action: (
-      <Button
-        type="button"
-        variant="outline"
-        size="compact"
-        disabled={busy}
-        onClick={build}
-      >
-        <DesktopIcon name="Plus" size={14} />
-        Build your own
-      </Button>
-    ),
+    build,
     tile: (
       <button type="button" className="cover" disabled={busy} onClick={build}>
         <span className="cover-art tpl-own-art" aria-hidden="true">

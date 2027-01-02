@@ -4961,14 +4961,7 @@ async fn a_template_builders_session_may_only_run_the_ticketd_command() {
         );
     }
     let closed = limits["disallowed_tools"].as_array().unwrap();
-    for tool in [
-        "Read",
-        "Edit",
-        "Write",
-        "WebFetch",
-        "WebSearch",
-        "Agent",
-    ] {
+    for tool in ["Read", "Edit", "Write", "WebFetch", "WebSearch", "Agent"] {
         assert!(closed.contains(&json!(tool)), "{tool}");
     }
     assert!(open.get("permission_mode").is_none());

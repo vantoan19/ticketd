@@ -14,14 +14,14 @@ pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
     migrations: &[
         Migration {
-        id: "templates.saved",
-        requires: &[],
-        apply: migrate,
-        tables: &[Table::omitted(
-            "saved_templates",
-            "your templates and drafts stay on this computer; their file is what travels",
-            Moves,
-        )],
+            id: "templates.saved",
+            requires: &[],
+            apply: migrate,
+            tables: &[Table::omitted(
+                "saved_templates",
+                "your templates and drafts stay on this computer; their file is what travels",
+                Moves,
+            )],
         },
         super::builder::MIGRATION,
     ],

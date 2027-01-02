@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
 use serde_json::json;
-use ticketd_core::{Template, TemplateError, Workspace};
+use ticketd_core::{Template, TemplateError, TemplateFrom, TemplateSource, Workspace};
 
 fn unfinished() -> String {
     json!({
@@ -116,7 +116,9 @@ fn a_builders_chat_saves_its_own_draft_and_core_refuses_every_other_write() {
         .save_template_draft(None, None, &template)
         .unwrap();
     let chat = builder_chat(&mut workspace, folder.path(), "codex");
-    workspace.open_template_builder_chat(&own.id, &chat).unwrap();
+    workspace
+        .open_template_builder_chat(&own.id, &chat)
+        .unwrap();
     let ticket = workspace.create_ticket("Mine").unwrap();
     let before = workspace.change_token().unwrap();
 
@@ -142,10 +144,16 @@ fn a_builders_chat_saves_its_own_draft_and_core_refuses_every_other_write() {
         .save_template_draft(Some((&own.id, own.revision)), Some(&chat), &template)
         .unwrap();
     assert_eq!(saved.revision, own.revision + 1);
-    assert_eq!(agent.chat_template_draft(&chat).unwrap().unwrap().id, own.id);
+    assert_eq!(
+        agent.chat_template_draft(&chat).unwrap().unwrap().id,
+        own.id
+    );
     assert!(workspace.change_token().unwrap() != before);
     assert_eq!(workspace.saved_template(&other.id).unwrap().revision, 1);
-    assert_eq!(workspace.show_ticket(&ticket.reference).unwrap().title, "Mine");
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().title,
+        "Mine"
+    );
 }
 
 #[test]
@@ -153,12 +161,14 @@ fn a_chats_changes_stay_undecided_until_the_person_decides() {
     let folder = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
     let first = Template::read_draft(unfinished().as_bytes()).unwrap();
-    let renamed = Template::read_draft(unfinished().replace("Small fixes", "Fixes").as_bytes())
-        .unwrap();
+    let renamed =
+        Template::read_draft(unfinished().replace("Small fixes", "Fixes").as_bytes()).unwrap();
     let draft = workspace.save_template_draft(None, None, &first).unwrap();
     assert!(draft.before.is_none());
     let chat = builder_chat(&mut workspace, folder.path(), "claude-code");
-    workspace.open_template_builder_chat(&draft.id, &chat).unwrap();
+    workspace
+        .open_template_builder_chat(&draft.id, &chat)
+        .unwrap();
 
     let once = workspace
         .save_template_draft(Some((&draft.id, draft.revision)), Some(&chat), &renamed)
@@ -191,4 +201,45 @@ fn only_an_app_that_can_be_limited_builds_a_template() {
             .is_err()
     );
     assert!(!workspace.is_template_builder_chat(&chat).unwrap());
+}
+
+#[test]
+fn saving_a_draft_leaves_private_texts_out_until_kept_and_refuses_an_unfinished_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let named = |id: &str| TemplateFrom {
+        source: TemplateSource::Draft(id.into()),
+        name: "Shared".into(),
+        audience: Some("For others".into()),
+        author: "Mika".into(),
+    };
+    let mut draft = |text: String| {
+        let template = Template::read_draft(text.as_bytes()).unwrap();
+        workspace
+            .save_template_draft(None, None, &template)
+            .unwrap()
+            .id
+    };
+    let half = draft(unfinished());
+    let whole = draft(
+        json!({
+            "ticketd": "template", "format": 1, "name": "Mine", "version": 1, "author": "Not given",
+            "types": [{ "name": "Bug" }],
+            "instructions": [{ "name": "Agent guide", "read_for": "every ticket",
+                "body": "Read https://mori.invalid/release first." }]
+        })
+        .to_string(),
+    );
+
+    assert!(workspace.template_from(&named(&half)).is_err());
+    let built = workspace.template_from(&named(&whole)).unwrap();
+    let found = built.private_texts().unwrap();
+    assert_eq!(found[0].text, "https://mori.invalid/release");
+    let file = built
+        .without_private(&Default::default())
+        .unwrap()
+        .write()
+        .unwrap();
+    assert!(file.contains("\"Shared\"") && file.contains("For others"));
+    assert!(!file.contains("mori.invalid"), "{file}");
 }

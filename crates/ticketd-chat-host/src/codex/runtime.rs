@@ -460,11 +460,10 @@ impl AppServer {
         };
         // A template builder's Chat runs in the same sandbox, with the person there:
         // no shell, read-only, approvals declined, and ticketd's tool (ADR 0119).
-        let limits = request.unattended.clone().or_else(|| {
-            request
-                .draft_only
-                .then(crate::contract::draft_only_tools)
-        });
+        let limits = request
+            .unattended
+            .clone()
+            .or_else(|| request.draft_only.then(crate::contract::draft_only_tools));
         if let Some(unattended) = &limits {
             let (thread, turn) = super::unattended_params(
                 unattended,

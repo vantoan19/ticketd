@@ -1,4 +1,8 @@
-import type { OpenPlanTicket, PlanReview } from "@/lib/api/plan-reviews";
+import type {
+  OpenPlanTicket,
+  PlanChangeRoute,
+  PlanReview,
+} from "@/lib/api/plan-reviews";
 
 /** "T-1", "T-1 and T-2", "T-1, T-2 and T-3". */
 export function listed(names: readonly string[]): string {
@@ -33,4 +37,23 @@ export function closedBy(
     ([agent, references]) =>
       `${agent} checked and closed ${listed(references)}`,
   );
+}
+
+/** "Goes to Needs triage, where Tess starts by itself". */
+export function routeSentence({
+  step,
+  agent,
+  starts_by_itself: byItself,
+}: PlanChangeRoute): string {
+  if (!step) return "";
+  if (!agent) return `Goes to ${step}`;
+  return byItself
+    ? `Goes to ${step}, where ${agent} starts by itself`
+    : `Goes to ${step}, where you start ${agent}`;
+}
+
+/** The report's first paragraph, and the rest. */
+export function headline(brief: string): { lead: string; rest: string } {
+  const [lead = "", ...rest] = brief.trim().split("\n");
+  return { lead, rest: rest.join("\n").trim() };
 }

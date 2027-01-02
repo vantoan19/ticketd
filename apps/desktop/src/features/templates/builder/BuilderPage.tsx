@@ -29,6 +29,7 @@ import {
   type FailureDescription,
 } from "@/lib/api/describe-failure";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { SaveTemplateDialog, type SavedDraft } from "../SaveTemplateDialog";
 import { readTemplate } from "../template-file";
 import { TemplateStage } from "../TemplateStage";
 import { UseDialog } from "../UseDialog";
@@ -90,10 +91,18 @@ export function BuilderPage({
   stored,
   projects,
   onBack,
+  onSaved,
 }: {
   stored: StoredDraft;
   projects: readonly Project[];
   onBack: () => void;
+  /** The draft is one of your templates now. */
+  onSaved: (kept: {
+    id: string;
+    name: string;
+    file: string;
+    draftFile: string;
+  }) => void;
 }) {
   const editing = useDraft(stored);
   const { draft, missing, edit, undo, redo } = editing;
@@ -105,6 +114,7 @@ export function BuilderPage({
   const [typeId, setTypeId] = useState(draft.types[0]?.id);
   const [shown, setShown] = useState<Shown>({ kind: "type" });
   const [using, setUsing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const type = draft.types.find(({ id }) => id === typeId) ?? draft.types[0];
   const workflow = draft.types.length
@@ -233,6 +243,18 @@ export function BuilderPage({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={missing.length > 0}
+              // The file is made from the stored draft, so it has to be there.
+              onClick={() =>
+                void editing.settled().then((done) => done && setSaving(true))
+              }
+            >
+              Save…
+            </Button>
             <Button
               type="button"
               size="compact"
@@ -393,6 +415,17 @@ export function BuilderPage({
       {reviewing && (
         <ReviewChanges editing={editing} onClose={() => setReviewing(false)} />
       )}
+      {saving && (
+        <SaveTemplateDialog
+          projects={projects}
+          draft={savedDraft(editing.id, file)}
+          onClose={() => setSaving(false)}
+          onSaved={(kept) => {
+            setSaving(false);
+            onSaved({ ...kept, draftFile: file });
+          }}
+        />
+      )}
       {using && (
         <UseDialog
           template={readTemplate(file)}
@@ -404,6 +437,16 @@ export function BuilderPage({
       )}
     </div>
   );
+}
+
+function savedDraft(id: string, file: string): SavedDraft {
+  const { data } = readTemplate(file);
+  return {
+    id,
+    name: data.name,
+    audience: data.for,
+    author: data.author === "Not given" ? undefined : data.author,
+  };
 }
 
 /** The menu that adds a ticket type: a new one, or a copy of what you set up. */
