@@ -1008,3 +1008,190 @@ fn template_undo_clears_new_memberships_and_keeps_an_independent_same_named_tag(
         }
     }
 }
+
+#[test]
+fn template_human_owners_and_instructions_survive_in_both_setup_scopes() {
+    use ticketd_core::{StepWho, TemplateWriter};
+    let template = Template::read(br#"{
+        "ticketd":"template","format":1,"name":"Reviewing","version":1,"author":"A",
+        "workflows":[{"name":"Reviewing","steps":[
+            {"name":"Triage","kind":"Todo","start":true,"who":"you"},
+            {"name":"Check","kind":"In progress","who":"holder"},
+            {"name":"Delegated","kind":"In progress",
+              "who":{"agent":"Folio","starts":"automatic","access":"edit","says":"Agent words"}},
+            {"name":"Done","kind":"Done","who":"nobody"}
+        ]}],
+        "types":[{"name":"Report","workflow":"Reviewing"}],
+        "instructions":[
+            {"name":"Guide","read_for":"every ticket","body":"Check the source."},
+            {"name":"Report notes","read_for":"Report","body":"Show the evidence."}
+        ],
+        "agents":[{"name":"Folio","role":"Checks reports","runs_with":"claude-code","instructions":"Agent profile"}]
+    }"#).unwrap();
+    for project_scope in [false, true] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let choice = TemplateChoice {
+            project: project_scope.then(|| {
+                workspace
+                    .create_project("Studio", folder.path().to_str().unwrap())
+                    .unwrap()
+                    .id
+            }),
+            ..Default::default()
+        };
+        let preview = workspace.preview_template(&template, &choice).unwrap();
+        assert!(
+            preview
+                .unavailable
+                .iter()
+                .any(|part| part.name == "Reviewing / Delegated")
+        );
+        assert!(
+            workspace
+                .use_template_as(
+                    "agent-apply",
+                    &template,
+                    &choice,
+                    &preview.basis,
+                    TemplateWriter {
+                        agent: Some("Folio"),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+
+        let used = apply(&mut workspace, &template, &choice, "person-apply");
+        let workflow = workspace
+            .workflows(choice.project.as_deref())
+            .unwrap()
+            .into_iter()
+            .find(|workflow| workflow.name == "Reviewing")
+            .unwrap();
+        assert_eq!(workflow.project_id, choice.project);
+        let owners = workflow
+            .steps
+            .iter()
+            .map(|step| (step.name.as_str(), step.who.as_ref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            owners,
+            [
+                ("Triage", Some(&StepWho::You)),
+                ("Check", Some(&StepWho::Holder)),
+                ("Delegated", None),
+                ("Done", Some(&StepWho::Nobody)),
+            ]
+        );
+        assert!(workflow.steps.iter().all(|step| step.says.is_empty()));
+        assert_eq!(
+            workspace.ticket_type("Report").unwrap().instructions,
+            "Show the evidence."
+        );
+        let scope = choice.project.as_deref();
+        assert_eq!(
+            workspace
+                .effective_workflow_guide(scope)
+                .unwrap()
+                .guide
+                .unwrap()
+                .body,
+            "Check the source."
+        );
+        if project_scope {
+            assert!(workspace.active_workflow_guide().unwrap().is_none());
+        }
+        assert!(
+            workspace
+                .undo_template_as(
+                    "agent-undo",
+                    &used,
+                    TemplateWriter {
+                        run: Some("synthetic-run"),
+                        ..Default::default()
+                    }
+                )
+                .is_err()
+        );
+        workspace.undo_template("person-undo", &used).unwrap();
+        assert!(
+            workspace
+                .effective_workflow_guide(scope)
+                .unwrap()
+                .guide
+                .is_none()
+        );
+        assert!(
+            workspace
+                .workflows(scope)
+                .unwrap()
+                .iter()
+                .all(|workflow| workflow.name != "Reviewing")
+        );
+        assert!(workspace.ticket_type("Report").is_err());
+    }
+}
+
+#[test]
+fn a_template_keeps_person_review_distinct_from_the_ticket_holders_step() {
+    use ticketd_core::{Status, TicketPatch};
+
+    for person in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let data = serde_json::json!({
+            "ticketd": "template", "format": 1, "name": "Reviewing", "version": 1, "author": "A",
+            "workflows": [{"name": "Reviewing", "steps": [
+                {"name": "Review", "kind": "In review", "start": true, "only_outcomes": true,
+                 "who": if person { "you" } else { "holder" }, "on": {"Accept": "Done"}},
+                {"name": "Done", "kind": "Done", "who": "nobody"}
+            ]}],
+            "types": [{"name": "Report", "workflow": "Reviewing"}]
+        });
+        let template = Template::read(&serde_json::to_vec(&data).unwrap()).unwrap();
+        apply(
+            &mut workspace,
+            &template,
+            &TemplateChoice::default(),
+            "person-apply",
+        );
+        let ticket = workspace
+            .create_ticket_with_patch(
+                "Ready for review",
+                None,
+                None,
+                TicketPatch {
+                    ticket_type: Some(Some("Report".into())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(ticket.status, Status::InReview);
+        let decision = workspace.change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                status: Some(Status::Done),
+                editing_agent: Some("Folio".into()),
+                ..Default::default()
+            },
+        );
+        if person {
+            assert!(decision.is_err());
+            let still_reviewing = workspace.show_ticket(&ticket.reference).unwrap();
+            assert_eq!(still_reviewing.status, Status::InReview);
+            let finished = workspace
+                .change_ticket(
+                    &ticket.reference,
+                    TicketPatch {
+                        status: Some(Status::Done),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(finished.status, Status::Done);
+        } else {
+            assert_eq!(decision.unwrap().status, Status::Done);
+        }
+    }
+}
