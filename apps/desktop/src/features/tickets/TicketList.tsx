@@ -785,6 +785,8 @@ export function TicketList({
     done?: { open: boolean; onOpenChange: (open: boolean) => void };
     /** Omit to hide the per-group Add action (a read-only scope). */
     onAdd?: (status: string, trigger: HTMLButtonElement) => void;
+    /** A new ticket could not start at these steps; Duplicate still acts. */
+    noNewTickets?: boolean;
   };
   /**
    * The view lists one status (Ready, In progress, or a status filter): no
@@ -1303,6 +1305,7 @@ export function TicketList({
                     )}
                     {grouping?.onAdd &&
                       !fallback &&
+                      (!grouping.noNewTickets || status === "Duplicate") &&
                       !grouping.source?.columns.some(
                         (column) => column.id === status && column.waiting,
                       ) && (

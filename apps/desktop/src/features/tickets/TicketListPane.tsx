@@ -1056,6 +1056,11 @@ function TicketListBody({
                           grouping: {
                             counts: settledList.counts,
                             source: settledList.columns,
+                            // As the Board: a step of a named Workflow takes a
+                            // new ticket only where its type is given.
+                            noNewTickets: Boolean(
+                              settledList.columns?.namedWorkflow && !addType,
+                            ),
                             ...(scopedPlan && {
                               done: {
                                 open: planListDone[scopedPlan.id] ?? false,

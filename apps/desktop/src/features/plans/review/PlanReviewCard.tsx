@@ -33,6 +33,7 @@ import {
   shortcutLabel,
 } from "@/lib/shortcuts";
 import { useRead, useWrote } from "@/lib/workspace-reads";
+import { useAskDraft } from "./ask-draft";
 import { AskForChange, type Member } from "./AskForChange";
 import { planReviewRead } from "./reads";
 import { useReviewChange } from "./use-review-change";
@@ -74,7 +75,14 @@ function ReviewState({
   const { change, busy, failure } = useReviewChange(review.plan_id);
   const statusLine = useStatusLine();
   const agents = useRead(agentsRead, null).value;
-  const [asking, setAsking] = useState(false);
+  const [opened, setAsking] = useState(false);
+  const [draft, keepDraft] = useAskDraft(review.plan_id);
+  // Words you left come back with their form, wherever the card moved.
+  const asking = opened || draft !== null;
+  const cancelAsking = () => {
+    setAsking(false);
+    keepDraft(null);
+  };
   const { report, accepted, request } = review;
   const alert = failure && <FailureAlert failure={failure} size="compact" />;
   const chosen = agents?.find((agent) => agent.id === review.agent);
@@ -239,7 +247,7 @@ function ReviewState({
     );
     const sent = answered?.request;
     if (!sent) return;
-    setAsking(false);
+    cancelAsking();
     statusLine.show({
       message: `Asked for a change in ${sent.reference}`,
       undo: async () => {
@@ -270,8 +278,14 @@ function ReviewState({
               planId={review.plan_id}
               members={members}
               busy={busy}
+              draft={draft}
+              autoFocus={opened}
+              onDraft={(next) => {
+                setAsking(true);
+                keepDraft(next);
+              }}
               onSend={(words, target) => void ask(report.id, words, target)}
-              onCancel={() => setAsking(false)}
+              onCancel={cancelAsking}
             />
             {alert}
           </>
