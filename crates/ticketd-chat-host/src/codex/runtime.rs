@@ -403,6 +403,7 @@ impl AppServer {
                 unattended,
                 &request.working_directory,
                 request.scratchpad.as_deref(),
+                super::step_temporary(request).as_deref(),
             );
             merge(&mut params, thread);
             let config = self.effective_config(&cwd).await;

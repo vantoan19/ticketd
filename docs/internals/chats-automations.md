@@ -35,7 +35,7 @@ A person's own Chat also has **the Design tool** `ticketd_design` ([ADR 0081](..
 
 ## Agent scratchpads
 
-`ticketd-chat-host/src/scratchpad.rs` alone builds the folder paths ([ADR 0079](../adr/0079-give-every-agent-a-scratchpad.md)). The supervisor makes or finds the folder when a session opens and before each new Turn, sweeps old ones when a session opens, and `ChatHost::trash` removes it. `OpenRequest::scratchpad` carries it to the adapters, `TICKETD_SCRATCHPAD` to commands, and `context::for_chat` to the Agent.
+`ticketd-chat-host/src/scratchpad.rs` alone builds the folder paths ([ADR 0079](../adr/0079-give-every-agent-a-scratchpad.md)). The supervisor makes or finds the folder when a session opens and before each new Turn, sweeps old ones when a session opens, and `ChatHost::trash` removes it. `OpenRequest::scratchpad` carries it to the adapters, `TICKETD_SCRATCHPAD` to commands, and `context::for_chat` to the Agent. A Codex Agent at a Workflow step that may write also gets a temporary folder of its own with a short path, set as `TMPDIR` and removed with the scratchpad.
 
 | Harness              | How the folder is allowed                                               | Where ticketd answers itself                    |
 | -------------------- | ----------------------------------------------------------------------- | ----------------------------------------------- |
