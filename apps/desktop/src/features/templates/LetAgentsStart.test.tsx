@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { LetAgentsStart } from "./LetAgentsStart";
+import { agentNeedsLine } from "./choice";
 import { TemplateNeeds } from "./TemplateNeeds";
 
 const bridge = vi.hoisted(() => vi.fn());
@@ -99,4 +100,20 @@ test("a need names the Agents that cannot work until it is there", () => {
   expect(document.body.textContent).toContain(
     "Works with Notion, which isn’t connected yet. Everything else works.",
   );
+});
+
+test("the add dialog says in one line who can't work yet", () => {
+  expect(
+    agentNeedsLine([
+      { kind: "app", name: "codex", agents: ["Iris"], checked: true },
+      { kind: "service", name: "Notion", agents: ["Pip"], checked: true },
+    ]),
+  ).toBe(
+    "Iris can’t work until Codex is set up here. Pip can’t use Notion until it’s connected.",
+  );
+  expect(
+    agentNeedsLine([
+      { kind: "service", name: "GitHub", agents: ["Pip"], checked: false },
+    ]),
+  ).toBeNull();
 });

@@ -40,13 +40,38 @@ export function dialogRows(preview: TemplatePreview) {
       {
         part,
         label,
-        added: words.format(added),
+        // An Agent arrives reading only, so its row says so.
+        added:
+          part === "agents" && added.length
+            ? `${words.format(added)}, read-only`
+            : words.format(added),
         yours: yours.length ? `You have ${words.format(yours)}` : "",
+        have: yours,
         count: added.length,
       },
     ];
   });
 }
+
+/** The one line for the Agents that can't work yet; null when all of them can. */
+export function agentNeedsLine(needs: TemplatePreview["needs"]) {
+  const lines = (needs ?? []).flatMap(({ kind, name, agents, checked }) => {
+    if (!agents.length) return [];
+    const who = words.format(agents);
+    if (kind === "app")
+      return [`${who} can’t work until ${appName(name)} is set up here.`];
+    return checked ? [`${who} can’t use ${name} until it’s connected.`] : [];
+  });
+  return lines.length ? lines.join(" ") : null;
+}
+
+const APPS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
+
+export const appName = (key: string) => APPS[key] ?? key;
 
 /** What the template holds that will not work here, in core's words. */
 export function cannotWork(preview: TemplatePreview) {

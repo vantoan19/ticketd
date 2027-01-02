@@ -33,11 +33,18 @@ import {
   type TemplatePart,
   type TemplatePreview,
 } from "./api";
-import { cannotWork, dialogRows, emptyChoice, renamedField } from "./choice";
+import {
+  agentNeedsLine,
+  cannotWork,
+  dialogRows,
+  emptyChoice,
+  renamedField,
+} from "./choice";
 import type { Template } from "./template-file";
 import "./templates.css";
 
 const WORKSPACE = "workspace";
+const words = new Intl.ListFormat("en-US");
 
 /** What adding a template would do here, asked before it does it. */
 export function UseDialog({
@@ -120,7 +127,13 @@ export function UseDialog({
       }
       void wrote();
       const used = answer.id;
-      if (used) rememberAdded(template.id, { id: used, where });
+      if (used)
+        rememberAdded(template.id, {
+          id: used,
+          where,
+          workflows: answer.workflows,
+          needs: answer.preview.needs,
+        });
       line.show({
         message: used
           ? `Added ${template.data.name} to ${where}`
@@ -166,7 +179,9 @@ export function UseDialog({
   );
   const others = conflicts.filter((entry) => entry.part !== "fields");
   const rows = preview ? dialogRows(preview) : [];
+  const have = [...new Set(rows.flatMap((row) => row.have))];
   const limits = preview ? cannotWork(preview) : [];
+  const waiting = agentNeedsLine(preview?.needs);
   const nothing = preview !== null && preview.added.length === 0;
 
   return (
@@ -342,11 +357,7 @@ export function UseDialog({
                     ),
                   ),
               ) || "nothing new"}
-              .{" "}
-              {rows
-                .map(({ yours: have }) => have)
-                .filter(Boolean)
-                .join(". ")}
+              .{have.length > 0 && ` You have ${words.format(have)}.`}
             </p>
             <Disclosure label="What it adds">
               <ul className="tpl-adds">
@@ -364,6 +375,8 @@ export function UseDialog({
             </Disclosure>
           </section>
         )}
+
+        {waiting && <p className="tpl-use-note">{waiting}</p>}
 
         {limits.length > 0 && (
           <section className="tpl-use-part">

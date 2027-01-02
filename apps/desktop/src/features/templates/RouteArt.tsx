@@ -37,6 +37,9 @@ export function RouteArt({ template }: { template: Template }) {
     >
       <svg viewBox="0 0 12 6" fill="none" focusable="false">
         <g className="route-line">
+          {art.branches?.map((branch) => (
+            <path key={branch} d={branch} />
+          ))}
           <path d={art.line} />
         </g>
         <path className="route-done" d={art.line} pathLength="1" />

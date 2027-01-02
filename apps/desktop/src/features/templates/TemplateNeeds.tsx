@@ -2,15 +2,10 @@ import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import type { TemplatePreview } from "./api";
+import { appName } from "./choice";
 import "./templates.css";
 
 const words = new Intl.ListFormat("en");
-
-const APPS: Record<string, string> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  antigravity: "Antigravity",
-};
 
 /**
  * What the Agents of a template use that isn't ready here, and who can't use
@@ -19,7 +14,7 @@ const APPS: Record<string, string> = {
 export function TemplateNeeds({ needs }: { needs: TemplatePreview["needs"] }) {
   const settings = useContext(SettingsNavigation);
   return needs?.map(({ kind, name, agents, checked }) => {
-    const shown = kind === "app" ? (APPS[name] ?? name) : name;
+    const shown = kind === "app" ? appName(name) : name;
     const state =
       kind === "app"
         ? "isn’t set up on this computer"

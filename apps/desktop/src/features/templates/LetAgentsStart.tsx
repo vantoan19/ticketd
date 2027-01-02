@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useStatusLine } from "@/components/ui/use-status-line";
@@ -50,6 +51,48 @@ const REACH: Record<string, string> = {
   "claude-code": "Claude Code can run any command on this computer.",
   codex: "Codex can only write in the ticket’s folder.",
 };
+
+/**
+ * Says that Agents of these Workflows still only read, and asks. Shows nothing
+ * once none of them waits.
+ */
+export function LetAgentsStartRow({
+  workflows,
+}: {
+  workflows: readonly string[];
+}) {
+  const [asking, setAsking] = useState(false);
+  const questions = useAgentsQuestions();
+  const waits = questions.value?.some(({ workflow_id }) =>
+    workflows.includes(workflow_id),
+  );
+  return (
+    <>
+      {waits && (
+        <div className="tpl-need">
+          <p>
+            <b>Let the Agents start</b> So far they can only read, and none
+            starts by itself.
+          </p>
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            onClick={() => setAsking(true)}
+          >
+            Switch on…
+          </Button>
+        </div>
+      )}
+      {asking && (
+        <LetAgentsStart
+          workflows={workflows}
+          onClose={() => setAsking(false)}
+        />
+      )}
+    </>
+  );
+}
 
 /**
  * One yes for each workflow. It names who gets what and gives exactly that, so

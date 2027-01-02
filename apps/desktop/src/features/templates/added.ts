@@ -1,6 +1,14 @@
 // The last template added from this window, so its page can still take it back
 // after the status line has gone. Core refuses Undo once a part is used.
-export type Added = { id: string; where: string };
+import type { TemplatePreview } from "./api";
+
+export type Added = {
+  id: string;
+  where: string;
+  /** The Workflows it made, whose Agents wait for a yes. */
+  workflows?: readonly string[] | undefined;
+  needs?: TemplatePreview["needs"] | undefined;
+};
 
 const added = new Map<string, Added>();
 
