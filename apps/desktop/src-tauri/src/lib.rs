@@ -60,6 +60,7 @@ mod participation_commands;
 mod perf_agent;
 mod plan_commands;
 mod plan_record_commands;
+mod plan_review_commands;
 mod plugin_connector_commands;
 mod plugin_folder_commands;
 mod project_commands;

@@ -50,6 +50,10 @@ follows that Workflow there and Everyday elsewhere, and only that Project's
 tickets read the instructions the template gave it. The file stays independent
 of the resulting setup.
 
+### Reviewing a Plan once
+
+Every Plan starts ticket by ticket. In a Plan reviewed once at the end, an Agent's passed check takes a ticket past your review, unless newer work was linked since the check began or the review says "Always ask me, also in a Plan". One report covers the whole Plan and counts for the tickets it saw. Accepting it records your decision for that version and changes no ticket. The Plan says "Changed after you accepted" when a ticket opens or newer work is linked. Only a person chooses, accepts, or puts an existing ticket into such a Plan. The report's Agent cannot start yet, so the app does not offer the choice.
+
 ### Reviewing work in the Inbox
 
 Every ticket an agent, Automation, or command moves to **In review** appears in the Inbox, whether you follow it or not. Existing reviews appear as read when you upgrade. A status you gave to yourself, of any open kind, shows there too when somebody else brought the ticket. Reviews in the same Plan count as one entry. Open the Plan row to review its tickets one by one or move the whole group to Done. Each ticket uses its Project’s default Done status. If a ticket cannot move, its row stays and explains why.

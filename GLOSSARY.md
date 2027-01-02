@@ -106,6 +106,10 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Archived Plan**: A Plan hidden from active views that can be reactivated; member tickets remain searchable and editable.
 
+**Plan review**: How a person reviews the tickets of a Plan: ticket by ticket, or once at the end. _Avoid_: review policy, approval mode.
+
+**Plan report**: The result of a Plan that is reviewed once, written when no ticket is open. Accepting it records a decision for that version. It changes no ticket and merges nothing.
+
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 
 **Tag**: A label from the shared Workspace vocabulary (name, color, icon, description) classifying tickets, Documents, Files, Artifacts and notes independently of other relationships.
@@ -124,7 +128,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Plan update**: An authored Activity on a Plan (`activity add --plan <ID>`) for run-level progress; never mixes with member tickets or creates Inbox entries.
 
-**Automatic Plan event**: One of five immutable Plan-level events (rename, purpose change, spec set/cleared, archive/reactivate, Plan evidence added/removed).
+**Automatic Plan event**: One of seven immutable Plan-level events (rename, purpose change, spec set/cleared, archive/reactivate, Plan evidence added/removed, how the Plan is reviewed, its result accepted).
 
 **Ticket history**: Immutable automatic log of ticket status, relationship, Project/Plan, and trash changes (not body revision history).
 

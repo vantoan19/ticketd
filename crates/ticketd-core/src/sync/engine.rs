@@ -530,6 +530,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Artifact => RemoteKind::Artifact,
         SyncKind::WorkspaceInstructions => RemoteKind::WorkspaceInstructions,
         SyncKind::Plan => RemoteKind::Plan,
+        SyncKind::PlanReview => RemoteKind::PlanReview,
         SyncKind::Ticket => RemoteKind::Ticket,
         SyncKind::TicketTagLayout => RemoteKind::TicketTagLayout,
         SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
@@ -560,6 +561,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Artifact => RecordKind::Artifact,
         SyncKind::WorkspaceInstructions => RecordKind::WorkspaceInstructions,
         SyncKind::Plan => RecordKind::Plan,
+        SyncKind::PlanReview => RecordKind::PlanReview,
         SyncKind::Ticket => RecordKind::Ticket,
         SyncKind::TicketTagLayout => RecordKind::TicketTagLayout,
         SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
@@ -758,6 +760,35 @@ pub(super) fn adopt_workflow_setup(connection: &Connection) -> Result<(), Error>
 
 /// The format-25 reader stored outcome metadata in the sync copy without
 /// projecting it. Its unchanged remote heads will not be downloaded again.
+pub(crate) fn adopt_step_always_asks(connection: &Connection) -> Result<(), Error> {
+    // A read-ahead build kept the entry in the file without a column for it.
+    let mut files = connection.prepare(
+        "SELECT f.id FROM sync_files f
+          WHERE f.kind = 'project_status'
+            AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+            AND instr(COALESCE(f.wanted, f.content), char(10) || 'always_asks: true') > 0",
+    )?;
+    let ids = files
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    for id in ids {
+        connection.execute(
+            "INSERT INTO workflow_steps (status_id, always_asks) VALUES (?1, 1)
+             ON CONFLICT(status_id) DO UPDATE SET always_asks = 1",
+            [id],
+        )?;
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
+/// projecting it. Its unchanged remote heads will not be downloaded again.
 pub(super) fn adopt_workflow_outcomes(connection: &Connection) -> Result<(), Error> {
     let applying: bool =
         connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
@@ -845,6 +876,7 @@ pub(super) fn adopt_workflow_chat_fields(connection: &Connection) -> Result<(), 
                     &record.id,
                     who.as_ref(),
                     text("says").unwrap_or_default(),
+                    record.fields.get("always_asks") == Some(&crate::SyncValue::Flag(true)),
                 )?;
             }
             SyncKind::RecordOrigin => {
@@ -2998,6 +3030,7 @@ impl UploadStage {
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
             | SyncKind::ReviewDecision
+            | SyncKind::PlanReview
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField => Self::Records,
@@ -6172,6 +6205,7 @@ impl Workspace {
                 SyncKind::TodayTodo => "To-do".into(),
                 SyncKind::TodayTick => "To-do tick".into(),
                 SyncKind::ReviewDecision => "Review decision".into(),
+                SyncKind::PlanReview => "Plan review".into(),
                 SyncKind::ProjectField => self.connection.query_row(
                     "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
                       WHERE p.id = ?1",

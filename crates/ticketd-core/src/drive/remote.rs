@@ -112,6 +112,7 @@ fn subfolder(kind: RemoteKind) -> Option<&'static str> {
         RemoteKind::Note => Some("notes"),
         RemoteKind::WorkspaceInstructions => Some("workspace_instructions"),
         RemoteKind::Plan => Some("plans"),
+        RemoteKind::PlanReview => Some("plan_reviews"),
         RemoteKind::Project => Some("projects"),
         RemoteKind::Automation => Some("automations"),
         RemoteKind::AutomationAgent => Some("automation_agents"),
@@ -279,6 +280,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::TodayTodo
         | RemoteKind::TodayTick
         | RemoteKind::ReviewDecision
+        | RemoteKind::PlanReview
         | RemoteKind::TicketTagAppearance => "text/markdown",
         RemoteKind::Attachment => "application/octet-stream",
         RemoteKind::Devices => "application/json",
