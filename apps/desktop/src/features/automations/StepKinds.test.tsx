@@ -2,7 +2,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -17,6 +16,7 @@ import type {
 import { fakeStored } from "@/features/automations/fake-core";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
+import { renderWithReads } from "@/test/render-with-reads";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 window.ResizeObserver = class {
@@ -103,7 +103,7 @@ afterEach(cleanup);
 
 const open = async (trigger?: Automation["trigger"]) => {
   if (trigger) stored = fakeStored(stored, { trigger });
-  render(
+  renderWithReads(
     <ChatClientContext value={createMockChatClient()}>
       <AutomationsView />
     </ChatClientContext>,
@@ -209,7 +209,7 @@ test("a notification that opens the run shows that run, with what each step did 
       },
     ],
   };
-  render(
+  renderWithReads(
     <ChatClientContext value={createMockChatClient()}>
       <AutomationsView openRun={{ id: "run-7", key: 1 }} />
     </ChatClientContext>,

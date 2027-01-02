@@ -22,8 +22,8 @@ export function StepStartsSection() {
   const name = useStepName();
   if (!steps.length) return null;
   return (
-    <section className="settings-section">
-      <Disclosure label="From workflows" count={steps.length}>
+    <section className="settings-section step-starts">
+      <Disclosure variant="gutter" label="From workflows" count={steps.length}>
         <SettingsList>
           {steps.map((step) => (
             <SettingsRow

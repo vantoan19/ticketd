@@ -1814,7 +1814,15 @@
 }
 
 /* The starts that come from workflow steps, under their own heading. */
+/* The step starts follow the last Automation rather than sit at the foot. */
+.auto-list-pane > .chat-rows:has(+ .auto-step-starts) {
+  flex: 0 1 auto;
+  min-height: 0;
+}
 .auto-step-starts {
+  flex: 0 1 auto;
+  min-height: 96px;
+  overflow-y: auto;
   padding-inline: 8px;
 }
 .auto-step-flow {
