@@ -240,25 +240,50 @@ impl ChatFilePreviewReceipt {
     }
 
     /// Only archived logs lack a live refresh and need to pin even the unread pages.
-    pub fn pin_archived_log(&mut self) -> Result<(), ChatFileRefreshError> {
+    pub fn pin_archived_log(&mut self, page: &ChatLogPage) -> Result<(), ChatFileRefreshError> {
         let (opened, current) = self.reopen()?;
         if current.revision != self.revision {
             return Err(ChatFileRefreshError::Changed);
         }
-        self.archived_log = Some(self.log_digest(&opened.file)?);
+        self.archived_log = Some(self.log_digest(&opened.file, page)?);
         Ok(())
     }
 
-    fn log_digest(&self, file: &File) -> Result<[u8; 32], ChatFileRefreshError> {
-        use std::io::Read;
+    pub fn has_archived_log_pin(&self) -> bool {
+        self.archived_log.is_some()
+    }
+
+    fn log_digest(
+        &self,
+        mut file: &File,
+        page: &ChatLogPage,
+    ) -> Result<[u8; 32], ChatFileRefreshError> {
+        use ChatFileRefreshError::{Changed, Unavailable};
+        use std::io::{Read, Seek};
+        let unavailable = |error: io::Error| Unavailable(error.into());
+        file.rewind().map_err(unavailable)?;
         let mut hash = Sha256::new();
-        let size = io::copy(
-            &mut file.take(self.revision.size.saturating_add(1)),
-            &mut hash,
-        )
-        .map_err(|error| ChatFileRefreshError::Unavailable(error.into()))?;
-        if size != self.revision.size || FileRevision::read(file).ok() != Some(self.revision) {
-            return Err(ChatFileRefreshError::Changed);
+        // Verify the displayed range in the same pass that pins the whole log.
+        let start = io::copy(&mut file.take(page.start), &mut hash).map_err(unavailable)?;
+        if start != page.start {
+            return Err(Changed);
+        }
+        let mut buffer = [0; 8192];
+        for chunk in page.text.as_bytes().chunks(buffer.len()) {
+            let read = &mut buffer[..chunk.len()];
+            file.read_exact(read).map_err(unavailable)?;
+            if read != chunk {
+                return Err(Changed);
+            }
+            hash.update(chunk);
+        }
+        let end = start + page.text.len() as u64;
+        let remaining = self.revision.size.saturating_sub(end);
+        let rest = io::copy(&mut file.take(remaining.saturating_add(1)), &mut hash)
+            .map_err(unavailable)?;
+        if end + rest != self.revision.size || FileRevision::read(file).ok() != Some(self.revision)
+        {
+            return Err(Changed);
         }
         Ok(hash.finalize().into())
     }
@@ -275,14 +300,15 @@ impl ChatFilePreviewReceipt {
                 "That part of the log is unavailable.",
             )));
         }
-        if current.revision != self.revision
-            || (self.archived_log.is_some()
-                && Some(self.log_digest(&opened.file)?) != self.archived_log)
-        {
+        if current.revision != self.revision {
             return Err(Changed);
         }
         let page = log_page::page(&opened, self.revision.size, before).map_err(Unavailable)?;
-        if !FileRevision::read(&opened.file).is_ok_and(|revision| revision == self.revision) {
+        if let Some(pin) = self.archived_log {
+            if self.log_digest(&opened.file, &page)? != pin {
+                return Err(Changed);
+            }
+        } else if FileRevision::read(&opened.file).ok() != Some(self.revision) {
             return Err(Changed);
         }
         Ok(page)

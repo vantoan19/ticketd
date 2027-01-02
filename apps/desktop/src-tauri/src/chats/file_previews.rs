@@ -148,11 +148,11 @@ impl Chats {
         (preview, mut source, recording, archive): RefreshableChatFilePreview,
     ) -> Outcome<ChatFilePreview> {
         if chat.archived
-            && matches!(preview, ChatLocalFilePreview::Log { .. })
+            && let ChatLocalFilePreview::Log { page } = &preview
             && let Some(source) = &mut source
         {
             source
-                .pin_archived_log()
+                .pin_archived_log(page)
                 .map_err(|_| stale("The log changed. Open it again."))?;
         }
         let mut restore = lock(&self.restore_state);
@@ -508,7 +508,19 @@ impl Chats {
         window: &str,
         origin: String,
         choose: impl FnOnce() -> Option<std::path::PathBuf>,
+        consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    ) -> Outcome<Option<PickedFilePreview>> {
+        self.pick_file_with_player(window, choose, consent, |recording| {
+            RecordingListener::start(recording, origin)
+        })
+    }
+
+    pub(super) fn pick_file_with_player(
+        &self,
+        window: &str,
+        choose: impl FnOnce() -> Option<std::path::PathBuf>,
         mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+        start: impl FnOnce(ChatRecording) -> std::io::Result<(String, RecordingListener)>,
     ) -> Outcome<Option<PickedFilePreview>> {
         let generation = lock(&self.restore_state).generation;
         self.check_restore_generation(generation)?;
@@ -524,7 +536,7 @@ impl Chats {
         else {
             return Ok(None);
         };
-        let (preview, _, recording, archive) = picked.preview;
+        let (mut preview, _, recording, archive) = picked.preview;
 
         let mut restore = lock(&self.restore_state);
         if restore.replacing || restore.generation != generation {
@@ -539,19 +551,26 @@ impl Chats {
                     "Close a recording tab before opening another recording.",
                 ));
             }
-            let (url, listener) = RecordingListener::start(recording, origin)
-                .map_err(|_| failed("Could not start the recording player."))?;
-            let id = Uuid::new_v4();
-            restore.recordings.push(RecordingPreview {
-                id,
-                chat_id: String::new(),
-                folder: String::new(),
-                opened: Instant::now(),
-                source: None,
-                original: None,
-                _listener: Some(listener),
-            });
-            (Some(id.simple().to_string()), Some(url))
+            if let Ok((url, listener)) = start(recording) {
+                let id = Uuid::new_v4();
+                restore.recordings.push(RecordingPreview {
+                    id,
+                    chat_id: String::new(),
+                    folder: String::new(),
+                    opened: Instant::now(),
+                    source: None,
+                    original: None,
+                    _listener: Some(listener),
+                });
+                (Some(id.simple().to_string()), Some(url))
+            } else {
+                preview = ChatLocalFilePreview::Unreadable {
+                    reason:
+                        "Could not start the recording player. Open the original in another app."
+                            .into(),
+                };
+                (None, None)
+            }
         } else {
             (None, None)
         };
@@ -707,7 +726,7 @@ impl Chats {
         let out_of_date = viewed_version.is_some_and(|viewed| viewed != receipt.version);
         let mut source = receipt.source.clone();
         let preview = if let Some(before) = before {
-            if out_of_date {
+            if out_of_date || (chat.archived && !source.has_archived_log_pin()) {
                 return Err(log_changed());
             }
             source

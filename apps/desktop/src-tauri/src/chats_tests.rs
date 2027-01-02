@@ -9426,6 +9426,26 @@ async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_act
     assert!(f.chats.recording_original(&other, id).is_err());
     f.chats.close_recording(id);
     assert!(f.chats.recording_original(&chat, id).is_err());
+
+    let picked = f
+        .chats
+        .pick_file_with_player(
+            "main",
+            || Some(path.clone()),
+            |_| true,
+            |_| Err(std::io::ErrorKind::AddrNotAvailable.into()),
+        )
+        .unwrap()
+        .unwrap();
+    let picked = serde_json::to_value(picked).unwrap();
+    assert_eq!(picked["view"]["kind"], "unreadable");
+    let receipt = picked["external_id"].as_str().unwrap();
+    assert!(f.chats.picked_file_original("other", receipt).is_err());
+    f.chats
+        .picked_file_original("main", receipt)
+        .unwrap()
+        .revalidate()
+        .unwrap();
 }
 
 #[tokio::test]
@@ -9742,9 +9762,11 @@ async fn archived_chat_log_pages_are_revision_checked_without_polling() {
 
     let f = Fixture::new().await;
     let id = f.chat().await;
-    f.core().set_chat_archived(&id, true).unwrap();
     let path = f.dir.path().join("archive.log");
     std::fs::write(&path, "archived line\n".repeat(450_000)).unwrap();
+    let live =
+        serde_json::to_value(f.chats.preview_local_file(&id, "archive.log").unwrap()).unwrap();
+    f.core().set_chat_archived(&id, true).unwrap();
     let preview =
         serde_json::to_value(f.chats.preview_local_file(&id, "archive.log").unwrap()).unwrap();
     let receipt = preview["refresh_id"].as_str().unwrap();
@@ -9763,6 +9785,18 @@ async fn archived_chat_log_pages_are_revision_checked_without_polling() {
     writer.write_all(b"X").unwrap();
     writer.set_modified(modified).unwrap();
     drop(writer);
+    assert_eq!(
+        f.chats
+            .reread_file(
+                &id,
+                live["refresh_id"].as_str().unwrap(),
+                Some(start),
+                Some(0)
+            )
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
     assert_eq!(
         f.chats
             .reread_file(&id, receipt, Some(start), Some(0))

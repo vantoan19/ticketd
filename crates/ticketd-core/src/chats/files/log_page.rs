@@ -94,6 +94,15 @@ mod tests {
         assert!(page.text.ends_with("after\n"));
 
         let mut receipt = receipt.unwrap();
+        let mut archived = receipt.clone();
+        let mut stale = page.clone();
+        stale.text.replace_range(..1, "X");
+        assert!(matches!(
+            archived.pin_archived_log(&stale),
+            Err(ChatFileRefreshError::Changed)
+        ));
+        archived.pin_archived_log(&page).unwrap();
+        assert_eq!(archived.earlier_log(page.start).unwrap().start, 0);
         let earlier = receipt.earlier_log(page.start).unwrap();
         assert_eq!(earlier.start, 0);
         assert_eq!(
