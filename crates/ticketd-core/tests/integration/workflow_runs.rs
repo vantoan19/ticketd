@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use ticketd_core::{
     AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter,
-    EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep, StartedBy,
-    Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice, TicketPatch,
-    TicketTagColor, Workspace,
+    ChatObservation, EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep,
+    StartedBy, Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice,
+    TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -718,4 +718,64 @@ fn an_agent_set_to_an_app_you_drive_never_runs_alone_at_a_step() {
         f.workspace.start_step("start", &request).unwrap(),
         StepStarted::YoursToDrive { .. }
     ));
+}
+
+/// An edit step on a ticket of a Project, worked to its result, which is Done.
+fn worked_to_done() -> (Fixture, PathBuf) {
+    let mut f = Fixture::in_project("edit", true);
+    let (run, start) = f.running();
+    let folder = PathBuf::from(f.workspace.chat(&start.chat_id).unwrap().execution_folder);
+    std::fs::write(folder.join("fix"), "fixed\n").unwrap();
+    let mut turn = |observation| {
+        f.workspace
+            .record_chat_observations(&start.chat_id, vec![observation])
+    };
+    turn(ChatObservation::TurnStarted {
+        harness: None,
+        native_session_id: None,
+        turn_id: "turn-1".into(),
+        native_turn_id: None,
+        origin: None,
+    })
+    .unwrap();
+    let mut agent = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    agent.act_for_chat_call(&start.chat_id, None).unwrap();
+    agent
+        .finish_workflow_work(&f.ticket, "Passed", "Fixed it.", None)
+        .unwrap();
+    f.workspace
+        .advance_automation_run(&run, Some(StepOutcome::Completed))
+        .unwrap();
+    assert_eq!(
+        f.workspace.show_ticket(&f.ticket).unwrap().status,
+        Status::Done
+    );
+    (f, folder)
+}
+
+#[test]
+fn the_folder_of_a_closed_ticket_is_removed_once_its_work_is_saved() {
+    let (mut f, folder) = worked_to_done();
+    let head = git(&folder, &["rev-parse", "HEAD"]);
+
+    f.workspace
+        .tidy_storage(chrono::Utc::now() + chrono::Duration::days(8))
+        .unwrap();
+
+    assert!(!folder.exists());
+    let branch = format!("ticketd/{}", f.ticket.to_lowercase());
+    let project = f.temp.path().join("project");
+    assert_eq!(git(&project, &["rev-parse", &branch]), head);
+}
+
+#[test]
+fn a_closed_tickets_folder_with_work_nobody_saved_stays() {
+    let (mut f, folder) = worked_to_done();
+    std::fs::write(folder.join("later"), "not saved\n").unwrap();
+
+    f.workspace
+        .tidy_storage(chrono::Utc::now() + chrono::Duration::days(8))
+        .unwrap();
+
+    assert!(folder.join("later").exists());
 }

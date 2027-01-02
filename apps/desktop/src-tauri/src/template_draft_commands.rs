@@ -2,7 +2,9 @@
 //! core reads it and says what is still missing.
 
 use serde::{Deserialize, Serialize};
-use ticketd_core::{SavedTemplate, Template, TemplateFrom, TemplateMissing, TemplateSource};
+use ticketd_core::{
+    SavedTemplate, Template, TemplateFrom, TemplateMissing, TemplateSource, Workspace,
+};
 
 use crate::{BridgeFailure, open_workspace};
 
@@ -56,10 +58,9 @@ fn refused(error: impl std::fmt::Display) -> BridgeFailure {
     BridgeFailure::from(error.to_string())
 }
 
-#[tauri::command]
-fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
-    open_workspace()
-        .and_then(|workspace| workspace.saved_templates())
+fn drafts(workspace: &Workspace) -> Result<Vec<TemplateDraft>, BridgeFailure> {
+    workspace
+        .saved_templates()
         .map_err(BridgeFailure::from)?
         .into_iter()
         .filter(|saved| saved.draft)
@@ -67,13 +68,12 @@ fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
         .collect()
 }
 
-#[tauri::command]
-fn save_template_draft(
+fn save_draft(
+    workspace: &mut Workspace,
     draft: Option<DraftRevision>,
-    file: String,
+    file: &str,
 ) -> Result<TemplateDraftSave, BridgeFailure> {
     let template = Template::read_draft(file.as_bytes()).map_err(refused)?;
-    let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
     let over = draft
         .as_ref()
         .map(|draft| (draft.id.as_str(), draft.revision));
@@ -97,33 +97,64 @@ fn save_template_draft(
     }
 }
 
+fn delete_draft(workspace: &mut Workspace, id: &str) -> Result<(), BridgeFailure> {
+    workspace
+        .delete_saved_template(id)
+        .map_err(BridgeFailure::from)
+}
+
+fn draft_source(
+    workspace: &Workspace,
+    source: DraftSource,
+    name: String,
+) -> Result<String, BridgeFailure> {
+    let source = match source {
+        DraftSource::Everything => TemplateSource::Everything,
+        DraftSource::Type { name } => TemplateSource::Type(name),
+    };
+    workspace
+        .template_from(&TemplateFrom {
+            source,
+            name,
+            audience: None,
+            author: "Not given".into(),
+        })
+        .map_err(BridgeFailure::from)?
+        .write()
+        .map_err(refused)
+}
+
+#[tauri::command]
+fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
+    drafts(&*open_workspace().map_err(BridgeFailure::from)?)
+}
+
+#[tauri::command]
+fn save_template_draft(
+    draft: Option<DraftRevision>,
+    file: String,
+) -> Result<TemplateDraftSave, BridgeFailure> {
+    save_draft(
+        &mut *open_workspace().map_err(BridgeFailure::from)?,
+        draft,
+        &file,
+    )
+}
+
 #[tauri::command]
 fn delete_template_draft(id: String) -> Result<(), BridgeFailure> {
-    open_workspace()
-        .and_then(|mut workspace| workspace.delete_saved_template(&id))
-        .map_err(BridgeFailure::from)
+    delete_draft(&mut *open_workspace().map_err(BridgeFailure::from)?, &id)
 }
 
 /// A copy of what you set up, as the file a new draft starts from. It stays on this
 /// computer; private texts are looked for when it is saved or shared.
 #[tauri::command]
 fn template_draft_source(source: DraftSource, name: String) -> Result<String, BridgeFailure> {
-    let source = match source {
-        DraftSource::Everything => TemplateSource::Everything,
-        DraftSource::Type { name } => TemplateSource::Type(name),
-    };
-    open_workspace()
-        .and_then(|workspace| {
-            workspace.template_from(&TemplateFrom {
-                source,
-                name,
-                audience: None,
-                author: "Not given".into(),
-            })
-        })
-        .map_err(BridgeFailure::from)?
-        .write()
-        .map_err(refused)
+    draft_source(
+        &*open_workspace().map_err(BridgeFailure::from)?,
+        source,
+        name,
+    )
 }
 
 command_family![
@@ -132,3 +163,55 @@ command_family![
     delete_template_draft: blocking,
     template_draft_source: blocking,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn revision(draft: &TemplateDraft) -> Option<DraftRevision> {
+        Some(DraftRevision {
+            id: draft.id.clone(),
+            revision: draft.revision,
+        })
+    }
+
+    #[test]
+    fn a_draft_is_saved_read_back_guarded_and_deleted() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3"))?;
+        let file = draft_source(&workspace, DraftSource::Everything, "Mine".into())
+            .map_err(|failure| format!("{failure:?}"))?;
+        let text = |failure: BridgeFailure| format!("{failure:?}");
+
+        let TemplateDraftSave::Saved { draft: first } =
+            save_draft(&mut workspace, None, &file).map_err(text)?
+        else {
+            return Err("the first save was not taken".into());
+        };
+        let listed = drafts(&workspace).map_err(text)?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!((&listed[0].id, &listed[0].file), (&first.id, &first.file));
+
+        let renamed = first.file.replace("\"Mine\"", "\"Ours\"");
+        let TemplateDraftSave::Saved { draft: second } =
+            save_draft(&mut workspace, revision(&first), &renamed).map_err(text)?
+        else {
+            return Err("the second save was not taken".into());
+        };
+        // The first revision is old now: nothing changes, and the newer draft answers.
+        let TemplateDraftSave::Changed { draft: current } =
+            save_draft(&mut workspace, revision(&first), &file).map_err(text)?
+        else {
+            return Err("a stale save was taken".into());
+        };
+        assert_eq!(
+            (current.revision, &current.file),
+            (second.revision, &second.file)
+        );
+
+        delete_draft(&mut workspace, &first.id).map_err(text)?;
+        assert!(drafts(&workspace).map_err(text)?.is_empty());
+        assert!(save_draft(&mut workspace, revision(&second), &renamed).is_err());
+        Ok(())
+    }
+}

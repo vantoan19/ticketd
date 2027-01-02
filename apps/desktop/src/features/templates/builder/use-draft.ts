@@ -28,16 +28,14 @@ export function useDraft(stored: StoredDraft) {
   const current = useRef(history);
   const at = useRef({ id: stored.id, revision: stored.revision });
   const waiting = useRef<string | null>(null);
-  const saving = useRef(false);
+  const saving = useRef<Promise<void> | null>(null);
 
   const show = useCallback((next: History) => {
     current.current = next;
     setHistory(next);
   }, []);
 
-  const flush = useCallback(async () => {
-    if (saving.current) return;
-    saving.current = true;
+  const write = useCallback(async () => {
     while (waiting.current !== null) {
       const file: string = waiting.current;
       waiting.current = null;
@@ -62,8 +60,21 @@ export function useDraft(stored: StoredDraft) {
         break;
       }
     }
-    saving.current = false;
   }, [show]);
+
+  const flush = useCallback(
+    () =>
+      (saving.current ??= write().finally(() => {
+        saving.current = null;
+      })),
+    [write],
+  );
+
+  /** Waits for what is being saved. False when something could not be. */
+  const settled = useCallback(async () => {
+    await flush();
+    return waiting.current === null;
+  }, [flush]);
 
   const save = useCallback(
     (draft: Draft) => {
@@ -125,6 +136,7 @@ export function useDraft(stored: StoredDraft) {
     dismissChanged: () => setChangedElsewhere(false),
     failure,
     retry: () => void flush(),
+    settled,
   };
 }
 

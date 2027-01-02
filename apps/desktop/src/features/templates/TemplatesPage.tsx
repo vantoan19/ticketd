@@ -12,6 +12,7 @@ import { RouteArt } from "./RouteArt";
 import { CATEGORIES, type Template } from "./template-file";
 import { TemplatePreviewPage } from "./TemplatePreviewPage";
 import "./templates.css";
+import { useYours, YOURS } from "./YoursLibrary";
 
 const ALL = "All";
 
@@ -28,8 +29,10 @@ export function TemplatesPage({
   const chosen = templates.find(({ id }) => id === open);
   const meta = sectionMeta("templates");
   const builder = useBuilder(projects);
+  const yours = useYours(projects, meta, templates, setOpen, builder);
 
   if (builder.page) return builder.page;
+  if (yours.page) return yours.page;
   if (chosen)
     return (
       <TemplatePreviewPage
@@ -53,7 +56,7 @@ export function TemplatesPage({
   );
 
   return (
-    <SettingsPage {...meta} endSlot={builder.action}>
+    <SettingsPage {...meta} endSlot={yours.actions}>
       <div className="tpl tpl-page">
         {library.failure && (
           <FailureAlert failure={library.failure} onRetry={library.retry} />
@@ -74,23 +77,35 @@ export function TemplatesPage({
               aria-label="Show templates for"
               value={category}
               onValueChange={setCategory}
-              options={[{ value: ALL, label: ALL }, ...CATEGORIES]}
+              options={[
+                { value: ALL, label: ALL },
+                ...CATEGORIES,
+                { value: YOURS, label: "Yours" },
+              ]}
             />
           </div>
         </div>
-        {!words && category === ALL && builder.shelf}
+        {(category === ALL || category === YOURS) && !words && builder.shelf}
+        {yours.shelf(category, words)}
+        {yours.count > 0 && category === ALL && shown.length > 0 && (
+          <h2 className="tpl-shelf-title">From ticketd</h2>
+        )}
         <Covers
           templates={shown}
           onOpen={setOpen}
           last={!words && category === ALL && builder.tile}
         />
-        {library.value && !shown.length && (
-          <p className="text-muted-foreground">
-            {templates.length
-              ? "No templates match."
-              : "This version of ticketd has no templates yet."}
-          </p>
-        )}
+        {yours.dialogs}
+        {library.value &&
+          category !== YOURS &&
+          !shown.length &&
+          !yours.count && (
+            <p className="text-muted-foreground">
+              {templates.length
+                ? "No templates match."
+                : "This version of ticketd has no templates yet."}
+            </p>
+          )}
       </div>
     </SettingsPage>
   );

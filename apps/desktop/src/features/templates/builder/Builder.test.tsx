@@ -90,6 +90,8 @@ const READS = new Set([
   "template_drafts",
   "template_library",
   "template_draft_source",
+  "saved_templates",
+  "template_from",
   "workflow_setup",
   "workflow_counts",
   "workspace_change_token",
@@ -109,6 +111,15 @@ beforeEach(() => {
   bridge.answer = (command, args) => {
     if (command === "template_drafts") return drafts;
     if (command === "template_library") return [];
+    if (command === "saved_templates") return [];
+    if (command === "template_from")
+      return { file: drafts[0]?.file ?? small, found: [] };
+    if (command === "keep_template") return "kept";
+    if (command === "delete_saved_template") return null;
+    if (command === "delete_template_draft") {
+      drafts = drafts.filter(({ id }) => id !== args.id);
+      return null;
+    }
     if (command === "workflow_setup")
       return { ticket_types: [], workflows: [], follows: [] };
     if (command === "save_template_draft") {
@@ -284,4 +295,59 @@ test("Build your own is the one name, and it starts with nothing", async () => {
   await user.click(await screen.findByRole("menuitem", { name: "New type" }));
   await waitFor(() => expect(saved().at(-1).types).toHaveLength(1));
   expect([...new Set(changes())]).toEqual(["save_template_draft"]);
+});
+
+const sent = (name: string) =>
+  bridge.calls.filter(([command]) => command === name).map(([, args]) => args);
+
+test("Save… keeps the draft as one of yours, and Undo brings the draft back", async () => {
+  const user = userEvent.setup();
+  show();
+  await openDraft(user);
+  await user.click(screen.getByRole("button", { name: "Save…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByText("What to save")).toBeNull();
+  await waitFor(() =>
+    expect(sent("template_from").at(-1)).toMatchObject({
+      source: { kind: "draft", id: "d1" },
+      name: "Small fixes",
+      author: "Mika",
+      keep: [],
+    }),
+  );
+  const save = within(dialog).getByRole("button", { name: "Save template" });
+  await waitFor(() => expect(save.getAttribute("aria-busy")).toBeNull());
+  await user.click(save);
+
+  expect(await screen.findByText("Saved Small fixes to Yours")).toBeTruthy();
+  expect(sent("keep_template")).toHaveLength(1);
+  expect(sent("delete_template_draft")).toEqual([{ id: "d1" }]);
+
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() =>
+    expect(sent("delete_saved_template")).toEqual([{ id: "kept" }]),
+  );
+  expect(sent("save_template_draft").at(-1)).toMatchObject({ draft: null });
+});
+
+test("a draft can be deleted, and Undo brings it back", async () => {
+  const user = userEvent.setup();
+  show();
+  await user.click(
+    await screen.findByRole("button", {
+      name: "More for the draft Small fixes",
+    }),
+  );
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Delete draft" }),
+  );
+  await waitFor(() =>
+    expect(sent("delete_template_draft")).toEqual([{ id: "d1" }]),
+  );
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(sent("save_template_draft")).toHaveLength(1));
+  expect(sent("save_template_draft")[0]).toEqual({
+    draft: null,
+    file: small,
+  });
 });

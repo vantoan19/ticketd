@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
 use serde_json::json;
-use ticketd_core::{Template, TemplateError, Workspace};
+use ticketd_core::{Template, TemplateError, TemplateFrom, TemplateSource, Workspace};
 
 fn unfinished() -> String {
     json!({
@@ -90,4 +90,45 @@ fn a_draft_still_refuses_what_is_damaged_newer_or_unknown() {
         ),
         TemplateError::Unknown(_)
     ));
+}
+
+#[test]
+fn saving_a_draft_leaves_private_texts_out_until_kept_and_refuses_an_unfinished_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let named = |id: &str| TemplateFrom {
+        source: TemplateSource::Draft(id.into()),
+        name: "Shared".into(),
+        audience: Some("For others".into()),
+        author: "Mika".into(),
+    };
+    let mut draft = |text: String| {
+        let template = Template::read_draft(text.as_bytes()).unwrap();
+        workspace
+            .save_template_draft(None, None, &template)
+            .unwrap()
+            .id
+    };
+    let half = draft(unfinished());
+    let whole = draft(
+        json!({
+            "ticketd": "template", "format": 1, "name": "Mine", "version": 1, "author": "Not given",
+            "types": [{ "name": "Bug" }],
+            "instructions": [{ "name": "Agent guide", "read_for": "every ticket",
+                "body": "Read https://mori.invalid/release first." }]
+        })
+        .to_string(),
+    );
+
+    assert!(workspace.template_from(&named(&half)).is_err());
+    let built = workspace.template_from(&named(&whole)).unwrap();
+    let found = built.private_texts().unwrap();
+    assert_eq!(found[0].text, "https://mori.invalid/release");
+    let file = built
+        .without_private(&Default::default())
+        .unwrap()
+        .write()
+        .unwrap();
+    assert!(file.contains("\"Shared\"") && file.contains("For others"));
+    assert!(!file.contains("mori.invalid"), "{file}");
 }
