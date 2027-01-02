@@ -4,6 +4,7 @@
 }
 
 .ticket-type-steps {
+  margin-bottom: 4px;
   display: block;
   margin-block-start: 8px;
 }
@@ -13,4 +14,12 @@
 .ticket-type-steps .wf-step-strip-line::before {
   inset-inline-start: 0;
   inline-size: 18px;
+}
+
+/* The page's first section sits a group's space under the title. */
+.settings-page-header + .settings-section.ticket-type-workflow {
+  margin-top: var(--set-group);
+}
+.ticket-type-workflow [data-slot="section-header-actions"] > * {
+  margin-inline-end: 6px;
 }

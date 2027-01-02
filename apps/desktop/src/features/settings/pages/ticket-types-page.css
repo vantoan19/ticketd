@@ -58,3 +58,8 @@
   font-size: inherit;
   line-height: inherit;
 }
+.ticket-types-count,
+.settings-page p.ticket-types-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

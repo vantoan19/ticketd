@@ -56,6 +56,7 @@ export function ProjectTypeWorkflowSection({
   );
   return (
     <SettingsSection
+      className="ticket-type-workflow"
       title="Workflow"
       actions={
         choosable.length > 0 && (

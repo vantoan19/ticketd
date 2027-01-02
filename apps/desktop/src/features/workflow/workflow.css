@@ -1648,3 +1648,9 @@
   background: var(--muted);
   color: var(--muted-foreground);
 }
+
+.wf-directory-note,
+.wf-directory-total {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

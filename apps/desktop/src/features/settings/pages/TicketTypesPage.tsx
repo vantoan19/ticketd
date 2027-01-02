@@ -497,7 +497,7 @@ export function TicketTypesPage({
               No ticket types yet.
             </p>
           ))}
-        <p className="ticket-types-note mt-3 text-muted-foreground text-sm">
+        <p className="ticket-types-note mt-4 text-muted-foreground text-sm">
           A ticket has one type or none.
           {!!untyped && onOpenWorkflow && (
             <>
