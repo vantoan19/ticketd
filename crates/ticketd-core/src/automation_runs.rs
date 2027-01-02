@@ -651,7 +651,8 @@ const QUEUED_RUNS: &str =
     "SELECT r.id FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
      WHERE r.status IN ('queued', 'running') AND r.status = 'queued'
        AND COALESCE(a.trashed, 0) = 0
-       AND (r.not_before IS NULL OR r.not_before <= strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
+       AND (r.not_before IS NULL
+            OR r.not_before <= COALESCE(?1, strftime('%Y-%m-%dT%H:%M:%fZ','now')))";
 
 fn running_count(connection: &Connection) -> Result<usize, Error> {
     Ok(connection
@@ -1060,6 +1061,15 @@ impl Workspace {
     /// runs are Running. Returns the ones it started. The runs of a deleted
     /// Automation never start.
     pub fn start_automation_runs(&mut self, limit: usize) -> Result<Vec<AutomationRun>, Error> {
+        self.start_automation_runs_at(limit, None)
+    }
+
+    /// The same at the time `now`, the database clock when omitted.
+    pub fn start_automation_runs_at(
+        &mut self,
+        limit: usize,
+        now: Option<&str>,
+    ) -> Result<Vec<AutomationRun>, Error> {
         // Read first: with every slot taken or nothing queued, nothing is written.
         // One the person started never waits for a place, but takes one.
         let full = limit == 0 || running_count(&self.connection)? >= limit;
@@ -1070,7 +1080,7 @@ impl Workspace {
         );
         let by_hand = format!("{ready} AND r.by_hand = 1");
         let waiting = if full { &by_hand } else { &ready };
-        if !self.connection.prepare_cached(waiting)?.exists([])? {
+        if !self.connection.prepare_cached(waiting)?.exists([now])? {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
@@ -1079,9 +1089,11 @@ impl Workspace {
                 ids.extend(
                     transaction
                         .prepare_cached(&format!(
-                            "{ready} AND r.by_hand = ?1 ORDER BY r.event_id, r.rowid"
+                            "{ready} AND r.by_hand = ?2 ORDER BY r.event_id, r.rowid"
                         ))?
-                        .query_map([hand], |row| Ok((row.get::<_, String>(0)?, hand == 1)))?
+                        .query_map(params![now, hand], |row| {
+                            Ok((row.get::<_, String>(0)?, hand == 1))
+                        })?
                         .collect::<Result<Vec<_>, _>>()?,
                 );
             }
@@ -1093,8 +1105,8 @@ impl Workspace {
                 }
                 // Asked again: one started a moment ago may be at work on its ticket.
                 if !transaction
-                    .prepare_cached(&format!("{ready} AND r.id = ?1"))?
-                    .exists([&id])?
+                    .prepare_cached(&format!("{ready} AND r.id = ?2"))?
+                    .exists(params![now, id])?
                 {
                     continue;
                 }

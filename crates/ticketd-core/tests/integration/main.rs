@@ -201,6 +201,7 @@ mod whiteboards;
 mod workflow_checks;
 mod workflow_runs;
 mod workflow_setup;
+mod workflow_starts;
 mod workflow_sync;
 mod workspace;
 mod workspace_events;
