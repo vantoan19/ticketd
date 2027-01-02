@@ -236,7 +236,7 @@ impl Workspace {
     /// The steps set to start their Agent by itself, and whether they do so here.
     pub fn step_automations(&self) -> Result<Vec<StepAutomation>, Error> {
         self.read(|_| {
-            let automations = self.list_automations()?;
+            let automations = self.automations()?;
             let mut statement = self.connection.prepare_cached(
                 "SELECT st.status_id, s.name, w.id, w.name, st.who, s.kind
                    FROM workflow_steps st
@@ -346,8 +346,7 @@ impl Workspace {
                 for event in events {
                     if matches!(
                         event.kind,
-                        WorkspaceEventType::TicketCreated
-                            | WorkspaceEventType::TicketStatusChanged
+                        WorkspaceEventType::TicketCreated | WorkspaceEventType::TicketStatusChanged
                     ) {
                         latest.insert(event.ticket_id.clone(), event);
                     }
@@ -385,7 +384,7 @@ fn returning(
     connection: &Connection,
     ticket: &Ticket,
 ) -> Result<Option<(String, StepAccess, i64)>, Error> {
-    let Some(assigned) = ticket.assigned_agent.as_ref() else {
+    let Some(assigned) = ticket.assigned_agent.as_ref().map(|agent| &agent.id) else {
         return Ok(None);
     };
     let mut statement = connection.prepare_cached(
@@ -571,7 +570,8 @@ fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error
                     Reason::MadeByAgent,
                     "An Agent made this ticket. Start it yourself.".to_owned(),
                 ))
-            } else if starts_since_a_person(connection, &ticket.id, step)? >= STARTS_WITHOUT_A_PERSON
+            } else if starts_since_a_person(connection, &ticket.id, step)?
+                >= STARTS_WITHOUT_A_PERSON
             {
                 Some((
                     Reason::TooOften,

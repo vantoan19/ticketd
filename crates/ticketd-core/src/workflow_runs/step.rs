@@ -11,7 +11,6 @@ use crate::automation_agents::{AutomationAgent, AutomationAgentTools};
 use crate::automation_endings::{Cause, end};
 use crate::automation_run_machine::{RunEnd, StepOutcome};
 use crate::automation_runs::{DISMISSED, NOW};
-use crate::{Project, TicketWorkAction};
 use crate::automations::{AutomationDefinition, Step, StepAction};
 use crate::chats::{ChatLink, ChatLinkKind, NewChat, create_chat_in};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
@@ -21,6 +20,7 @@ use crate::{
     ChangeBaseline, DecisionKind, Error, EvidenceInput, StepAccess, StepWho, Ticket, TicketPatch,
     Workspace, read_ticket, write_scope,
 };
+use crate::{Project, TicketWorkAction};
 
 use super::check;
 use super::folder::{Preparation, Prepared, project_folder};
@@ -836,12 +836,14 @@ impl Workspace {
                 Some(_) if outdated => Standing::Waits {
                     reason: Reason::Outdated,
                 },
-                Some(agent) => match start::elsewhere(&self.connection, &ticket.id, &visit.since)? {
-                    Some((computer, since)) => Standing::WorkingElsewhere { computer, since },
-                    None => Standing::Waits {
-                        reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
-                    },
-                },
+                Some(agent) => {
+                    match start::elsewhere(&self.connection, &ticket.id, &visit.since)? {
+                        Some((computer, since)) => Standing::WorkingElsewhere { computer, since },
+                        None => Standing::Waits {
+                            reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                        },
+                    }
+                }
                 None => Standing::Open,
             },
         };
@@ -891,9 +893,11 @@ impl Workspace {
             Err(Error::AutomationAgentNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok((!(seen.app_ready)(app.as_str())).then(|| Reason::AppMissing {
-            app: app.as_str().to_owned(),
-        }))
+        Ok(
+            (!(seen.app_ready)(app.as_str())).then(|| Reason::AppMissing {
+                app: app.as_str().to_owned(),
+            }),
+        )
     }
 
     /// Why the Agent of a step hasn't started.
@@ -927,7 +931,8 @@ impl Workspace {
             )?
             .query_row([step], |row| row.get(0))?;
         Ok(
-            if automatic && runs_unattended(&agent_now) && !start::on_here(&self.connection, step)? {
+            if automatic && runs_unattended(&agent_now) && !start::on_here(&self.connection, step)?
+            {
                 Reason::OffHere
             } else {
                 Reason::YouStart
