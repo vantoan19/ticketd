@@ -92,7 +92,11 @@ fn owner(agent: &str, access: &str) -> serde_json::Value {
 
 pub(crate) fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
     let request_body = serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap();
-    workspace.change_setup(request, &request_body).unwrap();
+    let answer = workspace.change_setup(request, &request_body).unwrap();
+    assert!(
+        matches!(answer, ticketd_core::SetupAnswer::Applied(_)),
+        "{request} was not applied"
+    );
 }
 
 pub(crate) fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
@@ -1082,13 +1086,14 @@ fn a_second_copy_for_a_project_keeps_nothing_of_the_first() {
     );
     assert_eq!(starts(&f.workspace, "Fix it").len(), 1);
 
-    setup(
-        &mut f.workspace,
-        "back",
-        serde_json::json!([
+    let mut back: ticketd_core::SetupRequest =
+        serde_json::from_value(serde_json::json!({"changes": [
             {"kind": "restore_workspace_workflow", "project": project, "workflow": shared}
-        ]),
-    );
+        ]}))
+        .unwrap();
+    back.basis = Some(f.workspace.preview_setup(&back).unwrap().basis);
+    let taken_back = f.workspace.change_setup("back", &back).unwrap();
+    assert!(matches!(taken_back, ticketd_core::SetupAnswer::Applied(_)));
     setup(&mut f.workspace, "second", copy);
 
     assert_eq!(found(&f.workspace, Some(&project)), first);
