@@ -1,5 +1,5 @@
 /** Who can take over, in the recipient menu, the Chat's own menu and its cards. */
-import { useContext } from "react";
+import { useContext, type PointerEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -141,6 +141,23 @@ function Rows({
   ));
 }
 
+function keepDestinationOpen(event: PointerEvent<HTMLDivElement>) {
+  const { currentTarget, pointerType, relatedTarget } = event;
+  if (pointerType !== "mouse" || !(relatedTarget instanceof Node)) return;
+  const submenuId = currentTarget.getAttribute("aria-controls");
+  if (
+    submenuId &&
+    currentTarget.ownerDocument
+      .getElementById(submenuId)
+      ?.contains(relatedTarget)
+  ) {
+    // A direct move can reach the submenu while Radix still remembers a move
+    // in the opposite direction on the opener. Its focus fallback would close
+    // the destination menu the pointer is entering.
+    event.preventDefault();
+  }
+}
+
 export function HandOffMenu({
   both = false,
 }: {
@@ -162,7 +179,7 @@ function HandOffSubmenus({ both, chatId }: { both: boolean; chatId: string }) {
       {!both && <DropdownMenuSeparator />}
       {agents.length > 0 && (
         <DropdownMenuSub narrowBackLabel={handOff}>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger onPointerLeave={keepDestinationOpen}>
             <DesktopIcon name="ArrowRightLeft" />
             {handOff}
           </DropdownMenuSubTrigger>
@@ -173,7 +190,7 @@ function HandOffSubmenus({ both, chatId }: { both: boolean; chatId: string }) {
       )}
       {both && harnesses.length > 0 && (
         <DropdownMenuSub narrowBackLabel={switchHarness}>
-          <DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger onPointerLeave={keepDestinationOpen}>
             <DesktopIcon name="RefreshCw" />
             {switchHarness}
           </DropdownMenuSubTrigger>

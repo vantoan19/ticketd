@@ -253,6 +253,38 @@ async function reverseTab(user: ReturnType<typeof userEvent.setup>) {
 
 const line = (words: RegExp) => screen.queryByText(words);
 
+test("a direct pointer move from the handoff opener can pick the Reviewer", async () => {
+  const { user } = await open();
+  const opener = await waitFor(() => {
+    if (!screen.queryByRole("menu"))
+      fireEvent.keyDown(
+        screen.getByRole("button", { name: /Choose an Agent/ }),
+        {
+          key: "Enter",
+        },
+      );
+    return screen.getByRole("menuitem", { name: "Hand off to Agent" });
+  });
+  fireEvent.pointerMove(opener, { pointerType: "mouse", clientX: 150 });
+  fireEvent.pointerMove(opener, { pointerType: "mouse", clientX: 135 });
+  fireEvent.click(opener);
+  const reviewer = await screen.findByRole("menuitem", { name: /^Reviewer/ });
+  const name = within(reviewer).getByText(/^Reviewer/);
+
+  // The last move on the opener headed left. The next event lands directly
+  // in its submenu on the right, as can happen when the window gets narrower.
+  fireEvent.pointerOut(opener, {
+    pointerType: "mouse",
+    clientX: 280,
+    relatedTarget: name,
+  });
+  fireEvent.pointerMove(name, { pointerType: "mouse", clientX: 280 });
+  await user.click(screen.getByRole("menuitem", { name: /^Reviewer/ }));
+  expect(
+    await screen.findByText("Reviewer takes over with this message"),
+  ).toBeTruthy();
+});
+
 test("picking shows who takes over and puts the cursor in the box; removing it keeps the words", async () => {
   const { user, box, pickReviewer, sendHandover, write } = await open();
   write(WORDS);
