@@ -18,7 +18,16 @@ const bridge = vi.hoisted(() => ({ saves: [] as string[], file: "" }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: async (command: string, args: Record<string, unknown>) => {
     if (command === "template_drafts")
-      return [{ id: "d1", revision: 1, file: bridge.file, missing: [] }];
+      return [
+        {
+          id: "d1",
+          revision: 1,
+          file: bridge.file,
+          missing: [],
+          chat_id: null,
+          before: null,
+        },
+      ];
     if (command === "template_library" || command === "saved_templates")
       return [];
     if (command === "workflow_setup")
