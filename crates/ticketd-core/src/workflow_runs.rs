@@ -43,6 +43,7 @@ fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
         "says",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    crate::sync::capture::migrate_workflow_chat_capture(transaction)?;
     crate::change_token::track(transaction, "workflow_chat_work")
 }
 

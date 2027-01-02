@@ -409,6 +409,13 @@ pub(crate) fn migrate_workflow_outcome_capture(connection: &Connection) -> Resul
     )
 }
 
+pub(crate) fn migrate_workflow_chat_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_chat_fields(connection)?;
+    }
+    Ok(())
+}
+
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in
 /// its ticket's.
 pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {

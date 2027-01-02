@@ -756,6 +756,54 @@ pub(super) fn adopt_workflow_setup(connection: &Connection) -> Result<(), Error>
     Ok(())
 }
 
+/// Project ownership and attribution retained by earlier readers without
+/// scheduling a change to the already-synced files.
+pub(super) fn adopt_workflow_chat_fields(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT COALESCE(f.wanted, f.content) FROM sync_files f
+         WHERE (f.kind = 'project_status'
+           AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+           AND (instr(COALESCE(f.wanted, f.content), char(10) || 'who: ') > 0
+             OR instr(COALESCE(f.wanted, f.content), char(10) || 'says: ') > 0))
+         OR (f.kind = 'record_origin'
+           AND EXISTS(SELECT 1 FROM record_origins o WHERE o.id = f.id)
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'agent: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let file: String = row.get(0)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        let text = |key| crate::sync_files::text(&record.fields, key);
+        match record.kind {
+            SyncKind::ProjectStatus => {
+                let who = text("who")
+                    .and_then(|who| crate::workflows::definitions::owner_from_wire(who).ok());
+                crate::workflows::definitions::store_owner_fields(
+                    connection,
+                    &record.id,
+                    who.as_ref(),
+                    text("says").unwrap_or_default(),
+                )?;
+            }
+            SyncKind::RecordOrigin => {
+                if let Some(agent) = text("agent") {
+                    connection
+                        .prepare_cached("UPDATE record_origins SET agent_id = ?2 WHERE id = ?1")?
+                        .execute(params![record.id, agent])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
     let text = |record: &Option<SyncRecord>| -> Result<Option<String>, Error> {
         Ok(match record {
