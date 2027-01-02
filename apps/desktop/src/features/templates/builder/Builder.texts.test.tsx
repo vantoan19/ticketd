@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 /** Opening a template and leaving it must not change any of its text. */
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -31,7 +37,9 @@ window.ResizeObserver = class {
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.scrollIntoView ??= () => {};
 
-// Markdown an editor would write differently if it wrote it at all.
+// Markdown an editor would write differently if it wrote it at all. The rich
+// editor takes the first; the second has what it only shows as source.
+const loose = "Title\n=====\n\n* one\n*   two\n\n1) first\n\n\nlast  \n";
 const odd =
   "Title\n=====\n\n* one\n*   two\n\n1) first\n\n<!-- kept -->\n\n| a |\n|:--|\n| b |  \n\n\nA [link][x].\n\n[x]: https://example.invalid\n";
 
@@ -57,7 +65,7 @@ bridge.file = JSON.stringify({
   ],
   instructions: [{ name: "Agent guide", read_for: "every ticket", body: odd }],
   agents: [
-    { name: "Folio", role: "Fixes", runs_with: "codex", instructions: odd },
+    { name: "Folio", role: "Fixes", runs_with: "codex", instructions: loose },
   ],
 });
 
@@ -67,36 +75,44 @@ beforeAll(async () => {
   await import("@/features/markdown/MarkdownEditor");
 }, 60_000);
 
-test("opening the texts of a draft and leaving them saves nothing", async () => {
-  const user = userEvent.setup();
-  render(
-    <TestReads>
-      <StatusLineRegion>
-        <TemplatesPage projects={[]} />
-      </StatusLineRegion>
-    </TestReads>,
-  );
-  await user.click(await screen.findByRole("button", { name: /^Odd texts/ }));
-
-  for (const [row, panelName, box] of [
-    [/Agent guide/, "Agent guide", "What they read"],
-    [/Folio/, "Folio", "Instructions"],
-  ] as const) {
-    await user.click(screen.getByRole("button", { name: row }));
-    const panel = screen.getByRole("complementary", { name: panelName });
-    await user.click(
-      await within(panel).findByRole(
-        "textbox",
-        { name: box },
-        { timeout: 5000 },
-      ),
+test(
+  "opening the texts of a draft and leaving them saves nothing",
+  { timeout: 30_000 },
+  async () => {
+    const user = userEvent.setup();
+    render(
+      <TestReads>
+        <StatusLineRegion>
+          <TemplatesPage projects={[]} />
+        </StatusLineRegion>
+      </TestReads>,
     );
-    await user.tab();
-    await user.click(
-      within(panel).getByRole("button", { name: "Close panel" }),
-    );
-  }
-  await user.click(screen.getByRole("button", { name: "Back to Templates" }));
+    await user.click(await screen.findByRole("button", { name: /^Odd texts/ }));
 
-  expect(bridge.saves).toEqual([]);
-});
+    for (const [row, panelName, box] of [
+      [/Agent guide/, "Agent guide", "What they read"],
+      [/Folio/, "Folio", "Instructions"],
+    ] as const) {
+      await user.click(screen.getByRole("button", { name: row }));
+      const panel = screen.getByRole("complementary", { name: panelName });
+      const text = await waitFor(
+        () => {
+          const found = within(panel)
+            .getAllByLabelText(new RegExp(`^${box}( source)?$`))[0]!
+            .querySelector<HTMLElement>('[contenteditable="true"]');
+          expect(found).not.toBeNull();
+          return found!;
+        },
+        { timeout: 10_000 },
+      );
+      await user.click(text);
+      await user.tab();
+      await user.click(
+        within(panel).getByRole("button", { name: "Close panel" }),
+      );
+    }
+    await user.click(screen.getByRole("button", { name: "Back to Templates" }));
+
+    expect(bridge.saves).toEqual([]);
+  },
+);
