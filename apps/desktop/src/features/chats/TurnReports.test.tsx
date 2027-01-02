@@ -72,8 +72,10 @@ const plan = (state: "running" | "ended"): TranscriptItem => ({
   steps,
 });
 
-async function open(chat: MockChat) {
-  const client = createMockChatClient({ chats: [chat] });
+async function open(
+  chat: MockChat,
+  client = createMockChatClient({ chats: [chat] }),
+) {
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -172,6 +174,52 @@ test("a finished Turn groups only its generated images and opens each original",
   expect(
     await screen.findByRole("heading", { name: "Generated image 1 of 2" }),
   ).toBeTruthy();
+});
+
+test("a finished Turn groups screenshots with its checks", async () => {
+  const pictures = [1, 2].map((id) => ({
+    id: `00000000-0000-4000-8000-00000000000${id}`,
+    kind: "screenshot" as const,
+    width: 640,
+    height: 360,
+  }));
+  const chat: MockChat = {
+    chat: chatState({ id: "compare", title: "Compare the print panel" }),
+    items: [
+      you,
+      {
+        id: "check",
+        at,
+        kind: "steps",
+        steps: [
+          { kind: "other", target: "Print panel", state: "done", pictures },
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      reply,
+    ],
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  client.turnScreenshots = async () => ({
+    pictures,
+    before: pictures[0]!,
+    after: pictures[1]!,
+    changed_since: 0,
+  });
+  client.compareStepPictures = async () => ({ same: false, region: null });
+  client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
+  await open(chat, client);
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  expect(
+    await results.findByRole("button", { name: "Open after" }),
+  ).toBeTruthy();
+  expect(results.getByText("Print panel")).toBeTruthy();
+  expect(results.getByText("Check passed")).toBeTruthy();
 });
 
 test("Turn results keep the latest outcome of each check and open its output", async () => {

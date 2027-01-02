@@ -49,15 +49,37 @@
 
 .chat-turn-screenshots {
   container-type: inline-size;
-  padding: 12px;
-  border-radius: var(--radius-card);
+}
+
+/* Keep the lazy preview observable without leaving an empty card or divider. */
+[data-chat-results]:has(> .chat-turn-screenshots:only-child:empty) {
+  position: absolute;
+  width: 100%;
+  visibility: hidden;
+}
+
+[data-chat-results] > .chat-turn-screenshots:empty + * {
+  border-block-start: 0;
+}
+
+.chat-turn-screenshots section > p {
+  padding: 0 14px 8px;
+}
+
+.chat-turn-screenshots section > p:first-child {
+  padding-top: 8px;
+}
+
+.chat-turn-screenshot-switch,
+.chat-turn-screenshot-grid {
   background: var(--recessed);
 }
 
 .chat-turn-screenshot-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
+  padding: 14px 14px 8px;
 }
 
 .chat-turn-screenshot:only-child {
@@ -66,6 +88,11 @@
 
 .chat-turn-screenshot {
   margin: 0;
+  min-width: 0;
+}
+
+.chat-turn-screenshot figcaption {
+  margin-top: 4px;
 }
 
 .chat-turn-screenshot > .chat-step-picture {
@@ -86,14 +113,19 @@
 }
 
 @container (width < 420px) {
+  .chat-turn-screenshots .chat-result-meta > span:not(:last-child) {
+    display: none;
+  }
+
   .chat-turn-screenshot-switch {
     display: flex;
     gap: 4px;
-    margin-bottom: 8px;
+    padding: 8px 14px 0;
   }
 
   .chat-turn-screenshot-grid {
     grid-template-columns: minmax(0, 1fr);
+    padding-top: 8px;
   }
 
   .chat-turn-screenshot-grid[data-selected="before"] > :last-child,

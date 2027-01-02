@@ -151,17 +151,27 @@
 }
 
 .chat-file-stage .word-page > .markdown-document {
-  padding: clamp(40px, 13%, 64px) clamp(24px, 10%, 52px) 72px;
+  padding: clamp(40px, 14%, 68px) clamp(24px, 11%, 52px) 72px;
+  box-shadow: var(--shadow-small);
 }
 
 .chat-file-stage .word-page .markdown-document h2 {
-  font-size: var(--text-ui);
-  line-height: var(--text-ui-line);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   font-weight: 600;
+}
+
+.chat-file-stage .word-page .markdown-document > * + h2 {
+  margin-top: 24px;
+}
+
+.chat-file-stage .word-page .markdown-document > h2 + :not(h2) {
+  margin-top: 8px;
 }
 
 .chat-file-stage .word-page .markdown-document td {
   border: 1px solid var(--border);
+  box-shadow: none;
   padding-inline: 10px;
 }
 

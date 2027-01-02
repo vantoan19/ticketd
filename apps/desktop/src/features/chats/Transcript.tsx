@@ -2777,6 +2777,13 @@ const TurnView = memo(function TurnView({
         }
       }}
     >
+      {turn.screenshots && (
+        <TurnScreenshots
+          key={chatId}
+          chatId={chatId}
+          source={turn.screenshots}
+        />
+      )}
       {artifactCards}
       {resultsBeforeWork && commitCards}
       {settledChanges}
@@ -3145,13 +3152,6 @@ const TurnView = memo(function TurnView({
       )}
       {!turn.live && generatedPictures.length > 0 && (
         <StepPictures key={chatId} pictures={generatedPictures} turnResult />
-      )}
-      {turn.screenshots && (
-        <TurnScreenshots
-          key={chatId}
-          chatId={chatId}
-          source={turn.screenshots}
-        />
       )}
       {showSubAgentResults && (
         <SubAgentGroup key={chatId} rows={turn.rows} screenshots="result" />

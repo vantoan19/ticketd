@@ -1433,6 +1433,36 @@
   background: var(--recessed);
 }
 
+.chat-picture-original[data-editing] .attachment-picture-bar {
+  visibility: hidden;
+}
+
+.chat-gallery-comment {
+  padding: 0 4px 16px;
+  background: var(--recessed);
+}
+
+.chat-gallery-comment .diff-comment-draft {
+  max-width: 480px;
+  margin-inline: auto;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+}
+
+.chat-gallery-comment .diff-comment-draft-body {
+  padding: 0;
+}
+
+.chat-gallery-comment .diff-comment-draft-input,
+.chat-gallery-comment .diff-comment-draft-input:focus-visible {
+  display: block;
+  min-height: 60px;
+  padding: 10px 12px;
+  box-shadow: none;
+  outline-offset: var(--focus-outline-inset);
+  resize: none;
+}
+
 .chat-gallery-film {
   min-height: 72px;
   padding: 6px 10px;

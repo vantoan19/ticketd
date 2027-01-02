@@ -24,11 +24,11 @@ export function TurnChecks({
   const latest = checks.at(-1);
   if (!latest)
     return changedCode ? (
-      <div className="chat-steps chat-report-row">
+      <div className="chat-steps chat-report-row chat-files-summary">
         <span className="chat-row-icon" aria-hidden>
           <CircleDashed size={16} />
         </span>
-        <span className="chat-step-words">
+        <span className="chat-step-words chat-files-summary-label">
           {unclassifiedCommand ? "No check results recorded" : "No checks ran"}
         </span>
       </div>

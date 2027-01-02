@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { IconButton } from "@/components/ui/icon-button";
@@ -56,6 +56,13 @@ export function usePictureComments(
   const selected = selection?.anchor;
   const [active, setActive] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (restoreFocus.current && !picking && !selected) {
+      restoreFocus.current = false;
+      button.current?.focus({ preventScroll: true });
+    }
+  }, [picking, selected]);
   useEffect(() => {
     if (!url || !review?.chatId) return;
     let current = true;
@@ -73,10 +80,10 @@ export function usePictureComments(
   if (!review) return {};
 
   function cancel() {
+    restoreFocus.current = true;
     setPicking(false);
     setSelection(undefined);
     replacePicture();
-    button.current?.focus({ preventScroll: true });
   }
 
   const pins = quotes.flatMap(({ id, picture }) =>
@@ -125,6 +132,7 @@ export function usePictureComments(
     },
   };
   return {
+    editing: Boolean(selected),
     control: url ? (
       compact ? (
         <IconButton

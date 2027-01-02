@@ -150,6 +150,7 @@ export function ChatPictureGallery({
   const onKey = (event: KeyboardEvent<HTMLElement>) => {
     if (
       event.defaultPrevented ||
+      event.target instanceof HTMLTextAreaElement ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
@@ -547,6 +548,7 @@ function GalleryOriginal({
       </div>
       <div
         className="chat-picture-original q-scroll"
+        data-editing={comments.editing || undefined}
         ref={scroller}
         tabIndex={0}
         role="region"
@@ -622,7 +624,9 @@ function GalleryOriginal({
           />
         )}
       </div>
-      <div>{comments.editor}</div>
+      <div className={comments.editing ? "chat-gallery-comment" : undefined}>
+        {comments.editor}
+      </div>
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ChevronRight, Image } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import type { ScreenshotPair } from "@/features/tabs/owner-tabs";
@@ -15,6 +15,7 @@ import {
   watchStepPictures,
 } from "./step-picture-availability";
 import type { Turn } from "./model";
+import { stepScreenshots } from "./step-screenshots";
 import "./turn-screenshots.css";
 
 type Region = NonNullable<NonNullable<PictureComparison>["region"]>;
@@ -144,7 +145,7 @@ export function TurnScreenshots({
       {near && evidence && (
         <AvailableScreenshots
           chatId={chatId}
-          stepId={source.stepId}
+          source={source}
           evidence={evidence}
         />
       )}
@@ -154,11 +155,11 @@ export function TurnScreenshots({
 
 function AvailableScreenshots({
   chatId,
-  stepId,
+  source: { stepId, history },
   evidence,
 }: {
   chatId: string;
-  stepId: string;
+  source: Source;
   evidence: NonNullable<TurnScreenshotReport>;
 }) {
   const client = useChatClient();
@@ -204,6 +205,14 @@ function AvailableScreenshots({
   const comparison =
     pairKey && compared?.key === pairKey ? compared.result : null;
   const pair = comparison && evidence.before;
+  const name = useMemo(
+    () =>
+      pair
+        ? stepScreenshots(history).find(({ picture }) => picture.id === afterId)
+            ?.name
+        : undefined,
+    [pair, afterId, history],
+  );
   const recent = evidence.pictures.filter(({ id }) => visible(id)).slice(-2);
   const onFailure = useCallback(
     (id: string) =>
@@ -211,6 +220,11 @@ function AvailableScreenshots({
     [],
   );
   if (!recent.length && !evidence.changed_since) return null;
+  const changedSince =
+    evidence.changed_since > 0
+      ? `${evidence.changed_since} ${evidence.changed_since === 1 ? "file" : "files"} changed since`
+      : undefined;
+  const summary = [name, changedSince].filter(Boolean).join(" · ");
   return (
     <section aria-label="Turn screenshots">
       {pair && (
@@ -239,30 +253,32 @@ function AvailableScreenshots({
           </Button>
         </div>
       )}
-      <div
-        className="chat-turn-screenshot-grid"
-        data-selected={pair ? selected : undefined}
-      >
-        {(pair ? [pair, evidence.after] : recent).map((picture, index) => (
-          <Screenshot
-            key={picture.id}
-            chatId={chatId}
-            picture={picture}
-            label={pair ? (index === 0 ? "Before" : "After") : "Screenshot"}
-            pair={
-              pair ? { stepId, before: pair.id, after: afterId } : undefined
-            }
-            region={comparison?.region ?? undefined}
-            onFailure={onFailure}
-          />
-        ))}
-      </div>
-      {preview && evidence.pictures.length > 1 && (
-        <Button
+      {recent.length > 0 && (
+        <div
+          className="chat-turn-screenshot-grid"
+          data-selected={pair ? selected : undefined}
+        >
+          {(pair ? [pair, evidence.after] : recent).map((picture, index) => (
+            <Screenshot
+              key={picture.id}
+              chatId={chatId}
+              picture={picture}
+              label={pair ? (index === 0 ? "Before" : "After") : "Screenshot"}
+              pair={
+                pair ? { stepId, before: pair.id, after: afterId } : undefined
+              }
+              region={comparison?.region ?? undefined}
+              onFailure={onFailure}
+            />
+          ))}
+        </div>
+      )}
+      {preview && evidence.pictures.length > 1 ? (
+        <button
           type="button"
-          variant="ghost"
-          size="control"
-          className="mt-1 w-full justify-start"
+          data-chat-result-row=""
+          aria-label={`All ${evidence.pictures.length} screenshots`}
+          aria-description={summary || undefined}
           onClick={(event) =>
             preview(
               {
@@ -274,19 +290,26 @@ function AvailableScreenshots({
             )
           }
         >
-          <Image aria-hidden />
+          <Image size={16} className="text-muted-foreground" aria-hidden />
           All {evidence.pictures.length} screenshots
-          <ChevronRight aria-hidden />
-        </Button>
+          <ChevronRight
+            size={12}
+            className="text-muted-foreground"
+            aria-hidden
+          />
+          {summary && (
+            <span className="chat-result-meta ml-auto flex min-w-0 items-center">
+              {name && <span className="truncate">{name}</span>}
+              {name && changedSince && <span className="mx-1">·</span>}
+              {changedSince && <span className="shrink-0">{changedSince}</span>}
+            </span>
+          )}
+        </button>
+      ) : (
+        changedSince && <p className="chat-fine">{changedSince}</p>
       )}
       {comparison?.same && (
         <p className="chat-fine">Before and after look the same</p>
-      )}
-      {evidence.changed_since > 0 && (
-        <p className="chat-fine">
-          {evidence.changed_since}{" "}
-          {evidence.changed_since === 1 ? "file" : "files"} changed since
-        </p>
       )}
     </section>
   );

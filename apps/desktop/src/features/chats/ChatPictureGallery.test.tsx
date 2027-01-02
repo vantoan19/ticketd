@@ -38,7 +38,7 @@ test("marks points and areas by pointer or keyboard without sending the picture"
   vi.stubGlobal("crypto", webcrypto);
   vi.spyOn(workspace, "readWorkspaceId").mockResolvedValue("review-workspace");
   const client = createMockChatClient();
-  client.listStepPictures = async () => [pictureId(0)];
+  client.listStepPictures = async () => [pictureId(0), pictureId(1)];
   client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
   const send = vi.spyOn(client, "send");
   const showDraft = vi.fn();
@@ -47,7 +47,7 @@ test("marks points and areas by pointer or keyboard without sending the picture"
       <ChatPictureGallery
         chatId="review-chat"
         onShowDraft={showDraft}
-        items={steps(1)}
+        items={steps(2)}
         requested={pictureId(0)}
         links={[]}
         canReview
@@ -66,6 +66,15 @@ test("marks points and areas by pointer or keyboard without sending the picture"
   expect(screen.queryByRole("application")).toBeNull();
   expect(document.activeElement).toBe(button);
 
+  fireEvent.click(button);
+  fireEvent.keyDown(picker(), { key: "Enter" });
+  const note = screen.getByRole("textbox", { name: "Comment on a spot" });
+  fireEvent.change(note, { target: { value: "Keep this text" } });
+  fireEvent.keyDown(note, { key: "ArrowRight" });
+  expect(document.activeElement).toBe(note);
+  expect(screen.getByDisplayValue("Keep this text")).toBe(note);
+  fireEvent.keyDown(note, { key: "Escape" });
+  expect(document.activeElement).toBe(button);
   fireEvent.click(button);
   vi.spyOn(picker().parentElement!, "getBoundingClientRect").mockReturnValue(
     new DOMRect(0, 0, 200, 100),
