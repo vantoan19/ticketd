@@ -3615,6 +3615,47 @@ fn a_step_you_gave_yourself_waits_in_the_inbox_when_somebody_else_brought_the_ti
 }
 
 #[test]
+fn a_review_at_a_default_step_nobody_holds_does_not_wait_for_you() {
+    let (_dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    // Adding a status gives the built-in ones their ids.
+    let statuses = workspace
+        .add_workspace_status("Publish", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "In review");
+    let ticket = workspace
+        .create_ticket("An Agent hands it over")
+        .unwrap()
+        .reference;
+    workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                status: Some(Status::InReview),
+                editing_agent: Some("Codex".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let waits = |workspace: &Workspace| {
+        workspace
+            .inbox_attention()
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.reference == ticket && entry.review_cycle.is_some())
+    };
+    assert!(waits(&workspace));
+
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": review,
+          "entries": { "who": { "kind": "nobody" } } }
+    ]));
+    applied(workspace.change_setup("nobody", &request).unwrap());
+    assert!(!waits(&workspace));
+}
+
+#[test]
 fn a_handoff_from_a_check_to_your_review_names_who_handed_it_over() {
     let (_dir, mut workspace) = work();
     let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();

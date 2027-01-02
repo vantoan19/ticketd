@@ -202,6 +202,10 @@ test("an opened file adds nothing until it is kept; yours can be shared, deleted
   expect(sent("use_template")).toEqual([]);
 
   fireEvent.click(screen.getByRole("button", { name: "Keep this template" }));
+  // The page of the kept one replaces the opened file's.
+  await vi.waitFor(() =>
+    expect(screen.queryByText(/Nothing was added yet/)).toBeNull(),
+  );
   const more = await screen.findByRole("button", {
     name: "More for Mori ships",
   });
@@ -267,6 +271,15 @@ test("an opened file offers ticketd's own templates under it", async () => {
 
   expect(screen.queryByText(/Nothing was added yet/)).toBeNull();
   expect(screen.getByRole("radio", { name: "Release" })).toBeTruthy();
+  // One of ticketd's can be customized and shared, and not deleted.
+  expect(screen.getByRole("button", { name: "Customize" })).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("button", { name: "More for DevOps" }), {
+    key: "Enter",
+  });
+  expect(
+    await screen.findByRole("menuitem", { name: "Share file…" }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("menuitem", { name: "Delete" })).toBeNull();
 });
 
 test.each([

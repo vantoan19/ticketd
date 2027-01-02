@@ -18,6 +18,7 @@ const who = g.union([
   g.object({
     agent: g.string(),
     starts: g.enum(["manual", "automatic"]).optional(),
+    says: g.string().optional(),
   }),
 ]);
 
@@ -29,6 +30,7 @@ const step = g.object({
   start: g.boolean().optional(),
   color: color.optional(),
   who: who.optional(),
+  about: g.string().optional(),
   on: names,
   back: names,
   pause: names,
@@ -85,6 +87,7 @@ const schema = g.object({
         name: g.string(),
         role: g.string(),
         picture: g.string().optional(),
+        runs_with: g.string().default(""),
         instructions: g.string(),
       }),
     )

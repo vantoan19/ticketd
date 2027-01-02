@@ -394,8 +394,12 @@ fn one_yes_for_a_workflow_gives_the_access_and_the_switch_and_can_be_taken_back(
     // The yes changed the Workflow, so the template stays until the yes is taken back.
     let id = used.id.unwrap();
     let refused = desk.workspace.undo_template("early", &id).unwrap_err();
+    // It names what to take back.
     assert!(
-        refused.to_string().contains("Bug Fixing changed"),
+        refused.to_string().contains(
+            "Set the access back to Read only at these steps, then undo: \
+             Fixing in Bug Fixing, Checking in Bug Fixing."
+        ),
         "{refused}"
     );
     assert_eq!(desk.workspace.agents().unwrap().len(), 2);
@@ -415,6 +419,61 @@ fn one_yes_for_a_workflow_gives_the_access_and_the_switch_and_can_be_taken_back(
     );
     desk.workspace.undo_template("undo", &id).unwrap();
     assert!(desk.workspace.agents().unwrap().is_empty());
+}
+
+#[test]
+fn a_template_goes_once_its_steps_are_set_back_by_hand() {
+    let mut desk = desk();
+    let used = add(&mut desk.workspace, &template(), &TemplateChoice::default());
+    let seen = asked(&desk.workspace, &used.workflows);
+    desk.workspace.let_agents_start("yes", &seen).unwrap();
+
+    // The status line with its Undo is gone, so each step is set back on its own.
+    let flow = bug_fixing(&desk.workspace);
+    let changes = flow
+        .steps
+        .iter()
+        .filter_map(|step| {
+            let Some(StepWho::Agent {
+                agent,
+                starts,
+                access,
+                ..
+            }) = &step.who
+            else {
+                return None;
+            };
+            (*access != StepAccess::Read).then(|| SetupChange::SaveStep {
+                workflow: flow.id.clone(),
+                id: Some(step.id.clone()),
+                entries: StepEntries {
+                    who: Some(StepWho::Agent {
+                        agent: agent.clone(),
+                        starts: *starts,
+                        access: StepAccess::Read,
+                        asks_for: None,
+                    }),
+                    ..Default::default()
+                },
+            })
+        })
+        .collect();
+    desk.workspace
+        .change_setup(
+            "back",
+            &SetupRequest {
+                changes,
+                basis: None,
+                moves: Default::default(),
+            },
+        )
+        .unwrap();
+
+    desk.workspace
+        .undo_template("undo", used.id.as_deref().unwrap())
+        .unwrap();
+    assert!(desk.workspace.agents().unwrap().is_empty());
+    assert!(switched_on(&desk.workspace).is_empty());
 }
 
 #[test]
