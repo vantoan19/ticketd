@@ -26,7 +26,10 @@ afterEach(() => {
 const pictureId = (index: number) =>
   `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 
-function steps(count: number): TranscriptItem[] {
+function steps(
+  count: number,
+  source: "inline" | "verified_file" = "inline",
+): TranscriptItem[] {
   return Array.from({ length: count }, (_, index) => ({
     kind: "steps",
     id: `step-${index}`,
@@ -42,6 +45,7 @@ function steps(count: number): TranscriptItem[] {
             kind: "screenshot",
             width: 1280,
             height: 2708,
+            source,
           },
         ],
       },
@@ -101,35 +105,41 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
   expect(jump).toHaveBeenCalledWith("step-199:0", null);
 });
 
-test("keeps an expired screenshot at its saved position and disables making copies", async () => {
-  const client = createMockChatClient();
-  client.listStepPictures = async () => [pictureId(0), pictureId(2)];
-  vi.spyOn(client, "readStepPicture").mockImplementation(async (_chat, id) =>
-    id === pictureId(1) ? new Uint8Array() : Uint8Array.of(137, 80, 78, 71),
-  );
-  render(
-    <ChatClientContext value={client}>
-      <ChatPictureGallery
-        chatId="chat-1"
-        items={steps(3)}
-        requested={pictureId(1)}
-        links={[]}
-      />
-    </ChatClientContext>,
-  );
-  expect(await screen.findByText("2 of 3")).toBeTruthy();
-  expect(
-    await within(
-      screen.getByRole("region", { name: "Screenshot preview" }),
-    ).findByText("Preview expired"),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "More actions" })
-      .disabled,
-  ).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  expect(await screen.findByText("3 of 3")).toBeTruthy();
-});
+test.each([
+  ["inline", "Preview expired"],
+  ["verified_file", "Original file is missing or can no longer be verified"],
+] as const)(
+  "keeps an unavailable %s screenshot at its saved position",
+  async (source, reason) => {
+    const client = createMockChatClient();
+    client.listStepPictures = async () => [pictureId(0), pictureId(2)];
+    vi.spyOn(client, "readStepPicture").mockImplementation(async (_chat, id) =>
+      id === pictureId(1) ? new Uint8Array() : Uint8Array.of(137, 80, 78, 71),
+    );
+    render(
+      <ChatClientContext value={client}>
+        <ChatPictureGallery
+          chatId="chat-1"
+          items={steps(3, source)}
+          requested={pictureId(1)}
+          links={[]}
+        />
+      </ChatClientContext>,
+    );
+    expect(await screen.findByText("2 of 3")).toBeTruthy();
+    expect(
+      await within(
+        screen.getByRole("region", { name: "Screenshot preview" }),
+      ).findByText(reason),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "More actions" })
+        .disabled,
+    ).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("3 of 3")).toBeTruthy();
+  },
+);
 
 test("arrow keys keep focus on the selected thumbnail over both sides of a page boundary", async () => {
   const client = createMockChatClient();
@@ -215,7 +225,7 @@ test("attaching rechecks the original when the preview is still on screen", asyn
     <ChatClientContext value={client}>
       <ChatPictureGallery
         chatId="chat-1"
-        items={steps(1)}
+        items={steps(1, "verified_file")}
         requested={pictureId(0)}
         links={[
           {
@@ -240,7 +250,7 @@ test("attaching rechecks the original when the preview is still on screen", asyn
   expect(
     await within(
       screen.getByRole("region", { name: "Screenshot preview" }),
-    ).findByText("Preview expired"),
+    ).findByText("Original file is missing or can no longer be verified"),
   ).toBeTruthy();
   expect(write).not.toHaveBeenCalled();
 });

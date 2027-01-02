@@ -113,6 +113,10 @@ mod tests {
         assert_eq!(observed.kind, StepPictureKind::GeneratedImage);
         assert_eq!(pictures.read("chat", &observed.id, true), Some(png.clone()));
         assert_eq!(pictures.read("other-chat", &observed.id, true), None);
+        // The saved Step has no authority to reopen even an unchanged file.
+        let restarted = Pictures::default();
+        assert_eq!(restarted.read("chat", &observed.id, true), None);
+        assert_eq!(std::fs::read(&path).unwrap(), png);
 
         let path_only = project(json!({ "status": "completed", "savedPath": path }));
         assert_eq!(path_only.source, StepPictureSource::UnverifiedFile);

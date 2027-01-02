@@ -228,7 +228,11 @@ function GalleryOriginal({
   onShowInChat: () => void;
 }) {
   const { picture, name, startedAt } = entry;
-  const { source, problem, failed } = usePictureSource(chatId, picture, true);
+  const { source, problem, sourceLoss, failed } = usePictureSource(
+    chatId,
+    picture,
+    true,
+  );
   const client = useChatClient();
   const status = useStatusLine();
   const save = useContext(SaveChatFileContext);
@@ -238,8 +242,8 @@ function GalleryOriginal({
   const readOriginal = async () => {
     const bytes = await client.readStepPicture(chatId, picture.id, true);
     if (!bytes.length) {
-      failed("Preview expired");
-      throw new Error("Preview expired");
+      failed(sourceLoss);
+      throw new Error(sourceLoss);
     }
     return bytes.slice();
   };
