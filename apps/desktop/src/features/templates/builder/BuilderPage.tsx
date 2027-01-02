@@ -132,6 +132,7 @@ export function BuilderPage({
   return (
     <div className="tpl tpl-builder" data-mode={mode}>
       <PaneHeader
+        variant="responsive"
         title={draft.name}
         titleEditor={
           renaming ? (
@@ -161,16 +162,16 @@ export function BuilderPage({
             <IconButton label="Back to Templates" size="sm" onClick={onBack}>
               <DesktopIcon name="ChevronLeft" size={14} />
             </IconButton>
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              onClick={onBack}
-            >
-              Templates
-            </Button>
-            <span aria-hidden="true" className="tpl-crumb-mark">
-              /
+            <span className="tpl-crumbs">
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={onBack}
+              >
+                Templates
+              </Button>
+              <span aria-hidden="true">/</span>
             </span>
           </>
         }

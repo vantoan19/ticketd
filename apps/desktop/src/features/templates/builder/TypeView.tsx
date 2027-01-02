@@ -199,7 +199,7 @@ export function TypeView({
             }
           />
           {start && (
-            <div className="wf-who-row">
+            <div className="wf-who-row tpl-field-row">
               <span className="text-muted-foreground">Status</span>
               <span className="tpl-value">
                 <StatusIcon

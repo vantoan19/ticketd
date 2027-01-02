@@ -85,6 +85,7 @@ body[data-building] aside.settings-nav {
   min-width: 0;
 }
 .tpl-field-row {
+  align-items: center;
   grid-template-columns: minmax(0, 96px) minmax(0, 1fr) auto;
 }
 
@@ -100,11 +101,14 @@ body[data-building] aside.settings-nav {
   align-items: center;
   gap: 6px;
   padding-inline: 10px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius);
   background: var(--recessed);
 }
 
-.tpl-crumb-mark {
+.tpl-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   color: var(--muted-foreground);
 }
 
@@ -222,7 +226,7 @@ body[data-building] aside.settings-nav {
     flex-direction: column;
     overflow: auto;
   }
-  .tpl-builder-main {
+  .tpl-builder[data-mode="build"] .tpl-builder-main {
     flex: none;
     height: 360px;
   }
@@ -231,5 +235,27 @@ body[data-building] aside.settings-nav {
     min-height: 320px;
     border-inline-start: 0;
     border-block-start: 1px solid var(--border);
+  }
+}
+
+/* The header takes two rows, and the example grows with what it holds. */
+@container builder (width < 640px) {
+  .tpl-builder > .ui-pane-header {
+    height: 88px;
+    flex: none;
+    flex-wrap: wrap;
+    align-content: center;
+    padding-block: 8px;
+  }
+  .tpl-builder > .ui-pane-header > .ui-pane-header-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+  .tpl-crumbs {
+    display: none;
+  }
+  .tpl-builder-main > .tpl-stage > .tpl-story {
+    height: auto;
+    min-height: 100%;
   }
 }
