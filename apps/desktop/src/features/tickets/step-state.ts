@@ -17,8 +17,8 @@ const stepStateRead: BatchedRead<StepState> = {
 };
 
 /**
- * What goes on at a ticket's step, when an Agent works there and there is
- * something to say. An answer for an earlier visit of the step says nothing.
+ * What goes on at a ticket's step, when an Agent works there or it only waits,
+ * and there is something to say. An answer for an earlier visit of the step says nothing.
  */
 export function useStepState(
   ticket: Ticket,
@@ -29,9 +29,9 @@ export function useStepState(
     active &&
     !ticket.trashed &&
     visit !== undefined &&
-    // At a step of whoever has it, an Agent can be started again by the move.
     (ticket.place?.step.who?.kind === "agent" ||
-      ticket.place?.step.who?.kind === "holder");
+      ticket.place?.step.who?.kind === "holder" ||
+      ticket.place?.step.who?.kind === "nobody");
   const states = useReadMany(
     stepStateRead,
     shown ? [ticket.reference] : [],

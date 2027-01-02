@@ -128,6 +128,29 @@ function blocked(
         line: "An Agent made this ticket, so you start it.",
         actions: [start],
       };
+    case "blocker_ended": {
+      const one = reason.tickets.length === 1;
+      return {
+        state: "Waiting",
+        line: `${both(reason.tickets)} ${one ? "was" : "were"} closed without being Done, so this ticket keeps waiting. Remove ${one ? "it as a blocker" : "them as blockers"}, or move this ticket yourself.`,
+        actions: reason.tickets.map((reference) => ({
+          kind: "open_ticket",
+          reference,
+        })),
+      };
+    }
+    case "nothing_blocks":
+      return {
+        state: "Waiting for you",
+        line: "Nothing is left to wait for, so you move this ticket.",
+        actions: [],
+      };
+    case "no_way_on":
+      return {
+        state: "Waiting",
+        line: `${names.step} has no single outcome that leads on, so you move this ticket when the blockers are done.`,
+        actions: [],
+      };
     case "trashed":
       return { state, line: "This ticket is in the Trash.", actions: [] };
     case "project_archived":

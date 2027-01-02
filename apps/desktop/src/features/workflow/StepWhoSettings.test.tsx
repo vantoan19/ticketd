@@ -123,6 +123,10 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
 
   const choice = screen.getByRole("combobox", { name: "Who" });
   expect(within(choice).queryByText("Folio")).not.toBeNull();
+
+  fireEvent.keyDown(choice, { key: "Enter" });
+  await user.click(await screen.findByRole("option", { name: /Nobody/ }));
+  expect(save).toHaveBeenLastCalledWith({ who: { kind: "nobody" } });
 });
 
 const automatic = {

@@ -4,6 +4,7 @@ mod check;
 mod folder;
 mod start;
 mod step;
+mod waiting;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
@@ -13,6 +14,7 @@ pub(crate) use start::{STEP_STARTS, blocked_sql, follow_choice, note_born, note_
 pub use start::{StepAutomation, StepOtherAutomation};
 pub(crate) use step::is_step_run;
 pub use step::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
+pub(crate) use waiting::{follow_blockers, guard_waiting};
 
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::{Error, Ticket};

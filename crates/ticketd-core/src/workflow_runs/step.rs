@@ -25,6 +25,7 @@ use crate::{Project, TicketWorkAction};
 use super::check;
 use super::folder::{Preparation, Prepared, project_folder};
 use super::start::{self, UNDO_SECONDS};
+use super::waiting;
 
 /// The one step a run of a Workflow step has.
 const WORK: &str = "work";
@@ -148,6 +149,14 @@ pub enum Reason {
     FolderHeld {
         chats: Vec<String>,
     },
+    // A step of nobody: these blockers are Canceled or Duplicate, so they won't be Done.
+    BlockerEnded {
+        tickets: Vec<String>,
+    },
+    // A step of nobody, with nothing left to wait for.
+    NothingBlocks,
+    // A step of nobody that has no single outcome leading on.
+    NoWayOn,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -475,6 +484,10 @@ fn first_message(
         let words = crate::activities::get(connection, &ticket.id, id)?.brief;
         message.push_str(&format!("\n\nThe person wrote: {words}"));
     }
+    let check = check::is_check(connection, ticket, &place.step.id, place.step.who.as_ref())?;
+    if let Some(words) = waiting::gone_on_words(connection, ticket, check)? {
+        message.push_str(&format!("\n\n{words}"));
+    }
     if !place.step.says.is_empty() {
         message.push_str(&format!("\n\n{}", place.step.says));
     }
@@ -675,6 +688,8 @@ fn pick_up(connection: &Connection, run_id: &str) -> Result<(), Error> {
         let Some((way, _)) = picked_up(scope, &ticket, &place.ways)? else {
             return Ok(());
         };
+        // Taking it is not moving further: a blocker that opens still brings it back.
+        let waited = waiting::waited(scope, &ticket.id)?;
         edit(
             scope,
             &ticket.reference,
@@ -691,6 +706,9 @@ fn pick_up(connection: &Connection, run_id: &str) -> Result<(), Error> {
             },
             Mode::FinishWorkflowWork { check_counts: None },
         )?;
+        if let Some(waited) = waited {
+            waiting::mark(scope, &ticket.id, &waited)?;
+        }
         let after = read_ticket(scope, &ticket.reference)?;
         if let Some(visit) = after.place.and_then(|place| place.visit) {
             follow(scope, run_id, &visit.id)?;
@@ -844,7 +862,10 @@ impl Workspace {
                         },
                     }
                 }
-                None => Standing::Open,
+                None => match waiting::why_held(&ticket) {
+                    Some(reason) => Standing::Waits { reason },
+                    None => Standing::Open,
+                },
             },
         };
         let run = run.map(|run| run.id);

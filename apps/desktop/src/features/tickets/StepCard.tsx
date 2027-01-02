@@ -65,7 +65,7 @@ export function StepCard({
       ? { chatId: step.chat_id, retention: "active" as const }
       : undefined,
   );
-  const words = stepWords(step, {
+  const names = {
     agent: agent?.name ?? "The Agent",
     step: ticket.place?.step.name ?? ticket.status,
     project: project?.name ?? null,
@@ -74,7 +74,8 @@ export function StepCard({
     automatic:
       ticket.place?.step.who?.kind === "agent" &&
       ticket.place.step.who.starts === "by_itself",
-  });
+  };
+  const words = stepWords(step, names);
   if (!words) return null;
 
   /** One write at a time; a refusal says why and leaves the card as it was. */
@@ -254,6 +255,8 @@ export function StepCard({
   }
 
   const working = step.standing.kind === "working";
+  // Nobody works at a step that only waits: the line stands alone.
+  const who = step.agent ? (agent?.name ?? "The Agent") : null;
   const face = agent && (
     <AgentFace
       agent={agent}
@@ -270,14 +273,12 @@ export function StepCard({
             aria-atomic="true"
           >
             {working ? <Spinner size={12} aria-hidden="true" /> : face}
-            <span className="ticket-review-ribbon-who">
-              {agent?.name ?? "The Agent"}
-            </span>
+            {who && <span className="ticket-review-ribbon-who">{who}</span>}
             <span
               className="ticket-review-ribbon-detail"
               data-wrap={working ? undefined : ""}
             >
-              <span aria-hidden="true">· </span>
+              {who && <span aria-hidden="true">· </span>}
               {working && step.chat_id ? (
                 <ChatDoing chatId={step.chat_id} fallback={words.line} />
               ) : step.standing.kind === "waits" &&
@@ -306,9 +307,7 @@ export function StepCard({
           <div className="ticket-decision-byline ticket-work-byline">
             <span className="ticket-decision-line">
               {face}
-              <span className="text-foreground">
-                {agent?.name ?? "The Agent"}
-              </span>
+              <span className="text-foreground">{who ?? names.step}</span>
             </span>
             <span className="ticket-decision-line ticket-work-trailing">
               {working && <Spinner size={12} aria-hidden="true" />}
