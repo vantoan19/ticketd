@@ -1341,6 +1341,14 @@ test("a new typed ticket shows and writes the configured workflow start", async 
               ],
             },
           ],
+          follows: [
+            {
+              project_id: null,
+              ticket_type_id: "bug",
+              workflow_id: "fixing",
+              choice: null,
+            },
+          ],
         }
       : fallback?.(command, args),
   );
@@ -1357,7 +1365,10 @@ test("a new typed ticket shows and writes the configured workflow start", async 
   fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(create.mock.calls[0]?.[2]).toBe("In progress");
-  expect(create.mock.calls[0]?.slice(9, 12)).toEqual([[], "triage", "bug"]);
+  expect(create.mock.calls[0]?.[9]).toEqual({
+    projectStatus: "triage",
+    ticketType: "bug",
+  });
 });
 
 const workflowSteps = (prefix: string, names: [string, string]) =>

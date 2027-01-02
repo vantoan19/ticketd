@@ -102,7 +102,8 @@ fn a_new_ticket_starts_where_the_projects_copy_of_its_workflow_starts() {
         "workflow",
         vec![SetupChange::SaveWorkflow {
             id: None,
-            from: None,
+            // A copy of Everyday, so that it has a start and a Done step.
+            from: Some("00000000-0000-4000-8000-000000000001".into()),
             name: Some("Fixing".into()),
             about: None,
         }],
