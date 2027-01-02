@@ -1,5 +1,8 @@
 .chat-turn-screenshots {
   container-type: inline-size;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--recessed);
 }
 
 .chat-turn-screenshot-grid {
@@ -37,6 +40,7 @@
   .chat-turn-screenshot-switch {
     display: flex;
     gap: 4px;
+    margin-bottom: 8px;
   }
 
   .chat-turn-screenshot-grid {
