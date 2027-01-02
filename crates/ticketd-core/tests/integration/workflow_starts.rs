@@ -388,6 +388,37 @@ fn a_move_starts_the_agent_after_five_seconds_and_once() {
 }
 
 #[test]
+fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    setup(
+        &mut f.workspace,
+        "typed",
+        serde_json::json!([
+            {"kind": "save_step", "workflow": EVERYDAY, "id": "builtin-2",
+             "entries": {"who": owner(&folio, "read")}},
+            {"kind": "save_type", "entries": {"name": "Bug", "workflow": EVERYDAY}}
+        ]),
+    );
+    let ticket = f
+        .workspace
+        .create_ticket_with_patch(
+            "Export is wrong",
+            None,
+            None,
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+
+    assert_eq!(f.queue(), 1);
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
 fn a_move_made_while_ticketd_was_closed_counts_while_the_ticket_is_still_there() {
     let mut f = Fixture::new();
     let (stays, left) = (f.ticket(), f.ticket());
