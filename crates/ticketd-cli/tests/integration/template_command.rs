@@ -361,3 +361,75 @@ fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
         .unwrap();
     workspace.show_document(&guide.id).unwrap()
 }
+
+#[test]
+fn the_command_line_reads_who_waits_and_cannot_say_yes() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace.sqlite3");
+    let workspace = Workspace::open(&workspace_path).unwrap();
+    let template = directory.path().join("agents.ticketd.json");
+    std::fs::write(
+        &template,
+        serde_json::to_vec(&json!({
+            "ticketd": "template",
+            "format": 1,
+            "name": "Fixes",
+            "version": 1,
+            "author": "A person",
+            "workflows": [{ "name": "Fixing", "steps": [
+                { "name": "Fix", "kind": "In progress", "start": true, "on": { "Fixed": "Done" },
+                  "who": { "agent": "Folio", "starts": "automatic", "access": "edit" } },
+                { "name": "Done", "kind": "Done" }
+            ] }],
+            "agents": [{ "name": "Folio", "role": "Engineer", "runs_with": "codex",
+                         "instructions": "Keep Linear up to date." }]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let file = template.to_str().unwrap();
+    let preview = success(
+        cli(&workspace_path)
+            .args(["template", "preview", file])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(
+        preview["needs"],
+        json!([{ "kind": "service", "name": "Linear", "agents": ["Folio"], "checked": true }])
+    );
+    let applied = success(
+        cli(&workspace_path)
+            .args([
+                "template",
+                "apply",
+                file,
+                "--basis",
+                preview["basis"].as_str().unwrap(),
+            ])
+            .output()
+            .unwrap(),
+    );
+    let flow = applied["workflows"][0].as_str().unwrap();
+    let asked = success(
+        cli(&workspace_path)
+            .args(["template", "questions"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(asked[0]["agents"][0]["name"], "Folio");
+    assert_eq!(asked[0]["agents"][0]["access"], "edit");
+
+    // Saying yes is the app's: an Agent reaches the command line too.
+    let before = workspace.change_token().unwrap();
+    for command in ["allow", "disallow"] {
+        let result = cli(&workspace_path)
+            .args(["template", command, flow])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("unrecognized subcommand"));
+    }
+    assert_eq!(workspace.change_token().unwrap(), before);
+    assert!(!workspace.step_automations().unwrap()[0].on);
+}

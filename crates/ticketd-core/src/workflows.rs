@@ -1,6 +1,6 @@
 //! Workspace ticket types and atomic changes to their setup.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -651,6 +651,7 @@ fn save_type(
     types: &mut BTreeMap<String, StoredType>,
     id: Option<&str>,
     entries: &TypeEntries,
+    adding: Option<&BTreeSet<String>>,
 ) -> Result<String, Error> {
     let current = id
         .map(|id| {
@@ -759,6 +760,7 @@ fn save_type(
     }
     if let Some(agent_id) = &entries.agent_id {
         if let Some(id) = agent_id
+            && !adding.is_some_and(|adding| adding.contains(id))
             && !crate::agents::exists(connection, id)?
         {
             return Err(validation("that default Agent is unavailable"));
@@ -973,14 +975,17 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
 
 struct TemplateSetup<'a> {
     project: Option<&'a str>,
+    /// The Agents the template adds first, which a type may name already.
+    agents: &'a BTreeSet<String>,
 }
 
 pub(crate) fn plan_template_setup(
     connection: &Connection,
     request: &SetupRequest,
     project: Option<&str>,
+    agents: &BTreeSet<String>,
 ) -> Result<SetupPlan, Error> {
-    plan_setup_in(connection, request, Some(TemplateSetup { project }))
+    plan_setup_in(connection, request, Some(TemplateSetup { project, agents }))
 }
 
 fn plan_setup_in(
@@ -1015,7 +1020,8 @@ fn plan_setup_in(
     for (index, change) in request.changes.iter().enumerate() {
         let id = match change {
             SetupChange::SaveType { id, entries } => {
-                save_type(connection, &mut after, id.as_deref(), entries)?
+                let adding = template.as_ref().map(|template| template.agents);
+                save_type(connection, &mut after, id.as_deref(), entries, adding)?
             }
             SetupChange::TakeTags { choices } => {
                 if request.changes.len() != 1 {
@@ -2182,6 +2188,23 @@ fn automatic_steps(
     Ok(statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?)
+}
+
+/// Saves who works at steps once a person has answered for it. The caller has made
+/// sure that it is a person.
+pub(crate) fn allow_steps(
+    connection: &Connection,
+    changes: Vec<SetupChange>,
+) -> Result<AppliedSetup, Error> {
+    let plan = plan_setup(
+        connection,
+        &SetupRequest {
+            changes,
+            basis: None,
+            moves: BTreeMap::new(),
+        },
+    )?;
+    write_setup_plan(connection, plan, &BTreeMap::new())
 }
 
 pub(crate) fn write_template_setup(

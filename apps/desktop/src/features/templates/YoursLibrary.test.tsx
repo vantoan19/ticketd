@@ -37,6 +37,19 @@ const file = JSON.stringify({
 
 const link = "https://mori.invalid/team";
 
+const usedPreview = {
+  name: "Mori ships",
+  basis: "reviewed",
+  project: null,
+  added: [{ part: "types", name: "Bug", detail: null }],
+  existing: [],
+  unavailable: [],
+  conflicts: [],
+  omitted: [],
+  setup: null,
+  examples: [],
+};
+
 /** The bridge, with the kept templates it remembers. */
 function bridge(
   opened: unknown = { kind: "read", file },
@@ -68,6 +81,16 @@ function bridge(
         return null;
       case "write_template_file":
         return null;
+      case "workflow_counts":
+        return { ticket_types: {} };
+      case "preview_template":
+        return usedPreview;
+      case "use_template":
+        return { kind: "applied", id: "used", preview: usedPreview };
+      case "agents_questions":
+        return [];
+      case "agent_list":
+        return [];
       default:
         throw new Error(`Unexpected command ${command}`);
     }
@@ -198,6 +221,30 @@ test("an opened file adds nothing until it is kept; yours can be shared, deleted
   expect(
     await screen.findByRole("button", { name: /Mori ships/ }),
   ).toBeTruthy();
+});
+
+test("after an opened file is added, the ready page stands in its place", async () => {
+  bridge();
+  open.mockResolvedValue("/tmp/mori.ticketd.json");
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Open a file…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Use this template" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  // The button adds only what has been previewed.
+  await within(dialog).findByRole("button", { name: "What it adds" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Use in Workspace" }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "Your setup is ready" }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Nothing was added yet/)).toBeNull();
+  expect(screen.queryByText(/Opened from/)).toBeNull();
+  expect(screen.queryByText(/Added to Workspace ·/)).toBeNull();
 });
 
 test("an opened file offers ticketd's own templates under it", async () => {

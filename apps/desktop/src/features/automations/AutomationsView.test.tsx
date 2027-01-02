@@ -1419,6 +1419,12 @@ test("the starts from workflows stand under one heading, closed at first, with t
   ];
   show();
   const heading = await screen.findByRole("button", { name: /From workflows/ });
+  // What is listed is counted, so the page is not empty.
+  expect(screen.queryByText("No Automations yet")).toBeNull();
+  expect(screen.queryByText("Let agents act on tickets for you")).toBeNull();
+  expect(screen.getByText("automations").parentElement?.textContent).toContain(
+    "1 automations",
+  );
   expect(heading.getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(heading);
   fireEvent.click(
