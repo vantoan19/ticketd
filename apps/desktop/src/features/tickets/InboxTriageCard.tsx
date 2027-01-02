@@ -707,15 +707,12 @@ function InboxTriage({
         ) : (
           <Skeleton className="mt-2 h-12 w-full" />
         )}
-        {outdated && (
-          <p className="inbox-triage-reason" data-slot="triage-reason">
-            <StatusDot tone="attention" size={6} /> {CHANGED_AFTER_CHECK}
-          </p>
-        )}
         {ready && (outdated || checks) && (
           <OpenChecks
             checks={[
-              ...(outdated ? [outdatedLine(outdated)] : []),
+              ...(outdated
+                ? [CHANGED_AFTER_CHECK, outdatedLine(outdated)]
+                : []),
               ...(checks?.checks ?? []),
             ]}
           />
@@ -886,7 +883,10 @@ function InboxTriage({
                     </Button>
                   )}
                   {!showResult && outdated && ticket && (
-                    <CheckAgainButton ticket={ticket} />
+                    // Wrapped like the main button, or the footer greys it.
+                    <span>
+                      <CheckAgainButton ticket={ticket} />
+                    </span>
                   )}
                   {!showResult &&
                     !reviewSource &&
