@@ -24,6 +24,8 @@ pub(super) struct Prepared {
     pub(super) head: Option<String>,
     /// How the folder read before the start, for an Agent that may not change files.
     pub(super) baseline: Option<String>,
+    /// A Project folder without Git: what changes in it cannot be compared.
+    pub(super) unchecked: bool,
 }
 
 pub(super) enum Preparation {
@@ -137,6 +139,17 @@ impl Workspace {
                 branch: None,
                 head,
                 baseline: None,
+                unchecked: false,
+            })
+        };
+        let without_git = |folder: String| {
+            Preparation::Ready(Prepared {
+                folder,
+                worktree: None,
+                branch: None,
+                head: None,
+                baseline: None,
+                unchecked: access == StepAccess::Check,
             })
         };
         let project = match project_folder(self, ticket)? {
@@ -148,7 +161,7 @@ impl Workspace {
         };
         let shared = project.to_string_lossy().into_owned();
         if !is_checkout(&project) {
-            return Ok(plain(shared, None));
+            return Ok(without_git(shared));
         }
         let id = folder_id(&ticket.id);
         let existing = self
@@ -212,7 +225,7 @@ impl Workspace {
                         );
                         Preparation::Blocked(Some(Reason::WorkClashes { tickets }), words)
                     }
-                    WorktreePrepareBlocker::NoGit => plain(shared, None),
+                    WorktreePrepareBlocker::NoGit => without_git(shared),
                     WorktreePrepareBlocker::DiskNearlyFull { .. } => Preparation::Blocked(
                         None,
                         "The disk is nearly full. Free some space, then start again.".to_owned(),
@@ -236,6 +249,7 @@ impl Workspace {
             branch: Some(worktree.branch),
             head,
             baseline,
+            unchecked: false,
         }))
     }
 

@@ -7,9 +7,10 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter, EvidenceInput,
-    EvidenceKind, Reason, RunAction, Standing, StartStep, StartedBy, Status, StepOutcome,
-    StepStarted, Template, TemplateChoice, TicketPatch, TicketTagColor, Workspace,
+    AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter,
+    EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep, StartedBy,
+    Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice, TicketPatch,
+    TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -488,6 +489,70 @@ fn an_agent_before_whoever_has_the_ticket_picks_it_up_once_it_has_started() {
 }
 
 #[test]
+fn only_the_app_says_who_works_at_a_step_and_how_far_they_may_go() {
+    let mut f = Fixture::new("read");
+    let (_, start) = f.running();
+    let owner = |who: serde_json::Value, step: &str| {
+        serde_json::from_value(serde_json::json!({ "changes": [{
+            "kind": "save_step", "workflow": EVERYDAY, "id": step, "entries": { "who": who }
+        }]}))
+        .unwrap()
+    };
+    let wider = serde_json::json!(
+        {"kind": "agent", "agent": f.agent, "starts": "by_hand", "access": "edit"}
+    );
+    let open = || Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    let mut chat = open();
+    chat.act_from_command_line().unwrap();
+    chat.act_for_chat_call(&start.chat_id, None).unwrap();
+    let mut automation = open();
+    automation.act_for_automation().unwrap();
+    let mut terminal = open();
+    terminal.act_from_command_line().unwrap();
+
+    for agent in [&mut chat, &mut automation, &mut terminal] {
+        let refused = agent.change_setup("widen", &owner(wider.clone(), &f.step));
+        assert!(refused.unwrap_err().to_string().contains("Only a person"));
+        assert!(
+            agent
+                .create_automation_agent(AutomationAgentSettings::default())
+                .is_err()
+        );
+        assert!(
+            agent
+                .update_automation_agent(&f.agent, AutomationAgentSettings::default())
+                .is_err()
+        );
+        assert!(agent.delete_automation_agent(&f.agent).is_err());
+    }
+    // Nor may an Agent take a step from its owner.
+    let nobody = owner(serde_json::json!({"kind": "nobody"}), &f.step);
+    assert!(chat.change_setup("drop", &nobody).is_err());
+
+    // The app changes it, and a person's terminal may hand it back to nobody.
+    open()
+        .change_setup("widen-in-the-app", &owner(wider, &f.step))
+        .unwrap();
+    terminal.change_setup("hand-back", &nobody).unwrap();
+}
+
+#[test]
+fn a_check_in_a_folder_without_git_says_that_nothing_is_compared() {
+    let mut f = Fixture::in_project("check", true);
+    std::fs::remove_dir_all(f.temp.path().join("project/.git")).unwrap();
+    let states = f
+        .workspace
+        .step_states(std::slice::from_ref(&f.ticket))
+        .unwrap();
+    assert!(states[0].unchecked);
+
+    let (_, start) = f.running();
+
+    let message = Fixture::message(&start);
+    assert!(message.contains("This folder has no Git"), "{message}");
+}
+
+#[test]
 fn a_deleted_agent_is_the_reason_a_step_waits() {
     let mut f = Fixture::new("read");
     f.workspace.delete_automation_agent(&f.agent).unwrap();
@@ -500,4 +565,150 @@ fn a_deleted_agent_is_the_reason_a_step_waits() {
     );
     let request = f.request();
     assert!(f.workspace.start_step("start", &request).is_err());
+}
+
+#[test]
+fn an_app_that_is_not_set_up_here_is_named_before_a_start_is_tried() {
+    let f = Fixture::new("read");
+    let app = f
+        .workspace
+        .automation_agent(&f.agent)
+        .unwrap()
+        .settings
+        .harness
+        .as_str()
+        .to_owned();
+
+    let states = f
+        .workspace
+        .step_states_with(std::slice::from_ref(&f.ticket), &|_| false)
+        .unwrap();
+
+    assert_eq!(
+        states[0].standing,
+        Standing::Waits {
+            reason: Reason::AppMissing { app }
+        }
+    );
+    assert_eq!(
+        f.standing(),
+        Standing::Waits {
+            reason: Reason::YouStart
+        }
+    );
+}
+
+#[test]
+fn a_steps_message_puts_your_words_first_then_the_step_then_the_type() {
+    let mut f = Fixture::new("read");
+    let mut status = |name: &str| {
+        f.workspace
+            .add_workspace_status(name, Status::InReview, TicketTagColor::Teal, None)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == name)
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let review = status("Your look");
+    let request = serde_json::from_value(serde_json::json!({ "changes": [
+        { "kind": "save_type", "entries": {
+            "name": "Defect", "instructions": "Name the cause in the brief."
+        }},
+        { "kind": "save_step", "workflow": EVERYDAY, "id": review, "entries": { "outcomes": [{
+            "id": "5b0f3c1e-2a7d-4f55-9a8e-6a3f1c2d4e5f", "name": "Ask for a change",
+            "to": {"kind": "step", "id": f.step}
+        }]}}
+    ]}))
+    .unwrap();
+    f.workspace.change_setup("review", &request).unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                ticket_type: Some(Some("Defect".into())),
+                project_status: Some(review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                outcome: Some(TakeWorkflowOutcome {
+                    outcome: Some("Ask for a change".into()),
+                    words: Some("Safari still fails.".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let (_, start) = f.running();
+
+    let message = Fixture::message(&start);
+    let at = |words: &str| {
+        message
+            .find(words)
+            .unwrap_or_else(|| panic!("{words} is missing from {message}"))
+    };
+    let order = [
+        at("The person wrote: Safari still fails."),
+        at("Try the fix on a slow network."),
+        at("Name the cause in the brief."),
+        at("You are Folio."),
+    ];
+    assert!(order.is_sorted(), "{message}");
+}
+
+#[test]
+fn the_chat_of_a_step_stays_when_its_run_is_removed_after_90_days() {
+    let mut f = Fixture::new("read");
+    let (run, start) = f.running();
+    f.workspace.stop_automation_run(&run).unwrap();
+
+    f.workspace.upkeep(Some(LATER)).unwrap();
+
+    assert!(f.workspace.automation_run(&run).is_err());
+    let chats = f.workspace.list_chats(ChatListFilter::Active).unwrap();
+    assert!(chats.iter().any(|chat| chat.id == start.chat_id));
+}
+
+#[test]
+fn an_agent_set_to_an_app_you_drive_never_runs_alone_at_a_step() {
+    let mut f = Fixture::new("read");
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                runs_with: Some(RunsWith {
+                    harness: "antigravity".parse().unwrap(),
+                    model: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let states = f
+        .workspace
+        .step_states_with(std::slice::from_ref(&f.ticket), &|app| app != "antigravity")
+        .unwrap();
+    assert_eq!(
+        states[0].standing,
+        Standing::Waits {
+            reason: Reason::AppMissing {
+                app: "antigravity".into()
+            }
+        }
+    );
+    let request = f.request();
+    assert!(matches!(
+        f.workspace.start_step("start", &request).unwrap(),
+        StepStarted::YoursToDrive { .. }
+    ));
 }
