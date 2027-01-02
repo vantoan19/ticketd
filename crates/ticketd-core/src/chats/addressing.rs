@@ -175,7 +175,8 @@ impl std::fmt::Display for ParticipantKey<'_> {
 /// An input addressed to a participant.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AddressedInput {
-    pub participant: String,
+    /// `None` for a plain Chat that switched Harness: it has sections and nobody.
+    pub participant: Option<String>,
     /// In the order the Harness is to receive them.
     pub sections: Vec<ContextSection>,
     /// The participant's session holds something that must not be used again, so it is
@@ -286,6 +287,10 @@ impl Workspace {
         native_session_id: Option<&str>,
         input: &AddressedInput,
     ) -> Result<(), Error> {
+        // Receipts say what a participant's session holds.
+        let Some(participant) = &input.participant else {
+            return Ok(());
+        };
         self.chat_write(|connection| {
             for section in &input.sections {
                 connection.execute(
@@ -295,7 +300,7 @@ impl Workspace {
                     params![
                         attempt_id,
                         chat_id,
-                        input.participant,
+                        participant,
                         native_session_id,
                         section.id,
                         section.version,
@@ -536,10 +541,16 @@ pub(crate) fn turns_answering(
     turn_id: &str,
 ) -> Result<Vec<String>, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT id, origin_by, state FROM chat_turns
-         WHERE chat_id = ?1 AND position <=
-             (SELECT position FROM chat_turns WHERE id = ?2 AND chat_id = ?1)
-         ORDER BY position DESC",
+        "SELECT earlier.id, earlier.origin_by, earlier.state
+         FROM chat_turns current JOIN chat_turns earlier ON earlier.chat_id = current.chat_id
+         WHERE current.id = ?2 AND current.chat_id = ?1 AND earlier.position <= current.position
+           AND earlier.position >= COALESCE((
+               SELECT max(m.position) FROM chat_handovers h
+               JOIN chat_messages m ON m.id = h.message_id
+               WHERE h.chat_id = current.chat_id AND h.phase = 'accepted'
+                 AND m.position <= current.position
+           ), 0)
+         ORDER BY earlier.position DESC",
     )?;
     let turns = statement.query_map([chat_id, turn_id], |row| {
         Ok(TurnLink {
@@ -573,6 +584,12 @@ pub(crate) fn continued_turns(
              -- As `goes_on_with` has it: the turn's start says it, and a message that
              -- joins the turn later changes nothing.
              WHERE n.origin_by = 'ticketd_continue'
+               AND NOT EXISTS (
+                   SELECT 1 FROM chat_handovers h
+                   JOIN chat_messages m ON m.id = h.message_id
+                   WHERE h.chat_id = t.chat_id AND h.phase = 'accepted'
+                     AND m.position > t.position AND m.position <= n.position
+               )
          )
          SELECT start, id FROM later WHERE start <> id ORDER BY position",
     )?;
@@ -931,8 +948,7 @@ pub(crate) fn settled_statuses(
     Ok(out)
 }
 
-/// The last words of a turn that ended well, and the message that ends them; none where
-/// they are not complete.
+/// The answer a completed Turn ended with, under the ID of its last message.
 pub(crate) fn final_words(
     connection: &Connection,
     chat_id: &str,

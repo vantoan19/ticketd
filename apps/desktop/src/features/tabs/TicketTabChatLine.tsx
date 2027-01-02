@@ -57,7 +57,6 @@ export function TicketTabChatLine({
             word: statusLabel(chat.status),
             detail: null,
           }}
-          activity={chat.activity}
         />
         <DesktopIcon name="ArrowUpRight" size="inherit" />
       </span>

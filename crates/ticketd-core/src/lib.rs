@@ -257,6 +257,8 @@ pub use managed_worktrees::{
     WorktreeRemovalOutcome, WorktreeRemovalPreview,
 };
 pub use worktree_storage::WorktreeStorageMeasurement;
+mod program_marks;
+pub use program_marks::{ChatProgramMarks, ProgramMark};
 mod project_remote;
 mod projects;
 mod relationships;
@@ -415,7 +417,10 @@ pub use activities::{
     Activity, ActivityFeedEntry, ActivityPatch, AgentUpdate, LatestUpdate, ReportedUpdate,
     UpdateBrief,
 };
-pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
+pub use advice::{
+    ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceSettlement, AdviceState, LeadInput, NewAdvice,
+    ReplyStanding, WaitingReply,
+};
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
 pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
@@ -437,12 +442,24 @@ pub use automations::{
 };
 pub use change_history::{Revision, RevisionCause};
 pub use chat_suggestions::{ChatSuggestion, SuggestedTicket};
+pub use chats::TurnHarnesses;
 pub use chats::addressing::{
     AddressedInput, Addressing, ChatContextReceipt, ChatSettledResult, ContextSection,
     ContextSectionKind, SessionModel,
 };
 pub use chats::artifacts::{
     ArtifactCard, ArtifactOriginChat, ChatArtifact, ChatArtifactFile, ChatFileCopy,
+};
+pub use chats::handover::{
+    BeginHandover, BriefEdit, BriefKind, BriefOmission, BriefRoom, BriefSection, BriefSource,
+    ChatHandover, ChatReleaseRecords, ChatResponsible, ContinueHandover, HandoverAccess,
+    HandoverAccessSnapshot, HandoverAccountBinding, HandoverBlocker, HandoverBlockerCode,
+    HandoverBrief, HandoverDesktopAccess, HandoverDivider, HandoverFolder, HandoverGroup,
+    HandoverOutcome, HandoverPhase, HandoverPreview, HandoverReview, HandoverSection, HandoverSent,
+    HandoverService, HandoverServiceState, HandoverServiceView, HandoverSide, HandoverSource,
+    HandoverTarget, HandoverTerminal, HandoverTiming, HandoverTo, HandoverWait, HandoverWorktree,
+    HeldChatMessage, HeldMessageKind, LeftOut, OutgoingEnd, PartVersion, ResponsibleAgent,
+    SendHandover, TakenBack, handover_has_broader_permission,
 };
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
@@ -453,13 +470,13 @@ pub use chats::{
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
     CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
     ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
-    ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
-    ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
-    ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff, ChatFileDiffKind,
-    ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange, ChatInputReceipt,
-    ChatInputStanding, ChatInstructionProject, ChatInteraction, ChatInteractionKind,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope, ChatLinkTarget,
-    ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage, ChatMessageNote,
+    ChatBackgroundTaskRuns, ChatBranchHome, ChatBranchTarget, ChatCatchUp, ChatChange,
+    ChatContextRecord, ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk,
+    ChatDiffLine, ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff,
+    ChatFileDiffKind, ChatFilePatch, ChatGuidePreview, ChatHistoryPage, ChatInputChange,
+    ChatInputReceipt, ChatInputStanding, ChatInstructionProject, ChatInteraction,
+    ChatInteractionKind, ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatLinkScope,
+    ChatLinkTarget, ChatLinkedRecord, ChatListFilter, ChatListTicket, ChatMessage, ChatMessageNote,
     ChatMessageNoteKind, ChatNotice, ChatObservation, ChatObservationBatch, ChatOwner, ChatPatch,
     ChatPlannedWrite, ChatPlannedWriteKind, ChatProjectMatch, ChatQueueEdit, ChatReceiptReader,
     ChatRecord, ChatRole, ChatRuntimeLoss, ChatSession, ChatSessionOrigin, ChatSnapshot,
@@ -577,6 +594,16 @@ pub enum Error {
     ChatNotFound(String),
     #[error("Chat '{0}' is in trash; restore it before sending")]
     ChatTrashed(String),
+    /// Carries the pending handover, so a caller can name it.
+    #[error("A handoff is waiting in this Chat. Finish or cancel it first.")]
+    ChatHandoverPending(String),
+    /// A saved message cannot go on by itself: the host saves why. Only some
+    /// reasons carry a sentence for the person.
+    #[error("{message}")]
+    HandoverWaits { why: HandoverWait, message: String },
+    /// A question, not a failure: ask, then send `restart_at` back as agreed.
+    #[error("A restart is scheduled for this Chat. Confirm that it is cancelled first.")]
+    RestartScheduled { restart_at: String },
     #[error(
         "input '{0}' already has a submission that may have been delivered; it is not submitted again"
     )]
@@ -2329,6 +2356,7 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
+pub use workflow_runs::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,

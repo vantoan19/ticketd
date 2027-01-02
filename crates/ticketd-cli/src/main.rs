@@ -4259,8 +4259,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     workspace.act_for_planning_turn(chat, claim)?;
                 }
             }
-            if origin.automation_run_id.is_some() && planning.is_none() {
-                workspace.act_for_automation()?;
+            if let Some(run) = &origin.automation_run_id
+                && planning.is_none()
+            {
+                workspace.act_for_run(run)?;
             }
         }
         Ok(workspace)

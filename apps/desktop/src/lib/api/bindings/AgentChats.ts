@@ -8,4 +8,8 @@ export type AgentChats = { agent_id: string, name: string,
 /**
  * The Chat app the Agent runs with, such as `codex`.
  */
-harness: string, chat_ids: Array<string>, };
+harness: string, chat_ids: Array<string>,
+/**
+ * Those that were handed over and are this Agent's now, whoever else took part.
+ */
+responsible_for: Array<string>, };

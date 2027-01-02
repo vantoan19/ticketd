@@ -56,6 +56,7 @@ export interface SdkQuery extends AsyncIterable<unknown> {
     models?: unknown[];
     // The SDK lists them as SlashCommand objects: name, description, argumentHint.
     commands?: unknown[];
+    account?: unknown;
   }>;
   accountInfo?: Query["accountInfo"];
   usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?: Query["usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET"];
@@ -751,7 +752,9 @@ export function createBridge(deps: BridgeDeps) {
             };
           }
           if (includeUsage) {
-            if (isSignedOutAccount(rawAccount)) {
+            if (command.include_rate_limits === false) {
+              usage = usageReport(rawAccount, null);
+            } else if (isSignedOutAccount(rawAccount)) {
               usage = {
                 state: "signed_out",
                 account: null,
@@ -996,8 +999,15 @@ export function createBridge(deps: BridgeDeps) {
       ...(openedSessionId && { session_id: openedSessionId }),
     });
     void readOutput(opening);
-    opening.query.initializationResult().then(
-      (init) => {
+    void opening.query.initializationResult().then(
+      async (init) => {
+        // The probe uses only the user's settings. This query uses the Chat's
+        // folder and all its settings, and is the one that will take the input.
+        const observed = command.read_opening_account
+          ? ((await opening.query.accountInfo?.().catch(() => null)) ??
+            init.account)
+          : null;
+        if (opening.ended) return;
         emit({
           event: "session_initialized",
           generation: opening.generation,
@@ -1006,6 +1016,12 @@ export function createBridge(deps: BridgeDeps) {
           commands: (init.commands ?? [])
             .filter(isObject)
             .flatMap(commandOption),
+          ...(command.read_opening_account && {
+            opening_account: {
+              email: isObject(observed) ? usageText(observed.email, 254) : null,
+              signed_out: isSignedOutAccount(observed),
+            },
+          }),
         });
         reportContextUsage(opening);
       },

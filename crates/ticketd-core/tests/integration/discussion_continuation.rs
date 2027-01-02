@@ -100,6 +100,8 @@ fn answered(workspace: &mut Workspace) -> Answered {
                     turn_id: turn.clone(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt-request-1".into(),

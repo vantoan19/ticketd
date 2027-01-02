@@ -1163,6 +1163,8 @@ mod tests {
                         turn_id: "turn-active".into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::SubAgentStarted {
                         native_id: "sa-done".into(),
@@ -1254,6 +1256,8 @@ mod tests {
                         turn_id: "turn-idle".into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::SubAgentStarted {
                         native_id: "sa-idle".into(),

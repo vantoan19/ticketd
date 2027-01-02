@@ -89,6 +89,11 @@
       "turn_id": "00000000-0000-4000-8000-000000000004:turn_1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": "2026-11-27T10:00:00.000Z",
+      "harness": {
+        "id": "codex",
+        "name": "Codex"
+      },
+      "model": "gpt-test",
       "outcome": "completed"
     },
     {
@@ -111,6 +116,10 @@
       "turn_id": "thr_a:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "codex",
+        "name": "Codex"
+      },
       "outcome": "active",
       "owner": "thr_a"
     },

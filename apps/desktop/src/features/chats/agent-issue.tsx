@@ -125,7 +125,10 @@ export function agentIssue({
         />
       ),
     };
-  if (problem?.kind === "failed") {
+  if (
+    problem?.kind === "failed" &&
+    !(problem.past && chat.activity === "interrupted")
+  ) {
     return {
       handles: "problem",
       card: (

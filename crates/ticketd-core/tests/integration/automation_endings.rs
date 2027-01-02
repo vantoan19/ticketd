@@ -303,6 +303,8 @@ fn only_a_finished_owned_chat_without_agent_work_disables_the_composer() {
                 turn_id: "observed-turn".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();

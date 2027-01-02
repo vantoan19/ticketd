@@ -2,7 +2,7 @@
 import { vi } from "vitest";
 
 const spies = vi.hoisted(() => ({
-  onStatusLine: vi.fn<(activity: string) => void>(),
+  onStatusLine: vi.fn<(rank: string) => void>(),
   onSubAgentRow: vi.fn<(id: string) => void>(),
   onStatusIcon: vi.fn<(size: number | undefined) => void>(),
   onChromeDraw: vi.fn<() => void>(),
@@ -14,7 +14,7 @@ vi.mock("@/features/chats/ChatStatus", async (original) => {
   return {
     ...real,
     ChatStatus: (props: Parameters<typeof Inner>[0]) => {
-      spies.onStatusLine(props.activity);
+      spies.onStatusLine(props.status.rank);
       return <Inner {...props} />;
     },
   };
@@ -317,7 +317,7 @@ test("ten agent steps with a Chat open do not redraw unrelated list rows or link
     ([size]) => size === 14,
   ).length;
   const siblingStatusLines = spies.onStatusLine.mock.calls.filter(
-    ([activity]) => activity !== "working",
+    ([rank]) => rank !== "working",
   ).length;
   const completedSubAgentDraws = spies.onSubAgentRow.mock.calls.filter(
     ([id]) => id === "sa-run-1",

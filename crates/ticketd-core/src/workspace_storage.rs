@@ -188,6 +188,7 @@ const RECORDS: &[Storage] = &[
     crate::chats::attachments::STORAGE,
     crate::chats::background_tasks::STORAGE,
     crate::chats::credit::STORAGE,
+    crate::chats::handover::STORAGE,
     crate::chats::journal::STORAGE,
     crate::chats::sub_agents::STORAGE,
     crate::chats::ticket_work::STORAGE,

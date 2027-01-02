@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::{TodayBucket, TodayRecordKind, TodayTarget, invalid};
 use crate::chats::create_chat_in;
 use crate::format::{ChangeToken, Table, named::Migration};
-use crate::{Chat, Error, NewChat, Workspace, write_scope};
+use crate::{Chat, ContextSection, ContextSectionKind, Error, NewChat, Workspace, write_scope};
 
 pub(crate) const MIGRATION: Migration = Migration {
     id: "today.planning",
@@ -116,6 +116,14 @@ pub struct DaySuggestion {
 
 const CLAIM_PREFIX: &str = "today-suggest:";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverPlanningOpening {
+    pub chat_id: String,
+    pub claim: String,
+    /// The Chat's last Turn before the opening.
+    pub earlier_turn: Option<String>,
+}
+
 pub fn is_planning_claim(value: &str) -> bool {
     value.starts_with(CLAIM_PREFIX)
 }
@@ -126,6 +134,25 @@ pub(crate) fn planning_chat(connection: &Connection, chat: &str) -> Result<bool,
         [chat],
         |row| row.get(0),
     )?)
+}
+
+/// The saved Agent a planning Chat plans with; `None` for any other Chat, and where
+/// the ordinary Agent of a Harness plans.
+pub(crate) fn planning_agent(connection: &Connection, chat: &str) -> Result<Option<String>, Error> {
+    let helper: Option<String> = connection
+        .query_row(
+            "SELECT helper FROM today_planning_chats WHERE chat_id = ?1",
+            [chat],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match helper {
+        Some(saved) => match serde_json::from_str(&saved)? {
+            PlanningHelper::Agent { id } => Some(id),
+            PlanningHelper::App { .. } => None,
+        },
+        None => None,
+    })
 }
 
 pub(crate) fn planning_owns(
@@ -163,7 +190,195 @@ pub(super) fn begin_planning_turn_in(connection: &Connection, chat: &str) -> Res
     Ok(id)
 }
 
+pub(crate) fn working_planning_turn(
+    connection: &Connection,
+    chat: &str,
+) -> Result<Option<String>, Error> {
+    Ok(connection
+        .query_row(
+            "SELECT id FROM today_planning_turns WHERE chat_id = ?1 AND state = 'working'",
+            [chat],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+pub(crate) fn planning_day_passed(connection: &Connection, chat: &str) -> Result<bool, Error> {
+    let day: String = connection.query_row(
+        "SELECT day FROM today_planning_chats WHERE chat_id = ?1",
+        [chat],
+        |row| row.get(0),
+    )?;
+    let day: NaiveDate = day.parse().map_err(|_| invalid("invalid planning day"))?;
+    Ok(day < super::current_day(connection, Local::now())?)
+}
+
+/// Who a planning Chat belongs to once `agent_id` or else `harness` has taken it over.
+/// A switch of Harness leaves an Agent's planning Chat theirs.
+fn helper_after(
+    connection: &Connection,
+    chat: &str,
+    agent_id: Option<&str>,
+    harness: &str,
+) -> Result<PlanningHelper, Error> {
+    let saved: String = connection.query_row(
+        "SELECT helper FROM today_planning_chats WHERE chat_id = ?1",
+        [chat],
+        |row| row.get(0),
+    )?;
+    Ok(match (agent_id, serde_json::from_str(&saved)?) {
+        (Some(id), _) => PlanningHelper::Agent { id: id.to_owned() },
+        (None, saved @ PlanningHelper::Agent { .. }) => saved,
+        (None, PlanningHelper::App { .. }) => PlanningHelper::App {
+            id: harness.to_owned(),
+        },
+    })
+}
+
+/// Whether the helper a handover would give this Chat to already has one for its day.
+pub(crate) fn planning_helper_taken(
+    connection: &Connection,
+    chat: &str,
+    agent_id: Option<&str>,
+    harness: &str,
+) -> Result<bool, Error> {
+    let helper = serde_json::to_string(&helper_after(connection, chat, agent_id, harness)?)?;
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM today_planning_chats other
+             JOIN today_planning_chats mine ON mine.chat_id = ?1
+             WHERE other.chat_id <> ?1 AND other.day = mine.day AND other.helper = ?2)",
+        params![chat, helper],
+        |row| row.get(0),
+    )?)
+}
+
+/// The day's planning Chat goes with the handover that was accepted. The day, the
+/// suggestions made so far and the helper saved for later stay.
+pub(crate) fn planning_handed_over(
+    connection: &Connection,
+    chat: &str,
+    agent_id: Option<&str>,
+    harness: &str,
+) -> Result<(), Error> {
+    if !planning_chat(connection, chat)? {
+        return Ok(());
+    }
+    let helper = serde_json::to_string(&helper_after(connection, chat, agent_id, harness)?)?;
+    connection.execute(
+        "UPDATE OR IGNORE today_planning_chats SET helper = ?2 WHERE chat_id = ?1",
+        params![chat, helper],
+    )?;
+    planning_changed(connection)
+}
+
+/// What the opening of a handover in a planning Chat says about planning. `None` for
+/// every other Chat.
+pub(crate) fn planning_section(
+    connection: &Connection,
+    chat: &str,
+) -> Result<Option<ContextSection>, Error> {
+    let day: Option<String> = connection
+        .query_row(
+            "SELECT day FROM today_planning_chats WHERE chat_id = ?1",
+            [chat],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(day.map(|day| {
+        ContextSection::new(
+            "planning".to_owned(),
+            ContextSectionKind::TaskContext,
+            format!(
+                "This Chat plans {day}, and your first reply here is a planning turn. Read \
+                 ticketd skills get today for the command guide and ticketd instructions \
+                 today before you plan. Only act on the person's request. Record a \
+                 suggestion with ticketd today suggest, and ask with ticketd today ask."
+            ),
+        )
+    }))
+}
+
+/// Begins the planning Turn that the opening of a handover is, when the Chat plans a
+/// day. `None` for every other Chat.
+pub(crate) fn begin_planning_opening(
+    connection: &Connection,
+    chat: &str,
+    message: &str,
+) -> Result<Option<String>, Error> {
+    if !planning_chat(connection, chat)? {
+        return Ok(None);
+    }
+    let working: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM today_planning_turns WHERE state = 'working')",
+        [],
+        |row| row.get(0),
+    )?;
+    if working {
+        return Err(Error::Chat(
+            "Planning is still working. Continue when it has finished.".to_owned(),
+        ));
+    }
+    let claim = begin_planning_turn_in(connection, chat)?;
+    connection.execute(
+        "INSERT INTO today_planning_messages(turn_id, message, direct, before_position)
+         SELECT ?1, ?2, 0, COALESCE(MAX(position), 0) FROM chat_messages WHERE chat_id = ?3",
+        params![claim, message, chat],
+    )?;
+    Ok(Some(claim))
+}
+
+/// The opening never reached anyone, so its planning Turn ends.
+pub(crate) fn fail_planning_opening(connection: &Connection, handover: &str) -> Result<(), Error> {
+    let changed = connection.execute(
+        "UPDATE today_planning_turns SET state = 'failed' WHERE state = 'working'
+             AND id = (SELECT planning_claim FROM chat_handovers WHERE id = ?1)",
+        [handover],
+    )?;
+    if changed > 0 {
+        planning_changed(connection)?;
+    }
+    Ok(())
+}
+
 impl Workspace {
+    /// The planning Turn a handover's opening began in this Chat, while it works. That
+    /// Turn is the person's, whatever the Harness.
+    pub fn handover_planning_turn(&self, chat: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT t.id FROM chat_handovers h
+                     JOIN today_planning_turns t ON t.id = h.planning_claim
+                 WHERE h.chat_id = ?1 AND t.state = 'working'",
+                [chat],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Every planning Turn that a handover's opening began and that still works, for
+    /// whoever follows it to its end.
+    pub fn handover_planning_openings(&self) -> Result<Vec<HandoverPlanningOpening>, Error> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT h.chat_id, t.id,
+                 (SELECT u.id FROM chat_turns u
+                  WHERE u.chat_id = h.chat_id AND u.position < m.position
+                  ORDER BY u.position DESC LIMIT 1)
+             FROM today_planning_turns t
+             JOIN chat_handovers h ON h.planning_claim = t.id
+             JOIN chat_messages m ON m.id = h.message_id
+             WHERE t.state = 'working'",
+        )?;
+        let openings = query.query_map([], |row| {
+            Ok(HandoverPlanningOpening {
+                chat_id: row.get(0)?,
+                claim: row.get(1)?,
+                earlier_turn: row.get(2)?,
+            })
+        })?;
+        Ok(openings.collect::<Result<_, _>>()?)
+    }
+
     /// Check the caller before CLI dispatch without upgrading a Workspace for a read-only command.
     pub fn is_planning_chat_in_file(path: &std::path::Path, chat: &str) -> Result<bool, Error> {
         let connection =
@@ -249,6 +464,38 @@ impl Workspace {
         Ok(!asked)
     }
 
+    /// Finds the helper's Chat for the day without creating one.
+    pub fn find_planning_chat(
+        &self,
+        day: NaiveDate,
+        helper: &PlanningHelper,
+    ) -> Result<Option<Chat>, Error> {
+        let day = day.to_string();
+        let helper = serde_json::to_string(helper)?;
+        self.read(|workspace| workspace.planning_chat_by_key(&day, &helper))
+    }
+
+    fn planning_chat_by_key(&self, day: &str, helper: &str) -> Result<Option<Chat>, Error> {
+        let chat_id: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT chat_id FROM today_planning_chats WHERE day = ?1 AND helper = ?2",
+                params![day, helper],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(chat_id) = chat_id else {
+            return Ok(None);
+        };
+        let chat = self.chat(&chat_id)?;
+        if chat.trashed || chat.archived {
+            return Err(invalid(
+                "restore today's planning Chat to use this helper again",
+            ));
+        }
+        Ok(Some(chat))
+    }
+
     pub fn planning_chat(
         &mut self,
         day: NaiveDate,
@@ -262,20 +509,7 @@ impl Workspace {
             true,
             self.chat_write_budget,
             |connection| {
-                let chat_id: Option<String> = connection
-                    .query_row(
-                        "SELECT chat_id FROM today_planning_chats WHERE day = ?1 AND helper = ?2",
-                        params![day, helper],
-                        |row| row.get(0),
-                    )
-                    .optional()?;
-                if let Some(chat_id) = chat_id {
-                    let chat = self.chat(&chat_id)?;
-                    if chat.trashed || chat.archived {
-                        return Err(invalid(
-                            "restore today's planning Chat to use this helper again",
-                        ));
-                    }
+                if let Some(chat) = self.planning_chat_by_key(&day, &helper)? {
                     return Ok(chat);
                 }
                 let chat = create_chat_in(connection, None, new_chat)?;
@@ -293,7 +527,10 @@ impl Workspace {
     }
 
     pub fn begin_planning_turn(&mut self, chat: &str) -> Result<String, Error> {
-        self.in_immediate_write(|workspace| begin_planning_turn_in(&workspace.connection, chat))
+        self.in_immediate_write(|workspace| {
+            crate::chats::handover::require_unheld(&workspace.connection, chat)?;
+            begin_planning_turn_in(&workspace.connection, chat)
+        })
     }
 
     pub fn latest_planning_turn(&self, day: NaiveDate) -> Result<Option<PlanningTurn>, Error> {
@@ -327,14 +564,7 @@ impl Workspace {
     }
 
     pub fn working_planning_turn(&self, chat: &str) -> Result<Option<String>, Error> {
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT id FROM today_planning_turns WHERE chat_id = ?1 AND state = 'working'",
-                [chat],
-                |row| row.get(0),
-            )
-            .optional()?)
+        working_planning_turn(&self.connection, chat)
     }
 
     pub fn finish_planning_turn(&mut self, id: &str, state: &str) -> Result<(), Error> {
@@ -468,12 +698,29 @@ impl Workspace {
                 if !planning_owns(connection, chat, claim)? {
                     return Err(invalid("this planning turn is no longer active"));
                 }
-                let (day, helper): (String, String) = connection.query_row(
+                let (day, mut helper): (String, String) = connection.query_row(
                     "SELECT day, helper FROM today_planning_chats WHERE chat_id = ?1",
                     [chat],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?;
                 let day: NaiveDate = day.parse().map_err(|_| invalid("invalid planning day"))?;
+                // The opening of a handover suggests before its acceptance is recorded.
+                let opening: Option<(Option<String>, String)> = connection
+                    .query_row(
+                        "SELECT to_agent_id, to_harness FROM chat_handovers
+                         WHERE planning_claim = ?1",
+                        [claim],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((agent, harness)) = opening {
+                    helper = serde_json::to_string(&helper_after(
+                        connection,
+                        chat,
+                        agent.as_deref(),
+                        &harness,
+                    )?)?;
+                }
                 let helper_name = match serde_json::from_str::<PlanningHelper>(&helper)? {
                     PlanningHelper::Agent { id } => self.agent(&id)?.name,
                     PlanningHelper::App { id } => crate::harnesses::descriptor(&id)

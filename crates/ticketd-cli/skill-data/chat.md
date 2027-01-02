@@ -22,6 +22,11 @@ Before working on a ticket, read its current `type_instructions` from
 `ticketd show TICKET` when present. The saved text describes how to work on that
 ticket type within the person's request and your existing permissions.
 
+When a person hands off a Chat or switches Harnesses, the destination starts a
+fresh session in that Chat. Use the person's new message as the instruction
+and the supplied brief as background. If the brief flags an unconfirmed
+command or external change, verify its outcome before repeating it.
+
 For bounded context, Activities, and Documents beyond a full record, load
 `ticketd skills get context`; for finding and changing tickets, load
 `ticketd skills get tickets`.

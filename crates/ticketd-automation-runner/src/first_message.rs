@@ -12,12 +12,16 @@ const CALL_BY_NAME: &str = "Run it as `ticketd`, by that name, never by a path. 
 /// a title written by whoever filed the ticket cannot close the block they sit in or
 /// read as instructions. The agent reads the rest through the CLI.
 pub(crate) fn first_message(instructions: &str, started_by: &StartedBy) -> String {
+    // A Workflow step's message is the core's own, the Agent's instructions included.
+    if let StartedBy::Step { message } = started_by {
+        return message.clone();
+    }
     let mut message = instructions.trim().to_owned();
     let StartedBy::Ticket { reference, data } = started_by else {
         let started = match started_by {
             StartedBy::Schedule => "on its schedule. No ticket started it:",
             StartedBy::ByHand => "because the person pressed Run now. No ticket started it:",
-            StartedBy::UnnamedTicket | StartedBy::Ticket { .. } => {
+            StartedBy::UnnamedTicket | StartedBy::Ticket { .. } | StartedBy::Step { .. } => {
                 "for a ticket it can no longer name:"
             }
         };

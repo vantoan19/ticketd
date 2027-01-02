@@ -5,7 +5,7 @@
 use rusqlite::{OptionalExtension, params};
 
 use super::chat::Recipient;
-use crate::chats::{QUEUED_CHAT_INPUT, addressing::set_participant, journal::workspace_generation};
+use crate::chats::{UNSENT_CHAT_INPUT, addressing::set_participant, journal::workspace_generation};
 use crate::events::{self, Acting};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::write_scope::request_outcome;
@@ -159,7 +159,7 @@ impl Workspace {
                            EXISTS (SELECT 1 FROM chat_messages m WHERE m.chat_id = s.chat_id
                              AND m.position = (SELECT MIN(position) FROM chat_messages
                                                WHERE chat_id = s.chat_id)
-                             AND {QUEUED_CHAT_INPUT}),
+                             AND {UNSENT_CHAT_INPUT}),
                            EXISTS (SELECT 1 FROM chat_turns t
                              WHERE t.chat_id = s.chat_id AND t.state = 'active')
                            OR EXISTS (SELECT 1 FROM chat_submission_attempts a
@@ -225,8 +225,13 @@ impl Workspace {
             .optional()?)
     }
 
-    /// The saved Agent's name when a Chat was started on their behalf.
+    /// The saved Agent's name a Chat's row shows: whoever it was handed to, else who
+    /// it was started for. An Agent's Home is named by the Home itself.
     pub fn started_chat_agent_name(&self, chat_id: &str) -> Result<Option<String>, Error> {
+        let owner = self.chat_owner(chat_id)?;
+        if owner.handover_id.is_some() {
+            return Ok(owner.agent.map(|agent| agent.name));
+        }
         Ok(self
             .chat_started_for(chat_id)?
             .map(|recipient| recipient.agent_name))
