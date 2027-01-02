@@ -95,6 +95,14 @@ export function BuilderPage({
   const empty = !draft.types.length && !draft.workflows.length;
 
   useEffect(() => {
+    // The builder takes the window; `builder.css` puts Settings' sections away.
+    document.body.dataset.building = "";
+    return () => {
+      delete document.body.dataset.building;
+    };
+  }, []);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey))
         return;
@@ -161,6 +169,9 @@ export function BuilderPage({
             >
               Templates
             </Button>
+            <span aria-hidden="true" className="tpl-crumb-mark">
+              /
+            </span>
           </>
         }
         actions={
@@ -381,10 +392,13 @@ function AddType({
   editing,
   onNew,
   label = "Add type",
+  lead = false,
 }: {
   editing: DraftEditing;
   onNew: () => void;
   label?: string;
+  /** The one thing to do on the page, drawn as a button with its menu. */
+  lead?: boolean;
 }) {
   const setup = useWorkflowSetup();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -404,9 +418,14 @@ function AddType({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button type="button" variant="ghost" size="compact">
+          <Button
+            type="button"
+            variant={lead ? "outline" : "ghost"}
+            size="compact"
+          >
             <DesktopIcon name="Plus" size={14} />
             {label}
+            {lead && <DesktopIcon name="ChevronDown" size={14} />}
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
@@ -461,7 +480,7 @@ function EmptyDraft({
       </div>
       <h2>Nothing here yet</h2>
       <p>Begin with one kind of ticket: a new one, or one you have.</p>
-      <AddType editing={editing} onNew={onNew} label="Add a ticket type" />
+      <AddType editing={editing} onNew={onNew} label="Add a ticket type" lead />
     </div>
   );
 }
@@ -482,7 +501,7 @@ function Canvas({
   const workflow = draft.workflows.find(({ id }) => id === workflowId)!;
   const { canvas, paneWidth, paneHeight } = useGraphPane();
   const cards = useRef(new Map<string, HTMLButtonElement>());
-  const steps = editorSteps(workflow);
+  const steps = editorSteps(workflow, draft.agents);
   const routes = editorRoutes(steps);
   const layout = workflowGraphLayout(steps, routes);
   const agents = editorAgents(draft.agents);

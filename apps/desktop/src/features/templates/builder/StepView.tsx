@@ -43,7 +43,7 @@ export function StepView({
   const [open, setOpen] = useState(rename);
   const [typed, setTyped] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
-  const steps = editorSteps(workflow);
+  const steps = editorSteps(workflow, draft.agents);
   const agents = editorAgents(draft.agents);
   const item = steps.find(({ key }) => key === stepId);
   const stored = workflow.steps.find(({ id }) => id === stepId);
@@ -143,7 +143,7 @@ export function StepView({
           }}
           outcomes={
             <StepOutcomes
-              key={item.key}
+              key={`outcomes ${item.key}`}
               auto
               item={{ ...item, id: item.key }}
               steps={steps}
@@ -157,7 +157,7 @@ export function StepView({
           }
           who={
             <StepWhoSettings
-              key={item.key}
+              key={`who ${item.key}`}
               step={{ ...item, who, says: agentSays(stored) }}
               busy={false}
               draft={{

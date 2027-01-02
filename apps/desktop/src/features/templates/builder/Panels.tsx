@@ -363,7 +363,7 @@ export function AgentView({
             ))}
           </SelectContent>
         </Select>
-        <small className="ms-auto text-muted-foreground">
+        <small>
           {agent.name} can only read at first. You allow more once you use the
           template.
         </small>

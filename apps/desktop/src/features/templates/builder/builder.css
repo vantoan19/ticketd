@@ -1,6 +1,6 @@
 /* The template builder, drawn as in design version 9. It takes the window: the
    Settings sections are out of the way until you go back. */
-body:has(.tpl-builder) aside.settings-nav {
+body[data-building] aside.settings-nav {
   display: none;
 }
 
@@ -88,10 +88,24 @@ body:has(.tpl-builder) aside.settings-nav {
   grid-template-columns: minmax(0, 96px) minmax(0, 1fr) auto;
 }
 
+.tpl-field-row > :nth-child(2),
+.tpl-section ~ .flow-panel-section .wf-who-row > :nth-child(2) {
+  width: 100%;
+  justify-self: stretch;
+}
+
 .tpl-value {
   display: flex;
+  min-height: 32px;
   align-items: center;
   gap: 6px;
+  padding-inline: 10px;
+  border-radius: var(--radius-control);
+  background: var(--recessed);
+}
+
+.tpl-crumb-mark {
+  color: var(--muted-foreground);
 }
 
 .tpl-swatches {
@@ -191,6 +205,10 @@ body:has(.tpl-builder) aside.settings-nav {
   inset-block-start: 8px;
   inset-inline-end: 8px;
   background: var(--surface);
+}
+
+.tpl-shelf {
+  margin-block-end: 24px;
 }
 
 .tpl-shelf-title {

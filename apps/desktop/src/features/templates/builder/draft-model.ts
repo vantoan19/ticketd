@@ -281,7 +281,10 @@ export const blankFile = (name = "New template") =>
 
 /* Views for the editors that Settings has. */
 
-export function editorSteps(workflow: DraftWorkflow): Step[] {
+export function editorSteps(
+  workflow: DraftWorkflow,
+  agents: readonly DraftAgent[],
+): Step[] {
   return workflow.steps.map((step) => ({
     id: step.id,
     key: step.id,
@@ -291,6 +294,7 @@ export function editorSteps(workflow: DraftWorkflow): Step[] {
     default: !!step.default,
     tickets: 0,
     only_outcomes: !!step.only_outcomes,
+    ...(step.who !== undefined && { who: editorWho(step, agents)! }),
     ...(step.always_asks !== undefined && { always_asks: step.always_asks }),
     outcomes: step.outcomes.map(({ id, name, to }) => ({
       id,
