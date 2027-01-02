@@ -1,10 +1,13 @@
 //! Person-driven workflow work stays bound to the visit that its Chat started on.
 
+mod check;
 mod folder;
 mod step;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+pub use check::{CheckRecord, PlaceCheck};
+pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
 pub(crate) use step::is_step_run;
 pub use step::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
 
@@ -29,6 +32,19 @@ pub(crate) const MIGRATION: Migration = Migration {
         ),
     ],
 };
+
+pub(crate) const CHECKS: Migration = Migration {
+    id: "workflows.checks",
+    requires: &["workflows.agent-steps"],
+    apply: migrate_checks,
+    tables: &[],
+};
+
+fn migrate_checks(transaction: &Transaction<'_>) -> Result<(), Error> {
+    // What was linked on the ticket when the Agent of a check started.
+    crate::format::add_column_if_missing(transaction, "workflow_chat_work", "looked_at", "TEXT")?;
+    Ok(())
+}
 
 pub(crate) const AGENT_STEPS: Migration = Migration {
     id: "workflows.agent-steps",
@@ -145,9 +161,30 @@ pub(crate) fn bind(
     if latest.is_none_or(|visit| visit.id != expected_visit) {
         return Err(Error::TicketChanged(ticket.reference.clone()));
     }
+    let mut seen = None;
+    if let Some(place) = &ticket.place
+        && check::is_check(connection, ticket, &place.step.id, place.step.who.as_ref())?
+    {
+        let agent: Option<(String, String)> = connection
+            .query_row(
+                "SELECT agent_id, agent_name FROM chat_ticket_starts WHERE chat_id = ?1",
+                [chat],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((agent, name)) = agent
+            && check::authors(connection, &ticket.id)?.contains(&agent)
+        {
+            return Err(check::own_work(&name, &ticket.reference));
+        }
+        seen = Some(serde_json::to_string(&check::items(
+            connection, &ticket.id,
+        )?)?);
+    }
     connection.execute(
-        "INSERT INTO workflow_chat_work(chat_id, ticket_id, visit) VALUES (?1, ?2, ?3)",
-        params![chat, ticket.id, expected_visit],
+        "INSERT INTO workflow_chat_work(chat_id, ticket_id, visit, looked_at)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![chat, ticket.id, expected_visit, seen],
     )?;
     Ok(())
 }

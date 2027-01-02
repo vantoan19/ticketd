@@ -21,6 +21,7 @@ use crate::{
     Workspace, read_ticket, write_scope,
 };
 
+use super::check;
 use super::folder::{Preparation, Prepared, project_folder};
 
 /// The one step a run of a Workflow step has.
@@ -38,13 +39,17 @@ pub struct StepState {
     pub reference: String,
     // One stay of the ticket at the step. A start names it.
     pub visit: String,
-    // The ID of the step's Agent.
+    // The ID of the step's Agent, or of the one chosen for this start.
     pub agent: Option<String>,
     // The latest run of this visit, to stop it.
     pub run: Option<String>,
     // The Chat of this ticket and step, while there is one.
     pub chat_id: Option<String>,
     pub standing: Standing,
+    // Agents that can't check this ticket, having done work on it.
+    pub own_work: Vec<String>,
+    // A check runs checks in a folder without Git, where ticketd can't tell what changed.
+    pub unwatched: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -101,6 +106,10 @@ pub enum Reason {
     },
     // The step's Agent is deleted.
     AgentGone,
+    // The step's Agent did the work it would check.
+    OwnWork,
+    // A newer version was linked since the check.
+    Outdated,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -599,11 +608,34 @@ impl Workspace {
         else {
             return Ok(None);
         };
-        let agent = agent_of(place).map(|(agent, _)| agent.to_owned());
+        let configured = agent_of(place).map(|(agent, _)| agent.to_owned());
+        let is_check = check::is_check(
+            &self.connection,
+            &ticket,
+            &place.step.id,
+            place.step.who.as_ref(),
+        )?;
         let chat = step_chat(&self.connection, &ticket.id, &place.step.id)?.map(|(chat, _)| chat);
         let run = step_runs(&self.connection, "r.ticket_id = ?1", &ticket.id)?
             .into_iter()
             .find(|run| run.visit == visit.id);
+        let own_work = if is_check {
+            check::authors(&self.connection, &ticket.id)?
+        } else {
+            Vec::new()
+        };
+        let unwatched = match agent_of(place) {
+            Some((_, StepAccess::Check)) => project_folder(self, &ticket)?
+                .ok()
+                .flatten()
+                .is_some_and(|folder| !folder.ancestors().any(|at| at.join(".git").exists())),
+            _ => false,
+        };
+        // A check that passed an older version waits at its step to be made again.
+        let outdated = place
+            .check
+            .as_ref()
+            .is_some_and(|check| check.passed && check.outdated && check.step == place.step.id);
         let standing = match &run {
             Some(run) => match run.status.as_str() {
                 "queued" => Standing::InLine {
@@ -623,15 +655,22 @@ impl Workspace {
                     text: run.reason.clone().unwrap_or_default(),
                     reason: run.blocked.clone(),
                 },
+                _ if outdated => Standing::Waits {
+                    reason: Reason::Outdated,
+                },
                 _ => Standing::Open,
             },
-            None => match &agent {
+            None => match &configured {
+                Some(_) if outdated => Standing::Waits {
+                    reason: Reason::Outdated,
+                },
                 Some(agent) => Standing::Waits {
-                    reason: self.why(&ticket, agent)?,
+                    reason: self.why(&ticket, agent, &own_work)?,
                 },
                 None => Standing::Open,
             },
         };
+        let agent = run.as_ref().map(|run| run.agent.clone()).or(configured);
         let run = run.map(|run| run.id);
         Ok(Some(StepState {
             reference: ticket.reference.clone(),
@@ -640,15 +679,20 @@ impl Workspace {
             run,
             chat_id: chat,
             standing,
+            own_work,
+            unwatched,
         }))
     }
 
     /// Why the Agent of a step hasn't started.
-    fn why(&self, ticket: &Ticket, agent: &str) -> Result<Reason, Error> {
+    fn why(&self, ticket: &Ticket, agent: &str, own_work: &[String]) -> Result<Reason, Error> {
         match self.automation_agent(agent) {
             Err(Error::AutomationAgentNotFound(_)) => return Ok(Reason::AgentGone),
             Err(error) => return Err(error),
             Ok(_) => {}
+        }
+        if own_work.iter().any(|author| author == agent) {
+            return Ok(Reason::OwnWork);
         }
         Ok(match project_folder(self, ticket)? {
             Ok(_) => Reason::YouStart,
@@ -705,6 +749,11 @@ impl Workspace {
                 }
                 other => other?,
             };
+            if check::is_check(scope, &ticket, &place.step.id, place.step.who.as_ref())?
+                && check::authors(scope, &ticket.id)?.contains(&agent.id)
+            {
+                return Err(check::own_work(&agent.settings.name, &ticket.reference));
+            }
             if !runs_unattended(&agent) {
                 return Ok(StepStarted::YoursToDrive {
                     agent: agent.id,
@@ -763,6 +812,77 @@ impl Workspace {
                 .map(|(chat, _)| chat);
             let started = StepStarted::Runs { run, chat_id };
             write_scope::save_outcome(scope, request_id, &canonical, &started)?;
+            Ok(started)
+        })
+    }
+
+    /// The person asks for a check of the newer version. The ticket goes back to its
+    /// check step if it left it, and the Agent that checked starts again, unless
+    /// `agent` names another.
+    pub fn check_again(
+        &mut self,
+        request_id: &str,
+        start: &StartStep,
+    ) -> Result<StepStarted, Error> {
+        if request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        let canonical = serde_json::to_string(&("check_again", start))?;
+        self.in_write_scope(|workspace| {
+            if let Some(done) = write_scope::run(&workspace.connection, |scope| {
+                write_scope::replay_outcome(scope, request_id, &canonical)
+            })? {
+                return Ok(done);
+            }
+            let reference = &start.reference;
+            let (visit, checked_by) = write_scope::run(&workspace.connection, |scope| {
+                if !crate::workflows::outcomes::person_decides(scope, None)? {
+                    return Err(Error::ProjectStatus(
+                        "A person asks for a check again, in ticketd.".into(),
+                    ));
+                }
+                scope.editable_ticket(reference)?;
+                let ticket = read_ticket(scope, reference)?;
+                let (check, step) = ticket
+                    .place
+                    .as_ref()
+                    .filter(|place| {
+                        place
+                            .visit
+                            .as_ref()
+                            .is_some_and(|now| now.id == start.visit)
+                    })
+                    .and_then(|place| Some((place.check.clone()?, place.step.id.clone())))
+                    .filter(|(check, _)| check.passed && check.outdated)
+                    .ok_or_else(|| Error::TicketChanged(ticket.reference.clone()))?;
+                if step != check.step {
+                    edit(
+                        scope,
+                        reference,
+                        &TicketPatch {
+                            project_status: Some(check.step.clone()),
+                            ..Default::default()
+                        },
+                        Mode::CheckAgain,
+                    )?;
+                }
+                let visit = read_ticket(scope, reference)?
+                    .place
+                    .and_then(|place| place.visit)
+                    .ok_or_else(|| Error::TicketChanged(ticket.reference.clone()))?;
+                Ok((visit.id, check.agent_id))
+            })?;
+            let started = workspace.start_step(
+                &format!("{request_id}:start"),
+                &StartStep {
+                    reference: reference.clone(),
+                    visit,
+                    agent: start.agent.clone().or(checked_by),
+                },
+            )?;
+            write_scope::run(&workspace.connection, |scope| {
+                write_scope::save_outcome(scope, request_id, &canonical, &started)
+            })?;
             Ok(started)
         })
     }
@@ -891,6 +1011,8 @@ impl Workspace {
             write_scope::run(&self.connection, |scope| end(scope, run_id, Cause::MovedOn))?;
             return Ok(RunAction::Ended);
         };
+        // Taken before the folder is filled: what the Agent sees is at least this.
+        let seen = check::items(&self.connection, &ticket.id)?;
         let preparation = match self.automation_agent(&run.agent) {
             Err(Error::AutomationAgentNotFound(_)) => Preparation::Blocked(
                 Some(Reason::AgentGone),
@@ -907,10 +1029,15 @@ impl Workspace {
                 ),
             },
         };
-        self.in_write_scope(|workspace| workspace.begin_inside(run_id, preparation))
+        self.in_write_scope(|workspace| workspace.begin_inside(run_id, preparation, &seen))
     }
 
-    fn begin_inside(&mut self, run_id: &str, preparation: Preparation) -> Result<RunAction, Error> {
+    fn begin_inside(
+        &mut self,
+        run_id: &str,
+        preparation: Preparation,
+        seen: &[String],
+    ) -> Result<RunAction, Error> {
         let Some(run) = step_run(&self.connection, run_id)? else {
             return Err(Error::AutomationRunNotFound(run_id.to_owned()));
         };
@@ -925,6 +1052,16 @@ impl Workspace {
             end(&self.connection, run_id, Cause::MovedOn)?;
             return Ok(RunAction::Ended);
         };
+        let is_check = check::is_check(
+            &self.connection,
+            &ticket,
+            &place.step.id,
+            place.step.who.as_ref(),
+        )?;
+        if is_check && check::authors(&self.connection, &ticket.id)?.contains(&run.agent) {
+            let words = check::own_work(&run.agent_name, &ticket.reference).to_string();
+            return self.block(run_id, Some(Reason::OwnWork), words);
+        }
         let prepared = match preparation {
             Preparation::Blocked(reason, words) => return self.block(run_id, reason, words),
             Preparation::Ready(prepared) => prepared,
@@ -1015,18 +1152,21 @@ impl Workspace {
             params![ticket.id, run.step, run.agent, chat_id],
         )?;
         self.connection.execute(
-            "INSERT INTO workflow_chat_work (chat_id, ticket_id, visit, run_id, agent_id, agent_name)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO workflow_chat_work
+               (chat_id, ticket_id, visit, run_id, agent_id, agent_name, looked_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(chat_id) DO UPDATE SET ticket_id = excluded.ticket_id,
                visit = excluded.visit, run_id = excluded.run_id, agent_id = excluded.agent_id,
-               agent_name = excluded.agent_name, result_input = NULL, result_receipt = NULL",
+               agent_name = excluded.agent_name, looked_at = excluded.looked_at,
+               result_input = NULL, result_receipt = NULL",
             params![
                 chat_id,
                 ticket.id,
                 run.visit,
                 run_id,
                 run.agent,
-                agent.settings.name
+                agent.settings.name,
+                is_check.then(|| serde_json::to_string(seen)).transpose()?
             ],
         )?;
         self.connection.execute(
