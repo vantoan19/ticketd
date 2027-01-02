@@ -62,7 +62,7 @@ export function TemplatePreviewPage({
   meta: SettingsPageMeta;
   onBack: () => void;
   /** Said above the template, such as where an opened file came from. */
-  banner?: ReactNode;
+  banner?: (added: boolean) => ReactNode;
   /** More actions beside "Use this template". */
   actions?: ReactNode;
   others?: readonly Template[];
@@ -156,6 +156,21 @@ export function TemplatePreviewPage({
           </span>
         ) : (
           <span className="tpl-bar-action">
+            {added && (
+              <>
+                <span className="tpl-bar-added tpl-bar-long">
+                  Added to {added.where}
+                </span>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => void undo(added.id)}
+                >
+                  Undo
+                </Button>
+              </>
+            )}
             {actions}
             <Button
               type="button"
@@ -179,7 +194,7 @@ export function TemplatePreviewPage({
       ) : (
         <div className="tpl tpl-page">
           {failure && <FailureAlert failure={failure} />}
-          {banner}
+          {banner?.(Boolean(added))}
           <TemplateNeeds needs={added ? added.needs : needs} />
           <div className="tpl-lead">
             <p>{template.data.for}</p>
@@ -188,19 +203,6 @@ export function TemplatePreviewPage({
               {plural(counts.workflows, "workflow")} ·{" "}
               {plural(counts.agents, "Agent")}
             </p>
-            {added && (
-              <p>
-                Added to {added.where} ·{" "}
-                <Button
-                  type="button"
-                  variant="link"
-                  size="compact"
-                  onClick={() => void undo(added.id)}
-                >
-                  Undo
-                </Button>
-              </p>
-            )}
           </div>
           {added && (
             <div className="tpl-added">

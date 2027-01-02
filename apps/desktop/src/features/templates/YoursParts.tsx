@@ -28,10 +28,12 @@ export function YoursRows({
 export function OpenedFrom({
   name,
   template,
+  added,
   onKeep,
 }: {
   name: string;
   template: Template;
+  added: boolean;
   onKeep: () => void;
 }) {
   const { version } = JSON.parse(template.file) as { version: number };
@@ -40,7 +42,7 @@ export function OpenedFrom({
       <DesktopIcon name="FileText" />
       <p>
         Opened from <strong>{name}</strong>, version {version} by{" "}
-        {template.data.author}. Nothing was added yet.
+        {template.data.author}.{!added && " Nothing was added yet."}
       </p>
       <Button type="button" variant="outline" size="compact" onClick={onKeep}>
         Keep this template

@@ -37,6 +37,14 @@ const file = JSON.stringify({
 
 const link = "https://mori.invalid/team";
 
+const usedPreview = {
+  project_id: null,
+  items: [],
+  moves: [],
+  needs: [],
+  blocked: null,
+};
+
 /** The bridge, with the kept templates it remembers. */
 function bridge(
   opened: unknown = { kind: "read", file },
@@ -66,6 +74,14 @@ function bridge(
         return null;
       case "write_template_file":
         return null;
+      case "preview_template":
+        return usedPreview;
+      case "use_template":
+        return { kind: "applied", id: "used", preview: usedPreview };
+      case "agents_questions":
+        return [];
+      case "agent_list":
+        return [];
       default:
         throw new Error(`Unexpected command ${command}`);
     }
@@ -189,6 +205,29 @@ test("an opened file adds nothing until it is kept; yours can be shared, deleted
   expect(
     await screen.findByRole("button", { name: /Mori ships/ }),
   ).toBeTruthy();
+});
+
+test("after an opened file is added, the ready page stands in its place", async () => {
+  bridge();
+  open.mockResolvedValue("/tmp/mori.ticketd.json");
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Open a file…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Use this template" }),
+  );
+  fireEvent.click(
+    await within(screen.getByRole("dialog")).findByRole("button", {
+      name: "Use in Workspace",
+    }),
+  );
+
+  expect(
+    await screen.findByRole("heading", { name: "Your setup is ready" }),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Nothing was added yet/)).toBeNull();
+  expect(screen.queryByText(/Opened from/)).toBeNull();
+  expect(screen.queryByText(/Added to Workspace ·/)).toBeNull();
 });
 
 test("an opened file offers ticketd's own templates under it", async () => {

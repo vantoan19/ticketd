@@ -1267,6 +1267,10 @@
   order: 1;
   margin-inline-start: auto;
 }
+.tpl-bar-added {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
 .settings-panel-bar:has(> .tpl-bar-action) > .settings-panel-bar-end {
   margin-inline-start: 0px;
 }
