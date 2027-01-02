@@ -9702,6 +9702,8 @@ async fn chat_comment_verification_does_not_allocate_a_preview_or_renew_outside_
 async fn chat_comment_changed_after_preflight_refuses_send_and_queue() {
     let f = Fixture::new().await;
     let chat = f.chat().await;
+    f.wait_for_turn(&chat, ChatTurnState::Active).await;
+    assert!(f.core().chat_queue(&chat).unwrap().is_empty());
     let name = "notes.txt";
     let path = f.dir.path().join(name);
     std::fs::write(&path, "first\nsecond\n").unwrap();
