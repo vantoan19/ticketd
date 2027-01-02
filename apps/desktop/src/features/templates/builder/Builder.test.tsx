@@ -27,6 +27,26 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+// The rich editor takes its own test (`Builder.texts.test.tsx`); here a plain
+// box stands in for it, to see what the builder does with a change.
+vi.mock("@/features/markdown/LazyMarkdownEditor", () => ({
+  LazyMarkdownEditor: ({
+    label,
+    value,
+    onChange,
+  }: {
+    label: string;
+    value: string;
+    onChange: (text: string) => void;
+  }) => (
+    <textarea
+      aria-label={label}
+      value={value}
+      onChange={(event) => onChange(event.currentTarget.value)}
+    />
+  ),
+}));
+
 window.ResizeObserver = class {
   observe() {}
   unobserve() {}
@@ -173,12 +193,20 @@ test("every edit in the builder sends only the save of the draft", async () => {
   await openDraft(user);
   expect(bridge.calls.filter(([c]) => c === "save_template_draft")).toEqual([]);
 
-  // A step: its name, and when its Agent starts.
+  // A step: when its Agent starts, and what it may do.
   await user.click(screen.getByRole("button", { name: "Triage, Todo" }));
   let panel = screen.getByRole("complementary", { name: "Triage" });
   await user.click(within(panel).getByRole("radio", { name: "Automatic" }));
   await waitFor(() =>
     expect(saved().at(-1).workflows[0].steps[0].who.starts).toBe("automatic"),
+  );
+  // What it may do there, which whoever uses the template is asked to allow.
+  await user.click(within(panel).getByRole("combobox", { name: "Access" }));
+  await user.click(
+    await screen.findByRole("option", { name: "Edit files and run commands" }),
+  );
+  await waitFor(() =>
+    expect(saved().at(-1).workflows[0].steps[0].who.access).toBe("edit"),
   );
   await user.keyboard("{Escape}");
 
@@ -291,7 +319,10 @@ test("a save over a newer draft keeps both your change and its changes", async (
   await user.click(screen.getByRole("button", { name: "Add type" }));
   await user.click(await screen.findByRole("menuitem", { name: "New type" }));
   await waitFor(() => expect(saved()).toHaveLength(2));
-  expect(screen.getByRole("heading", { name: "Theirs" })).toBeTruthy();
+  expect(screen.getByRole("textbox", { name: "Template name" })).toHaveProperty(
+    "value",
+    "Theirs",
+  );
   const last = saved().at(-1);
   expect(last.name).toBe("Theirs");
   expect(last.types.map((one: { name: string }) => one.name)).toEqual([
