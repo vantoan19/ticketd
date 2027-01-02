@@ -42,6 +42,7 @@ export function dialogRows(preview: TemplatePreview) {
         label,
         added: words.format(added),
         yours: yours.length ? `You have ${words.format(yours)}` : "",
+        have: yours,
         count: added.length,
       },
     ];
