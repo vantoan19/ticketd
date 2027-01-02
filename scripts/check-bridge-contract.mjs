@@ -133,7 +133,8 @@ function check(writeCommands) {
     const codes = strings(source, /\bcode:\s*"([a-z_]+)"/g);
     if (
       file === "chats.rs" ||
-      /^chats[/\\]/.test(file) ||
+      // Today planning runs in Chats but rejects through the Today desktop API.
+      (/^chats[/\\]/.test(file) && basename(file) !== "planning.rs") ||
       basename(file).startsWith("chat_")
     )
       chatCodes.push(...codes);
