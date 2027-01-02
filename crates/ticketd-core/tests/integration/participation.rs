@@ -139,6 +139,8 @@ impl Fixture {
                     turn_id: turn.into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: format!("attempt-{}", request.id),
@@ -213,6 +215,93 @@ fn commenting_starts_nothing_and_every_send_shares_one_chat() {
 }
 
 #[test]
+fn a_chat_is_found_by_the_harness_it_runs_now_and_stays_the_discussions() {
+    let mut f = fixture();
+    let first = f.ask("request-1", "Can it charge twice?");
+    let own = f.workspace.agent(&f.agent).unwrap().runs_with.harness;
+    let own = own.as_str().to_owned();
+    let other = if own == "codex" {
+        "claude-code"
+    } else {
+        "codex"
+    };
+    let database = rusqlite::Connection::open(&f.path).unwrap();
+    let runs = |chat: &str, harness: &str| {
+        database
+            .execute(
+                "UPDATE chats SET harness = ?2 WHERE id = ?1",
+                [chat, harness],
+            )
+            .unwrap();
+    };
+    // As after a switch of Harness: the Chat no longer runs the Agent's own.
+    runs(&first.chat_id, other);
+
+    let second = f.ask("request-2", "And after a timeout?");
+
+    assert_ne!(second.chat_id, first.chat_id);
+    for chat in [&first.chat_id, &second.chat_id] {
+        assert_eq!(
+            f.workspace.chat_discussion(chat).unwrap().as_deref(),
+            Some(f.discussion.as_str())
+        );
+    }
+    // Two on one Harness: the one asked last goes on.
+    runs(&first.chat_id, &own);
+    let third = f.ask("request-3", "And offline?");
+    assert_eq!(third.chat_id, second.chat_id);
+    assert_eq!(f.chats(), 2);
+    // A question put into a Chat that is changing hands would only wait there.
+    f.workspace
+        .begin_chat_handover(&ticketd_core::BeginHandover {
+            cancel_restart: None,
+            request_id: "handover".into(),
+            chat_id: second.chat_id.clone(),
+            to: ticketd_core::HandoverTo {
+                harness: Some(other.to_owned()),
+                agent_id: Some(f.agent.clone()),
+                ..ticketd_core::HandoverTo::default()
+            },
+            timing: ticketd_core::HandoverTiming::Now,
+        })
+        .unwrap();
+    assert_eq!(f.ask("request-4", "Still there?").chat_id, first.chat_id);
+}
+
+#[test]
+fn the_chats_of_a_discussion_are_kept_when_its_table_changes() {
+    let mut f = fixture();
+    let asked = f.ask("request-1", "Can it charge twice?");
+    let Fixture {
+        _dir,
+        workspace,
+        path,
+        discussion,
+        ..
+    } = f;
+    drop(workspace);
+    // The table as an earlier version saved it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE earlier (discussion_id TEXT NOT NULL, harness TEXT NOT NULL,
+               chat_id TEXT NOT NULL UNIQUE, PRIMARY KEY (discussion_id, harness));
+             INSERT INTO earlier SELECT discussion_id, 'codex', chat_id FROM discussion_chats;
+             DROP TABLE discussion_chats;
+             ALTER TABLE earlier RENAME TO discussion_chats;
+             DELETE FROM workspace_migrations WHERE id = 'participation.chat_rows';",
+        )
+        .unwrap();
+
+    let workspace = Workspace::open(&path).unwrap();
+
+    assert_eq!(
+        workspace.chat_discussion(&asked.chat_id).unwrap(),
+        Some(discussion)
+    );
+}
+
+#[test]
 fn concurrent_first_sends_get_one_chat() {
     let f = fixture();
     let chats: Vec<String> = std::thread::scope(|scope| {
@@ -276,7 +365,7 @@ fn the_preview_is_what_the_host_is_given_and_keeps_quotes_apart_from_defaults() 
     else {
         panic!("addressed");
     };
-    assert_eq!(input.participant, f.agent);
+    assert_eq!(input.participant.as_ref(), Some(&f.agent));
     assert_eq!(input.sections, preview);
 }
 
@@ -412,7 +501,7 @@ fn words_typed_in_the_chat_are_not_held_when_the_source_changed_or_went_away() {
         else {
             panic!("typed words go on: {gone}");
         };
-        assert_eq!(input.participant, f.agent);
+        assert_eq!(input.participant.as_ref(), Some(&f.agent));
         assert!(input.sections[0].body.contains("Find duplicate charges."));
         let task: Vec<_> = input
             .sections
@@ -1418,7 +1507,7 @@ fn a_home_chat_is_addressed_with_its_agents_memories() {
         panic!("addressed");
     };
 
-    assert_eq!(input.participant, f.agent);
+    assert_eq!(input.participant.as_ref(), Some(&f.agent));
     assert_eq!(
         facts(&input),
         [(
@@ -1675,6 +1764,8 @@ fn a_published_answer_is_readable_at_the_source_until_the_chat_moves_on() {
                 turn_id: "turn-2".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             },
             ChatObservation::TurnEnded {
                 turn_id: "turn-2".into(),

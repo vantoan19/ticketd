@@ -204,7 +204,6 @@ export function SelectionAddToChatBar({
                           word: statusLabel(chat.status),
                           detail: null,
                         }}
-                        activity={chat.activity}
                         spinner
                       />
                     )}

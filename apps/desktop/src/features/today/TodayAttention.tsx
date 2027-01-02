@@ -336,8 +336,11 @@ export function TodayAttention({
           const todo = todos.find(
             ({ todo }) => todo.id === chat?.today_todo_id,
           );
+          // A waiting handoff asks nothing: the row keeps the Chat's own name.
           const title =
-            chat?.status.rank === "question" && chat.status.detail
+            chat?.status.rank === "question" &&
+            chat.status.detail &&
+            !chat.handoff_waits
               ? chat.status.detail
               : (answered && chat?.preview) || attentionTitle(held);
           const review = held.kind === "review" ? held.entries[0] : undefined;
@@ -438,7 +441,7 @@ export function TodayAttention({
                 : "Review"
               : chat?.status.rank === "approval"
                 ? "Decide"
-                : chat?.status.rank === "question"
+                : chat?.status.rank === "question" && !chat.handoff_waits
                   ? "Answer"
                   : answered
                     ? "Read"

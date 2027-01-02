@@ -392,3 +392,33 @@ test("a waiting visit appears once in Inbox and Today even when its Chat is also
     ),
   ).toEqual([]);
 });
+
+test("a planning Chat counts when its handoff waits for the person, not for a question", () => {
+  const planning = { ...chat("plan", "question", "T-AB1"), planning: true };
+  const shown = (row: ChatSummary) => {
+    const model = attention([], [row]);
+    return {
+      today: attentionRows(model, day, now, () => false).map(({ key }) => key),
+      inbox: projectInboxAttention(model, now).waitingChats.map(({ id }) => id),
+    };
+  };
+  expect(shown(planning)).toEqual({ today: [], inbox: [] });
+  expect(shown({ ...planning, handoff_waits: true })).toEqual({
+    today: ["chat:plan"],
+    inbox: ["plan"],
+  });
+});
+
+test("a handoff that waits at a usage limit is in the Inbox before the limit resets", () => {
+  const limited = {
+    ...chat("limit", "question", "T-AB1"),
+    problem: "usage_limit" as const,
+    limit_resets_at: Math.floor(now / 1000) + 3600,
+  };
+  const inbox = (row: ChatSummary) =>
+    projectInboxAttention(attention([], [row]), now).waitingChats.map(
+      ({ id }) => id,
+    );
+  expect(inbox(limited)).toEqual([]);
+  expect(inbox({ ...limited, handoff_waits: true })).toEqual(["limit"]);
+});

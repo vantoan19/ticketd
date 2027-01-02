@@ -378,14 +378,11 @@ fn first_message(
     if !place.step.says.is_empty() {
         message.push_str(&format!("\n\n{}", place.step.says));
     }
-    if let Some(kind) = &ticket.ticket_type {
-        let instructions: Option<String> = connection
-            .prepare_cached("SELECT instructions FROM ticket_types WHERE id = ?1")?
-            .query_row([&kind.id], |row| row.get(0))
-            .optional()?;
-        if let Some(instructions) = instructions.filter(|text| !text.trim().is_empty()) {
-            message.push_str(&format!("\n\n{}", instructions.trim()));
-        }
+    // The type's instructions, or the words its Project has instead.
+    if let Some(instructions) = &ticket.type_instructions
+        && !instructions.trim().is_empty()
+    {
+        message.push_str(&format!("\n\n{}", instructions.trim()));
     }
     message.push_str(&format!(
         "\n\nRead the ticket with `ticketd show {reference}`. Run it as `ticketd`, by that name, \

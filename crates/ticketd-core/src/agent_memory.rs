@@ -369,9 +369,11 @@ impl Workspace {
         new: NewAgentMemory,
     ) -> Result<AgentMemory, Error> {
         let home = self.home_chat_agent(chat_id)?.ok_or(Error::NoHomeChat)?;
-        let answering = self
-            .chat_participant(chat_id)?
-            .map(|participant| ParticipantKey::parse(&participant).agent_id.to_owned());
+        // Whoever is running now offers it; before a session says who, the one responsible.
+        let answering = match self.chat_participant(chat_id)? {
+            Some(participant) => Some(ParticipantKey::parse(&participant).agent_id.to_owned()),
+            None => self.chat_owner(chat_id)?.agent.map(|agent| agent.id),
+        };
         self.suggest_agent_memory(answering.as_deref().unwrap_or(&home), new)
     }
 

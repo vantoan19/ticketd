@@ -157,6 +157,7 @@ test("unpublished new-ticket content is core-retained and recovers after a faile
     false,
     expect.any(String),
     expect.any(Boolean),
+    {},
   );
   await waitFor(() =>
     expect(records.get("new-ticket")?.markdown).toEqual([
@@ -740,6 +741,7 @@ test("late retention completion cannot publish or replace newer typing before it
       false,
       expect.any(String),
       expect.any(Boolean),
+      {},
     ),
   );
   expect(records.get("new-ticket")?.payload).toMatchObject({ title: "Newer" });

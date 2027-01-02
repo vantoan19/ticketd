@@ -122,6 +122,52 @@ impl ReviewedConnectorTool {
     }
 }
 
+/// What holds for every tool of one kind in a service.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KindChoice {
+    Allow,
+    Ask,
+    Block,
+    // The tools of this kind differ.
+    Mixed,
+}
+
+/// The choice for each kind of tool. A kind the service has no tool of is empty.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolKindChoices {
+    pub read: Option<KindChoice>,
+    pub send: Option<KindChoice>,
+    pub change: Option<KindChoice>,
+    pub delete: Option<KindChoice>,
+}
+
+impl ToolKindChoices {
+    pub fn of(tools: impl IntoIterator<Item = (ToolKind, ToolChoice)>) -> Self {
+        let mut choices = Self::default();
+        for (kind, choice) in tools {
+            let choice = match choice {
+                ToolChoice::Allow => KindChoice::Allow,
+                ToolChoice::Ask => KindChoice::Ask,
+                ToolChoice::Block => KindChoice::Block,
+            };
+            let slot = match kind {
+                ToolKind::Read => &mut choices.read,
+                ToolKind::Send => &mut choices.send,
+                ToolKind::Change => &mut choices.change,
+                ToolKind::Delete => &mut choices.delete,
+            };
+            *slot = Some(match *slot {
+                Some(other) if other != choice => KindChoice::Mixed,
+                _ => choice,
+            });
+        }
+        choices
+    }
+}
+
 /// The local revision distinguishes a tool from its replacement or a new connection.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -185,6 +231,42 @@ pub(super) fn current_choice(db: &Connection, key: &ConnectorToolKey) -> Result<
         .map_or(ToolChoice::Block, |row| {
             choice(key.kind, row.choice.as_deref(), row.review.as_deref())
         }))
+}
+
+/// Every tool in use on this computer with the choice that applies to it now, in order
+/// of service and tool name.
+pub(crate) fn active_choices(
+    db: &Connection,
+) -> Result<Vec<(ConnectorToolKey, ToolChoice)>, Error> {
+    let mut query = db.prepare(
+        "SELECT connector, tool, kind, revision, choice, review FROM connector_tool_settings
+         WHERE active ORDER BY connector, tool",
+    )?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(connector, tool, kind, revision, selected, review)| {
+            let kind: ToolKind = serde_json::from_value(kind.into())?;
+            let choice = choice(kind, selected.as_deref(), review.as_deref());
+            let key = ConnectorToolKey {
+                connector,
+                tool,
+                kind,
+                revision,
+            };
+            Ok((key, choice))
+        })
+        .collect()
 }
 
 pub(crate) fn setting_for_review(

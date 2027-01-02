@@ -64,6 +64,13 @@ impl SessionContext {
         }
     }
 
+    /// The session was told of the Chat's records and its guide another way.
+    pub(super) fn told(&mut self, links: Option<String>, silent_seq: Option<i64>) {
+        self.delivered = links.map(Into::into);
+        self.seen_silent_seq = silent_seq;
+        self.guide_given = true;
+    }
+
     pub(super) fn guide_given(&self) -> bool {
         self.guide_given
     }

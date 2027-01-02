@@ -45,6 +45,7 @@ import { ComposerDraft, type SaveResult } from "@/features/chats/drafts";
 import { useAgentChat } from "@/features/chats/agent-chat-context";
 import { ContinuesNotice } from "@/features/chats/ContinuesNotice";
 import { AgentRecipientPicker } from "@/features/chats/AgentRecipientPicker";
+import type { AgentChoice } from "@/features/chats/recipient";
 import {
   linuxClipboardPickerType,
   readLinuxClipboardImage,
@@ -85,6 +86,7 @@ export function Composer({
   mentions,
   context,
   turnRecipient,
+  addressed,
   queue,
   above,
   onSend,
@@ -132,6 +134,15 @@ export function Composer({
    * Harness. Absent while no turn runs.
    */
   turnRecipient?: string | null | undefined;
+  /** Who a handoff makes the next message for, in place of the draft's pick. */
+  addressed?:
+    | {
+        agent: AgentChoice | null;
+        /** Picked and not sent: sending is the handoff. */
+        picked: boolean;
+        onPick: (agent: AgentChoice | null) => void;
+      }
+    | undefined;
   /** Shown at the top of the box above quotes and the text input. */
   queue?: ReactNode;
   /** Shown inside the box above the text, such as quotes added to the Chat. */
@@ -191,17 +202,23 @@ export function Composer({
   const answers = useSyncExternalStore(questions.subscribe, questions.snapshot);
   const answer = answeringQuestion ? answers.get(answeringQuestion) : undefined;
   // An answer goes to whoever asked, never to the draft's recipient.
-  const recipient = answeringQuestion ? null : chosen;
+  const recipient = answeringQuestion
+    ? null
+    : addressed
+      ? addressed.agent
+      : chosen;
   const agents = mentions?.agents;
   // An Agent on another Chat app takes a new message, never a queued one.
-  const elsewhere = recipient
-    ? mentions?.elsewhere?.find((agent) => agent.id === recipient.id)
-    : undefined;
+  const elsewhere =
+    recipient && !addressed
+      ? mentions?.elsewhere?.find((agent) => agent.id === recipient.id)
+      : undefined;
   const continuing = queueEdits.length === 0 ? elsewhere : undefined;
   const unavailable = Boolean(
     recipient &&
     agents &&
     !continuing &&
+    !addressed &&
     !agents.some((agent) => agent.id === recipient.id),
   );
   const text = answeringQuestion ? (answer?.text ?? "") : draftText;
@@ -278,6 +295,7 @@ export function Composer({
   // Then they are enough to send. Files or an answer go without them.
   const comments =
     commentsWait &&
+    !addressed &&
     !answeringQuestion &&
     items.length === 0 &&
     plain({ queueEdits, notes, recipient, skipped, tokens });
@@ -285,12 +303,14 @@ export function Composer({
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
     ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
-    : addressedControls(
-        own,
-        recipient?.id ?? null,
-        answeringQuestion ? undefined : turnRecipient,
-        !unavailable,
-      );
+    : addressed
+      ? own
+      : addressedControls(
+          own,
+          recipient?.id ?? null,
+          answeringQuestion ? undefined : turnRecipient,
+          !unavailable,
+        );
   const state =
     waiting || transfer !== null
       ? {
@@ -313,9 +333,10 @@ export function Composer({
       item.state === "ready" ? [item.content] : [],
     );
     // Comments that wait on the Design beside this Chat go with the words of the
-    // ordinary Send; anything else goes as it would without them.
+    // ordinary Send. A picked or waiting handoff owns its own send and queue.
     const take =
       design &&
+      !addressed &&
       !selected.length &&
       !answeringQuestion &&
       action === primary &&
@@ -340,7 +361,11 @@ export function Composer({
       draft.save("send", () => take(message), false);
       return;
     }
-    const to = answeringQuestion ? undefined : current.recipient?.id;
+    // A handoff says by itself who the message is for.
+    const to =
+      answeringQuestion || addressed?.picked
+        ? undefined
+        : current.recipient?.id;
     // Words no Agent answers are given nothing to leave out.
     const leftOut = answeredBy && !unavailable ? current.skipped : [];
     draft.save(
@@ -523,12 +548,14 @@ export function Composer({
           {shownRecipient && (
             <AgentRecipientPicker
               recipient={shownRecipient}
-              chosen={Boolean(recipient)}
+              chosen={Boolean(recipient) && !addressed}
               choices={agents}
               elsewhere={mentions?.elsewhere}
               elsewhereRefused={queueEdits.length > 0}
               disabled={busy}
-              onPick={(agent) => draft.setRecipient(agent)}
+              onPick={(agent) =>
+                addressed ? addressed.onPick(agent) : draft.setRecipient(agent)
+              }
               {...(discussion &&
                 attachments !== NO_ATTACHMENTS && {
                   onAttach: () => filePicker.current?.click(),

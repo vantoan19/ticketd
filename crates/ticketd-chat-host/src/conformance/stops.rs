@@ -17,13 +17,15 @@
 //! assertions are the same for every harness, so a harness that leaves something running
 //! fails here whatever its protocol looks like.
 
+use std::time::Duration;
+
 use ticketd_core::{
-    ChatInteractionState, ChatItem, ChatSubAgentState, ChatSubAgentStopper, ChatToolState,
-    ChatTurnState,
+    BackgroundTaskState, BeginHandover, ChatInteractionState, ChatItem, ChatSubAgentState,
+    ChatSubAgentStopper, ChatToolState, ChatTurnState, HandoverPhase, HandoverTiming, HandoverTo,
 };
 
-use crate::host_script::{Builder, Fixture, HostScript, fixture};
-use crate::{HostError, InteractionAnswer};
+use crate::host_script::{Builder, Fixture, HostScript, fixture, hold_chat};
+use crate::{HostError, InteractionAnswer, OutstandingKind, Release};
 
 /// What the person does, in order, to bring a Chat to the moment they press Stop.
 #[derive(Clone, Copy)]
@@ -488,9 +490,266 @@ async fn stop_one_leaves_only_that_one_stopped(declared: Declared) {
     }
 }
 
+/// What the person does to release the Chat for someone else.
+async fn hold(h: &HostScript, request: &str) {
+    hand_off(h, request, HandoverTiming::AfterTurn).await;
+}
+
+/// The same, with the timing the person picked.
+async fn hand_off(h: &HostScript, request: &str, timing: HandoverTiming) {
+    let harness = h.core().chat(h.chat_id()).unwrap().harness;
+    let other = if harness == "codex" {
+        "antigravity"
+    } else {
+        "codex"
+    };
+    let begin = BeginHandover {
+        cancel_restart: None,
+        request_id: request.to_owned(),
+        chat_id: h.chat_id().to_owned(),
+        to: HandoverTo {
+            harness: Some(other.to_owned()),
+            ..HandoverTo::default()
+        },
+        timing,
+    };
+    hold_chat(h.host(), h.core(), begin).await;
+}
+
+/// Asks for the release. A program that is closed exits once its input does.
+async fn release(h: &mut HostScript) -> Release {
+    let (host, chat) = (h.host().clone(), h.chat_id().to_owned());
+    let mut answer = tokio::spawn(async move { host.release(&chat).await });
+    let answer = tokio::select! {
+        answer = &mut answer => answer,
+        true = h.harness_input_closed() => {
+            h.lose_process(0).await;
+            answer.await
+        }
+    };
+    h.settle().await;
+    answer.unwrap().unwrap()
+}
+
+fn outstanding(release: &Release, kind: OutstandingKind) -> usize {
+    release
+        .outstanding
+        .iter()
+        .filter(|work| work.kind == kind)
+        .count()
+}
+
+/// Release names the Turn and every sub-agent while they run, closing nothing. The
+/// person's Stop ends them and the handoff keeps waiting; the release then closes the
+/// program and leaves nothing running.
+async fn release_names_what_runs_then_leaves_nothing_running(declared: Declared) {
+    let mut h = reach(&declared.in_turn).await;
+    hold(&h, "while it runs").await;
+
+    let running = release(&mut h).await;
+    assert_eq!(
+        outstanding(&running, OutstandingKind::Turn),
+        1,
+        "{running:?}"
+    );
+    assert_eq!(
+        outstanding(&running, OutstandingKind::SubAgent),
+        declared.in_turn.running,
+        "{running:?}"
+    );
+    assert!(
+        running
+            .outstanding
+            .iter()
+            .all(|work| !work.title.is_empty())
+    );
+    assert!(h.live().await.running);
+
+    h.stop().await;
+    h.play_all().await;
+    // Claude Code may go on by itself for a moment after a sub-agent ends.
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert!(!h.live().await.running, "the harness process still runs");
+}
+
+/// A child and a Background task at once, both named, then ending on their own.
+#[tokio::test(start_paused = true)]
+async fn release_waits_for_sub_agents_and_a_background_task_of_claude() {
+    let mut h = HostScript::claude()
+        .process([
+            fixture!("claude", "handshake"),
+            fixture!("claude", "release_with_background"),
+        ])
+        .start();
+    h.send(CLAUDE_PROMPT).await;
+    for mark in [
+        "the SDK took the input",
+        "the turn ended",
+        "a sub-agent works after the turn ended",
+        "two sub-agents and a command work",
+    ] {
+        h.play_to(mark).await;
+    }
+    hold(&h, "after the Turn").await;
+
+    let running = release(&mut h).await;
+    assert_eq!(
+        outstanding(&running, OutstandingKind::SubAgent),
+        2,
+        "{running:?}"
+    );
+    let task = running
+        .outstanding
+        .iter()
+        .find(|work| work.kind == OutstandingKind::BackgroundTask)
+        .expect("the command");
+    assert_eq!((task.title.as_str(), task.stoppable), ("npm test", true));
+
+    h.play_to("everything ended").await;
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert!(!h.live().await.running);
+}
+
+/// Stop and review: the handoff stops what runs by itself, and once that has ended
+/// the program is closed and the review is open.
+async fn stop_and_review_ends_what_runs(declared: Declared) {
+    let mut h = reach(&declared.in_turn).await;
+    hand_off(&h, "stop", HandoverTiming::Stop).await;
+
+    h.play_all().await;
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert_stopped_by_the_person(&h);
+    assert_in_review(&h);
+}
+
+fn assert_in_review(h: &HostScript) {
+    let open = h.core().open_chat_handover(h.chat_id()).unwrap();
+    assert_eq!(
+        open.map(|handover| handover.phase),
+        Some(HandoverPhase::Review)
+    );
+}
+
+fn task_states(h: &HostScript) -> Vec<BackgroundTaskState> {
+    h.core()
+        .chat_background_tasks(h.chat_id())
+        .unwrap()
+        .into_iter()
+        .map(|task| task.state)
+        .collect()
+}
+
+/// A child and a Background task at once: one Stop asks both to end.
+#[tokio::test(start_paused = true)]
+async fn stop_and_review_ends_sub_agents_and_a_background_task_of_claude() {
+    let mut h = HostScript::claude()
+        .process([
+            fixture!("claude", "handshake"),
+            fixture!("claude", "stop_and_review"),
+        ])
+        .start();
+    h.send(CLAUDE_PROMPT).await;
+    h.play_to("the SDK took the input").await;
+    h.play_to("two sub-agents run in the turn").await;
+
+    hand_off(&h, "stop", HandoverTiming::Stop).await;
+    h.play_all().await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_nothing_runs(&h).await;
+    assert_stopped_by_the_person(&h);
+    assert_eq!(task_states(&h), [BackgroundTaskState::Stopped]);
+    assert_in_review(&h);
+}
+
+/// A child ended and left its command running: the Stop asks Codex to end it.
+#[tokio::test(start_paused = true)]
+async fn stop_and_review_ends_a_command_a_sub_agent_of_codex_left() {
+    let mut h = HostScript::codex()
+        .process([
+            fixture!("codex", "handshake"),
+            fixture!("codex", "background_child_chat_stop"),
+        ])
+        .start();
+    h.send("Start a sub-agent to run the slow check, and wait for it")
+        .await;
+    h.play_to("the sub-agent ended while its command runs")
+        .await;
+
+    hand_off(&h, "stop", HandoverTiming::Stop).await;
+    h.play_all().await;
+    h.pass(Duration::from_secs(15)).await;
+
+    assert_eq!(release(&mut h).await.outstanding, []);
+    h.finish().await;
+    assert_eq!(task_states(&h), [BackgroundTaskState::Stopped]);
+    assert_in_review(&h);
+}
+
+/// Antigravity cannot stop a task alone: it is named until the person stops
+/// everything, which closes the program.
+#[tokio::test(start_paused = true)]
+async fn stop_everything_ends_a_task_of_antigravity() {
+    let mut h = HostScript::antigravity()
+        .process([fixture!("antigravity", "background_command")])
+        .start();
+    h.send("Start a slow command and carry on.").await;
+    h.play_to("the prompt was written").await;
+    h.play_to("the prompt replied while the command runs").await;
+
+    hand_off(&h, "stop", HandoverTiming::Stop).await;
+    let running = release(&mut h).await;
+    assert_eq!(
+        running
+            .outstanding
+            .iter()
+            .map(|work| (work.kind, work.stoppable))
+            .collect::<Vec<_>>(),
+        [(OutstandingKind::BackgroundTask, false)]
+    );
+
+    let (host, chat) = (h.host().clone(), h.chat_id().to_owned());
+    let mut answer = tokio::spawn(async move { host.stop_handover_work(&chat, "all").await });
+    let left = tokio::select! {
+        left = &mut answer => left,
+        true = h.harness_input_closed() => {
+            h.lose_process(0).await;
+            answer.await
+        }
+    };
+    h.settle().await;
+
+    assert_eq!(left.unwrap().unwrap().outstanding, []);
+    assert_eq!(task_states(&h), [BackgroundTaskState::Stopped]);
+    assert_in_review(&h);
+}
+
 macro_rules! stops {
     ($harness:ident) => {
         mod $harness {
+            #[tokio::test(start_paused = true)]
+            async fn stop_and_review_ends_what_runs() {
+                super::stop_and_review_ends_what_runs(super::$harness()).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn release_names_what_runs_then_leaves_nothing_running() {
+                super::release_names_what_runs_then_leaves_nothing_running(super::$harness()).await;
+            }
+
             #[tokio::test(start_paused = true)]
             async fn stop_in_a_turn_leaves_nothing_running() {
                 super::stop_in_a_turn_leaves_nothing_running(super::$harness()).await;

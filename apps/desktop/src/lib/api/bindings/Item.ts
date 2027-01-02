@@ -6,6 +6,9 @@ import type { ChatMessageNote } from "./ChatMessageNote";
 import type { ChatStep } from "./ChatStep";
 import type { ConnectorApprovalView } from "./ConnectorApprovalView";
 import type { FileView } from "./FileView";
+import type { HandoverName } from "./HandoverName";
+import type { HandoverParty } from "./HandoverParty";
+import type { HandoverUnconfirmed } from "./HandoverUnconfirmed";
 import type { PlanStepView } from "./PlanStepView";
 import type { RequestOption } from "./RequestOption";
 import type { RequestPart } from "./RequestPart";
@@ -23,7 +26,11 @@ steer: boolean,
 /**
  * What ticketd added for the harness, when it did.
  */
-note?: ChatMessageNote, } | { "kind": "response", id: string, at: string, text: string, state: string, turn_id: string | null,
+note?: ChatMessageNote,
+/**
+ * Set when a handoff sent this and nobody knows whether it arrived.
+ */
+handoff?: HandoverUnconfirmed, } | { "kind": "response", id: string, at: string, text: string, state: string, turn_id: string | null,
 /**
  * The sub-agent whose words these are; absent for the main agent's.
  */
@@ -56,6 +63,15 @@ owner?: string, } | { "kind": "turn",
  * `turn:` and the turn's id, apart from the id of its end marker.
  */
 id: string, at: string, turn_id: string, started_at: string, ended_at: string | null,
+/**
+ * The Harness that ran it, whatever the Chat is on now.
+ */
+harness?: HandoverName,
+/**
+ * The name of the model that answered it; absent while it runs and when it was
+ * never told.
+ */
+model?: string,
 /**
  * `active`, `completed`, `stopped` (by the person), `quit` (ticketd stopped it),
  * `failed` or `lost` (contact was lost, so how it ended is unknown).
@@ -128,7 +144,11 @@ count?: number,
 /**
  * A turn that failed at the provider's usage limit: a stop, not a failure.
  */
-usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
+usage_limit?: boolean, } | { "kind": "session", id: string, at: string, history: string, count: number, } | { "kind": "handover", id: string, at: string, handover_id: string, from: HandoverParty, to: HandoverParty,
+/**
+ * How many parts went with the message.
+ */
+parts: number, } | { "kind": "sub_agent", id: string, at: string, turn_id: string | null, owner?: string,
 /**
  * The sub-agent this is a run of; its record is in `ChatState.sub_agents`.
  */

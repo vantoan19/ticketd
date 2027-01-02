@@ -175,3 +175,36 @@ async fn force_quitting_the_host_closes_every_process_in_the_tree() {
     host.kill().await.unwrap();
     assert_tree_closed(sockets);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_wait_returns_only_when_nothing_is_left_in_the_programs_group() {
+    use std::os::unix::process::CommandExt;
+
+    let mut command = Command::new("/bin/sleep");
+    command.arg("30");
+    let mut child = OwnedChild::spawn(command).unwrap();
+    let program = i32::try_from(child.id().unwrap()).unwrap();
+    let group = rustix::process::getpgid(rustix::process::Pid::from_raw(program)).unwrap();
+    // A member this test has not reaped yet: killed, and still in the group.
+    let mut member = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(group.as_raw_pid())
+        .spawn()
+        .unwrap();
+
+    child.start_kill().unwrap();
+    for _ in 0..2 {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), child.wait())
+                .await
+                .is_err()
+        );
+    }
+    member.wait().unwrap();
+
+    tokio::time::timeout(WAIT, child.wait())
+        .await
+        .unwrap()
+        .unwrap();
+}

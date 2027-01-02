@@ -96,6 +96,7 @@ function plainCause(
     case "project_archived":
       return message.trim();
     case "disk_nearly_full":
+    case "chat_handover_pending":
       return sentence(message);
     case "project_source_host_mismatch":
     case "project_checkout_required":
@@ -282,6 +283,7 @@ function nextStep(code: ReportedFailureCode): FailureDescription["action"] {
       return "choose_another";
     case "automation_run_automation_deleted":
     case "automation_unfinished":
+    case "chat_handover_pending":
     case "question_queue_full":
     case "forbidden":
     case "drive_unconfigured":

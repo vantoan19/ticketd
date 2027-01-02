@@ -94,6 +94,8 @@ impl Start {
                         attempt_id: attempt.clone(),
                     },
                     ChatObservation::TurnStarted {
+                        harness: None,
+                        native_session_id: None,
                         turn_id: turn.clone(),
                         native_turn_id: None,
                         origin: None,

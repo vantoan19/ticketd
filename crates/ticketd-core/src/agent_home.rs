@@ -64,6 +64,8 @@ pub struct AgentChats {
     /// The Chat app the Agent runs with, such as `codex`.
     pub harness: String,
     pub chat_ids: Vec<String>,
+    /// Those that were handed over and are this Agent's now, whoever else took part.
+    pub responsible_for: Vec<String>,
 }
 
 fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error> {
@@ -85,7 +87,10 @@ fn read_home(connection: &Connection, agent_id: &str) -> Result<AgentHome, Error
     })
 }
 
-fn home_agent_of(connection: &Connection, chat_id: &str) -> Result<Option<String>, Error> {
+pub(crate) fn home_agent_of(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Option<String>, Error> {
     Ok(connection
         .prepare_cached("SELECT agent_id FROM agent_home_chats WHERE chat_id = ?1")?
         .query_row([chat_id], |row| row.get(0))
@@ -127,6 +132,10 @@ impl Workspace {
             }
             drop(rows);
             drop(statement);
+            let mut responsible: HashMap<String, Vec<String>> = HashMap::new();
+            for (agent_id, chat_id) in crate::chats::handover::handed_over(&workspace.connection)? {
+                responsible.entry(agent_id).or_default().push(chat_id);
+            }
             // Participants are opaque IDs to Chat; only saved Agents are listed.
             let mut agents_stmt = workspace.connection.prepare_cached(
                 "SELECT id, name, COALESCE(chat_harness, harness)
@@ -147,6 +156,7 @@ impl Workspace {
                     },
                 )?;
                 chats.push(AgentChats {
+                    responsible_for: responsible.remove(&id).unwrap_or_default(),
                     agent_id: id,
                     name: row.get(1)?,
                     harness: harness.as_str().to_owned(),
@@ -218,6 +228,13 @@ impl Workspace {
             let Some(agent_id) = home_agent_of(connection, chat_id)? else {
                 return Ok(None);
             };
+            // Whoever a handover gave the Chat to gets none of these.
+            if crate::chats::handover::accepted_owner(connection, chat_id)?
+                .and_then(|owner| owner.agent_id)
+                .is_some_and(|owner| owner != agent_id)
+            {
+                return Ok(None);
+            }
             let agent = crate::agents::read_agent(connection, &agent_id)?;
             // Writing to a String cannot fail.
             let mut text = format!(
