@@ -6,7 +6,7 @@ use serde::Serialize;
 use ticketd_core::chat_line_comments::{self, LineComment, LineCommentContent, LineCommentRead};
 use ticketd_core::{
     Chat, ChatArchive, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview,
-    ChatRecording, ClickedChatFileConsent, RefreshableChatFilePreview,
+    ChatRecording, ClickedChatFileConsent, RefreshableChatFilePreview, chat_file_comment_revision,
     preview_clicked_chat_file_with_refresh, preview_local_chat_file_with_refresh,
     preview_picked_file,
 };
@@ -98,6 +98,11 @@ impl FilePreviewReceipt {
             ChatLocalFilePreview::Text { .. }
                 | ChatLocalFilePreview::Csv { .. }
                 | ChatLocalFilePreview::Html { .. }
+                | ChatLocalFilePreview::Word { .. }
+                | ChatLocalFilePreview::Pdf { .. }
+                | ChatLocalFilePreview::Spreadsheet { .. }
+                | ChatLocalFilePreview::Image { .. }
+                | ChatLocalFilePreview::Svg { .. }
         ) {
             Some(self.source.comment_revision())
         } else {
@@ -387,14 +392,14 @@ impl Chats {
         Ok(addressed)
     }
 
-    fn read_line_comment_file(
+    fn comment_file_receipt(
         &self,
         chat: &Chat,
         generation: u64,
         path: &str,
         revision: &str,
-    ) -> Outcome<Option<LineCommentContent>> {
-        let receipt = lock(&self.restore_state)
+    ) -> Option<FilePreviewReceipt> {
+        lock(&self.restore_state)
             .file_previews
             .iter()
             .rev()
@@ -405,12 +410,51 @@ impl Chats {
                     && entry.requested_path == path
                     && entry.source.comment_revision() == revision
             })
-            .cloned();
+            .cloned()
+    }
+
+    fn read_line_comment_file(
+        &self,
+        chat: &Chat,
+        generation: u64,
+        path: &str,
+        revision: &str,
+    ) -> Outcome<Option<LineCommentContent>> {
+        let receipt = self.comment_file_receipt(chat, generation, path, revision);
         let content = LineCommentContent::file(
             Path::new(&chat.execution_folder),
             Path::new(path),
             receipt.as_ref().map(|entry| &entry.source),
         )?;
+        self.require_current_comment_receipt(receipt)?;
+        Ok(content)
+    }
+
+    pub fn check_file_comment_revision(
+        &self,
+        chat_id: &str,
+        path: &str,
+        revision: &str,
+    ) -> Outcome<()> {
+        let generation = lock(&self.restore_state).generation;
+        let chat = self.preview_chat(chat_id, generation)?;
+        let receipt = self.comment_file_receipt(&chat, generation, path, revision);
+        let current = chat_file_comment_revision(
+            Path::new(&chat.execution_folder),
+            Path::new(path),
+            receipt.as_ref().map(|entry| &entry.source),
+        );
+        self.require_current_comment_receipt(receipt)?;
+        self.validate_preview_chat(&chat, generation)?;
+        if current.ok().flatten().as_deref() != Some(revision) {
+            return Err(stale(
+                "The original file changed or is unavailable. Open it and add the comment again, or remove the comment.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn require_current_comment_receipt(&self, receipt: Option<FilePreviewReceipt>) -> Outcome<()> {
         // A closed or updated receipt cannot authorize delivery of an outside source.
         if let Some(receipt) = receipt
             && !lock(&self.restore_state)
@@ -420,7 +464,7 @@ impl Chats {
         {
             return Err(stale("The file preview expired. Open the file again."));
         }
-        Ok(content)
+        Ok(())
     }
 
     pub fn preview_clicked_file(

@@ -38,6 +38,7 @@ import { extensionLabel } from "./file-words";
 import { PreviewLoading, PreviewState } from "./PreviewState";
 import { DockedViewBar } from "./docked-view-bar";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import { WordsReview, type WordSelection } from "./WordsReview";
 import { FitValue } from "./FitValue";
 import { hasPanOverflow, useDragPan } from "./use-drag-pan";
 
@@ -94,6 +95,7 @@ export function PdfStage({
   capturePosition,
   readingPosition,
   placing,
+  onWordComment,
 }: StageSource<Uint8Array> & {
   /** Bumped by Retry: the PDF is read again. */
   attempt: number;
@@ -104,6 +106,7 @@ export function PdfStage({
   capturePosition?: CapturePdfPosition | undefined;
   readingPosition?: PdfReadingPosition | undefined;
   placing?: PdfPlacing | undefined;
+  onWordComment?: ((page: number, words: WordSelection) => void) | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -185,6 +188,7 @@ export function PdfStage({
       capturePosition={capturePosition}
       readingPosition={readingPosition}
       placing={placing}
+      onWordComment={onWordComment}
     />
   );
 }
@@ -196,6 +200,7 @@ function PdfPages({
   capturePosition,
   readingPosition,
   placing,
+  onWordComment,
 }: {
   document: PdfDocument;
   scrollerRef: RefObject<HTMLElement | null>;
@@ -203,6 +208,7 @@ function PdfPages({
   capturePosition: CapturePdfPosition | undefined;
   readingPosition: PdfReadingPosition | undefined;
   placing: PdfPlacing | undefined;
+  onWordComment: ((page: number, words: WordSelection) => void) | undefined;
 }) {
   const { pages } = document;
   const columnRef = useRef<HTMLDivElement>(null);
@@ -431,6 +437,16 @@ function PdfPages({
 
   return (
     <>
+      {onWordComment && (
+        <WordsReview
+          sticky
+          label={`Words on page ${page}`}
+          read={async () =>
+            (await document.text(page - 1)).map((run) => run.text).join(" ")
+          }
+          onComment={(words) => onWordComment(page, words)}
+        />
+      )}
       <div
         ref={columnRef}
         className="attachment-pdf"

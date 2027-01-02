@@ -346,11 +346,11 @@ impl ChatFilePreviewReceipt {
     }
 }
 
-pub(in crate::chats) fn read_line_comment_file(
+pub(super) fn read_comment_file(
     folder: &Path,
     path: &Path,
     receipt: Option<&ChatFilePreviewReceipt>,
-) -> Result<Option<(String, String)>, Error> {
+) -> Result<Option<(ChatFilePreviewReceipt, Vec<u8>)>, Error> {
     let (source, bytes) = if let Some(receipt) = receipt {
         let Some(bytes) = receipt.read_unchanged() else {
             return Ok(None);
@@ -368,6 +368,17 @@ pub(in crate::chats) fn read_line_comment_file(
             return Ok(None);
         }
         (source, bytes)
+    };
+    Ok(Some((source, bytes)))
+}
+
+pub(in crate::chats) fn read_line_comment_file(
+    folder: &Path,
+    path: &Path,
+    receipt: Option<&ChatFilePreviewReceipt>,
+) -> Result<Option<(String, String)>, Error> {
+    let Some((source, bytes)) = read_comment_file(folder, path, receipt)? else {
+        return Ok(None);
     };
     Ok(match preview_local_bytes(&source.path, bytes) {
         ChatLocalFilePreview::Text { text }

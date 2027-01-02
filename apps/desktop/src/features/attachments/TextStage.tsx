@@ -19,6 +19,7 @@ import {
 } from "react";
 import { TextWrap } from "@/lib/icons";
 import { CsvSheet } from "./CsvSheet";
+import { Sheets } from "@/features/artifacts/sheet/Sheets";
 import { parseCsv } from "./csv-table";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,7 @@ export function TextStage({
   views,
   editedLines,
   lineActions,
+  onCellComment,
   showEarlier,
   newerLines,
 }: StageSource<string> & {
@@ -133,6 +135,7 @@ export function TextStage({
   views?: ReactNode;
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
+  onCellComment?: ComponentProps<typeof Sheets>["onComment"];
   showEarlier?: ReactNode;
   newerLines?: boolean | undefined;
 }) {
@@ -212,6 +215,7 @@ export function TextStage({
       views={views}
       editedLines={editedLines}
       lineActions={lineActions}
+      onCellComment={onCellComment}
       showEarlier={showEarlier}
       newerLines={newerLines}
     />
@@ -222,9 +226,12 @@ export function TextStage({
  * A CSV file read whole opens as a table, with its text one click (or Find) away;
  * every other file is its lines.
  */
-function TextViews(
-  props: Omit<ComponentProps<typeof TextLines>, "startFinding">,
-) {
+function TextViews({
+  onCellComment,
+  ...props
+}: Omit<ComponentProps<typeof TextLines>, "startFinding"> & {
+  onCellComment?: ComponentProps<typeof Sheets>["onComment"];
+}) {
   const { name, index, scope, keysRef } = props;
   const table = useMemo(
     () =>
@@ -232,6 +239,18 @@ function TextViews(
         ? parseCsv(index.text)
         : null,
     [name, index, scope.partial],
+  );
+  const sheets = useMemo(
+    () =>
+      table && [
+        {
+          name: name.replace(/\.[^.]+$/, ""),
+          rows: [table.head, ...table.rows],
+          truncated: false,
+          drawings: false,
+        },
+      ],
+    [name, table],
   );
   const [view, setView] = useState<"table" | "text" | "find">("table");
   const sheet = table !== null && view === "table";
@@ -266,7 +285,12 @@ function TextViews(
       </span>
     </ViewBarGroup>
   );
-  return sheet ? (
+  return sheet && sheets && onCellComment ? (
+    <>
+      <Sheets name={name} sheets={sheets} onComment={onCellComment} />
+      <ViewBar label="Table">{views}</ViewBar>
+    </>
+  ) : sheet ? (
     <CsvSheet name={name} table={table} views={views} />
   ) : (
     <TextLines {...props} views={views} startFinding={view === "find"} />

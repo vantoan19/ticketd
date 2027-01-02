@@ -172,6 +172,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
         "chat_has_local_file"
             | "chat_preview_local_file"
             | "chat_validate_line_comments"
+            | "chat_check_file_comment_revision"
             | "chat_preview_clicked_file"
             | "pick_file_preview"
             | "chat_attachment_zip_entry"
@@ -437,10 +438,12 @@ mod tests {
             assert!(!window_may_call(label, "chat_refresh_file"));
             assert!(!window_may_call(label, "chat_close_file_preview"));
             assert!(!window_may_call(label, "chat_validate_line_comments"));
+            assert!(!window_may_call(label, "chat_check_file_comment_revision"));
         }
         assert!(window_may_call("main", "chat_refresh_file"));
         assert!(window_may_call("main", "chat_close_file_preview"));
         assert!(window_may_call("main", "chat_validate_line_comments"));
+        assert!(window_may_call("main", "chat_check_file_comment_revision"));
     }
 
     #[test]

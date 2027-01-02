@@ -38,6 +38,13 @@ vi.mock("@/lib/api/workspace-id", () => ({
   readWorkspaceId: async () => "file-stage-test-workspace",
 }));
 
+Element.prototype.scrollIntoView ??= () => {};
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 afterEach(() => {
   clearQuoteDrafts();
   cleanup();
@@ -2200,3 +2207,136 @@ test("a Word document shows inert page content and its accessible picture", asyn
   expect(screen.getByText("<script>bad()</script>")).toBeTruthy();
   expect(document.querySelector("script")).toBeNull();
 });
+
+test.each(["csv", "xlsx"])(
+  "keyboard marks working %s cells for a Chat draft",
+  async (extension) => {
+    const user = userEvent.setup();
+    const filename = `orders.${extension}`;
+    const tab = {
+      kind: "file",
+      key: "orders",
+      title: filename,
+      path: filename,
+      preview: true,
+    } as const;
+    show(tab, {
+      previewLocalFile: async () =>
+        extension === "csv"
+          ? {
+              kind: "csv",
+              text: "Name,Units,Price\nPears,12,8\nOranges,7,4",
+              revision: "orders-revision",
+            }
+          : {
+              kind: "spreadsheet",
+              content: {
+                kind: "workbook",
+                sheets: [
+                  {
+                    id: 1,
+                    name: "Orders",
+                    rows: [
+                      ["Name", "Units", "Price"],
+                      ["Pears", "12", "8"],
+                      ["Oranges", "7", "4"],
+                    ],
+                    truncated: false,
+                    drawings: false,
+                  },
+                ],
+              },
+              revision: "orders-revision",
+            },
+    });
+    (await screen.findByRole("gridcell", { name: "A1, Name" })).focus();
+    await user.keyboard(
+      "{ArrowRight}{ArrowDown}{Shift>}{ArrowRight}{ArrowDown}{/Shift}",
+    );
+    const add = screen.getByRole("button", { name: "Comment on B2:C3" });
+    add.focus();
+    await user.keyboard("{Enter}");
+    await user.type(
+      screen.getByRole("textbox", { name: "Comment on B2:C3" }),
+      "Check these prices",
+    );
+    await user.keyboard("{Enter}");
+    expect(quoteDraft("current-chat")).toEqual([
+      expect.objectContaining({
+        source: expect.stringContaining("B2:C3"),
+        text: "Check these prices",
+      }),
+    ]);
+  },
+);
+
+test.each(["html", "docx"])(
+  "selected %s words keep their text in the draft",
+  async (extension) => {
+    const user = userEvent.setup();
+    const filename = `report.${extension}`;
+    show(
+      {
+        kind: "file",
+        key: "report",
+        title: filename,
+        path: filename,
+        preview: true,
+      },
+      {
+        previewLocalFile: async () =>
+          extension === "html"
+            ? {
+                kind: "html",
+                text: "<h1>Change this heading</h1><script>Hidden code</script>",
+                revision: "report-revision",
+              }
+            : {
+                kind: "word",
+                page: {
+                  blocks: [
+                    {
+                      kind: "paragraph",
+                      heading: 1,
+                      content: [{ kind: "text", text: "Change this heading" }],
+                    },
+                  ],
+                  pictures: [],
+                },
+                revision: "report-revision",
+              },
+      },
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Select words" }),
+    );
+    const words = screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: `Words in ${filename}`,
+    });
+    expect(words.value.trim()).toBe("Change this heading");
+    words.setSelectionRange(0, 11);
+    fireEvent.select(words);
+    await user.click(
+      screen.getByRole("button", { name: "Comment on selected words" }),
+    );
+    const comment = screen.getByRole("textbox", {
+      name: "Comment on selected words",
+    });
+    await user.type(comment, "Use clearer words");
+    await user.keyboard("{Enter}");
+    expect(quoteDraft("current-chat")).toEqual([
+      expect.objectContaining({
+        text: "Use clearer words",
+        selection: expect.objectContaining({
+          source: {
+            kind: "file",
+            path: filename,
+            revision: "report-revision",
+          },
+          location: { kind: "words", page: null, start: 0, end: 11 },
+          excerpt: "Change this",
+        }),
+      }),
+    ]);
+  },
+);

@@ -605,12 +605,14 @@ const pixelCoordinate = z.number().int().min(0).max(4096);
 export const pictureComparisonSchema = z
   .object({
     same: z.boolean(),
-    region: z.tuple([
-      pixelCoordinate,
-      pixelCoordinate,
-      pixelCoordinate.min(1),
-      pixelCoordinate.min(1),
-    ]).nullable(),
+    region: z
+      .tuple([
+        pixelCoordinate,
+        pixelCoordinate,
+        pixelCoordinate.min(1),
+        pixelCoordinate.min(1),
+      ])
+      .nullable(),
   })
   .nullable();
 export type PictureComparison = z.infer<typeof pictureComparisonSchema>;
@@ -2214,6 +2216,11 @@ export interface ChatClient {
   ): Promise<PictureComparison>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  checkFileCommentRevision(
+    chatId: string,
+    path: string,
+    revision: string,
+  ): Promise<void>;
   validateLineComments(
     chatId: string,
     comments: LineCommentAnchor[],

@@ -22,6 +22,7 @@ export function Sheets({
   renderOriginal,
   entry,
   onPlace,
+  onComment,
   sheets,
 }: {
   name: string;
@@ -29,6 +30,7 @@ export function Sheets({
   renderOriginal?: (() => ReactNode) | undefined;
   entry?: ViewerPlace | undefined;
   onPlace?: ((place: ViewerPlace) => void) | undefined;
+  onComment?: ((sheet: string, range: string) => void) | undefined;
   sheets: SheetData[];
 }) {
   const [state, setState] = useState(() => enter(sheets, entry));
@@ -121,19 +123,21 @@ export function Sheets({
             ))}
           </div>
         )}
-        {marks && (
+        {(marks || onComment) && (
           <span className="sheet-comment">
             <Button
               variant="ghost"
               size="compact"
-              onClick={() =>
-                marks.pick({
-                  kind: "cells",
-                  sheet_id: sheet.id ?? null,
-                  sheet: sheet.name,
-                  range,
-                })
-              }
+              onClick={() => {
+                if (onComment) onComment(sheet.name, range);
+                else
+                  marks?.pick({
+                    kind: "cells",
+                    sheet_id: sheet.id ?? null,
+                    sheet: sheet.name,
+                    range,
+                  });
+              }}
             >
               <DesktopIcon name="MessageSquarePlus" />
               Comment on {range}

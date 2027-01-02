@@ -1437,6 +1437,15 @@
   width: auto;
   min-height: 0;
 }
+.attachment-preview-stage[data-text]
+  .attachment-preview-canvas:has(> .sheet-viewer) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: stretch;
+  width: auto;
+  min-height: 0;
+}
 .attachment-sheet {
   flex: 1 1 0;
   min-width: 0;

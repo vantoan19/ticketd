@@ -347,6 +347,7 @@ const LAZY_ASYNC_METHODS = [
   "hasLocalFile",
   "previewLocalFile",
   "validateLineComments",
+  "checkFileCommentRevision",
   "previewArchiveEntry",
   "refreshFile",
   "closeFilePreview",

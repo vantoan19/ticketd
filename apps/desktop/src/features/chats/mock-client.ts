@@ -1790,6 +1790,7 @@ export function createMockChatClient(
     },
     hasLocalFile: async () => false,
     previewLocalFile: async () => ({ kind: "unsupported" }),
+    checkFileCommentRevision: async () => {},
     validateLineComments: async (_id, _comments, recipient) =>
       recipient ?? null,
     previewArchiveEntry: async () => ({ kind: "unsupported" }),

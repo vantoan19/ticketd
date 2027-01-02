@@ -9510,6 +9510,53 @@ async fn chat_comment_revision_is_scoped_and_survives_a_fresh_read() {
 }
 
 #[tokio::test]
+async fn a_table_comment_checks_the_exact_working_file_revision() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("prices.csv");
+    std::fs::write(&path, "Item,Price\nPears,8").unwrap();
+    let name = path.to_str().unwrap();
+    let preview = serde_json::to_value(
+        f.chats
+            .preview_clicked_file(&chat, name, |_| false)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let revision = preview["revision"].as_str().unwrap();
+    let count = lock(&f.chats.restore_state).file_previews.len();
+
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_ok()
+    );
+    assert!(
+        f.chats
+            .check_file_comment_revision(&other, name, revision)
+            .is_err()
+    );
+    assert_eq!(lock(&f.chats.restore_state).file_previews.len(), count);
+
+    std::fs::write(&path, "Item,Price\nPears,9").unwrap();
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_err()
+    );
+
+    f.chats
+        .close_file_preview(&chat, preview["refresh_id"].as_str().unwrap());
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn chat_comment_verification_does_not_allocate_a_preview_or_renew_outside_access() {
     use ticketd_core::chat_line_comments::LineComment;
 

@@ -240,7 +240,7 @@ pub use files::{
     ChatFilePatch, ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison,
     ChatLocalFilePreview, ChatPatch, ChatRecording, CheckedChatFile, ClickedChatFileConsent,
     GitChanges, GitComparisonScope, PickedLocalFilePreview, RefreshableChatFilePreview,
-    ZipPreviewEntry, checked_chat_file, preview_clicked_chat_file,
+    ZipPreviewEntry, chat_file_comment_revision, checked_chat_file, preview_clicked_chat_file,
     preview_clicked_chat_file_with_refresh, preview_heic, preview_local_chat_file_with_refresh,
     preview_picked_file, read_zip_entry, read_zip_listing, recorded_diffs,
 };
