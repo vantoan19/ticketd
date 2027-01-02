@@ -31,22 +31,22 @@ const SERVICES: [(&str, Option<PluginConnectorId>); 4] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplateNeedKind {
-    /// The app an Agent runs with.
+    // The app an Agent runs with.
     App,
-    /// A service the Agents are told about.
+    // A service the Agents are told about.
     Service,
 }
 
-/// Something the template's Agents use that may not be ready on this computer.
+// Something the template's Agents use that may not be ready on this computer.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TemplateNeed {
     pub kind: TemplateNeedKind,
-    /// The app's key, or the service's name.
+    // The app's key, or the service's name.
     pub name: String,
-    /// Who can't use it until it is ready.
+    // Who can't use it until it is ready.
     pub agents: Vec<String>,
-    /// Whether anyone could tell that it isn't ready.
+    // Whether anyone could tell that it isn't ready.
     pub checked: bool,
 }
 

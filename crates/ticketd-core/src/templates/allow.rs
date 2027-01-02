@@ -13,19 +13,19 @@ use super::{TemplateWriter, refusal};
 const ALLOW: &str = "let_agents_start";
 const UNDO: &str = "undo_let_agents_start";
 
-/// The most one Agent gets in a Workflow.
+// The most one Agent gets in a Workflow.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMayDo {
     pub agent_id: String,
     pub name: String,
     pub access: StepAccess,
-    /// Starts when a ticket arrives; otherwise a person starts it.
+    // Starts when a ticket arrives; otherwise a person starts it.
     pub by_itself: bool,
 }
 
-/// A Workflow whose Agents still wait for a yes: one doesn't start here yet, or can
-/// only read where its step asks for more.
+// A Workflow whose Agents still wait for a yes: one doesn't start here yet, or can
+// only read where its step asks for more.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentsQuestion {
@@ -37,7 +37,7 @@ pub struct AgentsQuestion {
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentsAllowed {
-    /// Takes the answer back.
+    // Takes the answer back.
     pub id: String,
     pub workflows: Vec<AgentsQuestion>,
 }

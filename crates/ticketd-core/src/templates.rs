@@ -92,7 +92,7 @@ pub struct TemplatePreview {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     pub setup: Option<SetupPreview>,
-    /// What the template's Agents use that may not be ready here.
+    // What the template's Agents use that may not be ready here.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<TemplateNeed>,
@@ -115,7 +115,7 @@ pub struct UsedTemplate {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
-    /// The new Workflows, whose Agents can be asked about.
+    // The new Workflows, whose Agents can be asked about.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub workflows: Vec<String>,
