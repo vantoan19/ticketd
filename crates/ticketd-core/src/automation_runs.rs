@@ -1063,29 +1063,41 @@ impl Workspace {
         // Read first: with every slot taken or nothing queued, nothing is written.
         // One the person started never waits for a place, but takes one.
         let full = limit == 0 || running_count(&self.connection)? >= limit;
-        let by_hand = format!("{QUEUED_RUNS} AND r.by_hand = 1");
-        let waiting = if full { by_hand.as_str() } else { QUEUED_RUNS };
+        // Agents at steps also wait for their blockers and for whoever works there.
+        let ready = format!(
+            "{QUEUED_RUNS} AND NOT ({})",
+            crate::workflow_runs::blocked_sql()
+        );
+        let by_hand = format!("{ready} AND r.by_hand = 1");
+        let waiting = if full { &by_hand } else { &ready };
         if !self.connection.prepare_cached(waiting)?.exists([])? {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let mut ids = transaction
-                .prepare_cached(&format!(
-                    "{QUEUED_RUNS} AND r.by_hand = 1 ORDER BY r.event_id, r.rowid"
-                ))?
-                .query_map([], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let slots = limit.saturating_sub(running_count(transaction)? + ids.len());
-            ids.extend(
-                transaction
-                    .prepare_cached(&format!(
-                        "{QUEUED_RUNS} AND r.by_hand = 0 ORDER BY r.event_id, r.rowid LIMIT ?1"
-                    ))?
-                    .query_map([slots], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?,
-            );
+            let mut ids = Vec::new();
+            for hand in [1, 0] {
+                ids.extend(
+                    transaction
+                        .prepare_cached(&format!(
+                            "{ready} AND r.by_hand = ?1 ORDER BY r.event_id, r.rowid"
+                        ))?
+                        .query_map([hand], |row| Ok((row.get::<_, String>(0)?, hand == 1)))?
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
+            }
             let mut started = Vec::new();
-            for id in ids {
+            for (id, by_hand) in ids {
+                // One the person started never waits for a place, but takes one.
+                if !by_hand && running_count(transaction)? >= limit {
+                    break;
+                }
+                // Asked again: one started a moment ago may be at work on its ticket.
+                if !transaction
+                    .prepare_cached(&format!("{ready} AND r.id = ?1"))?
+                    .exists([&id])?
+                {
+                    continue;
+                }
                 transaction.execute(
                     &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
                     [&id],

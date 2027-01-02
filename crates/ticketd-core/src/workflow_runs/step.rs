@@ -11,6 +11,7 @@ use crate::automation_agents::{AutomationAgent, AutomationAgentTools};
 use crate::automation_endings::{Cause, end};
 use crate::automation_run_machine::{RunEnd, StepOutcome};
 use crate::automation_runs::{DISMISSED, NOW};
+use crate::{Project, TicketWorkAction};
 use crate::automations::{AutomationDefinition, Step, StepAction};
 use crate::chats::{ChatLink, ChatLinkKind, NewChat, create_chat_in};
 use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
@@ -23,11 +24,10 @@ use crate::{
 
 use super::check;
 use super::folder::{Preparation, Prepared, project_folder};
+use super::start::{self, UNDO_SECONDS};
 
 /// The one step a run of a Workflow step has.
 const WORK: &str = "work";
-/// How long a start waits, and how long a run lasts once its ticket moved on.
-const UNDO_SECONDS: i64 = 5;
 /// An Agent that edits gets these where it has the usual limits of any Agent.
 const EDIT_TURNS: (u32, u32) = (40, 200);
 const EDIT_MINUTES: (u32, u32) = (20, 60);
@@ -70,6 +70,15 @@ pub enum Standing {
     // It starts as soon as this is over.
     InLine {
         behind: Behind,
+        // The Chats that hold the ticket's folder, by name.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<Vec<String>>"))]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holders: Vec<String>,
+    },
+    // Another computer says that its Agent works on it.
+    WorkingElsewhere {
+        computer: String,
+        since: String,
     },
     // It won't start by itself. What helps is the app's to offer.
     Waits {
@@ -90,6 +99,14 @@ pub enum Standing {
 pub enum Behind {
     // The five seconds in which Undo still keeps it from starting.
     Undo,
+    // Two Agents work at once, and both places are taken.
+    Places,
+    // Open blockers.
+    Blockers,
+    // Another Agent works on this ticket, in a run or a Chat.
+    AgentAtWork,
+    // Something else holds the ticket's folder.
+    Folder,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -117,6 +134,19 @@ pub enum Reason {
     // The Agent's app isn't set up on this computer.
     AppMissing {
         app: String,
+    },
+    // It starts by itself, but not on this computer.
+    OffHere,
+    // Three starts at this step without the person in between.
+    TooOften,
+    // An Agent made the ticket, and what that Agent made waits.
+    MadeByAgent,
+    // The ticket is in the Trash.
+    Trashed,
+    ProjectArchived,
+    // The Chats that hold the ticket's folder, by name.
+    FolderHeld {
+        chats: Vec<String>,
     },
 }
 
@@ -178,6 +208,42 @@ fn driven_mode(access: StepAccess, harness: &str) -> Option<&'static str> {
     })
 }
 
+/// What one read of many tickets learns once.
+struct Seen<'a> {
+    projects: Vec<Project>,
+    checkouts: std::cell::RefCell<std::collections::HashMap<String, bool>>,
+    app_ready: &'a dyn Fn(&str) -> bool,
+}
+
+impl Seen<'_> {
+    fn folder(&self, ticket: &Ticket) -> Option<&Project> {
+        let id = ticket.project_id.as_ref()?;
+        self.projects.iter().find(|project| &project.id == id)
+    }
+
+    fn folder_missing(&self, ticket: &Ticket) -> bool {
+        ticket.project_id.is_some()
+            && self
+                .folder(ticket)
+                .is_none_or(|project| !std::path::Path::new(&project.path).is_dir())
+    }
+
+    /// The Project's folder is here and holds no Git checkout.
+    fn without_git(&self, ticket: &Ticket) -> bool {
+        let Some(project) = self.folder(ticket) else {
+            return false;
+        };
+        *self
+            .checkouts
+            .borrow_mut()
+            .entry(project.path.clone())
+            .or_insert_with(|| {
+                let folder = std::path::Path::new(&project.path);
+                folder.is_dir() && !folder.ancestors().any(|dir| dir.join(".git").exists())
+            })
+    }
+}
+
 /// A run that belongs to a step, as its row says.
 struct StepRun {
     id: String,
@@ -190,6 +256,8 @@ struct StepRun {
     outcome: Option<String>,
     asked: bool,
     started_at: Option<String>,
+    not_before: Option<String>,
+    by_hand: bool,
     agent: String,
     agent_name: String,
     access: StepAccess,
@@ -202,7 +270,7 @@ struct StepRun {
 const STEP_RUNS: &str = "SELECT r.id, r.ticket_id, r.step_id, r.status, r.visit, r.reason,
        r.attention_cleared, r.outcome, r.asked, r.started_at, s.agent_id,
        COALESCE(r.owner_name, 'Agent'), s.access, s.worktree_id, s.head, s.baseline,
-       s.reason
+       s.reason, r.not_before, r.by_hand
   FROM automation_runs r JOIN workflow_step_runs s ON s.run_id = r.id";
 
 fn step_runs(connection: &Connection, filter: &str, value: &str) -> Result<Vec<StepRun>, Error> {
@@ -222,6 +290,8 @@ fn step_runs(connection: &Connection, filter: &str, value: &str) -> Result<Vec<S
                     outcome: row.get(7)?,
                     asked: row.get(8)?,
                     started_at: row.get(9)?,
+                    not_before: row.get(17)?,
+                    by_hand: row.get(18)?,
                     agent: row.get(10)?,
                     agent_name: row.get(11)?,
                     access: StepAccess::Read,
@@ -281,7 +351,7 @@ fn step_chat(
 
 /// The Agent as a step runs it. One set to an app that cannot work alone keeps an
 /// earlier app for its Automations; at a step it is the app the person chose.
-fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
+pub(super) fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
     let mut agent = crate::automation_agents::read_one(connection, id)?;
     let chosen = connection
         .prepare_cached("SELECT chat_harness, chat_model FROM automation_agents WHERE id = ?1")?
@@ -300,7 +370,7 @@ fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Erro
     Ok(agent)
 }
 
-fn runs_unattended(agent: &AutomationAgent) -> bool {
+pub(super) fn runs_unattended(agent: &AutomationAgent) -> bool {
     find_descriptor(HARNESS_DESCRIPTORS, agent.settings.harness.as_str())
         .is_some_and(|app| matches!(app.unattended, UnattendedSupport::Supported(_)))
 }
@@ -471,7 +541,7 @@ fn first_message(
     Ok(message)
 }
 
-fn definition(name: &str, agent: &str, folder: Option<String>) -> AutomationDefinition {
+pub(super) fn definition(name: &str, agent: &str, folder: Option<String>) -> AutomationDefinition {
     AutomationDefinition {
         name: name.to_owned(),
         trigger: None,
@@ -654,16 +724,22 @@ impl Workspace {
     }
 
     /// The same, for a caller that knows which apps can run on this computer.
-    /// `app_ready` is asked about an Agent's app by its key.
+    /// `app_ready` is asked about an Agent's app by its key. A Board asks about
+    /// hundreds of tickets: Projects are listed and their folders looked at once.
     pub fn step_states_with(
         &self,
         references: &[String],
         app_ready: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<StepState>, Error> {
         self.read(|_| {
+            let seen = Seen {
+                projects: self.list_projects()?,
+                checkouts: Default::default(),
+                app_ready,
+            };
             let mut states = Vec::with_capacity(references.len());
             for reference in references {
-                if let Some(state) = self.step_state(reference, app_ready)? {
+                if let Some(state) = self.step_state(reference, &seen)? {
                     states.push(state);
                 }
             }
@@ -671,11 +747,7 @@ impl Workspace {
         })
     }
 
-    fn step_state(
-        &self,
-        reference: &str,
-        app_ready: &dyn Fn(&str) -> bool,
-    ) -> Result<Option<StepState>, Error> {
+    fn step_state(&self, reference: &str, seen: &Seen<'_>) -> Result<Option<StepState>, Error> {
         let ticket = read_ticket(&self.connection, reference)?;
         let Some((place, visit)) = ticket
             .place
@@ -710,20 +782,40 @@ impl Workspace {
             .as_ref()
             .map(|run| run.agent.clone())
             .or_else(|| configured.clone());
+        let archived = ticket.project_id.as_ref().is_some_and(|id| {
+            seen.projects
+                .iter()
+                .any(|project| &project.id == id && project.archived)
+        });
         let standing = match &run {
+            _ if agent.is_some() && ticket.trashed => Standing::Waits {
+                reason: Reason::Trashed,
+            },
+            _ if agent.is_some() && archived => Standing::Waits {
+                reason: Reason::ProjectArchived,
+            },
             Some(run) => match run.status.as_str() {
-                "queued" => Standing::InLine {
-                    behind: Behind::Undo,
-                },
+                "queued" => self.in_line(run)?,
                 "running" | "taken_over" if run.outcome.is_none() => Standing::Working {
                     since: run.started_at.clone().unwrap_or_default(),
                     driven: run.status == "taken_over",
                 },
+                // It was never started: this is why.
+                "needs_attention" if run.started_at.is_none() && run.blocked.is_some() => {
+                    match &run.blocked {
+                        Some(reason) => Standing::Waits {
+                            reason: reason.clone(),
+                        },
+                        None => Standing::Open,
+                    }
+                }
                 // The person stopped it: there is nothing to report.
                 "needs_attention" if run.attention_cleared && run.blocked.is_none() => {
                     Standing::Waits {
                         reason: match &agent {
-                            Some(agent) => self.why(&ticket, agent, &own_work, app_ready)?,
+                            Some(agent) => {
+                                self.why(&ticket, &place.step.id, agent, &own_work, seen)?
+                            }
                             None => Reason::YouStart,
                         },
                     }
@@ -731,7 +823,7 @@ impl Workspace {
                 "needs_attention" => Standing::Stopped {
                     text: run.reason.clone().unwrap_or_default(),
                     reason: match (&run.blocked, &agent) {
-                        (None, Some(agent)) => self.app_missing(agent, app_ready)?,
+                        (None, Some(agent)) => self.app_missing(agent, seen)?,
                         (blocked, _) => blocked.clone(),
                     },
                 },
@@ -744,19 +836,18 @@ impl Workspace {
                 Some(_) if outdated => Standing::Waits {
                     reason: Reason::Outdated,
                 },
-                Some(agent) => Standing::Waits {
-                    reason: self.why(&ticket, agent, &own_work, app_ready)?,
+                Some(agent) => match start::elsewhere(&self.connection, &ticket.id, &visit.since)? {
+                    Some((computer, since)) => Standing::WorkingElsewhere { computer, since },
+                    None => Standing::Waits {
+                        reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                    },
                 },
                 None => Standing::Open,
             },
         };
         let run = run.map(|run| run.id);
         let checks = agent_of(place).is_some_and(|(_, access)| access == StepAccess::Check);
-        let unchecked = checks
-            && project_folder(self, &ticket)?
-                .ok()
-                .flatten()
-                .is_some_and(|folder| !folder.ancestors().any(|dir| dir.join(".git").exists()));
+        let unchecked = checks && seen.without_git(&ticket);
         Ok(Some(StepState {
             reference: ticket.reference.clone(),
             visit: visit.id.clone(),
@@ -770,17 +861,37 @@ impl Workspace {
         }))
     }
 
-    fn app_missing(
-        &self,
-        agent: &str,
-        app_ready: &dyn Fn(&str) -> bool,
-    ) -> Result<Option<Reason>, Error> {
+    /// What a queued run waits behind.
+    fn in_line(&self, run: &StepRun) -> Result<Standing, Error> {
+        let early: bool = self
+            .connection
+            .prepare_cached(&format!("SELECT COALESCE(?1 > {NOW}, 0)"))?
+            .query_row([&run.not_before], |row| row.get(0))?;
+        let mut holders = Vec::new();
+        let behind = match &run.blocked {
+            Some(Reason::FolderHeld { chats }) => {
+                holders.clone_from(chats);
+                Behind::Folder
+            }
+            _ if early => Behind::Undo,
+            _ => match start::waits_for(&self.connection, &run.id)? {
+                (true, _) => Behind::Blockers,
+                (_, true) => Behind::AgentAtWork,
+                // The runner takes it at its next look.
+                _ if run.by_hand => Behind::Undo,
+                _ => Behind::Places,
+            },
+        };
+        Ok(Standing::InLine { behind, holders })
+    }
+
+    fn app_missing(&self, agent: &str, seen: &Seen<'_>) -> Result<Option<Reason>, Error> {
         let app = match step_agent(&self.connection, agent) {
             Ok(agent) => agent.settings.harness,
             Err(Error::AutomationAgentNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        Ok((!app_ready(app.as_str())).then(|| Reason::AppMissing {
+        Ok((!(seen.app_ready)(app.as_str())).then(|| Reason::AppMissing {
             app: app.as_str().to_owned(),
         }))
     }
@@ -789,25 +900,39 @@ impl Workspace {
     fn why(
         &self,
         ticket: &Ticket,
+        step: &str,
         agent: &str,
         own_work: &[String],
-        app_ready: &dyn Fn(&str) -> bool,
+        seen: &Seen<'_>,
     ) -> Result<Reason, Error> {
-        match step_agent(&self.connection, agent) {
+        let agent_now = match step_agent(&self.connection, agent) {
             Err(Error::AutomationAgentNotFound(_)) => return Ok(Reason::AgentGone),
             Err(error) => return Err(error),
-            Ok(_) => {}
-        }
+            Ok(agent) => agent,
+        };
         if own_work.iter().any(|author| author == agent) {
             return Ok(Reason::OwnWork);
         }
-        if let Some(reason) = self.app_missing(agent, app_ready)? {
+        if let Some(reason) = self.app_missing(agent, seen)? {
             return Ok(reason);
         }
-        Ok(match project_folder(self, ticket)? {
-            Ok(_) => Reason::YouStart,
-            Err(_) => Reason::FolderMissing,
-        })
+        if seen.folder_missing(ticket) {
+            return Ok(Reason::FolderMissing);
+        }
+        let automatic: bool = self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM workflow_steps WHERE status_id = ?1
+                    AND json_extract(who, '$.starts') = 'by_itself')",
+            )?
+            .query_row([step], |row| row.get(0))?;
+        Ok(
+            if automatic && runs_unattended(&agent_now) && !start::on_here(&self.connection, step)? {
+                Reason::OffHere
+            } else {
+                Reason::YouStart
+            },
+        )
     }
 
     /// The person starts the Agent of a ticket's step. It begins after five seconds,
@@ -1015,6 +1140,12 @@ impl Workspace {
         let prepared = match self.prepare_step_folder(&ticket, access)? {
             Preparation::Ready(prepared) => prepared,
             Preparation::Blocked(_, words) => return Err(Error::AutomationRun(words)),
+            Preparation::Held(chats) => {
+                return Err(Error::AutomationRun(format!(
+                    "{} is working in the ticket's folder. Start again when it is done.",
+                    chats.join(" and ")
+                )));
+            }
         };
         let agent = for_step(agent, access);
         Ok(Some(DrivenStep {
@@ -1235,6 +1366,12 @@ impl Workspace {
             write_scope::run(&self.connection, |scope| end(scope, run_id, Cause::MovedOn))?;
             return Ok(RunAction::Ended);
         };
+        if !run.by_hand && !self.still_allowed(&run, &ticket)? {
+            return Ok(RunAction::Ended);
+        }
+        let Some(run) = step_run(&self.connection, run_id)? else {
+            return Err(Error::AutomationRunNotFound(run_id.to_owned()));
+        };
         // Taken before the folder is filled: what the Agent sees is at least this.
         let seen = check::items(&self.connection, &ticket.id)?;
         let preparation = match step_agent(&self.connection, &run.agent) {
@@ -1293,6 +1430,7 @@ impl Workspace {
         }
         let prepared = match preparation {
             Preparation::Blocked(reason, words) => return self.block(run_id, reason, words),
+            Preparation::Held(chats) => return self.back_in_line(run_id, chats),
             Preparation::Ready(prepared) => prepared,
         };
         // Without Git there is one folder for everybody: one Agent edits at a time.
@@ -1426,6 +1564,17 @@ impl Workspace {
              VALUES (?1, 0, ?2, 'running', ?3)",
             params![run_id, WORK, chat_id],
         )?;
+        self.connection.execute(
+            "UPDATE workflow_step_runs SET reason = NULL WHERE run_id = ?1",
+            [run_id],
+        )?;
+        start::note_work(
+            &self.connection,
+            &ticket.id,
+            &agent.settings.name,
+            TicketWorkAction::Start,
+            &format!("Started work · {}", place.step.name),
+        )?;
         crate::dispatch::before_authority_change(&self.connection)?;
         Ok(RunAction::RunAgent(AgentStart {
             step_id: WORK.to_owned(),
@@ -1434,6 +1583,69 @@ impl Workspace {
             started_by: StartedBy::Step { message },
             number: Some(1),
         }))
+    }
+
+    /// The last look at a start that nobody pressed: the step is taken as it is now,
+    /// and it must still be switched on here. `false` once the run has ended.
+    fn still_allowed(&mut self, run: &StepRun, ticket: &Ticket) -> Result<bool, Error> {
+        let Some(place) = ticket.place.clone() else {
+            return Ok(true);
+        };
+        // Work that came back to whoever has the ticket keeps what began it.
+        if matches!(place.step.who, Some(StepWho::Holder)) {
+            return Ok(true);
+        }
+        let automatic = matches!(
+            place.step.who,
+            Some(StepWho::Agent {
+                starts: crate::StepStarts::ByItself,
+                ..
+            })
+        );
+        let Some((agent, access)) = agent_of(&place).filter(|_| automatic) else {
+            write_scope::run(&self.connection, |scope| {
+                end(scope, &run.id, Cause::TurnedOff)
+            })?;
+            return Ok(false);
+        };
+        if !start::on_here(&self.connection, &place.step.id)? {
+            let words = "This step was changed and is switched off on this computer.".to_owned();
+            self.in_write_scope(|workspace| {
+                workspace.block(&run.id, Some(Reason::OffHere), words)
+            })?;
+            return Ok(false);
+        }
+        self.connection.execute(
+            "UPDATE workflow_step_runs SET agent_id = ?2, access = ?3 WHERE run_id = ?1",
+            params![run.id, agent, serde_json::to_string(&access)?],
+        )?;
+        self.connection.execute(
+            "UPDATE automation_runs SET owner_name =
+               COALESCE((SELECT name FROM automation_agents WHERE id = ?2), owner_name)
+             WHERE id = ?1",
+            params![run.id, agent],
+        )?;
+        Ok(true)
+    }
+
+    /// Something else holds the folder: the start waits for it, in line.
+    fn back_in_line(&mut self, run_id: &str, chats: Vec<String>) -> Result<RunAction, Error> {
+        self.connection.execute(
+            &format!(
+                "UPDATE automation_runs SET status = 'queued', started_at = NULL,
+                   not_before = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+{UNDO_SECONDS} seconds')
+                 WHERE id = ?1"
+            ),
+            [run_id],
+        )?;
+        self.connection.execute(
+            "UPDATE workflow_step_runs SET reason = ?2 WHERE run_id = ?1",
+            params![
+                run_id,
+                serde_json::to_string(&Reason::FolderHeld { chats })?
+            ],
+        )?;
+        Ok(RunAction::Ended)
     }
 
     /// The Agent can't start: the run ends saying why.

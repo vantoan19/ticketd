@@ -87,7 +87,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS],
+    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS, crate::workflow_runs::STEP_STARTS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -2123,7 +2123,41 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     {
         return Ok(SetupAnswer::Review(plan.preview));
     }
-    write_setup_plan(connection, plan, &request.moves).map(SetupAnswer::Applied)
+    let chooses = outcomes::by_the_app(connection)?;
+    let before = automatic_steps(connection)?;
+    let applied = write_setup_plan(connection, plan, &request.moves)?;
+    // Choosing Automatic in the app switches the step on for this computer. A change
+    // that only leaves it as it was, made here or elsewhere, switches nothing on.
+    if chooses {
+        let mut chosen: std::collections::BTreeSet<String> = automatic_steps(connection)?
+            .difference(&before)
+            .map(|(step, _)| step.clone())
+            .collect();
+        chosen.extend(request.changes.iter().filter_map(|change| match change {
+            SetupChange::SaveStep {
+                id: Some(id),
+                entries,
+                ..
+            } if entries.who.is_some() => Some(id.clone()),
+            _ => None,
+        }));
+        for step in chosen {
+            crate::workflow_runs::follow_choice(connection, &step)?;
+        }
+    }
+    Ok(SetupAnswer::Applied(applied))
+}
+
+fn automatic_steps(
+    connection: &Connection,
+) -> Result<std::collections::BTreeSet<(String, String)>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT status_id, who FROM workflow_steps
+          WHERE json_extract(who, '$.starts') = 'by_itself'",
+    )?;
+    Ok(statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 pub(crate) fn write_template_setup(
