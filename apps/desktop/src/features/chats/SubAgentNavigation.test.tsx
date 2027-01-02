@@ -706,14 +706,29 @@ test("a simple Chat has only the lower dock and a manual collapse overrides new 
     }),
   );
   expect(await sidebar.findByRole("button", { name: "Files" })).toBeTruthy();
+  vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: [
+      {
+        path: "limiter.ts",
+        paths: ["limiter.ts"],
+        from: null,
+        incomplete: false,
+        diffs: [],
+      },
+    ],
+    incomplete: false,
+    commands: [],
+  });
   fireEvent.click(sidebar.getByRole("button", { name: /^Open limiter.ts/i }));
   const panel = within(
     await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    panel.getByRole("tab", { name: "limiter.ts", selected: true }),
+    panel.getByRole("tab", { name: "Turn Changes", selected: true }),
   ).toBeTruthy();
-  expect(panel.getByRole("region", { name: "limiter.ts" })).toBeTruthy();
+  expect(
+    await panel.findByRole("heading", { name: "limiter.ts" }),
+  ).toBeTruthy();
   expect(client.openedFiles).toEqual([]);
 
   fireEvent.click(screen.getByRole("button", { name: /^Tabs/ }));
@@ -1156,6 +1171,31 @@ test("Chat Details shows a regular-weight heading, file changes, plan progress, 
             added_lines: 42,
             removed_lines: 8,
           },
+          {
+            path: "~/Downloads/source.csv",
+            open_path: "/home/reviewer/Downloads/source.csv",
+            kind: "modified",
+            confirmed: true,
+          },
+        ],
+      },
+      {
+        id: "screenshots",
+        kind: "steps",
+        turn_id: "t1",
+        at,
+        steps: [
+          {
+            kind: "other",
+            target: "Checkout screenshots",
+            state: "done",
+            pictures: [1, 2].map((index) => ({
+              id: `00000000-0000-4000-8000-00000000000${index}`,
+              kind: "screenshot",
+              width: 320,
+              height: 200,
+            })),
+          },
         ],
       },
       {
@@ -1189,7 +1229,11 @@ test("Chat Details shows a regular-weight heading, file changes, plan progress, 
     name: "Files",
   });
   expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
-  expect(within(filesSection).getByText("1")).toBeTruthy();
+  expect(within(filesToggle).getByText("2")).toBeTruthy();
+  expect(
+    within(filesSection).getByRole("button", { name: "Screenshots, 2" }),
+  ).toBeTruthy();
+  expect(within(filesSection).getByText("Downloads")).toBeTruthy();
   expect(filesSection.querySelector(".rail-diff-add")?.textContent).toBe("+42");
   expect(filesSection.querySelector(".rail-diff-del")?.textContent).toBe(
     "\u22128",

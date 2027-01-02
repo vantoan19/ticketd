@@ -1,6 +1,8 @@
 import { expect, test } from "vitest";
-import { followsLine } from "./choice";
-import { readTemplate } from "./template-file";
+
+import type { TemplatePreview } from "./api";
+import { dialogRows, followsLine } from "./choice";
+import { readTemplate, type Template } from "./template-file";
 
 const template = readTemplate(
   JSON.stringify({
@@ -41,4 +43,31 @@ test("nothing is said where a type follows the same workflow everywhere", () => 
       [{ name: "Bug", elsewhere: "Bug Fixing" }],
     ),
   ).toBeNull();
+});
+
+test("says which topic keeps the words already written here", () => {
+  const preview = {
+    added: [],
+    existing: [],
+    unavailable: [
+      {
+        part: "instructions",
+        name: "Evidence",
+        detail: { topic: "evidence", title: "Instructions for evidence" },
+      },
+    ],
+  } as unknown as TemplatePreview;
+  const empty = {
+    data: { types: [], workflows: [], agents: [] },
+  } as unknown as Template;
+
+  expect(dialogRows(preview, empty)).toEqual([
+    {
+      part: "instructions",
+      label: "Instructions",
+      added: "",
+      names: [],
+      notes: ["Your instructions for evidence keep their own text."],
+    },
+  ]);
 });

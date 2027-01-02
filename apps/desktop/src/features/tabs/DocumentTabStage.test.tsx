@@ -560,22 +560,16 @@ describe("T-UB775: Edit a Document beside the main object", () => {
         },
       ],
     });
-    vi.spyOn(client, "fileDiff").mockResolvedValue({
-      path: "/work/ticketd/src/cache.ts",
-      binary: false,
-      hunks: [
+    vi.spyOn(client, "turnChanges").mockResolvedValue({
+      commands: [],
+      incomplete: false,
+      files: [
         {
-          old_start: 1,
-          old_count: 1,
-          new_start: 1,
-          new_count: 2,
-          lines: [
-            { kind: "context", text: "export const cache = new Map();" },
-            {
-              kind: "add",
-              text: "export function clearCache() { cache.clear(); }",
-            },
-          ],
+          path: "src/cache.ts",
+          paths: ["src/cache.ts", "/work/ticketd/src/cache.ts"],
+          from: null,
+          incomplete: false,
+          diffs: [],
         },
       ],
     });
@@ -671,14 +665,20 @@ describe("T-UB775: Edit a Document beside the main object", () => {
       within(tabPanel).queryByRole("tab", { name: "Sign-in checks" }),
     ).toBeNull();
     expect(
-      within(tabPanel).getByRole("tab", { name: /cache\.ts/i }),
+      within(tabPanel).getByRole("tab", {
+        name: "Turn Changes",
+        selected: true,
+      }),
+    ).toBeTruthy();
+    expect(
+      await within(tabPanel).findByRole("heading", { name: /cache\.ts/i }),
     ).toBeTruthy();
     expect(docRow.getAttribute("aria-current")).toBeNull();
 
-    // Reopen the Document into the shared preview slot (replaces cache.ts preview)
+    // Reopen the Document in the preview slot used by Turn Changes.
     fireEvent.click(docRow);
     expect(
-      within(tabPanel).queryByRole("tab", { name: /cache\.ts/i }),
+      within(tabPanel).queryByRole("tab", { name: "Turn Changes" }),
     ).toBeNull();
     await screen.findByText("Initial verification checklist.");
     expect(docRow.getAttribute("aria-current")).toBe("true");
@@ -694,12 +694,12 @@ describe("T-UB775: Edit a Document beside the main object", () => {
     // Immediate synchronous click on another preview right after typing
     fireEvent.click(fileRow);
 
-    // Edited Document MUST remain kept (non-preview) in its own tab while cache.ts opens in a fresh preview tab!
+    // Editing keeps the Document when Turn Changes opens in a fresh preview.
     const keptDocTab = within(tabPanel).getByRole("tab", {
       name: "Sign-in checks",
     });
     const newFilePreviewTab = within(tabPanel).getByRole("tab", {
-      name: /cache\.ts/i,
+      name: "Turn Changes",
     });
     expect(keptDocTab.closest(".tabs-tab")?.hasAttribute("data-preview")).toBe(
       false,

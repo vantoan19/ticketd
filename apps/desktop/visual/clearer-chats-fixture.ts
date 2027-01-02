@@ -19,6 +19,7 @@ declare global {
     clearerChats: {
       openSourceChatTitle: string;
       failNextBranch?: boolean;
+      openedPath?: string;
     };
     unknownCommands: string[];
   }
@@ -656,8 +657,25 @@ const branchedChat: MockChat = {
       turn_id: "bc-t1",
       at: iso(-260),
       kind: "response",
-      text: "Applied full jitter capped at 30s and added deterministic seed tests.",
+      text: "Applied full jitter capped at 30s in src/stall.ts:50 and added deterministic seed tests. [Retry trace](/tmp/retries.txt)",
       state: "complete",
+    },
+    {
+      id: "bc-f1",
+      turn_id: "bc-t1",
+      at: iso(-259),
+      kind: "files",
+      state: "ended",
+      files: [
+        {
+          path: "src/stall.ts",
+          open_path: "src/stall.ts",
+          kind: "modified",
+          confirmed: true,
+          added_lines: 1,
+          removed_lines: 1,
+        },
+      ],
     },
   ],
 };
@@ -682,6 +700,80 @@ const baseClient = createMockChatClient({
 });
 export const chatClient: ChatClient = {
   ...baseClient,
+  async turnChanges(chat, tool, scope) {
+    if (chat !== "branched-chat")
+      return baseClient.turnChanges(chat, tool, scope);
+    const path = "src/stall.ts";
+    const selected = scope ?? "turn:bc-f1";
+    return {
+      files: [
+        {
+          path,
+          paths: [path],
+          from: null,
+          incomplete: false,
+          changed_again: selected === "turn:earlier",
+          diffs: [
+            {
+              path,
+              binary: false,
+              hunks: [
+                {
+                  old_start: 49,
+                  old_count: 2,
+                  new_start: 49,
+                  new_count: 2,
+                  lines: [
+                    {
+                      kind: "context",
+                      text: "// Set a hard limit on checkout retries.",
+                    },
+                    {
+                      kind: "remove",
+                      text: "export const checkoutDeadline = 2000;",
+                    },
+                    {
+                      kind: "add",
+                      text: "export const checkoutDeadline = 30000;",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      choices: [
+        { id: "turn:bc-f1", label: "Last Turn" },
+        { id: "turn:earlier", label: "Turn 1" },
+        { id: "chat", label: "Whole Chat" },
+        { id: "uncommitted", label: "Not committed" },
+        { id: "branch", label: "Branch · main" },
+      ],
+      selected,
+      commands: [],
+      incomplete: false,
+    };
+  },
+  async hasLocalFile(_, path) {
+    if (path === "/tmp/retries.txt") return "ask";
+    return path === "src/stall.ts";
+  },
+  async previewClickedFile(_, path) {
+    window.clearerChats.openedPath = path;
+    if (path !== "/tmp/retries.txt")
+      throw new ChatError("gone", "File missing");
+    return { kind: "text", text: "Retry succeeded after 30 seconds." };
+  },
+  async previewLocalFile(_, path) {
+    if (path !== "src/stall.ts") throw new ChatError("gone", "File missing");
+    const lines = Array.from({ length: 60 }, (_, index) =>
+      index === 49
+        ? "export const checkoutDeadline = 30000;"
+        : `export const delay${index + 1} = ${100 * (index + 1)};`,
+    );
+    return { kind: "text", text: lines.join("\n") };
+  },
   async branchFromMessage(...args) {
     if (window.clearerChats.failNextBranch) {
       window.clearerChats.failNextBranch = false;

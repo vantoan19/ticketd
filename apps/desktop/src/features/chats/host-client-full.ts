@@ -22,6 +22,10 @@ import {
   chatAttachmentPreviewSchema,
   chatChangeSchema,
   chatFileDiffSchema,
+  turnChangesSchema,
+  pictureComparisonSchema,
+  turnScreenshotSchema,
+  localFilePreviewSchema,
   chatGitCommitResultSchema,
   chatGitStatusSchema,
   chatImageSource,
@@ -43,6 +47,7 @@ import {
   settingChangeSchema,
   openRequestSchema,
   suggestionSchema,
+  stepPictureLossSchema,
   type ChatChange,
   type ChatClient,
   type LinkedRecord,
@@ -470,6 +475,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       recipient,
       excluded,
       notes,
+      commentGuard,
     ) =>
       run("chat_send", {
         chatId: id,
@@ -481,6 +487,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
+        ...(commentGuard && { commentGuard }),
       }),
     handoverChoices: async (chatId) =>
       handoverChoicesSchema.parse(
@@ -526,8 +533,13 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       z.string().parse(await call("read_waiting_reply", { chatId, adviceId })),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
-    continueChat: async (input) =>
-      createdChatSchema.parse(await call("chat_continue", { input })),
+    continueChat: async (input, commentGuard) =>
+      createdChatSchema.parse(
+        await call("chat_continue", {
+          input,
+          ...(commentGuard && { commentGuard }),
+        }),
+      ),
     startTicketAgent: async (input) =>
       createdChatSchema.parse(await call("chat_start_on_ticket", { input })),
     previewContext: async ({
@@ -614,6 +626,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       recipient,
       excluded,
       notes,
+      commentGuard,
     ) =>
       run("chat_send", {
         chatId: id,
@@ -625,6 +638,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
+        ...(commentGuard && { commentGuard }),
       }),
     sharedNotes: async (chatId) =>
       z
@@ -704,8 +718,13 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           offset: offset ?? null,
         }),
       ),
-    sendSubAgent: (id, subAgent, text) =>
-      run("chat_send_sub_agent", { chatId: id, subAgent, text }),
+    sendSubAgent: (id, subAgent, text, commentGuard) =>
+      run("chat_send_sub_agent", {
+        chatId: id,
+        subAgent,
+        text,
+        ...(commentGuard && { commentGuard }),
+      }),
     answer: (id, requestId, answer) =>
       run("chat_answer", { chatId: id, requestId, answer }),
     resolveUncertain: (id, messageId, decision) =>
@@ -757,10 +776,87 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       settingChangeSchema.parse(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
-    openFile: (id, path) => run("chat_open_file", { chatId: id, path }),
+    openFile: (id, path, reveal, recordingId, refreshId) =>
+      run("chat_open_file", {
+        chatId: id,
+        path,
+        ...(recordingId && { recordingId }),
+        ...(refreshId && { refreshId }),
+        ...(reveal && { reveal }),
+      }),
+    listStepPictures: async (chatId) =>
+      z
+        .array(z.union([z.string().uuid(), stepPictureLossSchema]))
+        .max(200)
+        .parse(await call("chat_list_step_pictures", { chatId })),
+    readStepPicture: async (chatId, id, original) =>
+      rawBytes(
+        await call("chat_read_step_picture", { chatId, id, original }),
+        "Step picture",
+      ),
+    turnScreenshots: async (chatId, stepId) =>
+      turnScreenshotSchema.parse(
+        await call("chat_turn_screenshots", { chatId, stepId }),
+      ),
+    compareStepPictures: async (chatId, stepId, before, after) =>
+      pictureComparisonSchema.parse(
+        await call("chat_compare_step_pictures", {
+          chatId,
+          stepId,
+          before,
+          after,
+        }),
+      ),
     readLocalImage: async (id, path) =>
       chatImageSource.parse(
         await call("chat_read_local_image", { chatId: id, path }),
+      ),
+    hasLocalFile: async (id, path) =>
+      z
+        .union([z.boolean(), z.literal("ask")])
+        .parse(await call("chat_has_local_file", { chatId: id, path })),
+    previewClickedFile: async (id, path) =>
+      localFilePreviewSchema
+        .nullable()
+        .parse(await call("chat_preview_clicked_file", { chatId: id, path })),
+    previewLocalFile: async (id, path) =>
+      localFilePreviewSchema.parse(
+        await call("chat_preview_local_file", { chatId: id, path }),
+      ),
+    checkFileCommentRevision: (chatId, path, revision) =>
+      run("chat_check_file_comment_revision", { chatId, path, revision }),
+    validateLineComments: async (chatId, comments, recipient) =>
+      z
+        .string()
+        .nullable()
+        .parse(
+          await call("chat_validate_line_comments", {
+            chatId,
+            comments,
+            recipient,
+          }),
+        ),
+    previewArchiveEntry: async (chatId, archiveId, path) =>
+      localFilePreviewSchema.parse(
+        await call("chat_preview_archive_entry", { chatId, archiveId, path }),
+      ),
+    openRecording: async (chatId, recordingId) =>
+      z
+        .string()
+        .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/recording\/[a-f0-9]{32}$/)
+        .parse(await call("chat_open_recording", { chatId, recordingId })),
+    closeRecording: (recordingId) =>
+      run("chat_close_recording", { recordingId }),
+    closeFilePreview: (chatId, refreshId) =>
+      run("chat_close_file_preview", { chatId, refreshId }),
+    refreshFile: async (chatId, refreshId, before, viewedVersion) =>
+      localFilePreviewSchema.nullable().parse(
+        await call("chat_refresh_file", {
+          chatId,
+          refreshId,
+          ...(before !== undefined && { before }),
+          ...(viewedVersion !== undefined && { viewedVersion }),
+        }),
       ),
     fileDiff: async (id, path, toolId) =>
       chatFileDiffSchema.parse(
@@ -769,6 +865,14 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           path,
           ...(toolId !== undefined && { toolId }),
         }),
+      ),
+    turnChanges: async (id, toolId, scope) =>
+      turnChangesSchema.parse(
+        await call("chat_turn_changes", { chatId: id, toolId, scope }),
+      ),
+    ticketCommitChanges: async (ticketId, evidenceId) =>
+      turnChangesSchema.parse(
+        await call("ticket_commit_changes", { ticketId, evidenceId }),
       ),
     stepOutput: async (id, toolId) =>
       z

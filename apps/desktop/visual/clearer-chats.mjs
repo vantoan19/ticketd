@@ -25,7 +25,7 @@ assert(browserType, "Choose chromium or webkit");
 const WIDTHS = [
   { width: 1440, height: 900 },
   { width: 1280, height: 800 },
-  { width: 480, height: 800 },
+  { width: 480, height: 600 },
 ];
 
 async function openChatsView(page, width) {
@@ -410,6 +410,93 @@ async function runViewport(page, capture, width) {
       `480px: .chat-subagent-right must stay on line 1, got ${JSON.stringify(check480.wrapped)}`,
     );
   }
+
+  await openChat(page, "Payment retries (jitter)", width);
+  const lineLink = page.getByRole("button", {
+    name: "src/stall.ts:50",
+    exact: true,
+  });
+  const scratch = page.getByRole("button", {
+    name: "Open /tmp/retries.txt",
+    exact: true,
+  });
+  await scratch.evaluate((button) => button.click());
+  assert.equal(
+    await page.evaluate(() => window.clearerChats.openedPath),
+    undefined,
+  );
+  await scratch.focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Retry succeeded after 30 seconds.").waitFor();
+  assert.equal(
+    await page.evaluate(() => window.clearerChats.openedPath),
+    "/tmp/retries.txt",
+  );
+  await assertNoOverflow(page, `${prefix} outside file`);
+  await capture(`${prefix}-06a-scratch-preview`);
+  await page.keyboard.press("Escape");
+  await lineLink.focus();
+  await page.keyboard.press("Enter");
+  const line = page
+    .locator('[aria-current="location"]')
+    .filter({ hasText: "checkoutDeadline" });
+  await line.waitFor({ timeout: 6000 });
+  const visible = await line.evaluate((element) => {
+    const { left, top, width, height } = element.getBoundingClientRect();
+    const center = document.elementFromPoint(
+      left + width / 2,
+      top + height / 2,
+    );
+    return element.contains(center);
+  });
+  assert(visible, `${prefix}: the linked line should be in view`);
+  await assertNoOverflow(page, `${prefix} file preview`);
+  await capture(`${prefix}-06-file-preview`);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^1 file changed\b/ }).click();
+  const comparison = page.getByRole("region", {
+    name: "Recorded file changes",
+  });
+  await comparison.waitFor();
+  await assertBackground(comparison, "--surface", `${prefix} changes canvas`);
+  for (const kind of ["remove", "add"]) {
+    const row = comparison.locator(`.diff-line-row[data-kind="${kind}"]`);
+    const geometry = await row.evaluate((line) => ({
+      width: line.getBoundingClientRect().width,
+      viewport: line.closest(".diff-review-scroller").clientWidth,
+      color: getComputedStyle(line).backgroundColor,
+      surface: getComputedStyle(line.closest(".diff-review-scroller"))
+        .backgroundColor,
+    }));
+    assert(
+      geometry.width >= geometry.viewport,
+      `${prefix}: ${kind} row spans the canvas`,
+    );
+    assert.notEqual(geometry.color, geometry.surface);
+    assert.notEqual(geometry.color, "rgba(0, 0, 0, 0)");
+  }
+  await capture(`${prefix}-06b-changes-canvas`);
+  await page.getByRole("button", { name: "Last Turn", exact: true }).click();
+  const earlier = page.getByRole("menuitemradio", {
+    name: "Turn 1",
+    exact: true,
+  });
+  await earlier.waitFor();
+  await assertNoOverflow(page, `${prefix} comparison choices`);
+  await capture(`${prefix}-07-comparison-choices`);
+  await earlier.click();
+  await page.getByText("Changed again in a later Turn").waitFor();
+  const file = page.getByRole("button", {
+    name: "Fold src/stall.ts",
+    exact: true,
+  });
+  await file.focus();
+  await page.keyboard.press("Enter");
+  await page
+    .getByRole("button", { name: "Unfold src/stall.ts", exact: true })
+    .waitFor();
+  await assertNoOverflow(page, `${prefix} earlier Turn comparison`);
+  await capture(`${prefix}-08-comparison-earlier-turn`);
 }
 
 await mkdir(target, { recursive: true });

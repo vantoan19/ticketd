@@ -291,6 +291,7 @@ pub struct WaitingPlanReport {
     pub report: String,
     pub brief: String,
     pub written_at: String,
+    pub agent: Option<String>,
 }
 
 impl Workspace {
@@ -489,6 +490,7 @@ impl Workspace {
                         report: report.id,
                         brief: report.brief,
                         written_at: report.written_at,
+                        agent: report.agent,
                     });
                 }
             }

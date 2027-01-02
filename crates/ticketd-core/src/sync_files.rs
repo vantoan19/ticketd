@@ -1033,7 +1033,7 @@ fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
 
 fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
     if matches!(block, Block::Record(SyncKind::ProjectStatus))
-        && (step_outcome_field(name) || matches!(name, "who" | "says" | "always_asks"))
+        && (step_outcome_field(name) || matches!(name, "about" | "who" | "says" | "always_asks"))
         || matches!(block, Block::Record(SyncKind::RecordOrigin))
             && matches!(name, "outcome" | "agent")
     {
@@ -1761,6 +1761,7 @@ fn write_block(
                 || fields.contains_key("start")
                 || fields.contains_key("who")
                 || fields.contains_key("says")
+                || fields.contains_key("about")
                 || fields.contains_key("always_asks")
                 || fields.keys().any(|name| step_outcome_field(name)) =>
         {
@@ -3898,7 +3899,8 @@ fn read_record_inner(
             SyncKind::ProjectStatus => (
                 "SELECT CASE WHEN w.id IS NULL THEN NULLIF(s.project_id, '') END, s.name,
                         s.kind, s.color, CAST(s.position AS TEXT), s.is_default, s.trashed,
-                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start, NULLIF(step.says, '')
+                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start, NULLIF(step.says, ''),
+                        NULLIF(step.about, '')
                    FROM project_statuses s LEFT JOIN workflows w ON w.id = s.project_id
                    LEFT JOIN workflow_steps step ON step.status_id = s.id WHERE s.id = ?1",
                 &[
@@ -3913,6 +3915,7 @@ fn read_record_inner(
                     "workflow",
                     "start",
                     "says",
+                    "about",
                 ],
             ),
             SyncKind::Workflow => (
@@ -5642,6 +5645,15 @@ impl Apply<'_> {
                 who.as_ref(),
                 text(&record.fields, "says").unwrap_or_default(),
                 record.fields.get("always_asks") == Some(&SyncValue::Flag(true)),
+            )?;
+        }
+        if record.kind == SyncKind::ProjectStatus
+            && current.fields.get("about") != record.fields.get("about")
+        {
+            crate::workflows::step_about::store(
+                c,
+                &record.id,
+                text(&record.fields, "about").unwrap_or_default(),
             )?;
         }
         let mut wrote_source = false;

@@ -235,6 +235,7 @@ const RECORDS: &[Storage] = &[
     crate::statuses::STORAGE,
     crate::assigned_agent::STORAGE,
     crate::workflows::STORAGE,
+    crate::workflows::step_about::STORAGE,
     crate::source::conversation::STORAGE,
     crate::source::credentials::STORAGE,
     crate::keys::STORAGE,

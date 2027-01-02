@@ -147,6 +147,27 @@ describe("the desktop Chat client", () => {
     expect(text.invoke).toHaveBeenCalledTimes(1);
   });
 
+  it("opens and releases a recording using its receipt and rejects remote URLs", async () => {
+    const url = "http://127.0.0.1:4567/recording/" + "a".repeat(32);
+    const stub = stubBridge({
+      chat_open_recording: url,
+      chat_close_recording: null,
+    });
+    const client = createHostChatClient(stub.bridge);
+    expect(await client.openRecording("c1", "r1")).toBe(url);
+    await client.closeRecording("r1");
+    expect(stub.invoke.mock.calls).toEqual([
+      ["chat_open_recording", { chatId: "c1", recordingId: "r1" }],
+      ["chat_close_recording", { recordingId: "r1" }],
+    ]);
+    const remote = stubBridge({
+      chat_open_recording: url.replace("127.0.0.1", "example.org"),
+    });
+    await expect(
+      createHostChatClient(remote.bridge).openRecording("c1", "r1"),
+    ).rejects.toThrow();
+  });
+
   it("reads a local image and a Step diff through the Chat's scoped commands", async () => {
     const image = "data:image/png;base64,aW1hZ2U=";
     const diff = {

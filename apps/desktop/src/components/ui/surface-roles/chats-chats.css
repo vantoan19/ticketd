@@ -1057,6 +1057,12 @@ button.chat-steps:hover .chat-step-command {
   font-weight: 500;
   text-wrap: pretty;
 }
+[data-wait-card="usage"] > .chat-request-head:only-child .chat-request-title {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
 .chat-request-title .ui-record-link {
   font-size: inherit;
   line-height: inherit;
@@ -1642,6 +1648,18 @@ button.chat-steps:hover .chat-step-command {
 }
 .chat-subagent-group > .chat-subagent-row:hover {
   background: var(--hover);
+}
+.chat-subagent-pictures {
+  border-top: 1px solid var(--hairline);
+  background: var(--track);
+}
+.chat-subagent-picture {
+  cursor: pointer;
+}
+.chat-subagent-picture:focus-visible {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: var(--focus-outline-width);
+  border-radius: var(--radius);
 }
 .chat-subagent-row > .chat-subagent:focus-visible {
   outline: none;
@@ -2975,6 +2993,9 @@ button.chat-steps:hover .chat-step-command {
   color: var(--error-foreground);
   font-weight: inherit;
 }
+.chat-pane [data-test-changed] {
+  color: var(--foreground);
+}
 .chat-pane
   :is([data-step-row], [data-step-detail])
   :is(.chat-file-name, .chat-path) {
@@ -2993,4 +3014,24 @@ button.chat-steps:hover .chat-step-command {
 .chat-pane [data-step-group] .chat-reasoning .markdown-document {
   font-size: var(--text-conversation);
   line-height: var(--text-conversation-line);
+}
+.chat-step-picture,
+.chat-step-picture-more {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--track);
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.chat-step-picture:focus-visible,
+.chat-step-picture-more:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.chat-picture-header [data-slot="dialog-title"] {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: var(--weight-medium);
 }

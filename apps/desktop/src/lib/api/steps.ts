@@ -72,7 +72,7 @@ const standingSchema = lazySchema(() =>
   ]),
 );
 
-const stepStateSchema = lazySchema(() =>
+export const stepStateSchema = lazySchema(() =>
   g.object({
     reference: g.string(),
     visit: g.string(),

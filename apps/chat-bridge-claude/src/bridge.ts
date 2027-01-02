@@ -39,6 +39,10 @@ import {
 
 /** Characters kept from the end of one tool result; the host stores the last 1 MiB per output. */
 export const MAX_TOOL_RESULT_CHARS = 1_048_576;
+const MAX_PICTURE_PAYLOAD = 4 * 1024 * 1024;
+const MAX_RESULT_PICTURES = 16;
+// Leave room for the framing added around a bridge event by the writer.
+const MAX_PICTURE_FRAME = 8 * 1024 * 1024 - 128;
 /** Characters kept from an SDK frame the bridge has no event for. */
 export const MAX_UNMAPPED_JSON_CHARS = 4096;
 /** Characters kept of what a sub-agent was asked; the host shows it as its brief. */
@@ -343,13 +347,16 @@ function patchCounts(hunks: unknown) {
   return { added, removed };
 }
 
-/** Keep a complete small patch. Larger edits can use the worktree diff. */
+/** Keep complete reported edits within the host's separate applied-edit budget. */
 function filePatch(hunks: unknown, created: string | null): string | undefined {
-  const maxBytes = 10 * 1024;
+  const maxBytes = 255 * 1024;
   if (created !== null) {
     if (created.length === 0 || created.length > maxBytes) return undefined;
     const lines = created.replace(/\n$/, "").split("\n");
-    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
+    const finalNewline = created.endsWith("\n")
+      ? ""
+      : "\\ No newline at end of file\n";
+    const patch = `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}${finalNewline}`;
     return Buffer.byteLength(JSON.stringify(patch)) <= maxBytes
       ? patch
       : undefined;
@@ -395,6 +402,7 @@ function filePatch(hunks: unknown, created: string | null): string | undefined {
  * report their task or tasks. Anything else is not forwarded.
  */
 export function toolOutcome(result: Json): ToolOutcome | null {
+  if (isPicturePayload(result)) return null;
   const path = text(result.filePath);
   if (path !== null && "structuredPatch" in result) {
     const change =
@@ -444,6 +452,15 @@ export function toolOutcome(result: Json): ToolOutcome | null {
     };
   }
   return null;
+}
+
+function isPicturePayload(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    (value.type === "image" ||
+      (text(value.media_type)?.startsWith("image/") === true &&
+        "data" in value))
+  );
 }
 
 function commandOption(command: Json): CommandOption[] {
@@ -1747,15 +1764,47 @@ export function createBridge(deps: BridgeDeps) {
           ) {
             current.toolNames.delete(toolUseId);
           }
+          const parts = blocks(block.content);
+          const pictureSession = text(message.session_id);
+          const pictures = [];
+          if (
+            inner.role === "user" &&
+            message.isReplay !== true &&
+            block.is_error !== true &&
+            toolUseId &&
+            pictureSession
+          ) {
+            let remaining = MAX_PICTURE_PAYLOAD;
+            for (const part of parts
+              .filter((part) => part.type === "image")
+              .slice(-MAX_RESULT_PICTURES)) {
+              const source = part.source;
+              const data = isObject(source) ? text(source.data) : null;
+              if (
+                !isObject(source) ||
+                source.type !== "base64" ||
+                source.media_type !== "image/png" ||
+                !data ||
+                data.length > remaining ||
+                !/^[A-Za-z0-9+/]+={0,2}$/.test(data)
+              ) {
+                pictures.push(null);
+              } else {
+                pictures.push({ media_type: "image/png" as const, data });
+                remaining -= data.length;
+              }
+            }
+          }
           const full =
             text(block.content) ??
-            blocks(block.content)
+            parts
               .map(
                 (part) =>
-                  text(part.text) ?? `[${text(part.type) ?? "content"}]`,
+                  (part.type === "image" ? null : text(part.text)) ??
+                  `[${text(part.type) ?? "content"}]`,
               )
               .join("\n");
-          emit({
+          const result = {
             event: "tool_result",
             generation,
             tool_use_id: toolUseId,
@@ -1765,7 +1814,21 @@ export function createBridge(deps: BridgeDeps) {
             text: full.slice(-MAX_TOOL_RESULT_CHARS),
             truncated: full.length > MAX_TOOL_RESULT_CHARS,
             outcome,
-          });
+          } as const;
+          const preview = {
+            ...result,
+            ...(pictures.length && pictureSession
+              ? { picture_session: pictureSession, pictures }
+              : {}),
+          };
+          const oversized =
+            pictures.length &&
+            Buffer.byteLength(JSON.stringify(preview)) > MAX_PICTURE_FRAME;
+          emit(
+            oversized
+              ? { ...preview, pictures: pictures.map(() => null) }
+              : preview,
+          );
         }
         return;
       }
@@ -2312,6 +2375,10 @@ export function createBridge(deps: BridgeDeps) {
         typeof (current as { toJSON?: unknown }).toJSON === "function"
       ) {
         current = (current as { toJSON: () => unknown }).toJSON();
+      }
+      if (isPicturePayload(current)) {
+        appendString("[image]");
+        return;
       }
       if (current === null) {
         append("null");

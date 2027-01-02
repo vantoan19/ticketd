@@ -21,7 +21,6 @@ import {
   X,
 } from "@/lib/icons";
 import { Tabs } from "radix-ui";
-import { Button } from "@/components/ui/button";
 import { ContextMenuTarget } from "@/components/ui/context-menu-target";
 import { IconButton } from "@/components/ui/icon-button";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
@@ -43,16 +42,11 @@ import {
   FloatingComposerPill,
   type InspectorComposerBridgeStore,
 } from "@/features/chats/ChatFloatingComposer";
-import {
-  clearReviewComments,
-  formatDiffReviewMessage,
-  useDiffReviewComments,
-} from "@/features/chats/diff-review-drafts";
-import { draftOf } from "@/features/chats/drafts";
 import { conversationFiles, filterLinkedFiles } from "@/features/chats/files";
 import {
   focusChatFilePreview,
   modeOfTab,
+  turnChangesTarget,
   type InspectMode,
 } from "@/features/chats/chat-file-tabs";
 import {
@@ -60,7 +54,7 @@ import {
   type OwnerTabs,
   type TabTarget,
 } from "@/features/tabs/owner-tabs";
-import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
+import { type ChatSnapshot } from "@/features/chats/client";
 import { InspectingChatId } from "@/features/tickets/navigation";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import { useBackLayer } from "@/lib/back-layers";
@@ -96,6 +90,7 @@ type SwitcherEntry = {
 };
 
 function InspectorSwitcher({
+  chatId,
   label,
   folder,
   entries,
@@ -104,6 +99,7 @@ function InspectorSwitcher({
   isSelected,
   onSelect,
 }: {
+  chatId: string;
   label: string;
   folder: string;
   entries: readonly SwitcherEntry[];
@@ -112,7 +108,7 @@ function InspectorSwitcher({
   isSelected: (target: TabTarget) => boolean;
   onSelect: (target: TabTarget) => void;
 }) {
-  const menu = useChatMenuActions();
+  const menu = useChatMenuActions(chatId);
   if (entries.length < minItems) return null;
   return (
     <div className="diff-file-switcher" role="group" aria-label={label}>
@@ -135,7 +131,9 @@ function InspectorSwitcher({
             button
           );
         const path =
-          entry.target.kind === "diff" || entry.target.kind === "image"
+          entry.target.kind === "file" ||
+          entry.target.kind === "diff" ||
+          entry.target.kind === "image"
             ? absolutePath(folder, entry.target.path)
             : undefined;
         if (!path) {
@@ -171,46 +169,6 @@ function InspectorSwitcher({
           </ContextMenuTarget>
         );
       })}
-    </div>
-  );
-}
-
-export function ReviewBatchBar({
-  count,
-  onClear,
-  onSend,
-}: {
-  count: number;
-  onClear: () => void;
-  onSend: () => void;
-}) {
-  return (
-    <div
-      className="review-batch-bar"
-      role="region"
-      aria-label="Pending review comments"
-    >
-      <span className="review-batch-count">
-        <span className="review-batch-count-full">
-          {count} review {count === 1 ? "comment" : "comments"}
-        </span>
-        <span className="review-batch-count-compact">
-          {count} {count === 1 ? "comment" : "comments"}
-        </span>
-      </span>
-      <div className="review-batch-actions">
-        <Button
-          type="button"
-          variant="secondary"
-          size="control"
-          onClick={onClear}
-        >
-          Clear
-        </Button>
-        <Button type="button" variant="default" size="control" onClick={onSend}>
-          Send review
-        </Button>
-      </div>
     </div>
   );
 }
@@ -258,11 +216,9 @@ export function ChatArtifactInspector({
   onClose: () => void;
   onSendReviewClose?: (() => void) | undefined;
 }) {
-  const client = useChatClient();
   const { chat, items } = snapshot;
   const canReview =
     canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
-  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
   const {
     open: openTabs,
     active,
@@ -300,16 +256,11 @@ export function ChatArtifactInspector({
       label: string;
       full: string;
       target: TabTarget;
-    }[] = files.map(({ file, reportId }) => ({
+    }[] = files.map(({ file, reportId, scope }) => ({
       key: file.open_path,
       label: basename(file.path),
       full: file.path,
-      target: {
-        kind: "diff",
-        path: file.open_path,
-        title: file.path,
-        toolId: reportId,
-      },
+      target: turnChangesTarget(reportId, scope, file.open_path),
     }));
     if (
       activeTab?.kind === "diff" &&
@@ -471,7 +422,7 @@ export function ChatArtifactInspector({
     if (next === "ticket") return;
     if (next === "changes" && modeOfTab(activeTab ?? undefined) !== "changes") {
       const target =
-        openTabs.find((tab) => tab.kind === "diff") ??
+        openTabs.find((tab) => modeOfTab(tab) === "changes") ??
         changeCandidates[0]?.target;
       if (target) store.open(target);
     } else if (
@@ -508,7 +459,7 @@ export function ChatArtifactInspector({
     activeTab && modeOfTab(activeTab) === activeMode
       ? activeTab
       : activeMode === "changes"
-        ? (openTabs.find((tab) => tab.kind === "diff") ?? null)
+        ? (openTabs.find((tab) => modeOfTab(tab) === "changes") ?? null)
         : activeMode === "preview"
           ? (openTabs.find((tab) => modeOfTab(tab) === "preview") ?? null)
           : activeMode === "tasklog"
@@ -668,10 +619,27 @@ export function ChatArtifactInspector({
     switch (target.kind) {
       case "diff":
         return stageTab.kind === "diff" && target.path === stageTab.path;
+      case "turn-changes":
+        return (
+          stageTab.kind === "turn-changes" &&
+          target.scope === stageTab.scope &&
+          target.path === stageTab.path
+        );
+      case "pull-request":
+        return (
+          stageTab.kind === "pull-request" &&
+          stageTab.request.repository === target.request.repository &&
+          stageTab.request.number === target.request.number
+        );
       case "sent":
         return stageTab.kind === "sent" && target.file.id === stageTab.file.id;
       case "image":
         return stageTab.kind === "image" && target.path === stageTab.path;
+      case "pictures":
+        return (
+          stageTab.kind === "pictures" &&
+          target.pictureId === stageTab.pictureId
+        );
       case "background-task":
         return (
           stageTab.kind === "background-task" &&
@@ -716,18 +684,7 @@ export function ChatArtifactInspector({
     }
   };
 
-  const handleSendReview = () => {
-    const formatted = formatDiffReviewMessage(reviewComments);
-    if (!formatted) return;
-    const draft = draftOf(client, chat.id);
-    const current = draft.snapshot();
-    const trimmedBefore = current.text.trimEnd();
-    const nextText = trimmedBefore
-      ? `${trimmedBefore}\n\n${formatted}`
-      : formatted;
-    const nextTokens = trimmedBefore ? current.tokens : [];
-    if (!draft.setText(nextText, nextTokens)) return;
-    clearReviewComments(chat.id);
+  const showDraft = () => {
     if (compact && !showFloatingComposer && onSendReviewClose) {
       onSendReviewClose();
       return;
@@ -750,7 +707,6 @@ export function ChatArtifactInspector({
       });
     }
   };
-  const hasReviewBar = canReview && reviewComments.length > 0;
 
   function escapeInspector() {
     const escape = new CustomEvent("ticketd:inspector-escape", {
@@ -915,6 +871,7 @@ export function ChatArtifactInspector({
             refreshToken={gitRefreshToken}
             fileSwitcher={
               <InspectorSwitcher
+                chatId={chat.id}
                 label="Changed files"
                 folder={chat.folder.path}
                 entries={changeCandidates}
@@ -928,6 +885,7 @@ export function ChatArtifactInspector({
         )}
         {activeMode === "preview" && !quickLook && (
           <InspectorSwitcher
+            chatId={chat.id}
             label="Preview files"
             folder={chat.folder.path}
             entries={previewCandidates}
@@ -939,6 +897,7 @@ export function ChatArtifactInspector({
         )}
         {activeMode === "tasklog" && (
           <InspectorSwitcher
+            chatId={chat.id}
             label="Background tasks"
             folder={chat.folder.path}
             entries={taskCandidates}
@@ -989,9 +948,13 @@ export function ChatArtifactInspector({
                 >
                   <ChatFileStage
                     chatId={chat.id}
+                    harnessId={chat.harness.id}
                     tab={tab}
                     active={isStageActive}
+                    working={chat.activity === "working"}
                     canReview={canReview}
+                    onShowDraft={showDraft}
+                    items={items}
                     quickLook={quickLook && isStageActive}
                     readingPosition={isStageActive ? readerPosition : undefined}
                   />
@@ -1037,18 +1000,7 @@ export function ChatArtifactInspector({
           </OverlayBoundary>
         </div>
       )}
-      {!quickLook && (hasReviewBar || footer) && (
-        <div className="inspect-footer">
-          {hasReviewBar && (
-            <ReviewBatchBar
-              count={reviewComments.length}
-              onClear={() => clearReviewComments(chat.id)}
-              onSend={handleSendReview}
-            />
-          )}
-          {footer}
-        </div>
-      )}
+      {!quickLook && footer && <div className="inspect-footer">{footer}</div>}
     </dialog>
   );
   return (

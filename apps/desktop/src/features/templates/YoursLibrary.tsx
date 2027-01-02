@@ -48,6 +48,8 @@ export function useYours(
     /** "…" and "Customize", on the page of one template. */
     actions: (template: Template, onDelete?: () => void) => ReactNode;
   },
+  /** Two templates side by side, when there are two. */
+  onCompare?: () => void,
 ) {
   const saved = useSavedTemplates();
   const [shown, setShown] = useState<Shown | null>(null);
@@ -150,6 +152,9 @@ export function useYours(
       <DropdownMenuContent align="end">
         {mobile && (
           <>
+            {onCompare && (
+              <DropdownMenuItem onSelect={onCompare}>Compare</DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={builder.build}>
               {buildLabel}
             </DropdownMenuItem>
@@ -169,6 +174,16 @@ export function useYours(
   ) : (
     <>
       {more}
+      {onCompare && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={onCompare}
+        >
+          Compare
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"

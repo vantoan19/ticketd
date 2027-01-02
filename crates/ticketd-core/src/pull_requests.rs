@@ -34,13 +34,22 @@ use crate::{
 };
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct GithubPullRequest {
     pub repository: String,
     pub number: u32,
 }
 
 impl GithubPullRequest {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.number > 0
+            && self.repository.len() <= 140
+            && self
+                .repository
+                .split_once('/')
+                .is_some_and(|(owner, name)| repository_part(owner) && repository_part(name))
+    }
+
     /// Identifies a GitHub pull request supported by the watch cache.
     pub fn from_url(value: &str) -> Option<Self> {
         let url = Url::parse(value).ok()?;
@@ -63,6 +72,74 @@ impl GithubPullRequest {
             repository: format!("{owner}/{name}").to_ascii_lowercase(),
             number,
         })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PullRequestChangesSource {
+    Ticket { id: String, evidence_id: String },
+    Chat { id: String },
+}
+
+#[derive(Debug, Serialize)]
+pub struct PullRequestChanges {
+    pub changes: crate::chats::turn_changes::TurnChangesView,
+    /// GitHub could have more commits than this read could enumerate.
+    pub commits_incomplete: bool,
+}
+
+pub struct PullRequestChangesRead {
+    key: GithubPullRequest,
+    login: Option<String>,
+}
+
+impl Workspace {
+    pub fn prepare_pull_request_changes(
+        &self,
+        source: PullRequestChangesSource,
+        mut key: GithubPullRequest,
+    ) -> Result<PullRequestChangesRead, Error> {
+        if !key.is_valid() {
+            return Err(Error::Chat(
+                "This GitHub pull request link is invalid.".into(),
+            ));
+        }
+        key.repository.make_ascii_lowercase();
+        let project = match source {
+            PullRequestChangesSource::Ticket { id, evidence_id } => {
+                let reference = self.ticket_reference_of(&id)?.unwrap_or(id);
+                let ticket = self.show_ticket(&reference)?;
+                let evidence = self
+                    .ticket_evidence(&ticket.reference, &evidence_id)?
+                    .filter(|item| item.kind == crate::EvidenceKind::PullRequest)
+                    .and_then(|item| GithubPullRequest::from_url(&item.value));
+                if evidence.as_ref() != Some(&key) {
+                    return Err(Error::Chat(
+                        "This pull request is no longer on the ticket.".into(),
+                    ));
+                }
+                ticket.project_id
+            }
+            PullRequestChangesSource::Chat { id } => self
+                .chat(&id)?
+                .links
+                .into_iter()
+                .find(|link| link.kind == crate::ChatLinkKind::Project)
+                .map(|link| link.id),
+        };
+        Ok(PullRequestChangesRead {
+            key,
+            login: self.github_project_login(project.as_deref(), PULL_REQUEST_HOST)?,
+        })
+    }
+}
+
+impl PullRequestChangesRead {
+    pub fn read(self, commit: Option<&str>) -> Result<PullRequestChanges, Error> {
+        let (github, _) =
+            GithubSource::for_pull_requests().pull_request_credential(self.login.as_deref())?;
+        Ok(github.read_pull_request_changes(&self.key, commit)?)
     }
 }
 

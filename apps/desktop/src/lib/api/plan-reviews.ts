@@ -101,6 +101,7 @@ const waitingSchema = g.array(
     report: g.string(),
     brief: g.string(),
     written_at: g.string(),
+    agent: g.string().nullable(),
   }),
 );
 

@@ -30,7 +30,7 @@ pub(super) const BAD_ZIP: &str = "This ZIP archive is damaged or uses an unsuppo
 pub(super) const CHANGED_ZIP: &str = "This ZIP archive changed. Reopen its HTML preview.";
 const UNSAFE_ZIP: &str = "This ZIP archive contains an unsafe or ambiguous path.";
 
-pub(super) struct ZipBundle {
+pub(crate) struct ZipBundle {
     files: BTreeMap<String, OwnedZipFileEntry>,
     /// Set when the entries are a Claude Design canvas: its screens are pages, and
     /// ticketd answers for their script and for a screen that is not there.
@@ -125,7 +125,32 @@ impl ZipBundle {
         #[cfg(test)]
         INSPECTIONS.with(|count| count.set(count.get() + 1));
         let size = checked_archive_size(file)?;
-        let reader = BufReader::new(file);
+        let mut bundle = Self::inspect_reader(BufReader::new(file), size, true)?;
+        let canvas = Canvas::find(bundle.names(), &mut |path| {
+            bundle.bytes(path, BufReader::new(file), claude::CANVAS_BYTES as u64)
+        });
+        bundle.canvas = canvas.map(Box::new);
+        Ok(bundle)
+    }
+
+    pub(crate) fn inspect_working(
+        reader: impl Read + Seek,
+        size: u64,
+    ) -> Result<Self, SnapshotFailure> {
+        if size > ZIP_SNAPSHOT_BYTES {
+            return Err(SnapshotFailure::new(
+                PreviewStatus::TooLarge,
+                "This ZIP archive exceeds the 50 MiB compressed preview limit.",
+            ));
+        }
+        Self::inspect_reader(reader, size, false)
+    }
+
+    fn inspect_reader(
+        reader: impl Read + Seek,
+        size: u64,
+        html_bundle: bool,
+    ) -> Result<Self, SnapshotFailure> {
         // Read entries individually so the count is checked before allocating an index.
         let config = Config {
             archive_offset: ArchiveOffset::Known(0),
@@ -164,11 +189,20 @@ impl ZipBundle {
             if entry.is_symlink() {
                 return Err(invalid_zip(UNSAFE_ZIP));
             }
-            if path.split('/').any(|segment| segment == "__MACOSX")
-                || path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name == ".DS_Store" || name.starts_with("._"))
+            if !html_bundle {
+                if entry.encrypted() {
+                    return Err(invalid_zip("This ZIP archive is password protected."));
+                }
+                if path.split('/').count() > 32 || path.split('/').any(unsafe_working_segment) {
+                    return Err(invalid_zip(UNSAFE_ZIP));
+                }
+            }
+            if html_bundle
+                && (path.split('/').any(|segment| segment == "__MACOSX")
+                    || path
+                        .rsplit('/')
+                        .next()
+                        .is_some_and(|name| name == ".DS_Store" || name.starts_with("._")))
             {
                 continue;
             }
@@ -184,7 +218,7 @@ impl ZipBundle {
             .first_key_value()
             .and_then(|(path, _)| path.split_once('/'))
             .map(|(folder, _)| format!("{folder}/"))
-            .filter(|prefix| entries.keys().all(|path| path.starts_with(prefix)));
+            .filter(|prefix| html_bundle && entries.keys().all(|path| path.starts_with(prefix)));
         if let Some(wrapper) = wrapper {
             entries = entries
                 .into_iter()
@@ -199,15 +233,10 @@ impl ZipBundle {
                 "This ZIP archive contains a file whose path is too long to preview.",
             ));
         }
-        let mut bundle = Self {
+        Ok(Self {
             files: entries,
             canvas: None,
-        };
-        let canvas = Canvas::find(bundle.names(), &mut |path| {
-            bundle.bytes(path, BufReader::new(file), claude::CANVAS_BYTES as u64)
-        });
-        bundle.canvas = canvas.map(Box::new);
-        Ok(bundle)
+        })
     }
 
     pub(super) fn canvas(&self) -> Option<&Canvas> {
@@ -226,18 +255,10 @@ impl ZipBundle {
     pub(super) fn bytes(
         &self,
         path: &str,
-        mut reader: impl Read + Seek,
+        reader: impl Read + Seek,
         limit: u64,
     ) -> Option<Vec<u8>> {
-        let entry = self.files.get(path).filter(|entry| entry.size() <= limit)?;
-        let size = entry.size();
-        let entry = entry
-            .as_ref()
-            .with_reader(&mut reader, ZipReadOptions::default())
-            .ok()?;
-        let mut bytes = Vec::new();
-        entry.take(size + 1).read_to_end(&mut bytes).ok()?;
-        (bytes.len() as u64 == size).then_some(bytes)
+        self.read_entry(path, reader, limit).ok()
     }
 
     fn page(&self, path: &str) -> bool {
@@ -275,7 +296,7 @@ impl ZipBundle {
     pub(super) fn read(
         &self,
         path: &str,
-        mut reader: impl Read + Seek,
+        reader: impl Read + Seek,
     ) -> Result<AttachmentHtmlEntry, Error> {
         if let Some(canvas) = self.canvas() {
             // Claude Design's own script is never served, even from a ZIP that has it.
@@ -292,26 +313,7 @@ impl ZipBundle {
                 });
             }
         }
-        let entry = self
-            .files
-            .get(path)
-            .ok_or_else(|| Error::Attachment("This HTML preview has no such entry.".into()))?;
-        let size = entry.size();
-        let corrupt = |_| Error::Attachment(BAD_ZIP.into());
-        let entry = entry
-            .as_ref()
-            .with_reader(&mut reader, ZipReadOptions::default())
-            .map_err(corrupt)?;
-        let mut bytes = Vec::new();
-        // The sum of the declared sizes was bounded during inspection. Reject
-        // mismatches when reading the actual bytes, including excess output.
-        entry
-            .take(size + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Attachment(BAD_ZIP.into()))?;
-        if bytes.len() as u64 != size {
-            return Err(Error::Attachment(BAD_ZIP.into()));
-        }
+        let mut bytes = self.read_entry(path, reader, ZIP_UNCOMPRESSED_BYTES)?;
         let media_type = if self.page(path) {
             HTML_MEDIA_TYPE
         } else {
@@ -329,6 +331,67 @@ impl ZipBundle {
         }
         Ok(AttachmentHtmlEntry { bytes, media_type })
     }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, u64, Option<zip::DateTime>)> {
+        self.files
+            .iter()
+            .map(|(path, entry)| (path.as_str(), entry.size(), entry.last_modified()))
+    }
+
+    pub(crate) fn read_entry(
+        &self,
+        path: &str,
+        mut reader: impl Read + Seek,
+        limit: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let entry = self
+            .files
+            .get(path)
+            .ok_or_else(|| Error::Attachment("This ZIP archive has no such entry.".into()))?;
+        let size = entry.size();
+        if size > limit {
+            return Err(Error::Attachment(
+                "This file is too large to preview.".into(),
+            ));
+        }
+        let corrupt = |_| Error::Attachment(BAD_ZIP.into());
+        let entry = entry
+            .as_ref()
+            .with_reader(&mut reader, ZipReadOptions::default())
+            .map_err(corrupt)?;
+        let mut bytes = Vec::new();
+        // The sum of the declared sizes was bounded during inspection. Reject
+        // mismatches when reading the actual bytes, including excess output.
+        entry
+            .take(size + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Attachment(BAD_ZIP.into()))?;
+        if bytes.len() as u64 != size {
+            return Err(Error::Attachment(BAD_ZIP.into()));
+        }
+        Ok(bytes)
+    }
+}
+
+fn unsafe_working_segment(segment: &str) -> bool {
+    let device = segment
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    segment.ends_with(['.', ' '])
+        || segment.contains(['<', '>', '"', '|', '?', '*'])
+        || matches!(device.as_str(), "AUX" | "CON" | "NUL" | "PRN")
+        || device
+            .strip_prefix("COM")
+            .or_else(|| device.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
 }
 
 fn encoded_path_bytes(path: &str) -> usize {

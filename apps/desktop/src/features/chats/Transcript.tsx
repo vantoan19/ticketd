@@ -133,6 +133,8 @@ import {
   ChatWorkspaceImages,
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
+import { StepPictures } from "./StepPictures";
+import { TurnScreenshots } from "./TurnScreenshots";
 import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
@@ -150,6 +152,7 @@ import {
   type ChatState,
   type RecordChange,
   type Step,
+  type StepPicture,
   type TicketdCall,
   type TranscriptItem,
   type ItemOf,
@@ -165,6 +168,7 @@ import {
   PlanCard,
   ReasoningRow,
 } from "@/features/chats/TurnReports";
+import { TurnChecks } from "@/features/chats/TurnChecks";
 import {
   binarySize,
   canPickHistoryMessage,
@@ -188,6 +192,7 @@ import {
   type Stretch,
   type Turn,
   type TurnRow,
+  type transcriptArrival,
   type ViewStep,
   goneWords,
   turnClock,
@@ -213,6 +218,7 @@ import { ImageTiles } from "@/features/chats/ImageTiles";
 import { OutputBox } from "@/features/chats/OutputBox";
 import { ReceiptRow } from "@/features/chats/ReceiptRow";
 import { Arrives } from "@/features/chats/arrivals";
+import { formatTime } from "@/lib/format";
 import {
   ArrivalsContext,
   ChatPresentationVisible,
@@ -234,10 +240,12 @@ import {
 } from "@/features/chats/use-chat-search";
 import {
   isContextInjectionStep,
+  STEP_TOOL_SEARCH_PREFIX,
   visibleStepCount,
   type ChatSearchMatch,
 } from "@/features/chats/chat-transcript-tools";
 import { SubAgentRow } from "@/features/chats/SubAgentRow";
+import { SubAgentGroup } from "@/features/chats/SubAgentGroup";
 import {
   InSubAgent,
   SubAgentsContext,
@@ -392,8 +400,8 @@ const SentText = memo(function SentText({ text }: { text: string }) {
   const { links, trashed } = useContext(SentLinksContext);
   const { preview, open } = useContext(ChatFilesContext);
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, line, opener) => {
-      if (preview) openFileLineTarget(path, line, preview, opener);
+    (path, line, opener, event) => {
+      if (preview) openFileLineTarget(path, line, preview, opener, event);
       else if (open) void open(path);
     },
     [preview, open],
@@ -1043,6 +1051,10 @@ const opensFiles = (step: ViewStep) =>
   step.kind === "edit" ||
   step.kind === "create";
 
+const readHasPicture = (step: ViewStep) =>
+  step.kind === "read" &&
+  step.pictures?.some((picture) => picture.kind === "opened_image");
+
 function webCitationHost(text: string): string | null {
   try {
     const parsed = new URL(text);
@@ -1060,10 +1072,12 @@ function StepDetail({
   id,
   step,
   harness,
+  toolNameSearchAnchor,
 }: {
   id: string;
   step: ViewStep;
   harness: string;
+  toolNameSearchAnchor?: string | undefined;
 }) {
   const client = useChatClient();
   const webLink = useWebLinkNavigation();
@@ -1203,11 +1217,14 @@ function StepDetail({
           {loadedDiff && primaryDiffPath && preview && (
             <div className="step-detail-box">
               <div className="step-detail-head">
-                <Tooltip content={primaryDiffPath}>
-                  <bdo className="step-detail-path" dir="ltr" tabIndex={0}>
-                    {primaryDiffPath}
-                  </bdo>
-                </Tooltip>
+                <FileName
+                  path={primaryDiffPath}
+                  onFailed={setFailure}
+                  diff
+                  toolId={step.toolId}
+                  turnId={step.turnId}
+                  owner={step.owner}
+                />
                 <Button
                   type="button"
                   variant="ghost"
@@ -1249,6 +1266,8 @@ function StepDetail({
                       onFailed={setFailure}
                       diff={diff}
                       toolId={step.toolId}
+                      turnId={step.turnId}
+                      owner={step.owner}
                     />
                   ) : (
                     <PathCode path={target.text} nameOnly />
@@ -1275,7 +1294,8 @@ function StepDetail({
             </ul>
           ) : (
             (listedTargets.length > 2 ||
-              ((step.omitted_files || (preview && diff)) &&
+              ((step.omitted_files ||
+                (preview && (diff || readHasPicture(step)))) &&
                 listedTargets.length > 0)) && (
               <ul>
                 {listedTargets.map((target, index) => (
@@ -1286,6 +1306,8 @@ function StepDetail({
                         onFailed={setFailure}
                         diff={diff}
                         toolId={step.toolId}
+                        turnId={step.turnId}
+                        owner={step.owner}
                       />
                     ) : pathKind ? (
                       <PathCode
@@ -1313,6 +1335,9 @@ function StepDetail({
                 ))}
               </ul>
             )
+          )}
+          {step.kind === "other" && step.description && (
+            <code data-chat-search={toolNameSearchAnchor}>{step.target}</code>
           )}
           {output && <pre className="chat-out">{plainOutput(output)}</pre>}
         </>
@@ -1369,13 +1394,39 @@ export const StepRow = memo(function StepRow({
   harness,
   decision,
   live,
+  check,
+  seen,
 }: {
   step: ViewStep;
   harness: string;
   decision?: string | undefined;
   live: boolean;
+  check?: { result: string; failed: boolean };
+  seen?: string | undefined;
 }) {
-  const [open, setOpen] = useState(false);
+  const [manuallyOpen, setOpen] = useState(check?.failed ?? false);
+  const search = useContext(ChatSearchContext);
+  const activeMatch = search?.active;
+  const source = step.sourceKeys?.[0];
+  const toolNameMatch =
+    !check &&
+    source !== undefined &&
+    activeMatch?.anchor === STEP_TOOL_SEARCH_PREFIX + source
+      ? activeMatch
+      : undefined;
+  const matchKey = toolNameMatch
+    ? JSON.stringify([
+        search?.query,
+        toolNameMatch.anchor,
+        toolNameMatch.occurrence,
+      ])
+    : undefined;
+  const [dismissedMatchKey, setDismissedMatchKey] = useState<string>();
+  if (dismissedMatchKey && dismissedMatchKey !== matchKey) {
+    setDismissedMatchKey(undefined);
+  }
+  const open =
+    manuallyOpen || Boolean(matchKey && matchKey !== dismissedMatchKey);
   const reading = useReading();
   const id = useId();
   const described = useId();
@@ -1403,7 +1454,7 @@ export const StepRow = memo(function StepRow({
     folderPath,
     preview: openFile,
   } = useContext(ChatFilesContext);
-  const words = stepWords(namedStep, useRecordName(), folderPath);
+  const words = stepWords(namedStep, useRecordName(), folderPath, check);
   const running = live && step.state === "running";
   // MOTION-8: a step that finishes in view starts at its running verb's width,
   // then eases to its own, so the name after it neither jumps nor leaves a gap.
@@ -1424,19 +1475,24 @@ export const StepRow = memo(function StepRow({
   }, [running, verbWidth, eased]);
   const now = useNow(running && Boolean(step.started_at));
   const started = step.started_at ? Date.parse(step.started_at) : NaN;
+  const hasAccount =
+    step.kind === "run" && Boolean(step.description) && !step.ticketd?.length;
+  const elapsed = running ? now - started : (step.duration_ms ?? 0);
   const clock =
-    running && now - started >= 1000 ? duration(now - started) : undefined;
+    elapsed >= 1000 && (running || hasAccount) ? duration(elapsed) : undefined;
   const [failure, setFailure] = useState("");
   // The first step of the item that started a background task carries its badge.
   const task = useStepTask(
-    step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
+    !check && step.sourceKeys?.[0]?.endsWith(":0") ? step.toolId : undefined,
   );
   const detail =
     !task &&
     (Boolean(step.explored) ||
       (step.kind === "run" && Boolean(step.command)) ||
       (step.kind === "web" && (step.targets?.length ?? 0) > 0) ||
-      Boolean(step.output) ||
+      (Boolean(step.output) &&
+        !(readHasPicture(step) && step.output === "[image]")) ||
+      Boolean(step.kind === "other" && step.description) ||
       Boolean(call?.receipt && !blockedInSettings(call.receipt.summary)) ||
       (step.targets?.length ?? 0) > 2 ||
       Boolean(step.omitted_files && step.targets?.length) ||
@@ -1458,8 +1514,10 @@ export const StepRow = memo(function StepRow({
     : call
       ? TICKETD_ICONS[call.verb]
       : STEP_ICONS[step.explored ? "read" : step.kind];
-  const anchor = anchorGroup("step", step.sourceKeys ?? []);
-  const failed = step.state === "failed" && !connectorProblem(step);
+  const anchor = check ? undefined : anchorGroup("step", step.sourceKeys ?? []);
+  const failed =
+    check?.failed ??
+    (step.state === "failed" && !step.retry && !connectorProblem(step));
   const line = (
     <RowLine
       line={
@@ -1491,7 +1549,7 @@ export const StepRow = memo(function StepRow({
               ref={verb}
               className="chat-step-verb"
               style={
-                verbWidth && !running
+                verbWidth && !running && !hasAccount
                   ? { minWidth: eased ? 0 : verbWidth }
                   : undefined
               }
@@ -1507,8 +1565,14 @@ export const StepRow = memo(function StepRow({
               <FileName
                 path={part.text}
                 onFailed={setFailure}
-                diff={step.kind === "edit" || step.kind === "create"}
+                diff={
+                  step.kind === "edit" ||
+                  step.kind === "create" ||
+                  step.kind === "delete"
+                }
                 toolId={step.toolId}
+                turnId={step.turnId}
+                owner={step.owner}
               />
             ) : part.path ? (
               <PathCode path={part.text} />
@@ -1531,13 +1595,23 @@ export const StepRow = memo(function StepRow({
           </span>
           <span
             data-outcome={words.suffix.outcome ? "" : undefined}
+            data-test-changed={
+              !check && step.retry?.endsWith("after a test changed")
+                ? ""
+                : undefined
+            }
             className={words.suffix.diffstat ? "chat-file-counts" : undefined}
           >
             {words.suffix.text}
           </span>
         </span>
       ) : (
-        clock && <span aria-hidden="true"> · {clock}</span>
+        clock && (
+          <span className="chat-step-clock" aria-hidden="true">
+            {" "}
+            · {clock}
+          </span>
+        )
       )}
       {task && openFile && (
         <BackgroundTaskBadge
@@ -1568,12 +1642,11 @@ export const StepRow = memo(function StepRow({
       className="chat-steps"
       data-step-row=""
       data-connector-step={call?.connector ? "" : undefined}
-      data-step-account={
-        running && step.kind === "run" && step.description ? "" : undefined
-      }
+      data-step-account={hasAccount ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
-      data-chat-search={step.sourceKeys?.[0]}
+      data-seen={seen}
+      data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       aria-expanded={open}
       aria-controls={open ? id : undefined}
@@ -1582,6 +1655,7 @@ export const StepRow = memo(function StepRow({
       onClick={(event) => {
         reading.keep(event.currentTarget, open ? undefined : id);
         setOpen(!open);
+        setDismissedMatchKey(open ? matchKey : undefined);
       }}
     >
       {line}
@@ -1598,7 +1672,8 @@ export const StepRow = memo(function StepRow({
       data-connector-step={call?.connector ? "" : undefined}
       data-step-failed={failed ? "" : undefined}
       {...anchor}
-      data-chat-search={step.sourceKeys?.[0]}
+      data-seen={seen}
+      data-chat-search={check ? undefined : step.sourceKeys?.[0]}
       data-running={running ? "" : undefined}
       // A row carrying a decision takes focus, so its tooltip shows from the keyboard.
       tabIndex={decision ? 0 : undefined}
@@ -1631,6 +1706,7 @@ export const StepRow = memo(function StepRow({
       <Tooltip content={decision} side="right">
         {row}
       </Tooltip>
+      {!!step.pictures?.length && <StepPictures pictures={step.pictures} />}
       {failure && (
         <p className="chat-fine chat-step-alert" role="alert">
           {failure}
@@ -1641,7 +1717,12 @@ export const StepRow = memo(function StepRow({
         (call?.connector && (call.receipt || step.state !== "done") ? (
           <ConnectorStepDetails id={id} call={call} result={step.result} />
         ) : (
-          <StepDetail id={id} step={namedStep} harness={harness} />
+          <StepDetail
+            id={id}
+            step={namedStep}
+            harness={harness}
+            toolNameSearchAnchor={toolNameMatch?.anchor}
+          />
         ))}
     </>
   );
@@ -1750,6 +1831,7 @@ function Receipt({ item }: { item: ItemOf<"request"> }) {
     <div
       className="chat-steps chat-receipt"
       data-anchor={`receipt:${item.id}`}
+      data-seen={item.id}
       data-chat-search={`receipt:${item.id}`}
     >
       <RowLine
@@ -1769,6 +1851,7 @@ function Note({ item }: { item: ItemOf<"marker"> }) {
     <p
       className="chat-line chat-note"
       data-anchor={`note:${item.id}`}
+      data-seen={item.id}
       data-chat-search={item.id}
     >
       <Info size={14} aria-hidden />
@@ -1844,6 +1927,22 @@ function Warnings({
   );
 }
 
+function rowSources(row: TurnRow): readonly string[] {
+  const itemId = (key: string) => key.slice(0, key.lastIndexOf(":"));
+  switch (row.kind) {
+    case "step":
+      return (row.step.sourceKeys ?? [row.key]).map(itemId);
+    case "record":
+      return [itemId(row.key)];
+    case "progress":
+      return row.item.sourceIds ?? [row.item.id];
+    case "warnings":
+      return row.items.map((item) => item.id);
+    default:
+      return [row.item.id];
+  }
+}
+
 const Row = memo(function Row({
   row,
   harness,
@@ -1872,6 +1971,7 @@ const Row = memo(function Row({
             harness={harness}
             decision={row.decision}
             live={live}
+            seen={rowSources(row).at(-1)}
           />
         </Arrives>
       );
@@ -1879,7 +1979,11 @@ const Row = memo(function Row({
       return (
         // Keyed by the item: the fold remounts the answer outside the rows, and
         // the reading position finds it again by this key.
-        <div className="chat-turn-response" data-anchor={row.item.id}>
+        <div
+          className="chat-turn-response"
+          data-anchor={row.item.id}
+          data-seen={rowSources(row).at(-1)}
+        >
           <Response
             item={row.item}
             harness={harness}
@@ -1925,6 +2029,19 @@ const Row = memo(function Row({
  * Then it folds to one muted row, which opens to its steps. A stretch that was
  * already done when it first showed starts folded; the person's own toggle wins.
  */
+function FoldWords({ words }: { words: string }) {
+  return words.split(" · ").map((part, index) => (
+    <Fragment key={index}>
+      {index > 0 && " · "}
+      {part.endsWith("after a test changed") ? (
+        <span data-test-changed="">{part}</span>
+      ) : (
+        part
+      )}
+    </Fragment>
+  ));
+}
+
 const StretchView = memo(function StretchView({
   stretch,
   chatId,
@@ -1941,6 +2058,8 @@ const StretchView = memo(function StretchView({
   pinResults,
   resultsOnly,
   onInspect,
+  unreadRow,
+  unreadLine,
 }: {
   stretch: Stretch;
   chatId: string;
@@ -1959,6 +2078,8 @@ const StretchView = memo(function StretchView({
   pinResults: boolean;
   resultsOnly: boolean;
   onInspect: (key: string) => void;
+  unreadRow?: string | undefined;
+  unreadLine?: ReactNode;
 }) {
   const prefix = `${chatId}:stretch:`;
   const stretchKey = prefix + stretch.key;
@@ -1989,7 +2110,9 @@ const StretchView = memo(function StretchView({
   const members = previous.flatMap((row) =>
     row.kind === "step" ? (row.step.sourceKeys ?? [row.key]) : [row.key],
   );
-  const [toggled, setToggled] = useState(() => savedToggle(prefix, members));
+  const [toggled, setToggled] = useState(() =>
+    unreadRow === undefined ? savedToggle(prefix, members) : undefined,
+  );
   // The records row opened this stretch (it is in `toggles` already): follow it.
   const seen = useRef(revealed);
   useEffect(() => {
@@ -2035,11 +2158,17 @@ const StretchView = memo(function StretchView({
   const kept = useKeptOpen(!stretch.ongoing, part, inView);
   // Shown bare (steps only) while it is the work going on, or kept after it ends in
   // view, so the row does not appear above steps someone is reading.
+  const singleton = previous.length === 1 ? previous[0] : undefined;
   const bare =
-    always || (!partitioned && toggled === undefined && (kept || pinResults));
+    always ||
+    (!partitioned && singleton?.kind === "step" && !singleton.step.explored) ||
+    (!partitioned && toggled === undefined && (kept || pinResults));
   // A new running Step can add a work line above the Steps already in use.
   const open =
-    bare || (toggled ?? (defaultOpen || (partitioned && inspected))) || found;
+    bare ||
+    (toggled ??
+      (defaultOpen || unreadRow !== undefined || (partitioned && inspected))) ||
+    found;
   const toggle = () => {
     toggles.set(stretchKey, !open);
     setToggled(!open);
@@ -2055,15 +2184,17 @@ const StretchView = memo(function StretchView({
   const explored =
     only?.kind === "step" && only.step.explored ? only.step : undefined;
   const renderRow = (row: TurnRow) => (
-    <Row
-      key={row.key}
-      row={row}
-      harness={harness}
-      readOnly={readOnly}
-      actions={actions}
-      live={live}
-      hideAuthor={hideAuthor}
-    />
+    <Fragment key={row.key}>
+      {row.key === unreadRow && unreadLine}
+      <Row
+        row={row}
+        harness={harness}
+        readOnly={readOnly}
+        actions={actions}
+        live={live}
+        hideAuthor={hideAuthor}
+      />
+    </Fragment>
   );
   const results = beforeCurrent && (
     <ReadingContext value={currentReading}>{beforeCurrent}</ReadingContext>
@@ -2080,6 +2211,7 @@ const StretchView = memo(function StretchView({
   );
   const view = (
     <div ref={part} className="chat-stretch">
+      {!open && previous.some((row) => row.key === unreadRow) && unreadLine}
       {!bare && !resultsOnly && (
         <button
           ref={rowButton}
@@ -2087,12 +2219,17 @@ const StretchView = memo(function StretchView({
           type="button"
           className="chat-fold chat-stretch-row"
           {...anchorGroup("stretch", members)}
+          data-seen={
+            open ? undefined : rowSources(previous[previous.length - 1]!).at(-1)
+          }
           aria-expanded={open}
           aria-controls={open ? bodyId : undefined}
           aria-label={label}
           onClick={toggle}
         >
-          <span>{summary}</span>
+          <span>
+            <FoldWords words={summary ?? ""} />
+          </span>
           {failures && <span className="chat-turn-failed"> · {failures}</span>}
           {open ? (
             <ChevronDown size={14} aria-hidden />
@@ -2117,7 +2254,7 @@ const StretchView = memo(function StretchView({
             role={resultsOnly ? undefined : "group"}
             aria-labelledby={resultsOnly ? undefined : rowId}
           >
-            {explored && !found ? (
+            {explored && !found && unreadRow === undefined ? (
               <StepDetail
                 id={`${bodyId}-files`}
                 step={explored}
@@ -2128,6 +2265,13 @@ const StretchView = memo(function StretchView({
             )}
           </div>
         ))}
+      {!open && !resultsOnly && (
+        <StepPictures
+          pictures={previous.flatMap((row) =>
+            row.kind === "step" ? (row.step.pictures ?? []) : [],
+          )}
+        />
+      )}
       {partitioned && !resultsOnly && (
         <div className="chat-turn-rows chat-current-steps">
           <ReadingContext value={currentReading}>
@@ -2196,13 +2340,7 @@ function KeptRows({
   return groups.map((group) =>
     group[0]?.kind === "sub_agent" ? (
       <div key={group[0].key} className="chat-turn-rows chat-subagent-kept">
-        <div
-          className="chat-subagent-group"
-          role="group"
-          aria-label="Sub-agents"
-        >
-          {each(group)}
-        </div>
+        <SubAgentGroup rows={group}>{each(group)}</SubAgentGroup>
       </div>
     ) : (
       <div
@@ -2306,6 +2444,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen = false,
   isLatestAnswer = true,
   recoveryActions,
+  arrival,
 }: {
   turn: Turn;
   chat: Pick<ChatState, "id" | "folder" | "activity">;
@@ -2318,6 +2457,7 @@ const TurnView = memo(function TurnView({
   alwaysOpen?: boolean;
   isLatestAnswer?: boolean;
   recoveryActions: readonly RecoveryAction[];
+  arrival?: { ids: ReadonlySet<string>; line: ReactNode } | undefined;
 }) {
   const outsideChanges = connectorReceipt(turn);
   const connectorNames = useContext(ConnectorNamesContext);
@@ -2339,8 +2479,19 @@ const TurnView = memo(function TurnView({
     .map((id) => adviceByAnswer?.get(id))
     .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
+  const generatedPictures = useMemo(() => {
+    const pictures = new Map<string, StepPicture>();
+    for (const row of turn.rows) {
+      if (row.kind !== "step") continue;
+      for (const picture of row.step.pictures ?? []) {
+        if (picture.kind === "generated_image")
+          pictures.set(picture.id, picture);
+      }
+    }
+    return [...pictures.values()];
+  }, [turn.rows]);
   const [toggled, setToggled] = useState(() =>
-    savedToggle(`${chatId}:`, turn.ids),
+    arrival === undefined ? savedToggle(`${chatId}:`, turn.ids) : undefined,
   );
   const [commitInspection, setCommitInspection] = useState<{
     stretch: string;
@@ -2386,6 +2537,7 @@ const TurnView = memo(function TurnView({
     density === "summary" &&
     !turn.live &&
     !turn.unconfirmed &&
+    !arrival &&
     !searched;
   const rowVisible = (each: TurnRow) =>
     density === "verbose" ||
@@ -2393,7 +2545,14 @@ const TurnView = memo(function TurnView({
     !isContextInjectionStep(each.step);
   const visibleRows = turn.rows.filter(rowVisible);
   // Still-running rows remain counted in the summary line while staying visible beneath it.
-  const folds = visibleRows.some((row) => !keeps(row));
+  const onlyRow = visibleRows.length === 1 ? visibleRows[0] : undefined;
+  const oneStep =
+    onlyRow?.kind === "step" &&
+    !inSubAgent &&
+    !turn.marker &&
+    !onlyRow.step.explored &&
+    !backgroundTasks.some((task) => task.tool_id === onlyRow.step.toolId);
+  const folds = !oneStep && visibleRows.some((row) => !keeps(row));
   const showFoldButton = !alwaysOpen && !summaryOnly && !turn.live && folds;
   const useMainSummary = !inSubAgent && !turn.live;
   const showSummaryStatic =
@@ -2413,6 +2572,7 @@ const TurnView = memo(function TurnView({
       (density === "verbose" ||
         turn.unconfirmed ||
         kept ||
+        arrival !== undefined ||
         commitInspection !== undefined));
   const toggle = () => {
     const next = !open;
@@ -2428,28 +2588,17 @@ const TurnView = memo(function TurnView({
   const rowLive = live && turn.live;
   const [revealed, setRevealed] = useState(0);
   const row = (each: TurnRow) => (
-    <Row
-      key={each.key}
-      row={each}
-      harness={harness}
-      readOnly={readOnly}
-      actions={actions}
-      live={rowLive}
-      hideAuthor={summaryLineShowsAuthor}
-    />
-  );
-  const openCommitDiff = useCallback(
-    (target: { path: string; title: string; toolId?: string }) => {
-      if (!actions.openPreview) return;
-      const title = target.title.split(/[/\\]/).at(-1) || target.title;
-      actions.openPreview({
-        kind: "diff",
-        path: target.path,
-        title,
-        ...(target.toolId !== undefined ? { toolId: target.toolId } : {}),
-      });
-    },
-    [actions],
+    <Fragment key={each.key}>
+      {each.key === unreadRow && arrival?.line}
+      <Row
+        row={each}
+        harness={harness}
+        readOnly={readOnly}
+        actions={actions}
+        live={rowLive}
+        hideAuthor={summaryLineShowsAuthor}
+      />
+    </Fragment>
   );
   const artifactCards = (
     <TurnArtifactCards
@@ -2485,13 +2634,60 @@ const TurnView = memo(function TurnView({
         ))
       : undefined);
   const resultsBeforeWork = resultsStretch !== undefined;
+  // Results can render after a reply even when the report was recorded first.
+  const laterSeen = (first: string | undefined, second: string | undefined) =>
+    first && second
+      ? lastOf(turn.ids, (id) => id === first || id === second)
+      : (first ?? second);
+  const filesId =
+    !turn.live && turn.files?.files.length ? turn.files.id : undefined;
+  const finalId = turn.final?.sourceIds?.at(-1) ?? turn.final?.id;
+  const seenByReply = resultsBeforeWork ? laterSeen(filesId, finalId) : finalId;
+  const seenByEnd = laterSeen(seenByReply, turn.marker?.id);
+  const seenByFiles = resultsBeforeWork
+    ? filesId
+    : laterSeen(seenByEnd, filesId);
   const showWorkRows = !summaryOnly && open;
+  const showSubAgentResults =
+    Boolean(turn.ended && turn.final) &&
+    turn.rows.some((row) => row.kind === "sub_agent") &&
+    !turn.rows.some(
+      (row) => row.kind === "sub_agent" && row.item.status === "running",
+    );
+  const unreadRow =
+    arrival && showWorkRows
+      ? visibleRows.find((row) =>
+          rowSources(row).some((id) => arrival.ids.has(id)),
+        )?.key
+      : undefined;
+  const beforeReply =
+    arrival &&
+    unreadRow === undefined &&
+    turn.final &&
+    (turn.final.sourceIds ?? [turn.final.id]).some((id) => arrival.ids.has(id));
+  const beforeFiles =
+    arrival &&
+    unreadRow === undefined &&
+    !beforeReply &&
+    !turn.live &&
+    turn.files &&
+    turn.files.files.length > 0 &&
+    arrival.ids.has(turn.files.id);
   const commitCards = (
     <ChatGitCommitCards
       chat={chat}
       turn={turn}
       {...(actions.openPreview !== undefined && {
-        onOpenDiff: openCommitDiff,
+        onOpenCommit: (commit, opener) =>
+          actions.openPreview?.(
+            {
+              kind: "turn-changes",
+              title: `Commit ${commit.shortSha}`,
+              scope: `commit:${commit.sha}`,
+              comparison: `commit:${commit.sha}`,
+            },
+            opener,
+          ),
       })}
       {...(resultsStretch !== undefined && {
         onDisclosureChange: (key, expanded) => {
@@ -2515,15 +2711,34 @@ const TurnView = memo(function TurnView({
         turn.files &&
         turn.files.state !== "running" &&
         turn.files.files.length > 0 && (
-          <div className="chat-changed" data-anchor={turn.files.id}>
-            <FilesSummary
-              item={turn.files}
-              commandEdits={turn.commandEdits ?? false}
-              onOpen={actions.openFile}
-              onPreview={actions.openPreview}
-            />
-          </div>
+          <>
+            {beforeFiles && arrival?.line}
+            <div
+              className="chat-changed"
+              data-anchor={turn.files.id}
+              data-seen={seenByFiles}
+            >
+              <FilesSummary
+                item={turn.files}
+                commandEdits={turn.commandEdits ?? false}
+                onOpen={actions.openFile}
+                onPreview={actions.openPreview}
+              />
+            </div>
+          </>
         )}
+      <TurnChecks
+        turn={turn}
+        renderCheck={(step, result, failed) => (
+          <StepRow
+            key={step.sourceKeys?.[0]}
+            step={step}
+            harness={harness}
+            live={false}
+            check={{ result, failed }}
+          />
+        )}
+      />
       {!turn.live && turn.changes.length > 0 && (
         <div className="chat-changed" {...anchorGroup("changes", turn.ids)}>
           {/* Never folded; "N more" opens the fold, where each is a step row. */}
@@ -2562,6 +2777,13 @@ const TurnView = memo(function TurnView({
         }
       }}
     >
+      {turn.screenshots && (
+        <TurnScreenshots
+          key={chatId}
+          chatId={chatId}
+          source={turn.screenshots}
+        />
+      )}
       {artifactCards}
       {resultsBeforeWork && commitCards}
       {settledChanges}
@@ -2590,6 +2812,12 @@ const TurnView = memo(function TurnView({
           pinResults={block === inspectedResultsStretch}
           resultsOnly={!showWorkRows}
           onInspect={setInspectedStretch}
+          unreadRow={
+            block.rows.some((row) => row.key === unreadRow)
+              ? unreadRow
+              : undefined
+          }
+          unreadLine={arrival?.line}
         />
       ) : null
     ) : rowVisible(block) ? (
@@ -2622,7 +2850,9 @@ const TurnView = memo(function TurnView({
       block.kind === "stretch" ? block.rows : [block],
     );
     const inner =
-      !run.kind || rows.length <= CROWD ? (
+      !run.kind ||
+      rows.length <= CROWD ||
+      rows.some((row) => row.key === unreadRow) ? (
         run.blocks.map(blockView)
       ) : (
         <TranscriptCrowd
@@ -2637,14 +2867,13 @@ const TurnView = memo(function TurnView({
       );
     if (run.kind !== "sub-agents") return inner;
     return (
-      <div
+      <SubAgentGroup
         key={rows[0]!.key}
-        className="chat-subagent-group"
-        role="group"
-        aria-label="Sub-agents"
+        rows={rows}
+        screenshots={showSubAgentResults ? "hidden" : "inline"}
       >
         {inner}
-      </div>
+      </SubAgentGroup>
     );
   });
   const stepCount = useMemo(() => visibleStepCount(turn.rows), [turn.rows]);
@@ -2683,7 +2912,7 @@ const TurnView = memo(function TurnView({
       {showMainBase && (
         <>
           {" · "}
-          {mainSummaryBase}
+          <FoldWords words={mainSummaryBase} />
         </>
       )}
       {!summaryOnly && stepCount > 0 && (
@@ -2711,7 +2940,7 @@ const TurnView = memo(function TurnView({
     </span>
   ) : (
     <span>
-      {turn.label}
+      <FoldWords words={turn.label} />
       {stepCount > 0 && (
         <span aria-hidden>
           {" · "}
@@ -2753,8 +2982,11 @@ const TurnView = memo(function TurnView({
       data-agent={(answering || ranOn) && !cut ? "" : undefined}
       data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
-      data-seen={turn.ids.at(-1)}
+      data-seen={
+        !work && !turn.final && !turn.marker ? turn.ids.at(-1) : undefined
+      }
     >
+      {unreadRow === undefined && !beforeReply && !beforeFiles && arrival?.line}
       {answering && !cut && (
         <AgentAuthor
           agent={answering}
@@ -2780,6 +3012,11 @@ const TurnView = memo(function TurnView({
             turn.rows.some((each) => each.kind === "sub_agent") ? "" : undefined
           }
           {...anchorGroup("turn", turn.ids)}
+          data-seen={
+            !showWorkRows && !turn.final && !turn.marker
+              ? turn.ids.at(-1)
+              : undefined
+          }
         >
           {(showFoldButton || showSummaryStatic) && (
             <div className="chat-foldline">
@@ -2808,7 +3045,9 @@ const TurnView = memo(function TurnView({
                 >
                   {showsDescription && !open ? (
                     <>
-                      <span>{summaryDescription}</span>
+                      <span>
+                        <FoldWords words={summaryDescription ?? ""} />
+                      </span>
                       {failedLabel && (
                         <span className="chat-turn-failed">{failedLabel}</span>
                       )}
@@ -2878,7 +3117,7 @@ const TurnView = memo(function TurnView({
       ))}
       {outsideChanges && <UnconfirmedChanges rows={outsideChanges.rows} />}
       {turn.plan && (
-        <div data-anchor={turn.plan.id}>
+        <div data-anchor={turn.plan.id} data-seen={turn.plan.id}>
           <PlanCard
             item={turn.plan}
             readOnly={readOnly}
@@ -2886,8 +3125,9 @@ const TurnView = memo(function TurnView({
           />
         </div>
       )}
+      {beforeReply && arrival?.line}
       {turn.final && (
-        <div data-anchor={turn.final.id}>
+        <div data-anchor={turn.final.id} data-seen={seenByReply}>
           <Response
             item={turn.final}
             artifactCards
@@ -2902,13 +3142,19 @@ const TurnView = memo(function TurnView({
         <p className="agent-cut-line">The answer stops here.</p>
       )}
       {turn.marker && (
-        <div data-anchor={turn.marker.id}>
+        <div data-anchor={turn.marker.id} data-seen={seenByEnd}>
           <StopMarker
             item={turn.marker}
             harness={harness}
             detailShown={failureMarkerMatches(turn.marker, turn.final?.text)}
           />
         </div>
+      )}
+      {!turn.live && generatedPictures.length > 0 && (
+        <StepPictures key={chatId} pictures={generatedPictures} turnResult />
+      )}
+      {showSubAgentResults && (
+        <SubAgentGroup key={chatId} rows={turn.rows} screenshots="result" />
       )}
       {!resultsBeforeWork && resultCard}
       {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
@@ -3246,17 +3492,38 @@ function WorkingSlot() {
 }
 
 /** Above the first item that arrived while the reader was away. */
-function NewMarker({ markerRef }: { markerRef: Ref<HTMLDivElement> }) {
+function NewMarker({
+  markerRef,
+  arrival,
+  finished = false,
+}: {
+  markerRef: Ref<HTMLDivElement>;
+  arrival: NonNullable<ReturnType<typeof transcriptArrival>>;
+  finished?: boolean;
+}) {
+  const title = finished
+    ? "Finished while you were away"
+    : arrival.since
+      ? `New since ${formatTime(new Date(arrival.since))}`
+      : "New";
   return (
     <div
       ref={markerRef}
       className="chat-divider"
       role="separator"
-      aria-label="New since you left"
+      aria-label={[
+        title === "New" ? "New since you left" : title,
+        arrival.counts,
+      ]
+        .filter(Boolean)
+        .join(" · ")}
     >
       <span className="chat-new-marker">
         <StatusDot tone="unread" />
-        New
+        <span>
+          {title}
+          {arrival.counts && <> · {arrival.counts}</>}
+        </span>
       </span>
     </div>
   );
@@ -3392,7 +3659,7 @@ const excerpt = (text: string) =>
  * work folds under one row once it ends. In pick mode it becomes the history
  * picker of "Resume in a fresh session": attachments stay visible and only
  * messages that can be included have a checkbox.
- * `newFrom` is the first item that arrived while the reader was away.
+ * `arrival` describes what was unread when the Chat opened.
  */
 export const Transcript = memo(function Transcript({
   chat,
@@ -3403,7 +3670,7 @@ export const Transcript = memo(function Transcript({
   picked,
   pickDisabled = false,
   onPick,
-  newFrom,
+  arrival,
   markerRef,
   contentRef,
   lead,
@@ -3414,6 +3681,7 @@ export const Transcript = memo(function Transcript({
   alwaysOpenTurns = false,
   partsId,
   onEditMessage,
+  revealStep,
 }: {
   /** A view that only reads (a sub-agent's): nothing in it saves or sends. */
   readOnly?: boolean;
@@ -3423,6 +3691,7 @@ export const Transcript = memo(function Transcript({
   partsId?: string | undefined;
   /** Opens a new branched Chat draft from an eligible turn-starting user message. */
   onEditMessage?: (item: ItemOf<"user">) => void;
+  revealStep?: { step: string } | undefined;
   chat: ChatState;
   items: TranscriptItem[];
   parts: TranscriptPart[];
@@ -3441,7 +3710,7 @@ export const Transcript = memo(function Transcript({
   picked?: ReadonlySet<string> | undefined;
   pickDisabled?: boolean;
   onPick?: (id: string, include: boolean) => void;
-  newFrom?: string | undefined;
+  arrival?: ReturnType<typeof transcriptArrival>;
   markerRef?: Ref<HTMLDivElement>;
   contentRef?: (element: HTMLDivElement | null) => void;
 }) {
@@ -3470,6 +3739,45 @@ export const Transcript = memo(function Transcript({
   );
   const { jump } = useReading();
   const selectedMatch = useChatSearchMarks(searchable, parts, jump);
+  const stepAnchor = revealStep?.step;
+  const revealed = (() => {
+    if (!stepAnchor) return;
+    for (const part of parts) {
+      if (part.kind !== "turn") continue;
+      for (const block of part.turn.blocks) {
+        if (block.kind !== "stretch") continue;
+        const row = block.rows.find(
+          (row) =>
+            row.kind === "step" && row.step.sourceKeys?.includes(stepAnchor),
+        );
+        if (row)
+          return {
+            anchor: row.key,
+            occurrence: 0,
+            turn: part.turn.key,
+            stretch: block.key,
+          };
+      }
+    }
+    return { anchor: stepAnchor, occurrence: 0 };
+  })();
+  const revealedAnchor = revealed?.anchor;
+  const jumpedStep = useRef<typeof revealStep>(undefined);
+  useLayoutEffect(() => {
+    if (!revealStep || !revealedAnchor || jumpedStep.current === revealStep)
+      return;
+    const row = Array.from(
+      searchable.current?.querySelectorAll<HTMLElement>("[data-chat-search]") ??
+        [],
+    ).find((element) => element.dataset.chatSearch === revealedAnchor);
+    if (!row) return;
+    jumpedStep.current = revealStep;
+    row.tabIndex = -1;
+    row.focus({ preventScroll: true });
+    if (jump) jump(row);
+    else row.scrollIntoView?.({ block: "center" });
+  }, [revealStep, revealedAnchor, jump]);
+  const revealedMatch = selectedMatch ?? revealed;
   const chatId = chat.id;
   const gitChat = useMemo<Pick<ChatState, "id" | "folder" | "activity">>(
     () => ({ id: chat.id, folder: chat.folder, activity: chat.activity }),
@@ -3806,20 +4114,33 @@ export const Transcript = memo(function Transcript({
                               onOpen={actions.showSubAgent}
                             />
                           );
-                        const marker = newFrom !== undefined &&
+                        const hasArrival =
+                          arrival !== undefined &&
                           (part.kind === "turn"
-                            ? part.turn.ids.includes(newFrom)
-                            : part.item.id === newFrom) && (
-                            <NewMarker
-                              key="new"
-                              markerRef={markerRef ?? null}
-                            />
-                          );
+                            ? part.turn.ids.includes(arrival.from)
+                            : part.item.id === arrival.from);
+                        const inside =
+                          hasArrival &&
+                          part.kind === "turn" &&
+                          part.turn.ids.includes(arrival.seen ?? "");
+                        const marker = hasArrival && (
+                          <NewMarker
+                            key="new"
+                            markerRef={markerRef ?? null}
+                            arrival={arrival}
+                            finished={inside && arrival.finished}
+                          />
+                        );
                         return part.kind === "turn" ? (
                           <Fragment key={part.turn.key}>
-                            {marker}
+                            {!inside && marker}
                             <TurnView
                               turn={part.turn}
+                              arrival={
+                                inside
+                                  ? { ids: arrival.ids, line: marker }
+                                  : undefined
+                              }
                               chat={gitChat}
                               chatId={chat.id}
                               harness={part.turn.harness?.name ?? harness}
@@ -3836,8 +4157,8 @@ export const Transcript = memo(function Transcript({
                                 part.turn.final.id === latestAnswerId
                               }
                               searched={
-                                selectedMatch?.turn === part.turn.key
-                                  ? selectedMatch
+                                revealedMatch?.turn === part.turn.key
+                                  ? revealedMatch
                                   : undefined
                               }
                             />
@@ -3907,7 +4228,11 @@ export const Transcript = memo(function Transcript({
                       !parts.some(
                         (part) => part.kind === "turn" && part.turn.unconfirmed,
                       ) ? (
-                      <BetweenSteps running={stepRuns}>
+                      <BetweenSteps
+                        running={
+                          stepRuns || (waitingOnForegroundAgent && !writing)
+                        }
+                      >
                         {writing ? (
                           // Words are arriving: the one live line says so, with its own clock.
                           <WorkingLine

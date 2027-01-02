@@ -454,6 +454,15 @@ impl Workspace {
         file: &ChatArtifactFile,
     ) -> Result<ArtifactSaveOptions, Error> {
         let copy = self.chat_file_copy(chat_id, file)?;
+        self.chat_artifact_save_options_for_name(chat_id, copy.filename)
+    }
+
+    /// Save choices for an authorized source whose filename is already known.
+    pub fn chat_artifact_save_options_for_name(
+        &self,
+        chat_id: &str,
+        filename: String,
+    ) -> Result<ArtifactSaveOptions, Error> {
         let mut links = Vec::new();
         for record in self.chat_linked_records(chat_id)? {
             if record.trashed {
@@ -505,8 +514,8 @@ impl Workspace {
             }
         }
         Ok(ArtifactSaveOptions {
-            suggested_type: ArtifactType::suggest(&copy.filename),
-            filename: copy.filename,
+            suggested_type: ArtifactType::suggest(&filename),
+            filename,
             owner,
             continuations,
             links,

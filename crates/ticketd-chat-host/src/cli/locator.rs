@@ -1532,7 +1532,9 @@ mod tests {
 
         // ADR 0017 negative check: verify zero sensitive keys or error strings touch disk.
         let raw = fs::read_to_string(cache_dir.join(CACHE_FILE_NAME)).unwrap();
-        let lower = raw.to_ascii_lowercase();
+        // The known executable path can itself contain these words (e.g. C:\Windows\Temp).
+        let executable = serde_json::to_string(&binary.canonicalize().unwrap()).unwrap();
+        let lower = raw.replace(&executable, "\"\"").to_ascii_lowercase();
         for forbidden in [
             "token",
             "email",

@@ -21,7 +21,7 @@ import { MainObjectTabsProvider } from "@/features/tabs/MainObjectTabsProvider";
 import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
 import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
-import { clearReviewComments } from "@/features/chats/diff-review-drafts";
+import { clearQuoteDrafts } from "@/features/chats/quotes";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { isMacPlatform } from "@/lib/platform";
 
@@ -108,7 +108,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  clearReviewComments("c-files");
+  clearQuoteDrafts();
   localStorage.clear();
   resizeListeners.clear();
   vi.restoreAllMocks();
@@ -127,6 +127,7 @@ function renderChats(
   vi.spyOn(client, "fileDiff").mockImplementation(async (_chatId, path) => ({
     path,
     binary: false,
+    revision: `diff ${path}`,
     hunks: [
       {
         old_start: 1,
@@ -140,6 +141,17 @@ function renderChats(
       },
     ],
   }));
+  vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: ["src/app.ts", "src/router.ts"].map((path) => ({
+      path,
+      paths: [path, `/repo/${path}`],
+      from: null,
+      incomplete: false,
+      diffs: [],
+    })),
+    commands: [],
+    incomplete: false,
+  });
   vi.spyOn(client, "attachmentPreview").mockResolvedValue({
     kind: "text",
     text: "Read-only attachment contents",
@@ -172,6 +184,66 @@ function renderChats(
   );
   return { client, ...result };
 }
+
+test("opens a Step screenshot in the Chat tabs and returns keyboard focus to its Step", async () => {
+  const user = userEvent.setup();
+  const pictureId = "00000000-0000-4000-8000-000000000007";
+  const { client } = renderChats([
+    {
+      chat: chatState({
+        id: "c-pictures",
+        title: "Screenshot review",
+        activity: "working",
+      }),
+      items: [
+        {
+          kind: "user",
+          id: "ask",
+          at: "2027-01-01T10:00:00Z",
+          text: "Check the page",
+          delivery: "delivered",
+        },
+        {
+          kind: "steps",
+          id: "capture",
+          at: "2027-01-01T10:00:05Z",
+          steps: [
+            {
+              kind: "other",
+              target: "Check the print panel",
+              state: "done",
+              pictures: [
+                { kind: "screenshot", id: pictureId, width: 1280, height: 720 },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ]);
+  vi.spyOn(client, "readStepPicture").mockResolvedValue(
+    Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: /^Screenshot review/ }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open screenshot 1" }),
+  );
+  const gallery = await screen.findByRole("region", { name: "Screenshots" });
+  expect(within(gallery).getByText("1 of 1")).toBeTruthy();
+  for (const key of Object.keys(localStorage)) {
+    expect(localStorage.getItem(key)).not.toContain(pictureId);
+  }
+  await user.click(
+    within(gallery).getByRole("button", { name: "Show in Chat" }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-chat-search")).toBe(
+      "capture:0",
+    ),
+  );
+});
 
 test("New Design keeps the pending question reachable as the canvas takes turns with Chat", async () => {
   const chatId = "gift-card-chat";
@@ -696,8 +768,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       steps: [
         {
           kind: "run",
-          target: "Run unit tests",
+          target: "npm test",
           command: "npm test",
+          description: "Run unit tests",
           exit_code: 0,
           state: "done",
           output: Array.from(
@@ -811,8 +884,14 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       expect(screen.queryByRole("dialog", { name: "Details" })).toBeNull(),
     );
     const tabsPanel = screen.getByRole("complementary", { name: "Tabs" });
-    const appTab = within(tabsPanel).getByRole("tab", { name: "app.ts" });
-    expect(appTab.getAttribute("aria-selected")).toBe("true");
+    const appTab = within(tabsPanel).getByRole("tab", {
+      name: "Turn Changes",
+      selected: true,
+    });
+    const appHeading = await within(tabsPanel).findByRole("heading", {
+      name: /app\.ts/,
+    });
+    expect(document.activeElement).toBe(appHeading);
     expect(appTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
       true,
     );
@@ -830,7 +909,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
     ).toBe("true");
   });
 
-  test("single preview replacement, double-click keep, read-only diff w/ Open externally & review comments, expand/restore, and reload persistence", async () => {
+  test("Turn Changes jumps to the selected file, replaces its preview, and survives reload when kept", async () => {
     const user = userEvent.setup();
     const sharedClient = createMockChatClient({
       chats: [
@@ -877,10 +956,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         },
       ],
     });
-    const { client, unmount } = renderChats([], { sharedClient });
-    const openExternalSpy = vi
-      .spyOn(client, "openFile")
-      .mockResolvedValue(undefined);
+    const { unmount } = renderChats([], { sharedClient });
 
     const workspace = document.querySelector(".plan-workspace") as HTMLElement;
     resize(workspace, 1500);
@@ -901,17 +977,40 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       within(details).getByRole("button", { name: /src\/app\.ts/ }),
     );
     const panel = await screen.findByRole("complementary", { name: "Tabs" });
-    expect(
-      within(panel).getByRole("tab", { name: "app.ts", selected: true }),
-    ).toBeTruthy();
+    const turnTab = within(panel).getByRole("tab", {
+      name: "Turn Changes",
+      selected: true,
+    });
 
-    // Clicking src/router.ts replaces the single preview tab in place
+    // A second file from this Turn focuses its own heading in the same tab.
     await user.click(
       within(details).getByRole("button", { name: /src\/router\.ts/ }),
     );
-    expect(within(panel).queryByRole("tab", { name: "app.ts" })).toBeNull();
+    const routerHeading = await within(panel).findByRole("heading", {
+      name: /router\.ts/,
+    });
+    await waitFor(() => expect(document.activeElement).toBe(routerHeading));
+    expect(
+      within(panel).getByRole("tab", { name: "Turn Changes", selected: true }),
+    ).toBe(turnTab);
+    const sentSpec = () =>
+      within(screen.getByRole("region", { name: "Files Chat" })).getByRole(
+        "button",
+        { name: /spec\.txt/ },
+      );
+
+    await user.click(sentSpec());
+    expect(
+      within(panel).queryByRole("tab", { name: "Turn Changes" }),
+    ).toBeNull();
+    expect(
+      within(panel).getByRole("tab", { name: "spec.txt", selected: true }),
+    ).toBeTruthy();
+    await user.click(
+      within(details).getByRole("button", { name: /src\/router\.ts/ }),
+    );
     const routerTab = within(panel).getByRole("tab", {
-      name: "router.ts",
+      name: "Turn Changes",
       selected: true,
     });
     expect(routerTab.closest(".tabs-tab")?.classList.contains("preview")).toBe(
@@ -936,7 +1035,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         ) as HTMLElement,
       ).getByRole("button", { name: /spec\.txt/ }),
     );
-    expect(within(panel).getByRole("tab", { name: "router.ts" })).toBeTruthy();
+    expect(
+      within(panel).getByRole("tab", { name: "Turn Changes" }),
+    ).toBeTruthy();
     expect(
       within(panel).getByRole("tab", { name: "spec.txt", selected: true }),
     ).toBeTruthy();
@@ -950,16 +1051,8 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       within(panel).getByRole("tab", { name: /Dev server/i, selected: true }),
     ).toBeTruthy();
 
-    // Switch back to diff tab: read-only with Open externally + Expand/Restore via Escape
-    await user.click(within(panel).getByRole("tab", { name: "router.ts" }));
-    const openExt = await within(panel).findByRole("button", {
-      name: "Open externally",
-    });
-    await user.click(openExt);
-    expect(openExternalSpy).toHaveBeenCalledWith(
-      "c-files",
-      "/repo/src/router.ts",
-    );
+    // Switch back to the kept Turn Changes tab and expand and restore it.
+    await user.click(within(panel).getByRole("tab", { name: "Turn Changes" }));
 
     await user.click(
       within(panel).getByRole("button", { name: "Expand Tabs" }),
@@ -985,7 +1078,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       name: "Tabs",
     });
     expect(
-      within(restoredPanel).getByRole("tab", { name: "router.ts" }),
+      within(restoredPanel).getByRole("tab", { name: "Turn Changes" }),
     ).toBeTruthy();
     expect(
       within(restoredPanel).getByRole("tab", { name: "spec.txt" }),
@@ -1001,7 +1094,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       name: "Tabs",
     });
     expect(
-      within(reloadedPanel).getByRole("tab", { name: "router.ts" }),
+      within(reloadedPanel).getByRole("tab", { name: "Turn Changes" }),
     ).toBeTruthy();
     expect(
       within(reloadedPanel).getByRole("tab", { name: "spec.txt" }),
@@ -1023,12 +1116,37 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
 
     try {
       const user = userEvent.setup();
-      renderChats([
+      const { client } = renderChats([
         {
           chat: chatState({ id: "c-files", title: "All Kinds Chat" }),
-          items: richItems,
+          items: [
+            ...richItems,
+            {
+              id: "edit-request",
+              at: "2026-12-01T10:04:00Z",
+              kind: "user",
+              text: "Make that change in app.ts",
+              delivery: "delivered",
+            },
+            {
+              id: "edit-step",
+              at: "2026-12-01T10:05:00Z",
+              kind: "steps",
+              steps: [
+                {
+                  kind: "edit",
+                  state: "done",
+                  target: "/repo/src/app.ts",
+                  targets: [{ text: "/repo/src/app.ts" }],
+                },
+              ],
+            },
+          ],
         },
       ]);
+      const openExternalSpy = vi
+        .spyOn(client, "openFile")
+        .mockResolvedValue(undefined);
 
       const workspace = document.querySelector(
         ".plan-workspace",
@@ -1042,9 +1160,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       resize(layout, 1400);
 
       // Attachment link in response -> opens preview tab, keep it
-      const transcript = document.querySelector(".chat-scroll") as HTMLElement;
+      const mainPane = screen.getByRole("region", { name: "All Kinds Chat" });
       await user.click(
-        await within(transcript).findByRole("button", {
+        await within(mainPane).findByRole("button", {
           name: /^(Open\s+)?(Notes|notes\.md)$/i,
         }),
       );
@@ -1061,9 +1179,6 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       );
 
       // Image thumbnail in assistant response -> opens image tab, keep it
-      const mainPane = document.querySelector(
-        "section.ticket-detail.chat-pane",
-      ) as HTMLElement;
       await user.click(
         within(mainPane).getByRole("button", { name: /Open Proof/i }),
       );
@@ -1073,13 +1188,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       });
       fireEvent.doubleClick(imageTab);
 
-      // Command output step inside Worked fold -> opens output tab
-      const workedBtn = within(mainPane).getByRole("button", {
-        name: "Ran 1 command",
-      });
-      if (workedBtn.getAttribute("aria-expanded") !== "true") {
-        await user.click(workedBtn);
-      }
+      // The lone command opens straight to its output.
       const commandClip = vi
         .spyOn(HTMLElement.prototype, "scrollHeight", "get")
         .mockReturnValue(320);
@@ -1088,7 +1197,7 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         .mockReturnValue(200);
       try {
         await user.click(
-          within(mainPane).getByRole("button", { name: "Ran Run unit tests" }),
+          within(mainPane).getByRole("button", { name: "Run unit tests" }),
         );
         await user.click(
           within(mainPane).getByRole("button", { name: "Open in tab" }),
@@ -1101,15 +1210,24 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
         commandClip.mockRestore();
       }
 
-      // Open diff from Details, add a review comment, verify ReviewBatchBar sends into Composer
+      // Open the Step's full diff and send a review comment to the Composer.
       await user.click(
-        screen.getByRole("button", { name: /^Details/, pressed: false }),
+        within(mainPane).getByRole("button", {
+          name: /Preview Edited .*app\.ts/,
+        }),
       );
-      const details = await screen.findByRole("complementary", {
-        name: "Chat details",
-      });
       await user.click(
-        within(details).getByRole("button", { name: /src\/app\.ts/ }),
+        await within(mainPane).findByRole("button", {
+          name: "Open full diff →",
+        }),
+      );
+      await within(panel).findByRole("tab", { name: "app.ts", selected: true });
+      await user.click(
+        await within(panel).findByRole("button", { name: "Open externally" }),
+      );
+      expect(openExternalSpy).toHaveBeenCalledWith(
+        "c-files",
+        "/repo/src/app.ts",
       );
       const commentBtn = await within(panel).findByRole("button", {
         name: "Add review comment on line 1",
@@ -1120,20 +1238,9 @@ describe("Details 480px rule, rail fold, Tabs panel & file preview workflows", (
       });
       await user.type(commentBox, "Check edge case");
       await user.click(
-        within(panel).getByRole("button", { name: "Add comment" }),
+        within(panel).getByRole("button", { name: "Add to chat" }),
       );
-      expect(
-        await within(panel).findByRole("region", {
-          name: "Pending review comments",
-        }),
-      ).toBeTruthy();
-      await user.click(
-        within(panel).getByRole("button", { name: "Send review" }),
-      );
-      const composer = within(mainPane).getByRole("textbox", {
-        name: /^Message/,
-      }) as HTMLTextAreaElement;
-      expect(composer.value).toContain("Check edge case");
+      expect(await within(mainPane).findByText("Check edge case")).toBeTruthy();
     } finally {
       window.matchMedia = originalMatchMedia;
     }

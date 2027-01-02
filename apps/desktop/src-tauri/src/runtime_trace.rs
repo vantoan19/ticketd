@@ -104,7 +104,7 @@ fn runtime_trace_write_held_elsewhere() {
         let started = Instant::now();
         crate::workspace_commands::workspace_change_token().unwrap();
         crate::inbox_commands::sidebar_counts().unwrap();
-        crate::ticket_commands::show_ticket(ticket_reference()).unwrap();
+        crate::ticket_commands::shown_ticket(&ticket_reference(), &|_| true).unwrap();
         reads.push(started.elapsed());
         std::thread::sleep(Duration::from_millis(100));
     }

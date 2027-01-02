@@ -7,8 +7,8 @@ use std::fs;
 
 use ticketd_core::{
     Artifact, ArtifactRevision, ArtifactSource, ArtifactType, Chat, ChatArtifactFile,
-    ChatAttachmentContent, ChatObservation, ChatSubmissionIntent, NewArtifact, NewArtifactMember,
-    NewChat, Workspace,
+    ChatAttachmentContent, ChatFilePreviewReceipt, ChatFileRefreshError, ChatObservation,
+    ChatSubmissionIntent, NewArtifact, NewArtifactMember, NewChat, Workspace,
 };
 
 struct Setup {
@@ -313,6 +313,126 @@ fn only_a_file_inside_the_chats_folder_can_be_copied() {
                     &ChatArtifactFile::Path { path: path.into() }
                 )
                 .is_err()
+        );
+    }
+}
+
+#[test]
+fn explicitly_saved_picture_copies_outlive_the_working_file_and_portable_restore() {
+    let mut setup = setup();
+    let scratch = setup.dir.path().join("work/scratch");
+    fs::create_dir(&scratch).unwrap();
+    let original = scratch.join("working.png");
+    let image = ChatAttachmentContent::from_image_data_url(
+        "working.png",
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+    )
+    .unwrap();
+    fs::write(&original, image.bytes()).unwrap();
+    let receipt = ChatFilePreviewReceipt::capture_matching(&scratch, &original, image.bytes())
+        .expect("a verified working image");
+    let copied_bytes = receipt.read_unchanged_checked().unwrap();
+    assert!(setup.host.attachments(50, 0).unwrap().is_empty());
+
+    let copy = setup
+        .host
+        .chat_step_picture_copy(&setup.chat.id, "picture-id", &copied_bytes)
+        .unwrap();
+    let artifact = setup
+        .host
+        .save_artifact(
+            "save-picture",
+            NewArtifact {
+                title: "Approved screenshot".into(),
+                artifact_type: ArtifactType::Image,
+                agent: None,
+                ..new_artifact(NewArtifactMember {
+                    name: None,
+                    role: "primary".into(),
+                    source: copy.source.clone(),
+                })
+            },
+        )
+        .unwrap();
+    drop(copy);
+
+    let ticket = setup.host.create_ticket("Check the screenshot").unwrap();
+    let support = setup
+        .host
+        .import_attachment_bytes("upload-picture", "support.png", &copied_bytes, |_, _| true)
+        .unwrap();
+    setup
+        .host
+        .set_ticket_attachment(&ticket.reference, &support.id, true)
+        .unwrap();
+
+    let sent = setup
+        .host
+        .save_chat_input_with_attachments(None, &setup.chat.id, "Here is the screenshot", &[image])
+        .unwrap();
+    let attempt_id = "send-picture";
+    setup
+        .host
+        .record_chat_submission(
+            &setup.chat.id,
+            &sent.id,
+            attempt_id,
+            ChatSubmissionIntent::NewTurn,
+        )
+        .unwrap();
+    setup
+        .host
+        .record_chat_observations(
+            &setup.chat.id,
+            vec![ChatObservation::SubmissionAcknowledged {
+                attempt_id: attempt_id.into(),
+            }],
+        )
+        .unwrap();
+    let sent_id = &sent.attachments[0].id;
+
+    setup.host.set_chat_trashed(&setup.chat.id, true).unwrap();
+    assert_eq!(fs::read(&original).unwrap(), copied_bytes);
+    setup.host.set_chat_trashed(&setup.chat.id, false).unwrap();
+    fs::remove_file(&original).unwrap();
+    assert!(matches!(
+        receipt.read_unchanged_checked(),
+        Err(ChatFileRefreshError::Gone)
+    ));
+
+    let backup = setup.dir.path().join("saved.ticketd-backup");
+    setup.host.backup(&backup).unwrap();
+    let restored_dir = tempfile::tempdir().unwrap();
+    let restored_path = restored_dir.path().join("workspace.sqlite3");
+    Workspace::restore(&restored_path, &backup).unwrap();
+    let restored = Workspace::open(&restored_path).unwrap();
+    for workspace in [&setup.host, &restored] {
+        let export = tempfile::tempdir().unwrap();
+        let files = export.path().join("artifact");
+        workspace
+            .export_artifact(&artifact.id, Some(&artifact.version.id), &files)
+            .unwrap();
+        assert_eq!(
+            fs::read(files.join("screenshot.png")).unwrap(),
+            copied_bytes
+        );
+        assert_eq!(
+            workspace.ticket_attachments(&ticket.reference).unwrap()[0].id,
+            support.id
+        );
+        workspace
+            .export_attachment(&support.id, export.path().join("support.png"))
+            .unwrap();
+        assert_eq!(
+            fs::read(export.path().join("support.png")).unwrap(),
+            copied_bytes
+        );
+        assert_eq!(
+            workspace
+                .chat_attachment_content(&setup.chat.id, sent_id)
+                .unwrap()
+                .bytes(),
+            copied_bytes
         );
     }
 }

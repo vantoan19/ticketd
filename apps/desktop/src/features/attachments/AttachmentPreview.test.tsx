@@ -493,11 +493,14 @@ test("Drive access refresh updates displayed metadata while preserving the autho
       size = 8;
       return { reference: metadata(), failure: null };
     }
+    if (command === "attachment_file_view")
+      return { view: { kind: "text", text: "Drive file contents" } };
     if (command === "open_attachment") return;
     throw new Error(`Unexpected command ${command}`);
   });
   render(<AttachmentPreview target={{ id: remote.id }} onClose={() => {}} />);
   await screen.findByText("Current source in Google Drive");
+  await screen.findByText("Drive file contents");
   await screen.findByText("Google Drive · External reference");
   expect(screen.queryByText(/read-only in ticketd/)).toBeNull();
   await screen.findByText("8 B");
@@ -3569,10 +3572,10 @@ const bundlePreview = {
   text_excerpt: null,
 };
 
-test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", async () => {
+test("a ZIP with web pages opens in the HTML sandbox and offers checked archive contents", async () => {
   const pages = ["index.html", "screens/detail.htm"];
   const bundleSession = { ...reportSession, pages };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
       return {
@@ -3580,6 +3583,17 @@ test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", 
         html_bundle: { default_entry: "index.html", pages },
       };
     if (command === "open_html_preview") return bundleSession;
+    if (command === "attachment_file_view") {
+      const revision = "1".repeat(64);
+      if (args && "entry" in args) {
+        expect(args).toMatchObject({ entry: "notes.txt", revision });
+        return { view: { kind: "text", text: "Report notes" } };
+      }
+      return {
+        view: { kind: "archive", entries: [{ path: "notes.txt", size: 12 }] },
+        archive_revision: revision,
+      };
+    }
     return null;
   });
   render(
@@ -3592,6 +3606,12 @@ test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", 
   expect(
     screen.getByText("Isolated sandbox · Interactive & online"),
   ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "View archive" }));
+  fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
+  expect(await screen.findByText("Report notes")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "View report" }));
+  expect(await screen.findByLabelText("Report: Mock screens")).toBeTruthy();
 });
 
 test.each([
@@ -3648,7 +3668,6 @@ test.each([
 );
 
 test.each([
-  ["unsupported", null, "ticketd can't show what's inside a ZIP archive."],
   [
     "invalid_archive",
     "This ZIP archive is damaged or uses an unsupported format.",
@@ -3694,6 +3713,47 @@ test.each([
     ).toHaveLength(1);
   },
 );
+
+test("a ZIP without web pages lists its files and opens a checked member", async () => {
+  const revision = "1".repeat(64);
+  const calls = vi.mocked(invoke);
+  calls.mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...bundlePreview, html_bundle_pending: true };
+    if (command === "open_html_preview")
+      return { archive_status: "unsupported", message: null };
+    if (command === "attachment_file_view") {
+      if (args && "entry" in args) {
+        expect(args).toEqual({
+          workspace: "workspace",
+          id: bundleFile.id,
+          drive: false,
+          entry: "files/notes.txt",
+          revision,
+        });
+        return {
+          view: { kind: "text", text: "Read from the checked archive" },
+        };
+      }
+      return {
+        view: {
+          kind: "archive",
+          entries: [{ path: "files/notes.txt", size: 29 }],
+        },
+        archive_revision: revision,
+      };
+    }
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /files\/notes.txt/ }),
+  );
+  expect(await screen.findByText("Read from the checked archive")).toBeTruthy();
+});
 
 test("a deferred ZIP can retry a failed live preview open", async () => {
   const open = vi

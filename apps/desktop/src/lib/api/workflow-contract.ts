@@ -40,6 +40,7 @@ const stepWhoSchema = g.discriminatedUnion("kind", [
 
 export type StepWho = Infer<typeof stepWhoSchema>;
 export type StepOwnerEntries = {
+  about?: string | undefined;
   who?: StepWho | undefined;
   says?: string | undefined;
 };
@@ -56,6 +57,7 @@ export const workflowStepSchema = lazySchema(() =>
     default: g.boolean(),
     start: g.boolean(),
     who: stepWhoSchema.optional(),
+    about: g.string().optional(),
     says: g.string().optional(),
     outcomes: g.array(outcomeSchema).optional(),
     only_outcomes: g.boolean().optional(),

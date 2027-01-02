@@ -626,6 +626,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  text-align: center;
 }
 /* The turn's rhythm (DESIGN.md section 15): 32px above a turn's work line,
    12px between its parts, 40px before your next message, 16px between two of
@@ -1161,7 +1163,7 @@
 /* A fold row that appears as a turn ends here fades in; history doesn't. */
 /* The working line's place, kept while a step row holds the spinner. */
 .chat-working-slot {
-  min-height: var(--text-row-line);
+  min-height: var(--text-conversation-line);
 }
 /* The work line: the fold on the left, the turn's time on the right, 28px,
    the time on the label's baseline. */
@@ -1219,7 +1221,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.chat-pane[data-width~="max-400"]) .chat-fold > span {
+:where(.chat-pane[data-width~="max-400"]) .chat-fold > span,
+.chat-fold > span:has([data-test-changed]) {
   white-space: normal;
 }
 .chat-turnpart,
@@ -1306,6 +1309,13 @@
     > [data-step-row][data-running] {
     margin-block-start: 10px;
   }
+  .chat-stretch
+    > .chat-turn-rows:not([data-step-group], .chat-current-steps):has(
+      [data-step-row]:not([data-running])
+    )
+    > [data-step-row][data-running]:nth-child(n + 3 of [data-step-row]) {
+    margin-block-start: 16px;
+  }
   [data-step-account][aria-expanded="false"] .chat-step-words {
     display: flex;
     white-space: nowrap;
@@ -1313,14 +1323,180 @@
   [data-step-account][aria-expanded="false"] .chat-step-verb {
     min-width: 0;
   }
+  [data-step-account][aria-expanded="false"] .chat-step-verb,
   [data-step-account][aria-expanded="false"] .ui-shimmer {
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .chat-step-clock {
+    flex: none;
+    white-space: nowrap;
+  }
 }
 .chat-current-steps {
-  margin-block-start: 10px;
+  margin-block-start: 16px;
+}
+
+.chat-step-pictures {
+  display: flex;
+  min-width: 0;
+  gap: 8px;
+  margin-block: 8px 4px;
+}
+
+.chat-generated-image-strip .chat-step-pictures {
+  margin: 0;
+}
+
+.chat-step-picture,
+.chat-step-picture-more {
+  overflow: hidden;
+  min-width: 0;
+  padding: 0;
+}
+
+.chat-step-picture-more {
+  flex: 0 0 44px;
+}
+
+.chat-step-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+.chat-picture-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+
+.chat-picture-header {
+  display: grid;
+  gap: 8px;
+  padding: 16px 48px 8px 16px;
+}
+
+.chat-picture-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-picture-original {
+  position: relative;
+  overflow: auto;
+}
+
+.chat-picture-original > [data-slot="empty-state"] {
+  padding-inline: 16px;
+}
+
+.chat-picture-gallery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.chat-gallery-tools,
+.chat-gallery-info,
+.chat-gallery-film,
+.chat-gallery-strip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+
+.chat-gallery-tools {
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--group-hairline);
+}
+
+.chat-gallery-info {
+  gap: 8px;
+  margin-inline-end: auto;
+}
+
+.chat-gallery-info .chat-fine {
+  flex-shrink: 0;
+  max-width: 68%;
+}
+
+.chat-picture-gallery .chat-picture-original {
+  background: var(--recessed);
+}
+
+.chat-picture-original[data-editing] .attachment-picture-bar {
+  visibility: hidden;
+}
+
+.chat-gallery-comment {
+  padding: 0 4px 16px;
+  background: var(--recessed);
+}
+
+.chat-gallery-comment .diff-comment-draft {
+  max-width: 480px;
+  margin-inline: auto;
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-menu);
+}
+
+.chat-gallery-comment .diff-comment-draft-body {
+  padding: 0;
+}
+
+.chat-gallery-comment .diff-comment-draft-input,
+.chat-gallery-comment .diff-comment-draft-input:focus-visible {
+  display: block;
+  min-height: 60px;
+  padding: 10px 12px;
+  box-shadow: none;
+  outline-offset: var(--focus-outline-inset);
+  resize: none;
+}
+
+.chat-gallery-film {
+  min-height: 72px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--group-hairline);
+}
+
+.chat-gallery-film > .chat-fine {
+  white-space: nowrap;
+}
+
+.chat-gallery-strip {
+  flex: 1;
+  overflow-x: auto;
+  padding: 4px;
+}
+
+.chat-gallery-strip > button {
+  flex: 0 0 auto;
+  max-width: 84px;
+  min-width: 38px;
+  height: 48px;
+}
+
+.chat-gallery-strip > button > img {
+  width: auto;
+  max-width: 84px;
+  object-fit: contain;
+  object-position: center;
+}
+
+.chat-gallery-strip > button[aria-pressed="true"] {
+  outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 1px;
 }
 .chat-stretch-steps {
   padding-left: 16px;
@@ -1355,16 +1531,6 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 4px 6px 12px;
-}
-.step-detail-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.step-detail-path:focus-visible {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .step-inline-diff {
   display: flex;
@@ -3631,6 +3797,27 @@ button.web-source-pill {
   content: "";
   position: absolute;
   inset: 0;
+}
+.chat-subagent-pictures {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px;
+}
+.chat-subagent-pictures:empty {
+  display: none;
+}
+.chat-subagent-picture {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.chat-subagent-picture > .chat-step-picture {
+  width: 100%;
 }
 .chat-subagent-badge {
   display: inline-flex;

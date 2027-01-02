@@ -832,6 +832,7 @@ impl Chats {
                         chat_id,
                         agent_id: agent_id.to_owned(),
                         excluded: Vec::new(),
+                        comment_guard: None,
                     }
                 })
             }

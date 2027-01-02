@@ -123,6 +123,8 @@ import {
   fileTabTitle,
   focusChatFilePreview,
   modeOfTab,
+  turnChangesScope,
+  turnChangesTarget,
   type InspectMode,
   type OpenChatFile,
 } from "./chat-file-tabs";
@@ -136,6 +138,7 @@ import {
   filterLinkedFiles,
   linkedMessageFiles,
 } from "./files";
+import { stepScreenshots } from "./step-screenshots";
 
 const EMPTY_CONVERSATION: ReturnType<typeof conversationFiles> = {
   files: [],
@@ -143,7 +146,11 @@ const EMPTY_CONVERSATION: ReturnType<typeof conversationFiles> = {
   images: [],
   links: [],
 };
-const EMPTY_SUB_AGENT_FILES: { file: ChangedFile; reportId: string }[] = [];
+const EMPTY_SUB_AGENT_FILES: {
+  file: ChangedFile;
+  reportId: string;
+  scope?: string;
+}[] = [];
 const EMPTY_LINKED_FILES: ReadonlyMap<string, TabTarget> = new Map();
 const STREAMING_LINKS_CACHE_LIMIT = 32;
 const streamingLinksCache = new Map<string, ReadonlyMap<string, TabTarget>>();
@@ -250,8 +257,11 @@ function selectedBranch(
 function subAgentFileEntries(
   agent: AgentBranch["agent"],
   items: readonly TranscriptItem[],
-): { file: ChangedFile; reportId: string }[] {
-  const byPath = new Map<string, { file: ChangedFile; reportId: string }>();
+): { file: ChangedFile; reportId: string; scope?: string }[] {
+  const byPath = new Map<
+    string,
+    { file: ChangedFile; reportId: string; scope?: string }
+  >();
   for (const file of agent.files ?? []) {
     byPath.set(file.open_path, { file, reportId: "" });
   }
@@ -262,6 +272,7 @@ function subAgentFileEntries(
         byPath.set(file.open_path, {
           file: existing?.file ?? file,
           reportId: item.id,
+          scope: turnChangesScope(item.turn_id, item.owner, item.id),
         });
       }
     }
@@ -922,6 +933,22 @@ export const RightChatSidebar = memo(function RightChatSidebar({
   const { files, attachments, images, links } = conversation;
   const subAgent =
     open && selected ? selectedBranch(branches, selected) : undefined;
+  const screenshotOwner = subAgent?.agent.id;
+  const screenshots = useMemo(
+    () =>
+      open
+        ? stepScreenshots(items).filter(
+            ({ owner }) => !screenshotOwner || owner === screenshotOwner,
+          )
+        : [],
+    [items, open, screenshotOwner],
+  );
+  const lastScreenshot = screenshots.at(-1);
+  const screenshotTarget: TabTarget | undefined = lastScreenshot && {
+    kind: "pictures",
+    pictureId: lastScreenshot.picture.id,
+    title: "Screenshots",
+  };
   const subAgentFiles = useMemo(
     () =>
       open && subAgent
@@ -1031,7 +1058,7 @@ export const RightChatSidebar = memo(function RightChatSidebar({
     syncSubAgentLinkWorkspaceGeneration(client, workspaceGeneration);
   }, [client, workspaceGeneration]);
   const statusLine = useStatusLine();
-  const menu = useChatMenuActions();
+  const menu = useChatMenuActions(chat.id);
   const { copied, copy } = useCopy();
   const removeLink = (record: LinkedRecord) => {
     const link = { kind: record.kind, id: record.id };
@@ -1217,7 +1244,7 @@ export const RightChatSidebar = memo(function RightChatSidebar({
               chatFolder={chat.folder.path}
             />
           )}
-          {fileCount > 0 && (
+          {(fileCount > 0 || screenshotTarget) && (
             <section className="rail-section" aria-label="Files">
               <button
                 type="button"
@@ -1233,19 +1260,54 @@ export const RightChatSidebar = memo(function RightChatSidebar({
                   className="rail-section-chevron"
                   aria-hidden="true"
                 />
-                <span className="rail-section-meta">{fileCount}</span>
+                {fileCount > 0 && (
+                  <span className="rail-section-meta">{fileCount}</span>
+                )}
               </button>
               {filesOpen && (
                 <ul id={filesListId} className="rail-list">
+                  {screenshotTarget && (
+                    <li>
+                      <button
+                        type="button"
+                        className="rail-row"
+                        aria-label={`Screenshots, ${screenshots.length}`}
+                        aria-current={
+                          highlightedTabKey === tabKey(screenshotTarget)
+                            ? "true"
+                            : undefined
+                        }
+                        onClick={(event) =>
+                          openPreview(screenshotTarget, event.currentTarget)
+                        }
+                      >
+                        <span className="rail-row-icon" aria-hidden="true">
+                          <Image aria-hidden />
+                        </span>
+                        <span className="rail-row-label">Screenshots</span>
+                        <span className="rail-row-meta">
+                          {screenshots.length}
+                        </span>
+                      </button>
+                    </li>
+                  )}
                   {firstRows(
                     [
-                      ...shownFiles.map(({ file, reportId }) => {
-                        const diffTarget: TabTarget = {
-                          kind: "diff",
-                          path: file.open_path,
-                          title: fileTabTitle(file.path),
-                          ...(reportId && { toolId: reportId }),
-                        };
+                      ...shownFiles.map(({ file, reportId, scope }) => {
+                        const name = baseName(file.path);
+                        const location =
+                          sharedNames.has(name) ||
+                          /^(?:[a-z]:|~)?[/\\]/i.test(file.path)
+                            ? file.path.split(/[/\\]/).at(-2)
+                            : undefined;
+                        const diffTarget: TabTarget =
+                          reportId && scope
+                            ? turnChangesTarget(reportId, scope, file.open_path)
+                            : {
+                                kind: "diff",
+                                path: file.open_path,
+                                title: fileTabTitle(file.path),
+                              };
                         const isActiveRow =
                           highlightedTabKey === tabKey(diffTarget);
                         const counts =
@@ -1289,10 +1351,10 @@ export const RightChatSidebar = memo(function RightChatSidebar({
                                     <FileDiff aria-hidden />
                                   </span>
                                   <span className="rail-row-label truncate">
-                                    {cutName(baseName(file.path))}
-                                    {sharedNames.has(baseName(file.path)) && (
+                                    {cutName(name)}
+                                    {location && (
                                       <span className="rail-row-folder">
-                                        {file.path.split(/[/\\]/).at(-2)}
+                                        {location}
                                       </span>
                                     )}
                                   </span>

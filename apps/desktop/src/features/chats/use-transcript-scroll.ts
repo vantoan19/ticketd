@@ -164,9 +164,13 @@ function findLastSeen(
     const rect = seen[mid]!.getBoundingClientRect();
     if (rect.height === 0 && rect.top === 0 && rect.bottom === 0) {
       let last: string | undefined;
-      for (let i = 0; i < count; i += 1) {
-        if (seen[i]!.getBoundingClientRect().top < bottom)
-          last = seen[i]!.dataset.seen;
+      for (const element of seen) {
+        const rect = element.getBoundingClientRect();
+        if (
+          (rect.height !== 0 || rect.top !== 0 || rect.bottom !== 0) &&
+          rect.top < bottom
+        )
+          last = element.dataset.seen;
       }
       return last;
     }
@@ -328,7 +332,12 @@ export function useTranscriptScroll(
   {
     onRead = () => {},
     historyStart,
-  }: { onRead?: (itemId: string) => void; historyStart?: number | null } = {},
+    openingReady = true,
+  }: {
+    onRead?: (itemId: string) => void;
+    historyStart?: number | null;
+    openingReady?: boolean;
+  } = {},
 ) {
   const root = useRef<HTMLDivElement>(null);
   // The fresh-session picker replaces the column while keeping the scroller.
@@ -400,10 +409,10 @@ export function useTranscriptScroll(
   };
 
   // The opening position, before the first paint. The marker is placed once and
-  // stays until the reader sends or leaves, so this runs only when the Chat opens.
+  // stays until the reader leaves, so this runs only when the Chat opens.
   useLayoutEffect(() => {
     const box = root.current;
-    if (!box || opened.current === chatId) return;
+    if (!box || !openingReady || opened.current === chatId) return;
     opened.current = chatId;
     awaitingAnchorLayout.current = false;
     disclosure.current = null;
@@ -439,7 +448,7 @@ export function useTranscriptScroll(
     }
     // The opening position decides whether the control shows from the first paint.
     setFollowing(follows.current);
-  }, [chatId]);
+  }, [chatId, openingReady]);
 
   // The earlier page is in the DOM now. Restore the anchor before a scroll
   // event can replace it, including when WebKit delays resize delivery.
@@ -535,7 +544,13 @@ export function useTranscriptScroll(
   // bottom, or the anchor, where it was.
   useEffect(() => {
     const box = root.current;
-    if (!box || !column || typeof ResizeObserver === "undefined") return;
+    if (
+      !box ||
+      !column ||
+      !openingReady ||
+      typeof ResizeObserver === "undefined"
+    )
+      return;
     let windowWidth = window.innerWidth;
     let windowHeight = window.innerHeight;
     let revealFrame: number | undefined;
@@ -624,11 +639,12 @@ export function useTranscriptScroll(
       cancelRevealFrame();
       observer.disconnect();
     };
-  }, [chatId, column]);
+  }, [chatId, column, openingReady]);
 
   const onScroll = () => {
     const box = root.current;
-    if (!box || awaitingAnchorLayout.current) return;
+    if (!box || opened.current !== chatId || awaitingAnchorLayout.current)
+      return;
     const top = box.scrollTop;
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
@@ -665,7 +681,7 @@ export function useTranscriptScroll(
   /** Search and the Turn Outline can move the reader away from the live edge. */
   const jump = useSteady((element: HTMLElement, rect?: DOMRect) => {
     const box = root.current;
-    if (!box?.contains(element)) return;
+    if (!box?.contains(element) || opened.current !== chatId) return;
     heldDisclosure.current = null;
     awaitingAnchorLayout.current = false;
     disclosure.current = null;

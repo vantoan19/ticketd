@@ -560,6 +560,36 @@ fn a_check_in_a_folder_without_git_says_that_nothing_is_compared() {
 }
 
 #[test]
+fn the_read_a_ticket_page_waits_for_brings_what_goes_on_at_the_step() {
+    let mut f = Fixture::new("read");
+    let opened = |f: &Fixture| f.workspace.open_ticket(&f.ticket, &|_| true).unwrap();
+    let states = |f: &Fixture| {
+        f.workspace
+            .step_states(std::slice::from_ref(&f.ticket))
+            .unwrap()
+    };
+    // Waiting for the person's Start, then in line for its Agent.
+    assert_eq!(opened(&f).step_state.as_ref(), states(&f).first());
+    assert!(opened(&f).step_state.is_some());
+    f.start();
+    assert_eq!(opened(&f).step_state.as_ref(), states(&f).first());
+
+    // A ticket at no such step brings none.
+    let plain = f
+        .workspace
+        .create_ticket("Nothing to say")
+        .unwrap()
+        .reference;
+    assert_eq!(
+        f.workspace
+            .open_ticket(&plain, &|_| true)
+            .unwrap()
+            .step_state,
+        None
+    );
+}
+
+#[test]
 fn a_deleted_agent_is_the_reason_a_step_waits() {
     let mut f = Fixture::new("read");
     f.workspace.delete_automation_agent(&f.agent).unwrap();
