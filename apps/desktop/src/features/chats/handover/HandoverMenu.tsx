@@ -1,5 +1,5 @@
 /** Who can take over, in the recipient menu, the Chat's own menu and its cards. */
-import { useContext, type ComponentType } from "react";
+import { useContext } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -31,17 +31,6 @@ import {
 import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import "./handover.css";
-
-// The dropdown and the right-click menu each bring their own parts.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Part = ComponentType<any>;
-export type MenuSubParts = {
-  Separator: Part;
-  Sub: Part;
-  SubTrigger: Part;
-  SubContent: Part;
-  Item: Part;
-};
 
 interface Destination {
   to: HandoverParty;
@@ -80,7 +69,7 @@ function DestinationRow({
     <>
       <Face destination={destination} />
       <span className="agent-recipient-text">
-        <span className="truncate">
+        <span className="handover-destination-name truncate">
           {agent
             ? [agent.name, profile.handle && `@${profile.handle}`]
                 .filter(Boolean)
@@ -134,86 +123,66 @@ function useDestinations(chatId: string, open: boolean) {
 
 function Rows({
   destinations,
-  Item,
   about,
   onPick,
 }: {
   destinations: Destination[];
-  Item: Part;
   about: (destination: Destination) => string;
   onPick: (destination: Destination) => void;
 }) {
   return destinations.map((destination) => (
-    <Item
+    <DropdownMenuItem
       key={`${destination.to.agent?.id ?? ""}:${destination.to.harness.id}`}
       disabled={Boolean(destination.refused)}
       onSelect={() => onPick(destination)}
     >
       <DestinationRow destination={destination} about={about(destination)} />
-    </Item>
+    </DropdownMenuItem>
   ));
 }
 
 export function HandOffMenu({
-  parts,
   both = false,
 }: {
-  parts: MenuSubParts;
   /** The Chat's menu offers Switch Harness beside it. */
   both?: boolean;
 }) {
   const around = useContext(HandoverChatContext);
   if (!around || around.held) return null;
-  return <HandOffSubmenus parts={parts} both={both} chatId={around.chatId} />;
+  return <HandOffSubmenus both={both} chatId={around.chatId} />;
 }
 
-function HandOffSubmenus({
-  parts: { Separator, Sub, SubTrigger, SubContent, Item },
-  both,
-  chatId,
-}: {
-  parts: MenuSubParts;
-  both: boolean;
-  chatId: string;
-}) {
+function HandOffSubmenus({ both, chatId }: { both: boolean; chatId: string }) {
   const { agents, harnesses, about, pick } = useDestinations(chatId, true);
+  const handOff = "Hand off to Agent";
+  const switchHarness = "Switch Harness";
   if (!agents.length && !(both && harnesses.length)) return null;
   return (
     <>
-      {!both && <Separator />}
+      {!both && <DropdownMenuSeparator />}
       {agents.length > 0 && (
-        <Sub>
-          <SubTrigger>
+        <DropdownMenuSub narrowBackLabel={handOff}>
+          <DropdownMenuSubTrigger>
             <DesktopIcon name="ArrowRightLeft" />
-            Hand off to Agent
-          </SubTrigger>
-          <SubContent className="w-89 min-w-0">
-            <Rows
-              destinations={agents}
-              Item={Item}
-              about={about}
-              onPick={pick}
-            />
-          </SubContent>
-        </Sub>
+            {handOff}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-89 min-w-0">
+            <Rows destinations={agents} about={about} onPick={pick} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )}
       {both && harnesses.length > 0 && (
-        <Sub>
-          <SubTrigger>
+        <DropdownMenuSub narrowBackLabel={switchHarness}>
+          <DropdownMenuSubTrigger>
             <DesktopIcon name="RefreshCw" />
-            Switch Harness
-          </SubTrigger>
-          <SubContent className="w-72 min-w-0">
-            <Rows
-              destinations={harnesses}
-              Item={Item}
-              about={about}
-              onPick={pick}
-            />
-          </SubContent>
-        </Sub>
+            {switchHarness}
+          </DropdownMenuSubTrigger>
+          <DropdownMenuSubContent className="w-72 min-w-0">
+            <Rows destinations={harnesses} about={about} onPick={pick} />
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
       )}
-      {both && <Separator />}
+      {both && <DropdownMenuSeparator />}
     </>
   );
 }
@@ -237,12 +206,7 @@ export function SwitchHarnessButton({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-72 min-w-0">
-        <Rows
-          destinations={harnesses}
-          Item={DropdownMenuItem}
-          about={about}
-          onPick={pick}
-        />
+        <Rows destinations={harnesses} about={about} onPick={pick} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -262,16 +226,7 @@ export function HandOffRows({
   return (
     <AgentChatContext value={{ agents }}>
       <HandoverChatContext value={{ chatId, held }}>
-        <HandOffMenu
-          both
-          parts={{
-            Separator: DropdownMenuSeparator,
-            Sub: DropdownMenuSub,
-            SubTrigger: DropdownMenuSubTrigger,
-            SubContent: DropdownMenuSubContent,
-            Item: DropdownMenuItem,
-          }}
-        />
+        <HandOffMenu both />
       </HandoverChatContext>
     </AgentChatContext>
   );

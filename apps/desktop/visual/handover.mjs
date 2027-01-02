@@ -6,6 +6,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
+import { verifyNarrowMenu } from "./handover-narrow-menu.mjs";
 import { acts, screens, viewport } from "./handover-scenes.mjs";
 
 // Handing a Chat on: every situation of the approved design on the real desktop
@@ -19,6 +20,7 @@ const { values } = parseArgs({
     browser: { type: "string", default: "webkit" },
     output: { type: "string" },
     only: { type: "string" },
+    "narrow-menu": { type: "boolean" },
   },
 });
 const browserType = { chromium, webkit }[values.browser];
@@ -69,7 +71,7 @@ try {
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   browser = await browserType.launch();
   for (const [id, scene, act, width, { dark, open } = {}] of screens) {
-    if (only && !only.includes(id)) continue;
+    if (values["narrow-menu"] || (only && !only.includes(id))) continue;
     const context = await browser.newContext({
       // The narrow window has no Chats button to press: it is narrowed after.
       viewport: viewport(width === 480 ? undefined : width),
@@ -147,6 +149,10 @@ try {
     } finally {
       await context.close();
     }
+  }
+  if (values["narrow-menu"]) {
+    await verifyNarrowMenu(browser, origin, output);
+    log("Narrow handoff menus passed");
   }
   assert.deepEqual(failures, [], "Situations that could not be shown");
 } finally {
