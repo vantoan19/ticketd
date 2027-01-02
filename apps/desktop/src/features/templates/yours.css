@@ -158,3 +158,9 @@
   font-weight: 500;
   line-height: var(--text-row-line);
 }
+/* A saved template holds no example, so its steps take the whole stage. */
+.tpl-story > .tpl-way:only-child {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: min(480px, 100%);
+}

@@ -1,5 +1,10 @@
 import { useContext, useRef, useState } from "react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+} from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -111,8 +116,8 @@ export function OpenTemplateDialog({
       {refusal?.kind === "newer" && (
         <Alert tone="attention">
           <AlertTitle>{refusal.name} needs a newer ticketd</AlertTitle>
-          <AlertDescription>
-            <p>{refusal.message}</p>
+          <AlertDescription>{refusal.message}</AlertDescription>
+          <AlertActions>
             <Button
               type="button"
               variant="outline"
@@ -121,7 +126,7 @@ export function OpenTemplateDialog({
             >
               Check for updates
             </Button>
-          </AlertDescription>
+          </AlertActions>
         </Alert>
       )}
       {refusal?.kind === "refused" && (

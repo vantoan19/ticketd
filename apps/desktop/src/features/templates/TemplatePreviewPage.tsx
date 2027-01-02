@@ -86,6 +86,7 @@ export function TemplatePreviewPage({
   return (
     <SettingsPage
       {...meta}
+      label={template.data.name}
       title={template.data.name}
       lede={template.data.for}
       drillIn={{ parent: meta.label, onBack }}
