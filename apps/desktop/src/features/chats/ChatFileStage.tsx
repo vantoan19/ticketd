@@ -74,6 +74,11 @@ import {
   useSelectionComments,
   type OnSelectionComment,
 } from "./SelectionComments";
+import { usePictureComments, type PictureReview } from "./PictureComments";
+import {
+  picturePreviewUrl,
+  readManagedPicture,
+} from "./picture-comment-anchors";
 import { formatSize } from "@/features/attachments/format-size";
 import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
@@ -353,15 +358,83 @@ function WorkspaceStage({
   tab,
   active,
   readingPosition,
+  chatId,
+  onShowDraft,
 }: {
   tab: Extract<OwnerTab, { kind: "attachment" }>;
   active: boolean;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
+  chatId?: string | undefined;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const current = usePreview(tab.target, undefined, active);
   const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
   const revision = current.pinned;
+  const workspace = preview.workspace;
+  const fileId = file?.id;
+  const locator = file?.locator;
+  const pictureAvailable =
+    preview.info?.status === "available" &&
+    (preview.info.media_type?.startsWith("image/") ||
+      /\.svg$/i.test(file?.original_filename ?? ""));
+  const [managedPicture, setManagedPicture] = useState<{
+    key: string;
+    url: string;
+  }>();
+  const managedKey = JSON.stringify([workspace, fileId, locator]);
+  useEffect(() => {
+    if (
+      !active ||
+      !chatId ||
+      !pictureAvailable ||
+      !fileId ||
+      !locator ||
+      !workspace
+    )
+      return;
+    let current = true;
+    void readManagedPicture({
+      kind: "managed",
+      workspace,
+      id: fileId,
+      locator,
+    }).then(
+      (url) => {
+        if (current && url) setManagedPicture({ key: managedKey, url });
+      },
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [
+    active,
+    chatId,
+    pictureAvailable,
+    workspace,
+    fileId,
+    locator,
+    managedKey,
+  ]);
+  const pictureComments = usePictureComments(
+    chatId && file
+      ? {
+          chatId,
+          title: file.display_name,
+          onShowDraft,
+          source: {
+            kind: "managed",
+            workspace,
+            id: file.id,
+            locator: file.locator,
+          },
+        }
+      : undefined,
+    pictureAvailable && managedPicture?.key === managedKey
+      ? managedPicture.url
+      : undefined,
+  );
   const stage = useRef<HTMLDivElement>(null);
   const htmlCommands = useRef<HtmlStageCommands>(null);
   const dismissTextFind = useRef<() => boolean>(null);
@@ -443,10 +516,13 @@ function WorkspaceStage({
       {preview.error && preview.info && !preview.awaited && (
         <FailureState failure={preview.error} />
       )}
+      {pictureComments.editor}
       <PreviewStage
         stageRef={stage}
         stageTabIndex={0}
         preview={preview}
+        imageControls={pictureComments.control}
+        pictureOverlay={pictureComments.overlay}
         htmlStageCommands={htmlCommands}
         dismissTextFind={dismissTextFind}
         htmlPreviewActive={active}
@@ -485,6 +561,7 @@ function SnapshotStage({
   onSelectionComment,
   showEarlier,
   newerLines,
+  pictureReview,
 }: {
   title: string;
   preview:
@@ -503,6 +580,7 @@ function SnapshotStage({
   onSelectionComment?: OnSelectionComment | undefined;
   showEarlier?: ReactNode;
   newerLines?: boolean | undefined;
+  pictureReview?: PictureReview | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -541,6 +619,10 @@ function SnapshotStage({
   const file = { id: title, original_filename: title, display_name: title };
   const input = { file, attempt, onRetry: retry, scrollerRef, keysRef };
   const picture = preview.kind === "image" || preview.kind === "svg";
+  const pictureComments = usePictureComments(
+    pictureReview,
+    !broken && picture ? picturePreviewUrl(preview) : undefined,
+  );
   const unusable = (reason: string) => (
     <FileUnavailable>{reason}</FileUnavailable>
   );
@@ -548,9 +630,25 @@ function SnapshotStage({
     if (broken) return unusable("Couldn’t show this image.");
     switch (preview.kind) {
       case "image":
-        return <ImageStage {...input} url={preview.src} onError={onError} />;
+        return (
+          <ImageStage
+            {...input}
+            url={preview.src}
+            onError={onError}
+            controls={pictureComments.control}
+            overlay={pictureComments.overlay}
+          />
+        );
       case "svg":
-        return <SvgStage {...input} content={preview.text} onError={onError} />;
+        return (
+          <SvgStage
+            {...input}
+            content={preview.text}
+            onError={onError}
+            controls={pictureComments.control}
+            overlay={pictureComments.overlay}
+          />
+        );
       case "pdf":
         return (
           <PdfStage
@@ -669,6 +767,7 @@ function SnapshotStage({
           onComment={(words) => commentOnWords(onSelectionComment, words)}
         />
       )}
+      {pictureComments.editor}
       <div className="attachment-preview-canvas">{body()}</div>
       {preview.kind === "html" && views && (
         <ViewBar label="View">{views}</ViewBar>
@@ -742,6 +841,7 @@ function SentStage({
   onShowDraft,
   quickLook,
   readingPosition,
+  review,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "sent" }>;
@@ -749,6 +849,7 @@ function SentStage({
   onShowDraft?: (() => void) | undefined;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
+  review?: { onShowDraft: (() => void) | undefined } | undefined;
 }) {
   const client = useChatClient();
   const selections = useSelectionComments(
@@ -805,6 +906,14 @@ function SentStage({
           onSelectionComment={selections.select}
           quickLook={quickLook}
           readingPosition={readingPosition}
+          pictureReview={
+            review && {
+              chatId,
+              title: tab.file.name || tab.title,
+              source: { kind: "sent", id: tab.file.id },
+              onShowDraft: review.onShowDraft,
+            }
+          }
         />
       )}
     </InsetStage>
@@ -1217,9 +1326,11 @@ function pullRequestFailure(failure: FailureDescription): FailureDescription {
 function LocalImageStage({
   chatId,
   tab,
+  review,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "image" }>;
+  review?: { onShowDraft: (() => void) | undefined } | undefined;
 }) {
   const client = useChatClient();
   const read = useCallback(
@@ -1242,6 +1353,14 @@ function LocalImageStage({
           preview={{ kind: "image", src: result.value }}
           attempt={attempt}
           retry={retry}
+          pictureReview={
+            review && {
+              chatId,
+              title: tab.title,
+              source: { kind: "local", path: tab.path },
+              onShowDraft: review.onShowDraft,
+            }
+          }
         />
       )}
     </InsetStage>
@@ -1752,6 +1871,19 @@ function WorkingFilePreview({
           views={views}
           workingFile
           editedLines={marked}
+          pictureReview={
+            comments && {
+              chatId,
+              title,
+              onShowDraft,
+              source: {
+                kind: "working",
+                path,
+                revision: result.value.revision,
+                receipt: result.value.refresh_id,
+              },
+            }
+          }
         />
       )}
     </InsetStage>
@@ -2213,7 +2345,9 @@ export const ChatFileStage = memo(function ChatFileStage({
       );
     case "file":
       if (tab[pickedFileTab])
-        return <PickedFileStage tab={tab} active={active} />;
+        return (
+          <PickedFileStage tab={tab} active={active} canReview={canReview} />
+        );
       return (
         <WorkingFileStage
           key={JSON.stringify([chatId, tab.key, tab.path])}
@@ -2233,6 +2367,8 @@ export const ChatFileStage = memo(function ChatFileStage({
           tab={tab}
           active={active}
           readingPosition={readingPosition}
+          chatId={canReview && !quickLook ? chatId : undefined}
+          onShowDraft={onShowDraft}
         />
       );
     case "sent":
@@ -2245,6 +2381,7 @@ export const ChatFileStage = memo(function ChatFileStage({
           tab={tab}
           quickLook={quickLook}
           readingPosition={readingPosition}
+          review={canReview && !quickLook ? { onShowDraft } : undefined}
         />
       );
     case "turn-changes":
@@ -2325,7 +2462,12 @@ export const ChatFileStage = memo(function ChatFileStage({
           />
         </InsetStage>
       ) : (
-        <LocalImageStage key={tab.key} chatId={chatId} tab={tab} />
+        <LocalImageStage
+          key={tab.key}
+          chatId={chatId}
+          tab={tab}
+          review={canReview ? { onShowDraft } : undefined}
+        />
       );
     case "document":
     case "pictures":
@@ -2339,9 +2481,11 @@ export const ChatFileStage = memo(function ChatFileStage({
 export function PickedFileStage({
   tab,
   active,
+  canReview = false,
 }: {
   tab: Extract<OwnerTab, { kind: "file" }>;
   active: boolean;
+  canReview?: boolean;
 }) {
   const picked = tab[pickedFileTab];
   return picked ? (
@@ -2351,6 +2495,7 @@ export function PickedFileStage({
       path={tab.path}
       title={tab.title}
       active={active}
+      canReview={canReview}
     />
   ) : null;
 }
@@ -2360,6 +2505,7 @@ function PickedPreview({
   path,
   title,
   active,
+  canReview,
 }: {
   picked: NonNullable<
     Extract<OwnerTab, { kind: "file" }>[typeof pickedFileTab]
@@ -2367,6 +2513,7 @@ function PickedPreview({
   path: string;
   title: string;
   active: boolean;
+  canReview: boolean;
 }) {
   const [failed, setFailed] = useState(false);
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
@@ -2397,6 +2544,11 @@ function PickedPreview({
       }
     >
       {openFailure && <FailureAlert size="compact" failure={openFailure} />}
+      {canReview && (view.kind === "image" || view.kind === "svg") && (
+        <p className="chat-fine px-3 py-2">
+          Open a picture from the Chat’s folder or Files to comment on a spot.
+        </p>
+      )}
       {view.kind === "recording" ? (
         failed || !url ? (
           <FileUnavailable>Couldn’t play this recording.</FileUnavailable>

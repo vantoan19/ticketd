@@ -232,16 +232,15 @@ import {
 } from "@/features/chats/drafts";
 import {
   clearQuotes,
+  isComment,
   quoteDraft,
   quoteLinks,
   quotedMessage,
   requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
-import {
-  LineCommentSendError,
-  revalidateLineComments,
-} from "./comment-anchors";
+import { LineCommentSendError } from "./comment-anchors";
+import { prepareCommentSend } from "./prepare-comment-send";
 import { LineCommentRecipient } from "./line-comment-rows";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
@@ -779,6 +778,7 @@ const queueRequestKey = (
   outgoingLinks: LinkRef[],
   draft: ReturnType<ComposerDraft["snapshot"]>,
   messageIds = draft.queueEdits,
+  pictures: unknown[] = [],
 ) =>
   JSON.stringify({
     outgoingText,
@@ -789,6 +789,7 @@ const queueRequestKey = (
     recipient: draft.recipient?.id,
     ...(draft.skipped.length && { excluded: draft.skipped }),
     ...(draft.notes.length && { notes: draft.notes }),
+    ...(pictures.length && { pictures }),
   });
 
 /**
@@ -1308,8 +1309,14 @@ function Conversation({
         setSubmittingPick(false);
       });
   };
-  const { quotes, remove: removeQuote, editComment } = useQuotes(id, true);
-  const hasLineComments = quotes.some((quote) => quote.code);
+  const {
+    quotes,
+    remove: removeQuote,
+    editComment,
+    removePicture,
+  } = useQuotes(id, true);
+  const hasCommentDraft = quotes.some(isComment);
+  const hasPictureComments = quotes.some((quote) => quote.picture);
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
@@ -1618,10 +1625,13 @@ function Conversation({
     return saving || transfer !== null;
   });
   const hasAttachments = draftFiles.length > 0;
-  const hasImages = draftFiles.some(
-    (file) =>
-      file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
-  );
+  const hasImages =
+    hasPictureComments ||
+    draftFiles.some(
+      (file) =>
+        file.state === "ready" &&
+        file.content.dataUrl.startsWith("data:image/"),
+    );
   // A message draft stays separate while the question accepts its own text.
   const answering = useSyncExternalStore(draft.subscribe, () => {
     if (!question || quotes.length || independentAnswer) return false;
@@ -1761,6 +1771,10 @@ function Conversation({
                 quotedMessage(currentQuotes, current.text.trim()),
                 [...linksOf(current.tokens), ...quoteLinks(currentQuotes)],
                 current,
+                current.queueEdits,
+                currentQuotes.flatMap((quote) =>
+                  quote.picture ? [quote.picture] : [],
+                ),
               ),
             );
             if (status.saved.length && !sameDraft) {
@@ -2032,8 +2046,17 @@ function Conversation({
     const outgoingText = quotedMessage(quotes, text);
     const outgoingLinks = [...links, ...quoteLinks(quotes)];
     const submitted = draft.snapshot();
+    const pictureAnchors = quotes.flatMap((quote) =>
+      quote.picture ? [quote.picture] : [],
+    );
     const requestKey = (messageIds: string[]) =>
-      queueRequestKey(outgoingText, outgoingLinks, submitted, messageIds);
+      queueRequestKey(
+        outgoingText,
+        outgoingLinks,
+        submitted,
+        messageIds,
+        pictureAnchors,
+      );
     let queueEdit: QueueEditSave | undefined;
     let attemptedDraft = submitted;
     let notice: string | undefined;
@@ -2060,9 +2083,15 @@ function Conversation({
           "A queued message from the earlier edit is gone. Your draft is ready to send.";
         return "keep_draft";
       }
-      const verifiedRecipient = hasLineComments
-        ? await revalidateLineComments(client, id, quotes, recipient)
-        : recipient;
+      const { attachments: outgoingAttachments, verifiedRecipient } =
+        await prepareCommentSend(
+          client,
+          id,
+          quotes,
+          action,
+          recipient,
+          attachments,
+        );
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         id,
@@ -2080,7 +2109,7 @@ function Conversation({
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
           verifiedRecipient,
           excluded,
@@ -2091,7 +2120,7 @@ function Conversation({
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
           verifiedRecipient,
           excluded,
@@ -2101,7 +2130,7 @@ function Conversation({
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
           verifiedRecipient,
         );
@@ -2110,11 +2139,16 @@ function Conversation({
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
         );
-      } else if (attachments) {
-        await client[action](id, outgoingText, outgoingLinks, attachments);
+      } else if (outgoingAttachments) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          outgoingAttachments,
+        );
       } else {
         await client[action](id, outgoingText, outgoingLinks);
       }
@@ -2164,6 +2198,9 @@ function Conversation({
         {
           ...input,
           attachments: submitted.items.map((item) => item.id),
+          pictures: quotes.flatMap((quote) =>
+            quote.picture ? [quote.picture] : [],
+          ),
         },
       ]),
     );
@@ -2171,8 +2208,17 @@ function Conversation({
       (async () => {
         if (!client.continueChat)
           throw new ChatError("failed", "This Chat can’t be continued here.");
-        if (hasLineComments) {
-          await revalidateLineComments(client, id, quotes, agentId);
+        const outgoing = hasCommentDraft
+          ? await prepareCommentSend(
+              client,
+              id,
+              quotes,
+              "send",
+              agentId,
+              attachments,
+            )
+          : { attachments };
+        if (hasCommentDraft) {
           if (!draft.belongsToWorkspace()) return;
           requireCurrentCommentDraft(
             id,
@@ -2180,8 +2226,12 @@ function Conversation({
             draft.snapshot().recipient?.id === submitted.recipient?.id,
           );
         }
-        const outcome = await client.continueChat({ command_id, ...input });
-        if (hasLineComments && outcome.send_error)
+        const outcome = await client.continueChat({
+          command_id,
+          ...input,
+          attachments: outgoing.attachments ?? [],
+        });
+        if (hasCommentDraft && outcome.send_error)
           throw new LineCommentSendError(
             "The new Chat opened without accepting the message. Your comments are still in this draft.",
           );
@@ -2814,8 +2864,10 @@ function Conversation({
           <NewDesignHoldForTab chatId={id} />
           <ComposerQuotes
             quotes={quotes}
+            chatId={id}
             onRemove={removeQuote}
             onEditComment={editComment}
+            onRemovePicture={removePicture}
           />
         </>
       ),
@@ -2829,6 +2881,7 @@ function Conversation({
       quotes,
       removeQuote,
       editComment,
+      removePicture,
       id,
     ],
   );
@@ -3330,7 +3383,8 @@ function Conversation({
                       )}
                       draft={editingBranch ? editingBranch.draft : draft}
                       allowEmptySubmit={branchHasKeptAttachments}
-                      hasLineComments={!isEditingBranch && hasLineComments}
+                      hasLineComments={!isEditingBranch && hasCommentDraft}
+                      pictureComments={!isEditingBranch && hasPictureComments}
                       hasQuotes={!isEditingBranch && quotes.length > 0}
                       answeringQuestion={
                         answeringForComposer ? question?.id : undefined

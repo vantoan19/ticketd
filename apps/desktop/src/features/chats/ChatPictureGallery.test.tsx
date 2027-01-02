@@ -8,8 +8,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { webcrypto } from "node:crypto";
 import userEvent from "@testing-library/user-event";
 import { attachments } from "@/lib/api/attachments";
+import * as workspace from "@/lib/api/workspace-id";
 import { ChatPictureGallery } from "./ChatPictureGallery";
 import {
   ChatClientContext,
@@ -17,14 +19,89 @@ import {
   type TranscriptItem,
 } from "./client";
 import { createMockChatClient } from "./mock-client";
+import { clearQuoteDrafts, quoteDraft } from "./quotes";
 
 afterEach(() => {
   cleanup();
+  clearQuoteDrafts();
+  localStorage.clear();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 const pictureId = (index: number) =>
   `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+
+test("marks points and areas by pointer or keyboard without sending the picture", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.spyOn(workspace, "readWorkspaceId").mockResolvedValue("review-workspace");
+  const client = createMockChatClient();
+  client.listStepPictures = async () => [pictureId(0)];
+  client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
+  const send = vi.spyOn(client, "send");
+  render(
+    <ChatClientContext value={client}>
+      <ChatPictureGallery
+        chatId="review-chat"
+        items={steps(1)}
+        requested={pictureId(0)}
+        links={[]}
+        canReview
+      />
+    </ChatClientContext>,
+  );
+  const button = await screen.findByRole("button", {
+    name: "Comment on a spot",
+  });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  const picker = () =>
+    screen.getByRole("application", { name: /Pick a region/ });
+  fireEvent.click(button);
+  expect(document.activeElement).toBe(picker());
+  fireEvent.keyDown(picker(), { key: "Escape" });
+  expect(screen.queryByRole("application")).toBeNull();
+  expect(document.activeElement).toBe(button);
+
+  fireEvent.click(button);
+  vi.spyOn(picker().parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 100),
+  );
+  fireEvent.pointerDown(picker(), { button: 0, clientX: 50, clientY: 25 });
+  fireEvent.pointerUp(picker(), { button: 0, clientX: 50, clientY: 25 });
+  const add = (words: string) => {
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Comment on a spot" }),
+      { target: { value: words } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add to chat" }));
+  };
+  add("Align with this point.");
+  expect(await screen.findByRole("button", { name: "Pin 1" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Comment on a spot" }));
+  fireEvent.keyDown(picker(), { key: "ArrowRight" });
+  fireEvent.keyDown(picker(), { key: "ArrowRight", shiftKey: true });
+  fireEvent.keyDown(picker(), { key: "ArrowDown", shiftKey: true });
+  fireEvent.keyDown(picker(), { key: "Enter" });
+  add("Keep these inside the box.");
+  expect(await screen.findByRole("button", { name: "Pin 2" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Comment on a spot" }));
+  vi.spyOn(picker().parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 200, 100),
+  );
+  fireEvent.pointerDown(picker(), { button: 0, clientX: 20, clientY: 15 });
+  fireEvent.pointerMove(picker(), { clientX: 80, clientY: 40 });
+  fireEvent.pointerUp(picker(), { button: 0, clientX: 80, clientY: 40 });
+  add("Check all of this area.");
+  expect(await screen.findByRole("button", { name: "Pin 3" })).toBeTruthy();
+  expect(
+    quoteDraft("review-chat").map((draft) => draft.picture?.region),
+  ).toEqual([
+    { kind: "image_region", x: 2500, y: 2500, width: 0, height: 0 },
+    { kind: "image_region", x: 5200, y: 5000, width: 200, height: 200 },
+    { kind: "image_region", x: 1000, y: 1500, width: 3000, height: 2500 },
+  ]);
+  expect(send).not.toHaveBeenCalled();
+});
 
 function steps(
   count: number,

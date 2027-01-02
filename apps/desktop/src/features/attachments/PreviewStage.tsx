@@ -593,6 +593,7 @@ export function PreviewStage({
         onRetry={preview.retry}
         onError={preview.mediaFailed}
         overlay={pictureOverlay}
+        controls={imageControls}
         onNaturalSize={preview.setPictureSize}
         scrollerRef={scroller}
         keysRef={stageKeys}

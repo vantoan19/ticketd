@@ -38,15 +38,14 @@ import {
 } from "@/features/chats/model";
 import {
   clearQuotes,
+  isComment,
   quoteLinks,
   quotedMessage,
   requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
-import {
-  LineCommentSendError,
-  revalidateLineComments,
-} from "./comment-anchors";
+import { LineCommentSendError } from "./comment-anchors";
+import { prepareCommentSend } from "./prepare-comment-send";
 import { lastAsk, lastUserMessageText } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
@@ -123,7 +122,13 @@ export function FloatingComposerPill({
   );
 
   const draft = draftOf(client, chat.id);
-  const { quotes, remove: removeQuote, editComment } = useQuotes(chat.id, true);
+  const {
+    quotes,
+    remove: removeQuote,
+    editComment,
+    removePicture,
+  } = useQuotes(chat.id, true);
+  const hasPictureComments = quotes.some((quote) => quote.picture);
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
     if (quotes.length > quoteCount.current) inputRef.current?.focus();
@@ -133,10 +138,13 @@ export function FloatingComposerPill({
     draft.subscribe,
     draft.snapshot,
   );
-  const hasImages = draftFiles.some(
-    (file) =>
-      file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
-  );
+  const hasImages =
+    hasPictureComments ||
+    draftFiles.some(
+      (file) =>
+        file.state === "ready" &&
+        file.content.dataUrl.startsWith("data:image/"),
+    );
   const codex = chat.harness.id === "codex";
   const permission = chat.settings?.permission;
   const { commands, openers } = useCodexCommands(
@@ -207,9 +215,14 @@ export function FloatingComposerPill({
       recipient?: string,
     ): Promise<SaveResult> => {
       const submittedRecipient = draft.snapshot().recipient?.id;
-      const verifiedRecipient = quotes.some((quote) => quote.code)
-        ? await revalidateLineComments(client, chat.id, quotes, recipient)
-        : undefined;
+      const { attachments, verifiedRecipient } = await prepareCommentSend(
+        client,
+        chat.id,
+        quotes,
+        action,
+        recipient,
+        attachmentsToSend,
+      );
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         chat.id,
@@ -223,17 +236,12 @@ export function FloatingComposerPill({
           chat.id,
           outgoingText,
           outgoingLinks,
-          attachmentsToSend,
+          attachments,
           undefined,
           verifiedRecipient,
         );
-      } else if (attachmentsToSend) {
-        await client[action](
-          chat.id,
-          outgoingText,
-          outgoingLinks,
-          attachmentsToSend,
-        );
+      } else if (attachments) {
+        await client[action](chat.id, outgoingText, outgoingLinks, attachments);
       } else {
         await client[action](chat.id, outgoingText, outgoingLinks);
       }
@@ -297,13 +305,17 @@ export function FloatingComposerPill({
         inputRef={inputRef}
         placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
         draft={draft}
-        hasLineComments={quotes.some((quote) => quote.code)}
+        hasLineComments={quotes.some(isComment)}
+        hasQuotes={quotes.length > 0}
+        pictureComments={hasPictureComments}
         {...(quotes.length > 0 && {
           above: (
             <ComposerQuotes
               quotes={quotes}
+              chatId={chat.id}
               onRemove={removeQuote}
               onEditComment={editComment}
+              onRemovePicture={removePicture}
             />
           ),
         })}

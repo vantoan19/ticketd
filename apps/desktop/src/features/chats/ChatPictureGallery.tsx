@@ -28,6 +28,7 @@ import {
   type TranscriptItem,
 } from "./client";
 import { usePictureSource } from "./step-picture-availability";
+import { usePictureComments } from "./PictureComments";
 import { stepScreenshots, type StepScreenshot } from "./step-screenshots";
 
 const pageSize = 8;
@@ -60,6 +61,8 @@ export function ChatPictureGallery({
   onLoadEarlier,
   loadingEarlier,
   onShowInChat,
+  canReview = false,
+  onShowDraft,
 }: {
   chatId: string;
   items: readonly TranscriptItem[];
@@ -70,6 +73,8 @@ export function ChatPictureGallery({
   onLoadEarlier?: (() => void) | undefined;
   loadingEarlier?: boolean | undefined;
   onShowInChat?: ((step: string, owner: string | null) => void) | undefined;
+  canReview?: boolean;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const entries = useMemo(() => stepScreenshots(items), [items]);
   const newest = entries.at(-1)?.picture.id;
@@ -150,6 +155,8 @@ export function ChatPictureGallery({
         chatId={chatId}
         entry={entry}
         links={links}
+        canReview={canReview}
+        onShowDraft={onShowDraft}
         onShowInChat={() => onShowInChat?.(entry.step, entry.owner)}
       />
       <footer className="chat-gallery-film">
@@ -221,16 +228,32 @@ function GalleryOriginal({
   entry,
   links,
   onShowInChat,
+  canReview,
+  onShowDraft,
 }: {
   chatId: string;
   entry: StepScreenshot;
   links: readonly LinkedRecord[];
   onShowInChat: () => void;
+  canReview: boolean;
+  onShowDraft: (() => void) | undefined;
 }) {
   const { picture, name, startedAt } = entry;
   const { source, problem, description, failed } = usePictureSource(
     chatId,
     picture,
+    true,
+  );
+  const comments = usePictureComments(
+    canReview
+      ? {
+          chatId,
+          title: name,
+          source: { kind: "step", id: picture.id },
+          onShowDraft,
+        }
+      : undefined,
+    source,
     true,
   );
   const client = useChatClient();
@@ -395,6 +418,8 @@ function GalleryOriginal({
             fitWidth={picture.height > picture.width * 2.4}
             url={source}
             onError={failed}
+            overlay={comments.overlay}
+            controls={comments.control}
             scrollerRef={scroller}
             keysRef={keys}
           />
@@ -407,6 +432,7 @@ function GalleryOriginal({
           />
         )}
       </div>
+      <div>{comments.editor}</div>
     </>
   );
 }
