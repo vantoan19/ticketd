@@ -223,6 +223,23 @@ fn succeeded(output: &Output) {
 }
 
 #[test]
+fn a_result_that_names_its_agent_is_taken() {
+    let f = Fixture::new("read");
+    succeeded(&f.agent(&[
+        "work",
+        "finish",
+        &f.ticket,
+        "--outcome",
+        "Passed",
+        "--brief",
+        "Looked at the cache.",
+        "--agent",
+        "claude-code",
+    ]));
+    assert_eq!(f.step(), "Fixed");
+}
+
+#[test]
 fn an_editing_agents_result_commits_its_work_links_it_and_moves_the_ticket() {
     let mut f = Fixture::new("edit");
     assert_eq!(f.start.agent.settings.name, "Folio");
