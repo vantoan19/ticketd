@@ -28,7 +28,7 @@ export function WordPage({
 
   return (
     <div
-      className="attachment-preview-stage working-page"
+      className="attachment-preview-stage working-page word-page"
       role="region"
       aria-label={title}
       tabIndex={0}

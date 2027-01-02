@@ -612,12 +612,14 @@ const pixelCoordinate = z.number().int().min(0).max(4096);
 export const pictureComparisonSchema = z
   .object({
     same: z.boolean(),
-    region: z.tuple([
-      pixelCoordinate,
-      pixelCoordinate,
-      pixelCoordinate.min(1),
-      pixelCoordinate.min(1),
-    ]).nullable(),
+    region: z
+      .tuple([
+        pixelCoordinate,
+        pixelCoordinate,
+        pixelCoordinate.min(1),
+        pixelCoordinate.min(1),
+      ])
+      .nullable(),
   })
   .nullable();
 export type PictureComparison = z.infer<typeof pictureComparisonSchema>;
@@ -1009,6 +1011,7 @@ export const localFilePreviewSchema = lazySchema(() =>
             z.object({
               path: z.string(),
               size: z.number().int().nonnegative(),
+              modified_date: z.string().optional(),
             }),
           )
           .max(2000),

@@ -1731,26 +1731,35 @@ function ArchiveStage({
       aria-label={title}
     >
       <ul ref={list} className="m-0 list-none p-0">
-        {archive.entries.map(({ path, size }) => (
+        {archive.entries.map(({ path, size, modified_date }) => (
           <li key={path}>
             <Button
               type="button"
               variant="ghost"
-              size="compact"
+              size="control"
               value={path}
-              className="w-full justify-between"
+              className="w-full justify-start"
               disabled={!readEntry}
               onClick={() => {
                 select.current = path;
                 setEntry(path);
               }}
             >
+              <File aria-hidden />
               <Tooltip content={path}>
-                <bdo dir="ltr" className="min-w-0 truncate">
+                <bdo dir="ltr" className="min-w-0 flex-1 truncate text-left">
                   {path}
                 </bdo>
               </Tooltip>
-              <span className="shrink-0 text-muted-foreground">
+              {modified_date && (
+                <time
+                  className="shrink-0 text-muted-foreground"
+                  dateTime={modified_date}
+                >
+                  {modified_date}
+                </time>
+              )}
+              <span className="w-16 shrink-0 text-right text-muted-foreground">
                 {formatSize(size)}
               </span>
             </Button>
