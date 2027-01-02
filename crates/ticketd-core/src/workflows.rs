@@ -1,6 +1,6 @@
 //! Workspace ticket types and atomic changes to their setup.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -520,12 +520,34 @@ pub(crate) fn resolve(connection: &Connection, text: &str) -> Result<TicketType,
     }
 }
 
+const TYPE_REF_SQL: &str =
+    "json_object('id', ty.id, 'name', ty.name, 'icon', ty.icon, 'color', ty.color)";
+
 pub(crate) fn ref_sql(row: &str) -> String {
     format!(
         "CASE WHEN {row}.type_id IS NOT NULL THEN
-           (SELECT json_object('id', ty.id, 'name', ty.name, 'icon', ty.icon, 'color', ty.color)
+           (SELECT {TYPE_REF_SQL}
               FROM ticket_types ty WHERE ty.id = {row}.type_id AND ty.trashed = 0) END"
     )
+}
+
+pub(crate) fn list_refs<'a>(
+    connection: &Connection,
+    ids: impl Iterator<Item = &'a str>,
+) -> Result<HashMap<String, TicketTypeRef>, Error> {
+    let ids: HashSet<_> = ids.collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT ty.id, {TYPE_REF_SQL} FROM ticket_types ty
+          WHERE ty.trashed = 0 AND ty.id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    Ok(statement
+        .query_map([serde_json::to_string(&ids)?], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?)
 }
 
 pub(crate) fn list_ref_sql(row: &str, has_types: bool) -> String {

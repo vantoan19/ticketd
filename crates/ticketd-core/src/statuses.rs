@@ -282,104 +282,67 @@ pub(crate) fn hydrate_refs(
 
 type TypedStatusKey<'a> = (Option<&'a str>, Option<&'a str>, Status, Option<&'a str>);
 
+fn has_project_workflow_choices(
+    connection: &Connection,
+    pairs: &HashSet<(Option<&str>, Option<&str>)>,
+) -> Result<bool, Error> {
+    let mut projects = HashSet::new();
+    let mut types = HashSet::new();
+    for &(project, ticket_type) in pairs {
+        if let Some(ticket_type) = ticket_type {
+            types.insert(ticket_type);
+            projects.extend(project);
+        }
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflows WHERE copy_of IS NOT NULL AND trashed = 0)
+                 OR EXISTS(SELECT 1 FROM json_each(?1) ids JOIN projects p ON p.id = ids.value
+                            WHERE p.typed_tickets IS NOT NULL)
+                 OR EXISTS(SELECT 1 FROM json_each(?2) ids JOIN ticket_types ty ON ty.id = ids.value
+                            WHERE ty.projects <> '{}' AND ty.trashed = 0)",
+        )?
+        .query_row(
+            params![
+                serde_json::to_string(&projects)?,
+                serde_json::to_string(&types)?
+            ],
+            |row| row.get(0),
+        )?)
+}
+
 pub(crate) fn hydrate_typed_refs(
     connection: &Connection,
     items: &[TypedStatusKey<'_>],
 ) -> Result<Vec<Option<ProjectStatusRef>>, Error> {
-    if items.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut explicit_ids: HashSet<&str> = HashSet::new();
+    let mut explicit_ids = HashSet::new();
     let mut implicit_pairs = HashSet::new();
-    let mut has_implicit = false;
-    for &(project_id, type_id, _, stored_id) in items {
-        match stored_id {
-            Some(id) => {
-                explicit_ids.insert(id);
-            }
-            None => {
-                has_implicit = true;
-                if project_id.is_some() || type_id.is_some() {
-                    implicit_pairs.insert((project_id, type_id));
-                }
-            }
+    for &(project, ticket_type, _, stored) in items {
+        if let Some(id) = stored {
+            explicit_ids.insert(id);
+        } else if project.is_some() || ticket_type.is_some() {
+            implicit_pairs.insert((project, ticket_type));
         }
     }
-    let mut by_id: HashMap<String, ProjectStatusRef> = HashMap::new();
-    let mut defaults_workspace: [Option<ProjectStatusRef>; 6] = Default::default();
-    let mut defaults_by_owner: HashMap<String, [Option<ProjectStatusRef>; 6]> = HashMap::new();
-    if has_implicit {
-        let mut stmt = connection.prepare_cached(
-            "SELECT project_id, kind, id, name, color
-               FROM project_statuses
-              WHERE trashed = 0
-              ORDER BY project_id, kind, is_default DESC, position, id",
-        )?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let project_id: Option<String> = row.get(0)?;
-            let kind_str: String = row.get(1)?;
-            let id: String = row.get(2)?;
-            let name: String = row.get(3)?;
-            let color_str: String = row.get(4)?;
-            let color: TicketTagColor = serde_json::from_value(color_str.into())?;
-            let status_ref = ProjectStatusRef {
-                id: id.clone(),
-                name,
-                color,
-            };
-            if explicit_ids.contains(id.as_str()) {
-                by_id.insert(id, status_ref.clone());
-            }
-            if let Ok(kind) = kind_str.parse::<Status>() {
-                let slot_idx = kind.workflow_rank() as usize;
-                match project_id {
-                    None => {
-                        if defaults_workspace[slot_idx].is_none() {
-                            defaults_workspace[slot_idx] = Some(status_ref);
-                        }
-                    }
-                    Some(pid) => {
-                        let entry = defaults_by_owner.entry(pid).or_default();
-                        if entry[slot_idx].is_none() {
-                            entry[slot_idx] = Some(status_ref);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let missing_explicit: Vec<&str> = explicit_ids
-        .into_iter()
-        .filter(|id| !by_id.contains_key(*id))
-        .collect();
-    if !missing_explicit.is_empty() {
-        let ids_json = serde_json::to_string(&missing_explicit)?;
-        let mut stmt = connection.prepare_cached(
-            "SELECT id, name, color FROM project_statuses
-              WHERE id IN (SELECT value FROM json_each(?1))",
-        )?;
-        let mut rows = stmt.query([ids_json])?;
-        while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            let name: String = row.get(1)?;
-            let color_str: String = row.get(2)?;
-            let color: TicketTagColor = serde_json::from_value(color_str.into())?;
-            by_id.insert(id.clone(), ProjectStatusRef { id, name, color });
-        }
-    }
-    // Resolve ownership once per distinct Project/type pair.
+
+    // Resolve each Project/type pair once, then fetch only the defaults for the
+    // resulting owner/kind pairs. No hydration work depends on unused steps.
     let mut owners = HashMap::new();
     if !implicit_pairs.is_empty() {
         let pairs = serde_json::to_string(&implicit_pairs)?;
         let project = "json_extract(p.value, '$[0]')";
-        let type_id = "json_extract(p.value, '$[1]')";
+        let ticket_type = "json_extract(p.value, '$[1]')";
+        // With no Project overrides, opt-outs or copies, the original
+        // typed owner expression is equivalent and skips those lookups per pair.
+        let owner = if implicit_pairs.iter().all(|(_, kind)| kind.is_none()) {
+            owner_sql(project)
+        } else if has_project_workflow_choices(connection, &implicit_pairs)? {
+            owner_sql_for_type(project, ticket_type)
+        } else {
+            original_typed_owner_sql(project, ticket_type)
+        };
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {project}, {type_id},
-                CASE WHEN {type_id} IS NULL THEN {} ELSE {} END
-             FROM json_each(?1) p",
-            owner_sql(project),
-            owner_sql_for_type(project, type_id),
+            "SELECT {project}, {ticket_type}, {owner} FROM json_each(?1) p"
         ))?;
         let mut rows = statement.query([pairs])?;
         while let Some(row) = rows.next()? {
@@ -392,26 +355,61 @@ pub(crate) fn hydrate_typed_refs(
             );
         }
     }
-    let mut resolved = Vec::with_capacity(items.len());
-    for &(project_id, type_id, kind, stored_id) in items {
-        let status_ref = match stored_id {
-            Some(id) => by_id.get(id).cloned(),
-            None => {
-                let slot = kind.workflow_rank() as usize;
-                let owner = owners
-                    .get(&(project_id.map(str::to_owned), type_id.map(str::to_owned)))
-                    .and_then(Option::as_deref);
-                match owner {
-                    Some(id) => defaults_by_owner
-                        .get(id)
-                        .and_then(|by_kind| by_kind[slot].clone()),
-                    None => defaults_workspace[slot].clone(),
-                }
+    let default_keys: Vec<_> = items
+        .iter()
+        .map(|&(project, ticket_type, kind, stored)| {
+            if stored.is_some() {
+                return None;
             }
-        };
-        resolved.push(status_ref);
+            let owner = owners
+                .get(&(project.map(str::to_owned), ticket_type.map(str::to_owned)))
+                .and_then(Option::as_deref);
+            (owner != Some("\0")).then(|| (owner, kind.to_string()))
+        })
+        .collect();
+    let defaults: HashSet<_> = default_keys.iter().flatten().collect();
+
+    let mut by_id = HashMap::new();
+    let mut by_default = HashMap::new();
+    if !explicit_ids.is_empty() || !defaults.is_empty() {
+        let owner = "json_extract(keys.value, '$[0]')";
+        let kind = "json_extract(keys.value, '$[1]')";
+        let mut stmt = connection.prepare_cached(&format!(
+            "SELECT id, name, color, NULL, NULL FROM project_statuses
+              WHERE id IN (SELECT value FROM json_each(?1))
+             UNION ALL
+             SELECT ps.id, ps.name, ps.color, ps.project_id, ps.kind
+               FROM json_each(?2) keys JOIN project_statuses ps ON ps.id = {}",
+            default_sql(owner, kind),
+        ))?;
+        let mut rows = stmt.query(params![
+            serde_json::to_string(&explicit_ids)?,
+            serde_json::to_string(&defaults)?,
+        ])?;
+        while let Some(row) = rows.next()? {
+            let color: String = row.get(2)?;
+            let status_ref = ProjectStatusRef {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                color: serde_json::from_value(color.into())?,
+            };
+            if let Some(kind) = row.get::<_, Option<String>>(4)? {
+                by_default.insert((row.get::<_, Option<String>>(3)?, kind), status_ref);
+            } else {
+                by_id.insert(status_ref.id.clone(), status_ref);
+            }
+        }
     }
-    Ok(resolved)
+    Ok(items
+        .iter()
+        .zip(default_keys)
+        .map(|(&(_, _, _, stored), default)| match stored {
+            Some(id) => by_id.get(id).cloned(),
+            None => default.and_then(|(owner, kind)| {
+                by_default.get(&(owner.map(str::to_owned), kind)).cloned()
+            }),
+        })
+        .collect())
 }
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
