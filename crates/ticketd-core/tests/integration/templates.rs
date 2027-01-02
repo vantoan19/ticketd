@@ -154,6 +154,13 @@ fn all_template_parts_use_existing_setup_and_undo_together() {
     let folder = tempfile::tempdir().unwrap();
     let database = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&database).unwrap();
+    let agent = workspace
+        .create_agent(ticketd_core::AgentChanges {
+            name: Some("A profile you already had".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
     let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
     let choice = TemplateChoice::default();
     let preview = workspace.preview_template(&template, &choice).unwrap();
@@ -208,6 +215,27 @@ fn all_template_parts_use_existing_setup_and_undo_together() {
     // Reading the guide and creating an ordinary ticket leave the setup unused.
     workspace.open_document(&guide.id).unwrap();
     workspace.create_ticket("Unrelated work").unwrap();
+    workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: Some("Unrelated Chat".into()),
+                harness: "claude-code".into(),
+                execution_folder: folder.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+        )
+        .unwrap();
+    workspace
+        .update_agent(
+            &agent.id,
+            ticketd_core::AgentChanges {
+                name: Some("Another name".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
 
     workspace.undo_template("undo", &used).unwrap();
     workspace.undo_template("undo", &used).unwrap();
@@ -668,10 +696,18 @@ fn template_setup_survives_workspace_backup_and_restore() {
 
 #[test]
 fn undo_refuses_tickets_field_values_options_and_project_exclusions_using_template_parts() {
-    use ticketd_core::{TicketPatch, TicketTagColor};
+    use ticketd_core::{
+        ProjectFieldEdit, SetupChange, SetupRequest, StepEntries, TicketPatch, TicketTagColor,
+        TypeEntries,
+    };
 
     for (change, expected) in [
         ("typed ticket", "Bug"),
+        ("assigned ticket type", "Bug"),
+        ("workflow step", "QA"),
+        ("field settings", "Severity"),
+        ("another type follows the Workflow", "QA"),
+        ("another type asks for the field", "Severity"),
         ("ticket tag", "quality"),
         ("field value", "Severity"),
         ("field option", "Severity"),
@@ -707,6 +743,90 @@ fn undo_refuses_tickets_field_values_options_and_project_exclusions_using_templa
                         TicketPatch {
                             ticket_type: Some(Some("Bug".into())),
                             ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            "assigned ticket type" => {
+                let ordinary = workspace.create_ticket("Previously untyped").unwrap();
+                workspace
+                    .change_ticket(
+                        &ordinary.reference,
+                        TicketPatch {
+                            ticket_type: Some(Some("Bug".into())),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            "workflow step" => {
+                let workflow = workspace
+                    .workflows(None)
+                    .unwrap()
+                    .into_iter()
+                    .find(|flow| flow.name == "QA")
+                    .unwrap();
+                let request = SetupRequest {
+                    changes: vec![SetupChange::SaveStep {
+                        workflow: workflow.id,
+                        id: Some(workflow.steps[0].id.clone()),
+                        entries: StepEntries {
+                            name: Some("Investigate".into()),
+                            ..Default::default()
+                        },
+                    }],
+                    basis: None,
+                    moves: Default::default(),
+                };
+                workspace.change_setup("step-changed", &request).unwrap();
+            }
+            "field settings" => {
+                workspace
+                    .edit_workspace_field(
+                        &severity.id,
+                        ProjectFieldEdit {
+                            on_cards: Some(false),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            "another type follows the Workflow" | "another type asks for the field" => {
+                workspace
+                    .change_setup(
+                        "other-type",
+                        &SetupRequest {
+                            changes: vec![SetupChange::SaveType {
+                                id: None,
+                                entries: TypeEntries {
+                                    name: Some("Other type".into()),
+                                    ..Default::default()
+                                },
+                            }],
+                            basis: None,
+                            moves: Default::default(),
+                        },
+                    )
+                    .unwrap();
+                let other = workspace.ticket_type("Other type").unwrap();
+                let setup = if change == "another type follows the Workflow" {
+                    SetupChange::Follow {
+                        ticket_type: other.id,
+                        workflow: workspace.ticket_type("Bug").unwrap().workflow_id,
+                    }
+                } else {
+                    SetupChange::SetTypeFields {
+                        id: other.id,
+                        field_ids: vec![severity.id.clone()],
+                    }
+                };
+                workspace
+                    .change_setup(
+                        "other-use",
+                        &SetupRequest {
+                            changes: vec![setup],
+                            basis: None,
+                            moves: Default::default(),
                         },
                     )
                     .unwrap();
