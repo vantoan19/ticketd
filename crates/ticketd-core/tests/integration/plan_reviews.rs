@@ -1,6 +1,6 @@
 //! A Plan reviewed ticket by ticket or once, through the core interface.
 
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::{thread::sleep, time::Duration};
 
@@ -9,6 +9,9 @@ use ticketd_core::{
     PlanFeedEntry, PlanReview, PlanReviewChange, RunAction, RunEnd, SetupRequest, Status,
     StepOutcome, TicketPatch, Workspace,
 };
+
+use crate::support::sync_desks::Devices;
+use crate::workflow_starts::move_to;
 
 const FLOW: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a01";
 const QUEUE: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a02";
@@ -818,4 +821,135 @@ fn a_plan_reviewed_ticket_by_ticket_again_starts_no_report() {
 
     assert!(!desk.workspace.plan_review(&desk.plan).unwrap().starts_here);
     assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
+}
+
+/// A report's Agent at work: its run, and the Workspace as its Chat opens it.
+fn writing(desk: &mut Desk) -> Workspace {
+    let run = desk
+        .workspace
+        .start_plan_report("start", &desk.plan)
+        .unwrap();
+    desk.workspace.start_automation_runs(2).unwrap();
+    let RunAction::RunAgent(start) = desk.workspace.advance_automation_run(&run, None).unwrap()
+    else {
+        panic!("the report's Agent starts");
+    };
+    let mut chat = Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
+    chat.act_for_chat_call(&start.chat_id, None).unwrap();
+    chat
+}
+
+#[test]
+fn work_linked_while_the_report_is_written_shows_as_newer() {
+    let mut desk = desk(false);
+    let (ticket, _) = due(&mut desk);
+    let mut chat = writing(&mut desk);
+    desk.workspace
+        .add_evidence(&ticket, commit(&"a".repeat(40)))
+        .unwrap();
+
+    let report = chat
+        .report_plan_review("report", &desk.plan, "Holds.", Default::default(), None)
+        .unwrap()
+        .report
+        .expect("a report")
+        .id;
+    let accepted = desk
+        .workspace
+        .change_plan_review("accept", &desk.plan, PlanReviewChange::Accept { report })
+        .unwrap();
+
+    assert!(accepted.changed.expect("newer work").newer_work);
+}
+
+#[test]
+fn a_report_is_not_taken_for_tickets_its_agent_never_saw() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    let mut chat = writing(&mut desk);
+    let late = desk
+        .workspace
+        .create_ticket("Added later")
+        .unwrap()
+        .reference;
+    desk.workspace
+        .change_ticket(
+            &late,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    desk.workspace
+        .set_plan(&late, Some(&desk.plan), None)
+        .unwrap();
+
+    let given = chat.report_plan_review("report", &desk.plan, "Holds.", Default::default(), None);
+
+    assert!(given.is_err(), "{given:?}");
+}
+
+#[test]
+fn a_ticket_another_computer_opened_and_closed_stops_the_report_here() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let (studio, other) = (0, 1);
+    configure(&mut devices.workspaces[studio], false);
+    let plan = devices.workspaces[studio]
+        .create_plan("CSV export")
+        .unwrap()
+        .id;
+    let folio = devices.workspaces[studio]
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let ticket = devices.workspaces[studio]
+        .create_ticket_with_patch(
+            "Broken export",
+            None,
+            Some(&plan),
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+    move_to(&mut devices.workspaces[studio], &ticket, DONE);
+    devices.workspaces[studio]
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: Some(folio),
+            },
+        )
+        .unwrap();
+    devices.sync(studio);
+    devices.sync(other);
+    let workspace = &mut devices.workspaces[studio];
+    let run = workspace.start_plan_report("start", &plan).unwrap();
+    workspace.start_automation_runs(2).unwrap();
+    workspace.advance_automation_run(&run, None).unwrap();
+    workspace.queue_step_arrivals().unwrap();
+
+    move_to(&mut devices.workspaces[other], &ticket, CHECK);
+    move_to(&mut devices.workspaces[other], &ticket, DONE);
+    devices.sync(other);
+    devices.sync(studio);
+    devices.workspaces[studio].queue_step_arrivals().unwrap();
+
+    let writing = devices.workspaces[studio]
+        .plan_review(&plan)
+        .unwrap()
+        .writing;
+    assert!(
+        writing.as_ref().is_none_or(|run| run.stopped.is_some()),
+        "{writing:?}"
+    );
 }
