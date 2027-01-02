@@ -610,7 +610,7 @@ impl Workspace {
                             u.updated_at,
                             CASE WHEN page.authored = 2 THEN 'review_' || r.kind ELSE e.kind END,
                             e.from_value,
-                            CASE WHEN page.authored = 2 THEN json_extract(r.body, '$.once')
+                            CASE WHEN page.authored = 2 THEN CAST(json_extract(r.body, '$.once') AS TEXT)
                                  ELSE e.to_value END,
                             e.evidence_kind,
                             CASE WHEN d.id IS NOT NULL THEN {heading} END,

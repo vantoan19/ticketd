@@ -7,6 +7,7 @@ import type { PendingRequest } from "@/features/chats/model";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Inbox } from "@/features/tickets/Inbox";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { InboxAttentionContext } from "@/features/tickets/use-inbox-attention";
 import {
   ChatClientContext,
@@ -200,12 +201,14 @@ export function InboxChat({
               className="absolute inset-0"
               hidden={!!active}
             >
-              <Inbox
-                active={!active}
-                revision={0}
-                select={() => {}}
-                onBrowse={() => {}}
-              />
+              <TestReads>
+                <Inbox
+                  active={!active}
+                  revision={0}
+                  select={() => {}}
+                  onBrowse={() => {}}
+                />
+              </TestReads>
             </div>
             {active && (
               <Conversation

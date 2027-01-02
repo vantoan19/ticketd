@@ -6818,6 +6818,10 @@ review_decision: dismissed changed_at deferred_until
             .replace(
                 "source_provider_icon_svg group_values\n",
                 "source_provider_icon_svg group_values type\n",
+            )
+            .replace(
+                "plan: name archived spec documents attachments\n",
+                "plan: name archived spec documents attachments\nplan_review: plan created_at fact\n",
             );
         assert_ne!(format_21, format_20);
         assert_ne!(format_24, format_23);
