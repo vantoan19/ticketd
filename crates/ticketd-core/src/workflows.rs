@@ -86,7 +86,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS],
+    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {

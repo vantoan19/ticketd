@@ -142,6 +142,29 @@ pub enum StepStarted {
     },
 }
 
+/// What the Chat of a step that the person drives starts with.
+#[derive(Debug, Clone)]
+pub struct DrivenStep {
+    pub folder: String,
+    /// The ticket's own worktree, when the Chat works in one.
+    pub worktree: Option<Uuid>,
+    pub message: String,
+    /// The permission mode of the app that the step's access names.
+    pub mode: Option<&'static str>,
+    access: StepAccess,
+    head: Option<String>,
+    baseline: Option<String>,
+}
+
+/// The modes of Antigravity, the one app a person drives at a step.
+fn driven_mode(access: StepAccess, harness: &str) -> Option<&'static str> {
+    (harness == "antigravity").then_some(match access {
+        StepAccess::Read => "plan",
+        StepAccess::Check => "default",
+        StepAccess::Edit => "accept-edits",
+    })
+}
+
 /// A run that belongs to a step, as its row says.
 struct StepRun {
     id: String,
@@ -330,6 +353,7 @@ fn first_message(
     agent: &AutomationAgent,
     access: StepAccess,
     prepared: &Prepared,
+    alone: bool,
 ) -> Result<String, Error> {
     let reference = &ticket.reference;
     let mut message = format!(
@@ -387,7 +411,12 @@ fn first_message(
         message
             .push_str("\nRun commands plainly: one with a variable set in front of it is refused.");
     }
-    let ways = match picked_up(connection, ticket, &place.ways)? {
+    // Only a run moves the ticket on as it starts.
+    let picked = match alone {
+        true => picked_up(connection, ticket, &place.ways)?,
+        false => None,
+    };
+    let ways = match picked {
         Some((way, later)) => {
             message.push_str(&format!(
                 "\nticketd moves the ticket to {} as you start.",
@@ -784,6 +813,129 @@ impl Workspace {
         })
     }
 
+    /// The folder, message and mode of a step's Chat that the person drives: the same
+    /// words and the same folder as an Agent that works alone gets.
+    pub fn prepare_driven_step(
+        &mut self,
+        reference: &str,
+        agent_id: &str,
+    ) -> Result<Option<DrivenStep>, Error> {
+        let ticket = read_ticket(&self.connection, reference)?;
+        let Some(place) = ticket.place.clone() else {
+            return Ok(None);
+        };
+        let Some((_, access)) = agent_of(&place) else {
+            return Ok(None);
+        };
+        let agent = self.automation_agent(agent_id)?;
+        let prepared = match self.prepare_step_folder(&ticket, access)? {
+            Preparation::Ready(prepared) => prepared,
+            Preparation::Blocked(_, words) => return Err(Error::AutomationRun(words)),
+        };
+        let agent = for_step(agent, access);
+        Ok(Some(DrivenStep {
+            message: first_message(
+                &self.connection,
+                &ticket,
+                &place,
+                &agent,
+                access,
+                &prepared,
+                false,
+            )?,
+            mode: driven_mode(access, agent.settings.harness.as_str()),
+            folder: prepared.folder,
+            worktree: prepared.worktree,
+            access,
+            head: prepared.head,
+            baseline: prepared.baseline,
+        }))
+    }
+
+    /// Records where the Chat of a driven step works, so that its result looks at the
+    /// folder and saves what was left there.
+    pub fn record_driven_step(&mut self, chat_id: &str, step: &DrivenStep) -> Result<(), Error> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO workflow_driven_steps (chat_id, access, worktree_id, head, baseline)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                chat_id,
+                serde_json::to_string(&step.access)?,
+                step.worktree.map(|id| id.to_string()),
+                step.head,
+                step.baseline
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Looks at the folder of a driven step's Chat that is about to give its result.
+    pub(crate) fn check_driven_folder(
+        &mut self,
+        chat_id: &str,
+        reference: &str,
+        agent: &str,
+    ) -> Result<Checked, Error> {
+        let found = self
+            .connection
+            .query_row(
+                "SELECT access, worktree_id, head, baseline FROM workflow_driven_steps
+                  WHERE chat_id = ?1",
+                [chat_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((access, worktree, head, baseline)) = found else {
+            return Ok(Checked {
+                evidence: Vec::new(),
+            });
+        };
+        self.check_folder(
+            serde_json::from_str(&access)?,
+            worktree.and_then(|id| Uuid::parse_str(&id).ok()),
+            head.as_deref(),
+            baseline.as_deref(),
+            reference,
+            agent,
+        )
+    }
+
+    /// Refuses a result while a step that may not change files reads differently than
+    /// at the start; saves what an editing Agent left.
+    fn check_folder(
+        &mut self,
+        access: StepAccess,
+        worktree: Option<Uuid>,
+        head: Option<&str>,
+        baseline: Option<&str>,
+        reference: &str,
+        agent: &str,
+    ) -> Result<Checked, Error> {
+        if let Some(baseline) = baseline {
+            let baseline: ChangeBaseline = serde_json::from_str(baseline)?;
+            if let Some(changed) = self.changed_project_files(&baseline)? {
+                return Err(Error::AutomationRun(format!(
+                    "you may not change files at this step, but {changed}. Put it back and give \
+                     your result again"
+                )));
+            }
+        }
+        let evidence = match worktree {
+            Some(worktree) if access == StepAccess::Edit => {
+                self.save_step_folder(worktree, head, reference, agent)?
+            }
+            _ => Vec::new(),
+        };
+        Ok(Checked { evidence })
+    }
+
     /// Ends the runs of steps whose ticket moved on five seconds ago, and clears what a
     /// stopped one asked once the ticket left. Returns the Chats of the agents that
     /// were working, for the host to interrupt. `now` is the database clock when
@@ -860,28 +1012,19 @@ impl Workspace {
         reference: &str,
     ) -> Result<Checked, Error> {
         pick_up(&self.connection, run_id)?;
-        let mut checked = Checked {
-            evidence: Vec::new(),
-        };
         let Some(run) = step_run(&self.connection, run_id)? else {
-            return Ok(checked);
+            return Ok(Checked {
+                evidence: Vec::new(),
+            });
         };
-        if let Some(baseline) = &run.baseline {
-            let baseline: ChangeBaseline = serde_json::from_str(baseline)?;
-            if let Some(changed) = self.changed_project_files(&baseline)? {
-                return Err(Error::AutomationRun(format!(
-                    "you may not change files at this step, but {changed}. Put it back and give \
-                     your result again"
-                )));
-            }
-        }
-        if run.access == StepAccess::Edit
-            && let Some(worktree) = run.worktree
-        {
-            checked.evidence =
-                self.save_step_folder(worktree, run.head.as_deref(), reference, &run.agent_name)?;
-        }
-        Ok(checked)
+        self.check_folder(
+            run.access,
+            run.worktree,
+            run.head.as_deref(),
+            run.baseline.as_deref(),
+            reference,
+            &run.agent_name,
+        )
     }
 
     /// Moves a run of a step along: begins it, asks once for its result, or ends it.
@@ -979,6 +1122,7 @@ impl Workspace {
             &agent,
             run.access,
             &prepared,
+            true,
         )?;
         let earlier = step_chat(&self.connection, &ticket.id, &run.step)?
             .filter(|(_, used)| used == &run.agent)

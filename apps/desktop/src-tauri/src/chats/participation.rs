@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, ChatAttachmentContent, DesignChanges,
-    DesignLooking, DiscussionSource, DiscussionSourceKind, FileLocator, FirstMessage,
+    DesignLooking, DiscussionSource, DiscussionSourceKind, DrivenStep, FileLocator, FirstMessage,
     NewAgentRequest, NewChat, NewSelection, TicketStart, Workspace,
 };
 
@@ -437,11 +437,25 @@ impl Chats {
     /// start is one Chat: while that Chat works, or while its first message has not
     /// gone out, starting again answers with it and sends what is missing.
     pub async fn start_on_ticket(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
+        self.start_ticket_chat(input, false).await
+    }
+
+    /// The Chat of a ticket's step that the person drives: it gets the words, the folder
+    /// and the mode that an Agent working alone would.
+    pub async fn start_driven_step(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
+        self.start_ticket_chat(input, true).await
+    }
+
+    async fn start_ticket_chat(
+        self: &Arc<Self>,
+        input: StartTicketInput,
+        driven: bool,
+    ) -> Outcome<Created> {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host_async().await?;
         let chats = Arc::clone(self);
-        let (new, follows, last) = blocking(move || -> Outcome<_> {
-            let workspace = chats.workspace()?;
+        let (new, follows, last, step) = blocking(move || -> Outcome<_> {
+            let mut workspace = chats.workspace()?;
             let ticket = workspace.show_ticket(&input.reference)?;
             if ticket.trashed {
                 return Err(failed(format!("{} is in Trash", ticket.reference)));
@@ -471,7 +485,15 @@ impl Chats {
                     .filter(|path| !path.is_empty()),
                 None => None,
             };
-            let new = NewChatInput {
+            // An earlier start that is under way already has its folder, and holds it.
+            let under_way = last
+                .as_ref()
+                .is_some_and(|last| last.working || last.first_message == FirstMessage::Sent);
+            let step = match driven && !under_way {
+                true => workspace.prepare_driven_step(&ticket.reference, &agent.id)?,
+                false => None,
+            };
+            let mut new = NewChatInput {
                 home: None,
                 command_id: uuid::Uuid::new_v4().to_string(),
                 harness_id: harness,
@@ -494,13 +516,19 @@ impl Chats {
                 effort: None,
                 permission: None,
             };
+            if let Some(step) = &step {
+                new.folder = Some(step.folder.clone());
+                new.worktree_id = step.worktree;
+                new.message = step.message.clone();
+                new.permission = step.mode.map(str::to_owned);
+            }
             let follows = Follows::Ticket {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
                 expected_status: Some(ticket.status),
                 visit,
             };
-            Ok((new, follows, last))
+            Ok((new, follows, last, step))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
@@ -533,6 +561,7 @@ impl Chats {
                     )
                     .await?;
                 }
+                self.record_driven_step(&last.chat_id, step.as_ref())?;
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
@@ -555,7 +584,16 @@ impl Chats {
                 visit.as_deref(),
             )?;
         }
-        self.create_following(new, Some(follows), None).await
+        let created = self.create_following(new, Some(follows), None).await?;
+        self.record_driven_step(&created.chat_id, step.as_ref())?;
+        Ok(created)
+    }
+
+    fn record_driven_step(&self, chat_id: &str, step: Option<&DrivenStep>) -> Outcome<()> {
+        if let Some(step) = step {
+            self.workspace()?.record_driven_step(chat_id, step)?;
+        }
+        Ok(())
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and

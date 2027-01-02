@@ -469,7 +469,7 @@ pub async fn start_step(
     };
     let created = bridge
         .chats()
-        .start_on_ticket(StartTicketInput {
+        .start_driven_step(StartTicketInput {
             reference,
             agent_id: agent.clone(),
         })
