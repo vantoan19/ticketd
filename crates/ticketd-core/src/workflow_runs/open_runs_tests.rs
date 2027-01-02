@@ -23,7 +23,11 @@ fn cost(workspace: &mut Workspace) -> usize {
     workspace.automations_need_the_runner().unwrap();
     assert!(workspace.settle_step_runs(None).unwrap().is_empty());
     assert!(workspace.today_non_chat_work().unwrap().is_empty());
-    assert!(start::at_work_here(&workspace.connection).unwrap().is_empty());
+    assert!(
+        start::at_work_here(&workspace.connection)
+            .unwrap()
+            .is_empty()
+    );
     start::note_stopped(&workspace.connection, &["ended-1"]).unwrap();
     workspace
         .connection
