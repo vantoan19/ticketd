@@ -371,6 +371,9 @@ const NewPlanDialog = lazyView(() =>
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
 );
+const StartPage = lazyView(() =>
+  import("@/features/templates/StartPage").then((module) => module.StartPage),
+);
 const FirstRunGuide = lazyView(() =>
   import("@/features/tickets/FirstRunGuide").then(
     (module) => module.FirstRunGuide,
@@ -3441,18 +3444,25 @@ function AppContent() {
                                                     }}
                                                   >
                                                     {guideShown && (
-                                                      <FirstRunGuide
-                                                        disabledReason={
-                                                          createDisabledReason
+                                                      <StartPage
+                                                        projects={projects}
+                                                        guide={
+                                                          <FirstRunGuide
+                                                            disabledReason={
+                                                              createDisabledReason
+                                                            }
+                                                            onCreate={(
+                                                              trigger,
+                                                            ) => {
+                                                              createTriggerRef.current =
+                                                                trigger;
+                                                              setCreateStatus(
+                                                                undefined,
+                                                              );
+                                                              setCreating(true);
+                                                            }}
+                                                          />
                                                         }
-                                                        onCreate={(trigger) => {
-                                                          createTriggerRef.current =
-                                                            trigger;
-                                                          setCreateStatus(
-                                                            undefined,
-                                                          );
-                                                          setCreating(true);
-                                                        }}
                                                       />
                                                     )}
                                                     <InboxTriageProvider

@@ -83,6 +83,7 @@ mod source_commands;
 mod sync_commands;
 mod sync_scheduler;
 mod tag_group_organizing_commands;
+mod template_commands;
 mod terminal;
 mod ticket_agents;
 mod ticket_commands;

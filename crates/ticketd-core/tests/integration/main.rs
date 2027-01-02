@@ -171,6 +171,7 @@ mod sync_merge;
 mod sync_setup;
 mod sync_setup_reads;
 mod sync_uploads_folder;
+mod template_saving;
 mod templates;
 mod ticket_change;
 mod ticket_creation;

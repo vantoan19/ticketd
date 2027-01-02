@@ -2187,8 +2187,9 @@ fn automatic_steps(
 pub(crate) fn write_template_setup(
     connection: &Connection,
     plan: SetupPlan,
+    choices: &BTreeMap<String, String>,
 ) -> Result<AppliedSetup, Error> {
-    write_setup_plan(connection, plan, &BTreeMap::new())
+    write_setup_plan(connection, plan, choices)
 }
 
 fn write_setup_plan(

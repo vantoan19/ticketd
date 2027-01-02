@@ -46,10 +46,20 @@ A template is a versioned file describing setup. A person reviews what will be
 added, reused or omitted, then adds the reviewed setup in one write. Agents can
 preview templates. Undo is available until an added part is used or changed.
 
+The app shows templates in Settings and offers them to an empty Workspace first.
+Before adding one it says what is new, what you already have and what can’t work
+yet. A ticket type of yours keeps its workflow unless you choose the new one.
+
 A Project can acquire its own Workflow from a template. A new ticket type
 follows that Workflow there and Everyday elsewhere, and only that Project's
 tickets read the instructions the template gave it. The file stays independent
 of the resulting setup.
+
+A person can save everything they set up, one ticket type or a Project's setup
+as a template. Likely links, folders, addresses and keys are left out until they
+keep them; the search can miss some, so the file can be read first. Saved and
+kept templates stay on their computer and are part of a backup. Agents can save
+a draft, never add a template.
 
 ### Reviewing a Plan once
 

@@ -2366,8 +2366,9 @@ pub use workflow_runs::{CheckRecord, PlaceCheck};
 pub use workflow_runs::{StepAutomation, StepOtherAutomation};
 mod templates;
 pub use templates::{
-    MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
-    TemplatePart, TemplatePreview, TemplateUndone, TemplateWriter, UsedTemplate,
+    MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,
+    TemplateChoice, TemplateEntry, TemplateError, TemplateFrom, TemplatePart, TemplatePreview,
+    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate, built_in_templates,
 };
 
 mod workflows;

@@ -1,0 +1,155 @@
+import { useContext, useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { PaneHeader } from "@/components/ui/list-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import type { Project } from "@/lib/api/client";
+import { SettingsNavigation } from "@/lib/settings-navigation";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { askForTemplate } from "./added";
+import { useTemplateLibrary } from "./api";
+import { RouteArt } from "./RouteArt";
+import { CATEGORIES } from "./template-file";
+import { TemplateStage } from "./TemplateStage";
+import { UseDialog } from "./UseDialog";
+import "./templates.css";
+
+/**
+ * What an empty Workspace offers first: four templates for one kind of work.
+ * `guide` is today's first-run guide, for a person who starts without one, and
+ * while there is nothing to offer.
+ */
+export function StartPage({
+  projects,
+  guide,
+}: {
+  projects: readonly Project[];
+  guide: ReactNode;
+}) {
+  const library = useTemplateLibrary();
+  const setup = useWorkflowSetup();
+  const settings = useContext(SettingsNavigation);
+  const [skipped, setSkipped] = useState(false);
+  const [category, setCategory] = useState(CATEGORIES[0]!.value);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [using, setUsing] = useState(false);
+  const templates = library.value ?? [];
+  const picks = templates
+    .filter(({ data }) => data.category === category)
+    .slice(0, 4);
+  const template = picks.find(({ id }) => id === picked) ?? picks[0];
+  // A Workspace that already has ticket types has been set up.
+  if (skipped || !templates.length || setup.value?.ticket_types.length !== 0)
+    return guide;
+
+  const browse = (id?: string) => {
+    if (id) askForTemplate(id);
+    settings?.("templates");
+  };
+
+  return (
+    <div className="first-run-host start-page tpl" data-own-entrance="">
+      <PaneHeader
+        title="All tickets"
+        actions={
+          <Button
+            type="button"
+            variant="ghost"
+            size="compact"
+            onClick={() => setSkipped(true)}
+          >
+            Start without a template
+            <DesktopIcon name="ArrowRight" size={14} />
+          </Button>
+        }
+      />
+      <div
+        className="start-scroll q-scroll"
+        role="region"
+        aria-label="Templates"
+      >
+        <div className="start-body">
+          <header className="start-head">
+            <div>
+              <h2>What kind of work do you do?</h2>
+              <p>
+                Choose a template and try an example ticket. You can change the
+                setup before you use it.
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onClick={() => browse()}
+            >
+              <DesktopIcon name="LayoutGrid" size={14} />
+              All templates
+            </Button>
+          </header>
+          <div className="tpl-types">
+            <SegmentedControl
+              aria-label="Kind of work"
+              value={category}
+              onValueChange={setCategory}
+              options={CATEGORIES}
+            />
+          </div>
+          <div className="start-picks" role="radiogroup" aria-label="Templates">
+            {picks.map((entry) => (
+              <button
+                key={entry.id}
+                type="button"
+                role="radio"
+                aria-checked={entry === template}
+                data-state={entry === template ? "checked" : "unchecked"}
+                className="start-pick"
+                onClick={() => setPicked(entry.id)}
+              >
+                <RouteArt template={entry} />
+                <span>{entry.data.name}</span>
+              </button>
+            ))}
+          </div>
+          {template && (
+            <section className="start-show" aria-label={template.data.name}>
+              <TemplateStage
+                key={template.id}
+                template={template}
+                type={template.data.types[0]?.name}
+              />
+              <footer>
+                <div>
+                  <h3>{template.data.name}</h3>
+                  <p>{template.data.for}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => browse(template.id)}
+                >
+                  See what’s inside
+                </Button>
+                <Button type="button" onClick={() => setUsing(true)}>
+                  Use this template
+                </Button>
+              </footer>
+            </section>
+          )}
+          <p className="start-foot">
+            No Project needed. The example stays here, and no Agent starts.
+          </p>
+        </div>
+      </div>
+      {using && template && (
+        <UseDialog
+          template={template}
+          without={[]}
+          projects={projects}
+          onClose={() => setUsing(false)}
+          onAdded={() => setSkipped(true)}
+        />
+      )}
+    </div>
+  );
+}

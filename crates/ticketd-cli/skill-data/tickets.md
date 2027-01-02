@@ -194,6 +194,17 @@ Use `ticketd template undo ID` with the ID from apply while the added parts
 are unchanged and unused. Agent and Chat commands can preview and leave the
 results for a person to review.
 
+A person can write their setup to a file with `ticketd template save FILE`:
+everything, `--type TYPE` or `--project PROJECT_ID`, with `--name`, `--for` and
+`--author`. Links, folders, addresses and keys are left out and listed; each
+`--keep TEXT` puts one back. ticketd can miss some, so read the file before it
+is shared.
+
+An Agent hands a template over as a draft, which adds nothing:
+`ticketd template draft save --file -`, then `ticketd template draft show` for
+its revision, which saving over it needs (`--revision`). A builder's Chat has
+one draft of its own; elsewhere name it with `--id`.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects

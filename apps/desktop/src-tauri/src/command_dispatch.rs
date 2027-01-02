@@ -31,9 +31,10 @@ use crate::{
     plugin_connector_commands, plugin_folder_commands, project_commands, project_field_commands,
     project_status_commands, proposal_commands, pull_request_refresh, quick_capture,
     quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
-    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
-    ticket_record_commands, today_commands, updates, upgrade_progress, webview_report,
-    whiteboard_commands, workflow_setup_commands, workspace_commands, worktree_storage_commands,
+    source_commands, sync_commands, tag_group_organizing_commands, template_commands, terminal,
+    ticket_commands, ticket_record_commands, today_commands, updates, upgrade_progress,
+    webview_report, whiteboard_commands, workflow_setup_commands, workspace_commands,
+    worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -91,6 +92,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     ticket_commands::COMMAND_FAMILY,
     ticket_record_commands::COMMAND_FAMILY,
     today_commands::COMMAND_FAMILY,
+    template_commands::COMMAND_FAMILY,
     updates::COMMAND_FAMILY,
     upgrade_progress::COMMAND_FAMILY,
     webview_report::COMMAND_FAMILY,
