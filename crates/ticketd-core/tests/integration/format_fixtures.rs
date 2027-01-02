@@ -70,6 +70,107 @@ fn a_backup_saved_by_older_code_validates_restores_and_migrates_to_the_current_v
 }
 
 #[test]
+fn upgrading_a_format_25_reader_restores_its_saved_workflow_outcomes() {
+    use std::io::{Cursor, Read};
+    use ticketd_core::{
+        SyncRecord, TakeWorkflowOutcome, WorkflowOutcomeTarget, WriteRequest, WriteResult,
+        sync::RecordKind,
+    };
+
+    // The synthetic reader was written by afdc31009, which retained format-25
+    // outcomes in its sync copies. It renamed a Ticket and Step and held an
+    // Automation rename because it could not read the newer definition.
+    let fixture = include_bytes!("../fixtures/format/workflow-reader-25.zip");
+    let mut archive = zip::ZipArchive::new(Cursor::new(fixture)).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    std::io::copy(
+        &mut archive.by_name("workspace.sqlite3").unwrap(),
+        &mut fs::File::create(&path).unwrap(),
+    )
+    .unwrap();
+
+    let mut workspace = Workspace::open_existing(&path).unwrap();
+    let dirty = workspace.dirty_records().unwrap();
+    assert_eq!(dirty.len(), 1, "only the reader's held edit awaits sync");
+    assert_eq!(dirty[0].kind, RecordKind::Automation);
+
+    // Sync can now apply the waiting Ticket after reading its type. The
+    // already-synced origin and Step files do not need to arrive again.
+    for name in ["ticket-type.md", "waiting-ticket.md"] {
+        let mut file = String::new();
+        archive
+            .by_name(name)
+            .unwrap()
+            .read_to_string(&mut file)
+            .unwrap();
+        let record = SyncRecord::parse(&file).unwrap();
+        assert!(workspace.apply_sync_record(&record).unwrap().is_empty());
+    }
+
+    let attention = workspace.inbox_attention().unwrap();
+    assert_eq!(attention.needs_info.len(), 1);
+    let waiting = &attention.needs_info[0];
+    assert_eq!(
+        waiting.question.as_deref(),
+        Some("Which synthetic URL failed?")
+    );
+    assert_eq!(waiting.title, "QA reader typed title");
+    let place = workspace
+        .show_ticket(&waiting.reference)
+        .unwrap()
+        .place
+        .unwrap();
+    assert_eq!(place.step.name, "Needs info");
+    assert_eq!(place.ticket_type.unwrap().name, "QA Bug");
+    let returns_to = place.returns_to.unwrap();
+    assert_eq!(returns_to.name, "QA Reader fixing");
+    let setup = workspace.workflow_setup().unwrap();
+    let step = setup
+        .workflows
+        .iter()
+        .flat_map(|workflow| &workflow.steps)
+        .find(|step| step.id == returns_to.id)
+        .unwrap();
+    assert_eq!(step.outcomes.len(), 1);
+    assert_eq!(step.outcomes[0].name, "One question");
+    assert_eq!(step.outcomes[0].to, WorkflowOutcomeTarget::NeedsInfo);
+    assert_eq!(
+        workspace
+            .automation("5dc01677-7cf8-4174-9658-f721adf0e5ba")
+            .unwrap()
+            .definition
+            .name,
+        "QA reader Automation name"
+    );
+    let decision = WriteRequest::DecideStep {
+        reference: waiting.reference.clone(),
+        duplicate: None,
+        decision: TakeWorkflowOutcome {
+            visit: place.visit.map(|visit| visit.id),
+            outcome: None,
+            words: Some("The settings link.".into()),
+            basis: place.decision_basis,
+        },
+    };
+    let WriteResult::WorkflowDecision(answered) =
+        workspace.write(Some("answer"), decision).unwrap()
+    else {
+        panic!("expected the answered Ticket");
+    };
+    assert_eq!(answered.ticket.place.unwrap().step.id, returns_to.id);
+    assert_eq!(answered.activity.unwrap().brief, "The settings link.");
+    assert!(workspace.inbox_attention().unwrap().needs_info.is_empty());
+    assert!(
+        workspace
+            .activities(&waiting.reference, 20, 0)
+            .unwrap()
+            .iter()
+            .any(|activity| activity.brief == "Which synthetic URL failed?")
+    );
+}
+
+#[test]
 fn restoring_older_github_workspaces_keeps_rules_and_publication_recovery() {
     use ticketd_core::source::{ActionKind, AttemptState, Engine};
 

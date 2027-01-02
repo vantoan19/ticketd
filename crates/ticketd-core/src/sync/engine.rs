@@ -756,6 +756,63 @@ pub(super) fn adopt_workflow_setup(connection: &Connection) -> Result<(), Error>
     Ok(())
 }
 
+/// The format-25 reader stored outcome metadata in the sync copy without
+/// projecting it. Its unchanged remote heads will not be downloaded again.
+pub(super) fn adopt_workflow_outcomes(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT f.kind, f.id, COALESCE(f.wanted, f.content) FROM sync_files f
+         WHERE (f.kind = 'project_status'
+           AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+           AND (instr(COALESCE(f.wanted, f.content), char(10) || 'outcome_') > 0
+             OR instr(COALESCE(f.wanted, f.content), char(10) || 'only_outcomes: ') > 0))
+         OR (f.kind = 'record_origin'
+           AND EXISTS(SELECT 1 FROM record_origins o WHERE o.id = f.id)
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'outcome: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let id: String = row.get(1)?;
+        let file: String = row.get(2)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        if record.kind.name() != kind || record.id != id {
+            continue;
+        }
+        match record.kind {
+            SyncKind::ProjectStatus => {
+                let result =
+                    crate::workflows::outcomes::apply_fields(connection, &id, &record.fields);
+                // A retained opaque outcome may use a shape this build cannot
+                // store. Leave the cached and remote copies untouched.
+                match result {
+                    Ok(()) | Err(Error::SyncFile(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            SyncKind::RecordOrigin => {
+                if let Some(outcome) = crate::sync_files::text(&record.fields, "outcome")
+                    && serde_json::from_str::<crate::WorkflowResultOrigin>(outcome).is_ok()
+                {
+                    connection
+                        .prepare_cached(
+                            "UPDATE record_origins SET workflow_outcome = ?2
+                             WHERE id = ?1 AND workflow_outcome IS NULL",
+                        )?
+                        .execute(params![id, outcome])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
 /// Project ownership and attribution retained by earlier readers without
 /// scheduling a change to the already-synced files.
 pub(super) fn adopt_workflow_chat_fields(connection: &Connection) -> Result<(), Error> {
