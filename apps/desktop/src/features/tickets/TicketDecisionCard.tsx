@@ -62,7 +62,7 @@ import {
 import { splitReportLead } from "./report-lead";
 import { DecisionCardContent } from "./decision-card-motion";
 import { CheckAgainButton } from "./CheckAgain";
-import { outdatedLine } from "./check-words";
+import { CHANGED_AFTER_CHECK, outdatedLine } from "./check-words";
 import { StepCard } from "./StepCard";
 import { useStepState } from "./step-state";
 import { NewUpdateDot } from "./NewUpdateDot";
@@ -115,9 +115,6 @@ export function TicketDecisionCard({
     !ticket.trashed &&
     ticket.status === "In review" &&
     (who === undefined || who === "you");
-  const check = review ? ticket.place?.check : undefined;
-  // A passed check counts for what it looked at, and nothing linked since.
-  const outdated = check?.passed && check.outdated ? check : null;
   const reviewReport = useOpenTicket("reviewReport", active && review);
   const update = reviewReport.value ?? latestReport;
   const {
@@ -129,6 +126,7 @@ export function TicketDecisionCard({
     moveToDone,
     moveLabel,
     moveInstead,
+    outdated: outdatedReview,
     sendLabel,
     sendChanged,
     sendInstead,
@@ -142,6 +140,7 @@ export function TicketDecisionCard({
     sendBack,
     updateDraft,
   } = reviewDecision;
+  const outdated = review ? outdatedReview : null;
   const card = useRef<HTMLElement>(null);
   const sendButton = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -256,7 +255,7 @@ export function TicketDecisionCard({
       )
     )
       return;
-    if (canMove && !outdated && matchesShortcut(event, "ticket-review-done")) {
+    if (canMove && matchesShortcut(event, "ticket-review-done")) {
       event.preventDefault();
       startMove();
     } else if (
@@ -631,7 +630,7 @@ export function TicketDecisionCard({
                     </span>
                   )}
                   {outdated ? <CheckAgainButton ticket={ticket} /> : null}
-                  {!outdated && moveLabel && (!owner || canMove) && (
+                  {moveLabel && (!owner || canMove) && (
                     <Button
                       type="button"
                       size="compact"
@@ -1073,7 +1072,7 @@ function TicketReport({
       ? "Update"
       : "You");
   const state = changed
-    ? "Changed after this check"
+    ? CHANGED_AFTER_CHECK
     : review
       ? "Ready for review"
       : "Latest update";

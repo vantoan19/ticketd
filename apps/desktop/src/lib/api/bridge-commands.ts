@@ -271,6 +271,7 @@ export type BridgeCommand =
   | "let_agents_start"
   | "delete_template_draft"
   | "preview_chat_handover"
+  | "restore_template_draft"
   | "save_template_draft"
   | "send_chat_handover"
   | "set_aside_chat_handover"

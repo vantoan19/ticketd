@@ -245,3 +245,66 @@ fn saving_a_draft_leaves_private_texts_out_until_kept_and_refuses_an_unfinished_
     assert!(file.contains("\"Shared\"") && file.contains("For others"));
     assert!(!file.contains("mori.invalid"), "{file}");
 }
+
+#[test]
+fn a_deleted_draft_comes_back_as_itself_and_its_chat_stays_limited_to_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("ticketd.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let template = Template::read_draft(unfinished().as_bytes()).unwrap();
+    let renamed =
+        Template::read_draft(unfinished().replace("Small fixes", "Fixes").as_bytes()).unwrap();
+    let chat = builder_chat(&mut workspace, folder.path(), "claude-code");
+    let draft = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let other = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    workspace
+        .open_template_builder_chat(&draft.id, &chat)
+        .unwrap();
+    workspace
+        .save_template_draft(Some((&draft.id, draft.revision)), Some(&chat), &renamed)
+        .unwrap();
+
+    let removed = workspace.delete_saved_template(&draft.id).unwrap().unwrap();
+    let restore = |workspace: &mut Workspace| {
+        workspace.restore_template_draft(
+            &removed.id,
+            removed.revision,
+            removed.chat_id.as_deref(),
+            &removed.template,
+            removed.before.as_ref(),
+        )
+    };
+    let mut agent = Workspace::open(&path).unwrap();
+    agent.act_for_chat(&chat).unwrap();
+    // While the draft is gone its Chat can make none, and cannot bring it back.
+    assert!(agent.save_template_draft(None, None, &template).is_err());
+    assert!(
+        agent
+            .save_template_draft(Some((&other.id, other.revision)), None, &template)
+            .is_err()
+    );
+    assert!(restore(&mut agent).is_err());
+
+    restore(&mut workspace).unwrap();
+    let back = workspace.saved_template(&draft.id).unwrap();
+    assert_eq!(back.chat_id.as_deref(), Some(chat.as_str()));
+    assert_eq!(
+        back.before.unwrap().write().unwrap(),
+        template.write().unwrap()
+    );
+    assert_eq!(back.template.write().unwrap(), renamed.write().unwrap());
+    assert!(restore(&mut workspace).is_err(), "restored twice");
+
+    assert!(
+        agent
+            .save_template_draft(Some((&other.id, other.revision)), None, &template)
+            .is_err()
+    );
+    agent
+        .save_template_draft(Some((&back.id, back.revision)), None, &template)
+        .unwrap();
+}

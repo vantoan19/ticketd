@@ -80,11 +80,32 @@ export function completeTicketReview(
   );
 }
 
+/** The passed check of a review that no longer counts: something newer was linked. */
+export function outdatedCheck(ticket: Ticket | null | undefined) {
+  const check =
+    ticket?.status === "In review" ? ticket.place?.check : undefined;
+  return check?.passed && check.outdated ? check : null;
+}
+
+/**
+ * The name of the way on from a review, and nothing when there is none: every
+ * outcome leads elsewhere, or the check is outdated and Check again replaces it.
+ * Every place that offers the move asks this.
+ */
+export function reviewMoveLabel(ticket: Ticket) {
+  if (outdatedCheck(ticket)) return undefined;
+  return usesReviewOutcomes(ticket)
+    ? reviewOutcomes(ticket).onward?.name
+    : "Move to Done";
+}
+
 export async function completeReviewOutcome(
   ticket: Ticket,
   reviewNumber: number,
   requestId: string,
 ) {
+  if (outdatedCheck(ticket))
+    throw new BridgeFailure("conflict", "Changed after this check.");
   if (!usesReviewOutcomes(ticket)) {
     return {
       ticket: await completeTicketReview(
@@ -236,9 +257,12 @@ export function useTicketReviewDecision(
     configured && onward ? workflowDecision(ticket, onward) : undefined;
   const choiceKey = sendAction && JSON.stringify(sendAction);
   const owner = externalSource(ticket);
-  const moveAllowed = configured
-    ? !!moveAction && (!owner || onward?.to.kind !== "Done")
-    : !owner;
+  const outdated = outdatedCheck(ticket);
+  const moveAllowed =
+    !outdated &&
+    (configured
+      ? !!moveAction && (!owner || onward?.to.kind !== "Done")
+      : !owner);
   const sendAllowed =
     !configured || (!!sendAction && (!owner || back?.to.kind !== "Done"));
   const legacyDestination = useRead(
@@ -705,7 +729,8 @@ export function useTicketReviewDecision(
 
   return {
     reviewVisible,
-    moveLabel: configured ? onward?.name : "Move to Done",
+    moveLabel: reviewMoveLabel(ticket),
+    outdated,
     sendLabel: configured
       ? (back?.name ?? "Ask for a change")
       : "Ask for a change",

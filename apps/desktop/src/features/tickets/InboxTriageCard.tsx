@@ -68,6 +68,8 @@ import {
   type ReviewPrerequisite,
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
+import { CheckAgainButton } from "./CheckAgain";
+import { CHANGED_AFTER_CHECK, outdatedLine } from "./check-words";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
   reviewClosingSource,
@@ -517,8 +519,11 @@ function InboxTriage({
     : isReminder
       ? reminderReason
       : blocked;
+  const outdated = activeReview ? reviewDecision?.outdated : null;
+  // No way on from this review: there is no move to offer.
+  const noMove = activeReview && !!reviewDecision && !reviewDecision.moveLabel;
   const primaryLabel = isReview
-    ? (reviewDecision?.moveLabel ?? "Open review")
+    ? (reviewDecision?.moveLabel ?? "Move to Done")
     : isReminder
       ? "Clear reminder"
       : "Mark read";
@@ -702,7 +707,16 @@ function InboxTriage({
         ) : (
           <Skeleton className="mt-2 h-12 w-full" />
         )}
-        {ready && checks && <OpenChecks checks={checks.checks} />}
+        {ready && (outdated || checks) && (
+          <OpenChecks
+            checks={[
+              ...(outdated
+                ? [CHANGED_AFTER_CHECK, outdatedLine(outdated)]
+                : []),
+              ...(checks?.checks ?? []),
+            ]}
+          />
+        )}
         {!proofInHeader && evidencePreview}
         {proof && (
           <Button
@@ -868,8 +882,15 @@ function InboxTriage({
                       </SourceLink>
                     </Button>
                   )}
+                  {!showResult && outdated && ticket && (
+                    // Wrapped like the main button, or the footer greys it.
+                    <span>
+                      <CheckAgainButton ticket={ticket} />
+                    </span>
+                  )}
                   {!showResult &&
                     !reviewSource &&
+                    !noMove &&
                     (isReview || isReminder || !read) && (
                       <Tooltip
                         content={

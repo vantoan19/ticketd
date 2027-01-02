@@ -148,9 +148,11 @@ beforeEach(() => {
     if (command === "keep_template") return "kept";
     if (command === "delete_saved_template") return null;
     if (command === "delete_template_draft") {
+      const removed = drafts.find(({ id }) => id === args.id) ?? null;
       drafts = drafts.filter(({ id }) => id !== args.id);
-      return null;
+      return removed;
     }
+    if (command === "restore_template_draft") return null;
     if (command === "workflow_setup")
       return { ticket_types: [], workflows: [], follows: [] };
     if (command === "save_template_draft") {
@@ -405,11 +407,16 @@ test("Save… keeps the draft as one of yours, and Undo brings the draft back", 
   await waitFor(() =>
     expect(sent("delete_saved_template")).toEqual([{ id: "kept" }]),
   );
-  expect(sent("save_template_draft").at(-1)).toMatchObject({ draft: null });
+  expect(sent("restore_template_draft")).toEqual([
+    { draft: expect.objectContaining({ id: "d1" }) },
+  ]);
+  expect(sent("save_template_draft")).toEqual([]);
 });
 
-test("a draft can be deleted, and Undo brings it back", async () => {
+test("a draft can be deleted, and Undo brings back that same draft", async () => {
   const user = userEvent.setup();
+  const kept = { ...drafts[0]!, chat_id: "c1", before: small };
+  drafts = [kept];
   show();
   await user.click(
     await screen.findByRole("button", {
@@ -423,9 +430,8 @@ test("a draft can be deleted, and Undo brings it back", async () => {
     expect(sent("delete_template_draft")).toEqual([{ id: "d1" }]),
   );
   await user.click(await screen.findByRole("button", { name: "Undo" }));
-  await waitFor(() => expect(sent("save_template_draft")).toHaveLength(1));
-  expect(sent("save_template_draft")[0]).toEqual({
-    draft: null,
-    file: small,
-  });
+  await waitFor(() =>
+    expect(sent("restore_template_draft")).toEqual([{ draft: kept }]),
+  );
+  expect(sent("save_template_draft")).toEqual([]);
 });

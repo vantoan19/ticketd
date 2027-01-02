@@ -45,8 +45,15 @@ export const draftsClient = {
       }),
     );
   },
-  async remove(id: string): Promise<void> {
-    await invoke("delete_template_draft", { id });
+  /** Deletes a draft and answers what was removed, for `restore`. */
+  async remove(id: string): Promise<StoredDraft | null> {
+    return draftSchema
+      .nullable()
+      .parse(await invoke("delete_template_draft", { id }));
+  },
+  /** Puts a deleted draft back: the same one, with its Chat and undecided changes. */
+  async restore(draft: StoredDraft | null): Promise<void> {
+    if (draft) await invoke("restore_template_draft", { draft });
   },
   async source(source: DraftSource, name: string): Promise<string> {
     return g

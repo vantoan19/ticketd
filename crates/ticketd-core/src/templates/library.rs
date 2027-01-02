@@ -239,12 +239,46 @@ impl Workspace {
     }
 
     /// Removes one of your templates or drafts. A file you shared stays where it is.
-    pub fn delete_saved_template(&mut self, id: &str) -> Result<(), Error> {
+    /// Answers what it removed, if it could be read, so that Undo can put it back.
+    pub fn delete_saved_template(&mut self, id: &str) -> Result<Option<SavedTemplate>, Error> {
         self.in_immediate_write(|workspace| {
             super::builder::refuse_builder(&workspace.connection)?;
+            let removed = workspace.saved_template(id).ok();
             workspace
                 .connection
                 .execute("DELETE FROM saved_templates WHERE id = ?1", [id])?;
+            Ok(removed)
+        })
+    }
+
+    /// Puts a deleted draft back as it was: the same draft, with its Chat and the changes
+    /// nobody has decided on. A builder's Chat stays limited to it all along, since that
+    /// is kept beside the drafts and not on them.
+    pub fn restore_template_draft(
+        &mut self,
+        id: &str,
+        revision: i64,
+        chat: Option<&str>,
+        template: &Template,
+        before: Option<&Template>,
+    ) -> Result<(), Error> {
+        let body = template.write()?;
+        let before = before.map(Template::write).transpose()?;
+        self.in_immediate_write(|workspace| {
+            super::builder::refuse_builder(&workspace.connection)?;
+            // One revision on, so that a save read before the delete is still refused.
+            let restored = workspace.connection.execute(
+                &format!(
+                    "INSERT INTO saved_templates
+                         (id, body, draft, chat_id, revision, updated_at, before_chat)
+                     VALUES (?1, ?2, 1, ?3, ?4 + 1, {NOW}, ?5)
+                     ON CONFLICT(id) DO NOTHING"
+                ),
+                params![id, body, chat, revision, before],
+            )?;
+            if restored == 0 {
+                return Err(refusal("That draft is already there."));
+            }
             Ok(())
         })
     }

@@ -125,8 +125,11 @@ import { client, type Ticket } from "@/lib/api/client";
 import { statusWord } from "@/lib/statuses";
 import {
   completeReviewOutcome,
+  outdatedCheck,
+  reviewMoveLabel,
   restoreReviewOutcome,
 } from "./use-ticket-review-decision";
+import { CHANGED_AFTER_CHECK } from "./check-words";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
@@ -297,7 +300,7 @@ function InboxReviewMenu({
     !ticket.trashed;
   const configured = ticket && usesReviewOutcomes(ticket);
   const outcomes = ticket && reviewOutcomes(ticket);
-  const accept = configured ? outcomes?.onward?.name : "Move to Done";
+  const accept = ticket ? reviewMoveLabel(ticket) : "Move to Done";
   const sendBack = configured
     ? (outcomes?.back?.name ?? "Ask for a change")
     : "Ask for a change";
@@ -1168,10 +1171,9 @@ function InboxContent({
               reviewNumber !== undefined
                 ? (single?.shown ?? (await client.showTicket(entry.reference)))
                 : null;
-            const reason = reviewCompletionReason(
-              current ?? undefined,
-              reviewNumber,
-            );
+            const reason =
+              reviewCompletionReason(current ?? undefined, reviewNumber) ??
+              (outdatedCheck(current) ? `${CHANGED_AFTER_CHECK}.` : null);
             if (reason || reviewNumber === undefined || !current) {
               failures.set(entry.id, {
                 ...describeFailure(null, action),

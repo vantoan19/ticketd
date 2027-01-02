@@ -60,12 +60,12 @@ export function useBuilder(projects: readonly Project[]) {
   async function remove(draft: StoredDraft) {
     setFailure(null);
     try {
-      await draftsClient.remove(draft.id);
+      const removed = await draftsClient.remove(draft.id);
       void wrote();
       line.show({
         message: "Draft deleted",
         undo: async () => {
-          await draftsClient.save(null, draft.file);
+          await draftsClient.restore(removed);
           await wrote();
         },
       });
@@ -80,18 +80,18 @@ export function useBuilder(projects: readonly Project[]) {
    */
   async function saved(
     draftId: string,
-    kept: { id: string; name: string; file: string; draftFile: string },
+    kept: { id: string; name: string; file: string },
   ) {
     // Yours as it was: the same template kept before is not Undo's to delete.
     const had = yours.value?.some(({ id }) => id === kept.id);
     setOpen(null);
     try {
-      await draftsClient.remove(draftId);
+      const removed = await draftsClient.remove(draftId);
       void wrote();
       line.show({
         message: `Saved ${kept.name} to Yours`,
         undo: async () => {
-          await draftsClient.save(null, kept.draftFile);
+          await draftsClient.restore(removed);
           if (!had) await yoursClient.remove(kept.id);
           await wrote();
         },
