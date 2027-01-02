@@ -80,6 +80,18 @@ export const screens = [
 const heights = { 1440: 900, 960: 600, 480: 800 };
 export const viewport = (width = 960) => ({ width, height: heights[width] });
 
+export function waitForChatTranscript(page, open) {
+  // New Chat has a composer before the selected Chat finishes opening.
+  const message =
+    open === "Checkout review"
+      ? "The waiting screen keeps the order visible."
+      : /^Make the payment retry safe\./;
+  return page
+    .getByLabel("Conversation", { exact: true })
+    .getByText(message, { exact: true })
+    .waitFor();
+}
+
 const composer = (page) => page.locator(".chat-composer").last();
 
 async function gets(page) {

@@ -9,7 +9,12 @@ import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
 import { verifyNarrowMenu } from "./handover-narrow-menu.mjs";
 import { reflow, checkReflow } from "./handover-reflow.mjs";
-import { acts, screens, viewport } from "./handover-scenes.mjs";
+import {
+  acts,
+  screens,
+  viewport,
+  waitForChatTranscript,
+} from "./handover-scenes.mjs";
 
 // Handing a Chat on: every situation of the approved design on the real desktop
 // frontend with an invented Workspace and a mocked bridge. It proves each one
@@ -137,6 +142,7 @@ try {
         })
         .first()
         .click();
+      await waitForChatTranscript(page, open);
       await page.locator(".chat-composer").waitFor();
       if (width <= 480) {
         await page.setViewportSize(
