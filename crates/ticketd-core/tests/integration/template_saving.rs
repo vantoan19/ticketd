@@ -397,3 +397,42 @@ fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
         .unwrap();
     workspace.show_document(&guide.id).unwrap()
 }
+
+#[test]
+fn a_project_template_takes_that_projects_words_for_a_type() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = workspace(folder.path());
+    let project = workspace
+        .create_project("Studio", folder.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let template = Template::read(
+        json!({
+            "ticketd": "template", "format": 1, "name": "Words", "version": 1, "author": "Mika",
+            "types": [{ "name": "Bug" }],
+            "instructions": [{ "name": "Bug", "read_for": "Bug", "body": "Only in this Project." }]
+        })
+        .to_string()
+        .as_bytes(),
+    )
+    .unwrap();
+    let choice = ticketd_core::TemplateChoice {
+        project: Some(project.clone()),
+        ..Default::default()
+    };
+    let preview = workspace.preview_template(&template, &choice).unwrap();
+    workspace
+        .use_template("words", &template, &choice, &preview.basis)
+        .unwrap();
+
+    let words = |source| {
+        workspace
+            .template_from(&from(source))
+            .unwrap()
+            .write()
+            .unwrap()
+            .contains("Only in this Project.")
+    };
+    assert!(words(TemplateSource::Project(project)));
+    assert!(!words(TemplateSource::Everything));
+}

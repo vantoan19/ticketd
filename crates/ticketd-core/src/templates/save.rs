@@ -348,7 +348,22 @@ impl Workspace {
             }
         }
         for kind in &types {
-            instruct(&kind.name, &kind.name, &kind.instructions);
+            // A Project can have its own words for a type.
+            let own: Option<String> = match project {
+                Some(project) => self
+                    .connection
+                    .prepare_cached(
+                        "SELECT json_extract(project_instructions, '$.\"' || ?2 || '\"')
+                         FROM ticket_types WHERE id = ?1",
+                    )?
+                    .query_row([&kind.id, project], |row| row.get(0))?,
+                None => None,
+            };
+            instruct(
+                &kind.name,
+                &kind.name,
+                own.as_deref().unwrap_or(&kind.instructions),
+            );
         }
 
         let mut agent_names = HashSet::new();
