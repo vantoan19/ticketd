@@ -5,8 +5,8 @@ use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
     AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
-    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE, StartStep,
-    StepStarted, StepState,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, Error, MOST_AUTOMATION_RUNS_AT_ONCE,
+    StartStep, StepAutomation, StepStarted, StepState, Workspace,
 };
 
 use crate::automation_runner::AutomationRunner;
@@ -454,6 +454,22 @@ pub fn step_states(
         .map_err(|error| error.to_string())
 }
 
+/// The steps set to start their Agent by itself, for Settings → Automations.
+#[tauri::command]
+pub fn step_automations() -> Result<Vec<StepAutomation>, String> {
+    open_workspace()
+        .and_then(|workspace| workspace.step_automations())
+        .map_err(|error| error.to_string())
+}
+
+/// On or off on this computer, for the Agent and access each step has now.
+#[tauri::command]
+pub fn switch_steps(steps: Vec<String>, on: bool) -> Result<(), String> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.switch_steps(&steps, on))
+        .map_err(|error| error.to_string())
+}
+
 /// The person's Start of the Agent at a ticket's step. An Agent that works alone
 /// starts after five seconds. For one that cannot, this opens the Chat the person
 /// drives, so the page never has to know the difference.
@@ -463,9 +479,33 @@ pub async fn start_step(
     request_id: String,
     start: StartStep,
 ) -> Result<StepStarted, String> {
+    start_or_open(bridge, start, move |workspace, start| {
+        workspace.start_step(&request_id, start)
+    })
+    .await
+}
+
+/// The person's "Check again": the ticket goes back to its check, which starts.
+#[tauri::command]
+pub async fn check_again(
+    bridge: State<'_, ChatBridge>,
+    request_id: String,
+    start: StartStep,
+) -> Result<StepStarted, String> {
+    start_or_open(bridge, start, move |workspace, start| {
+        workspace.check_again(&request_id, start)
+    })
+    .await
+}
+
+async fn start_or_open(
+    bridge: State<'_, ChatBridge>,
+    start: StartStep,
+    write: impl FnOnce(&mut Workspace, &StartStep) -> Result<StepStarted, Error> + Send + 'static,
+) -> Result<StepStarted, String> {
     let reference = start.reference.clone();
     let started = crate::command_dispatch::blocking(move || {
-        open_workspace().and_then(|mut workspace| workspace.start_step(&request_id, &start))
+        open_workspace().and_then(|mut workspace| write(&mut workspace, &start))
     })
     .await
     .map_err(|error| error.to_string())?
@@ -516,7 +556,10 @@ command_family![
     automation_run_taken_over_in: blocking,
     automation_run_list_for_ticket: blocking,
     step_states: blocking,
+    step_automations: blocking,
+    switch_steps: blocking,
     start_step,
+    check_again,
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,

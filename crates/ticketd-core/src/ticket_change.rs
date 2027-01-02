@@ -161,6 +161,8 @@ pub(crate) enum Mode {
     Bulk,
     UndoDecision,
     FinishWorkflowWork,
+    /// A person sends the ticket back to its check, whatever the step's outcomes are.
+    CheckAgain,
 }
 
 /// How long a batch may take. It is one of the bounds on a request that came with batches
@@ -747,6 +749,7 @@ fn edit_returning_id(
         }
     }
     if mode != Mode::UndoDecision
+        && mode != Mode::CheckAgain
         && let Some(next) = &asked
         && decision.is_none()
         && crate::workflows::outcomes::status_is_configured(

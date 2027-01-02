@@ -87,7 +87,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS],
+    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS, crate::workflow_runs::STEP_STARTS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -1789,6 +1789,9 @@ pub struct TicketPlace {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<WorkflowResultOrigin>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::PlaceCheck>,
 }
 
 /// The named results a step of this ticket's Workflow has.
@@ -1909,6 +1912,7 @@ pub(crate) fn ticket_place(
         None
     };
     let last_decision = outcomes::latest_decision(connection, &ticket.id, &visit)?;
+    let check = crate::workflow_runs::check_of_visit(connection, &ticket.id, &visit.id)?;
     Ok(Some(TicketPlace {
         workflow: WorkflowRef {
             id: id.into(),
@@ -1922,6 +1926,7 @@ pub(crate) fn ticket_place(
         returns_instead,
         decision_basis,
         last_decision,
+        check,
     }))
 }
 
@@ -2118,7 +2123,65 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     {
         return Ok(SetupAnswer::Review(plan.preview));
     }
-    write_setup_plan(connection, plan, &request.moves).map(SetupAnswer::Applied)
+    let chooses = outcomes::by_the_app(connection)?;
+    let before = automatic_steps(connection)?;
+    let applied = write_setup_plan(connection, plan, &request.moves)?;
+    // Choosing Automatic in the app switches the step on for this computer. A change
+    // that only leaves it as it was, made here or elsewhere, switches nothing on.
+    if chooses {
+        let mut chosen: std::collections::BTreeSet<String> = automatic_steps(connection)?
+            .difference(&before)
+            .map(|(step, _)| step.clone())
+            .collect();
+        chosen.extend(request.changes.iter().filter_map(|change| match change {
+            SetupChange::SaveStep {
+                id: Some(id),
+                entries,
+                ..
+            } if entries.who.is_some() => Some(id.clone()),
+            _ => None,
+        }));
+        for step in chosen {
+            crate::workflow_runs::follow_choice(connection, &step)?;
+        }
+    }
+    Ok(SetupAnswer::Applied(applied))
+}
+
+/// Every step of every live workflow and Project, with the workflow's ID and name.
+pub(crate) fn every_step(
+    connection: &Connection,
+) -> Result<Vec<(String, String, definitions::WorkflowStep)>, Error> {
+    let mut workflows: Vec<_> = definitions::read(connection)?
+        .into_values()
+        .filter(|stored| !stored.trashed)
+        .collect();
+    workflows.sort_by(|left, right| {
+        (left.position, &left.workflow.id).cmp(&(right.position, &right.workflow.id))
+    });
+    Ok(workflows
+        .into_iter()
+        .flat_map(|stored| {
+            let workflow = stored.workflow;
+            let (id, name) = (workflow.id, workflow.name);
+            workflow
+                .steps
+                .into_iter()
+                .map(move |step| (id.clone(), name.clone(), step))
+        })
+        .collect())
+}
+
+fn automatic_steps(
+    connection: &Connection,
+) -> Result<std::collections::BTreeSet<(String, String)>, Error> {
+    let mut statement = connection.prepare_cached(
+        "SELECT status_id, who FROM workflow_steps
+          WHERE json_extract(who, '$.starts') = 'by_itself'",
+    )?;
+    Ok(statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?)
 }
 
 pub(crate) fn write_template_setup(

@@ -4,4 +4,4 @@ import type { Standing } from "./Standing";
 /**
  * What goes on at the step of a ticket, here.
  */
-export type StepState = { reference: string, visit: string, agent: string | null, run: string | null, chat_id: string | null, unchecked?: boolean, standing: Standing, };
+export type StepState = { reference: string, visit: string, agent: string | null, run: string | null, chat_id: string | null, unchecked?: boolean, standing: Standing, check: boolean, own_work: Array<string>, };
