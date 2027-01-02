@@ -299,7 +299,7 @@ impl WordReader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Cursor, Write};
 
     #[test]
     fn a_word_page_keeps_inert_structure_and_discards_external_resources() {
