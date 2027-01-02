@@ -814,13 +814,20 @@ test("the step's card is on the page as soon as the ticket is", async () => {
   const held = {
     ...ticket,
     place: {
+      workflow: { id: "bugs", name: "Bug Fixing" },
       step: {
         id: "fix",
         name: "Fixing",
         kind: "In progress",
+        color: "neutral",
+        default: false,
+        start: false,
         who: { kind: "nobody" },
+        outcomes: [],
       },
+      ticket_type: null,
       visit: { id: "visit-1", since: "2027-01-02T00:00:00Z", came_with: null },
+      ways: [],
     },
     step_state: {
       reference: ticket.reference,
