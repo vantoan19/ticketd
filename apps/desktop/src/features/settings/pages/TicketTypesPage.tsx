@@ -431,6 +431,7 @@ export function TicketTypesPage({
                 return (
                   <SettingsRow
                     key={type.id}
+                    className="ticket-types-row"
                     role="listitem"
                     leading={
                       <SettingsRowTile>
@@ -496,7 +497,7 @@ export function TicketTypesPage({
               No ticket types yet.
             </p>
           ))}
-        <p className="mt-3 text-muted-foreground text-sm">
+        <p className="ticket-types-note mt-3 text-muted-foreground text-sm">
           A ticket has one type or none.
           {!!untyped && onOpenWorkflow && (
             <>
