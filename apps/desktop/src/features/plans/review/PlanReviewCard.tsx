@@ -138,28 +138,39 @@ function ReviewState({ review }: { review: PlanReview }) {
 
   const closed = closedBy(report.tickets);
   return (
-    <Card title="Ready for review" meta={byline} onKeyDown={shortcut}>
+    <Card
+      title="Ready for review"
+      meta={byline}
+      onKeyDown={shortcut}
+      footer={
+        <>
+          <p className="plan-review-note">
+            Accepting records your yes. Merging and archiving stay your
+            decisions.
+          </p>
+          <div className="plan-review-actions">
+            <Button
+              size="sm"
+              disabled={busy}
+              aria-keyshortcuts={ariaKeyShortcuts("dialog-submit-form")}
+              onClick={() => void accept(report.id)}
+            >
+              Accept the result
+              <ButtonKeyHint>
+                {shortcutLabel("dialog-submit-form")}
+              </ButtonKeyHint>
+            </Button>
+          </div>
+          {alert}
+        </>
+      }
+    >
       <MarkdownDocument source={report.brief} />
       {closed.map((line) => (
         <p className="plan-review-note" key={line}>
           {line}
         </p>
       ))}
-      <p className="plan-review-note">
-        Accepting records your yes. Merging and archiving stay your decisions.
-      </p>
-      <div className="plan-review-actions">
-        <Button
-          size="sm"
-          disabled={busy}
-          aria-keyshortcuts={ariaKeyShortcuts("dialog-submit-form")}
-          onClick={() => void accept(report.id)}
-        >
-          Accept the result
-          <ButtonKeyHint>{shortcutLabel("dialog-submit-form")}</ButtonKeyHint>
-        </Button>
-      </div>
-      {alert}
     </Card>
   );
 }
@@ -168,10 +179,12 @@ function Card({
   title,
   meta,
   onKeyDown,
+  footer,
   children,
 }: {
   title: string;
   meta?: ReactNode;
+  footer?: ReactNode;
   onKeyDown?: (event: KeyboardEvent) => void;
   children: ReactNode;
 }) {
@@ -182,11 +195,16 @@ function Card({
       aria-labelledby={titleId}
       onKeyDown={onKeyDown}
     >
-      {meta && <p className="plan-review-byline">{meta}</p>}
-      <h2 className="plan-review-title" id={titleId}>
-        {title}
-      </h2>
-      {children}
+      <div className="plan-review-body">
+        <header className="plan-review-head">
+          {meta && <p className="plan-review-byline">{meta}</p>}
+          <h2 className="plan-review-title" id={titleId}>
+            {title}
+          </h2>
+        </header>
+        {children}
+      </div>
+      {footer && <div className="plan-review-footer">{footer}</div>}
     </section>
   );
 }

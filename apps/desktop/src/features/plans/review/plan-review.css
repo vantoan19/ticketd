@@ -1,13 +1,32 @@
 .plan-review {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   margin-block: 16px;
-  padding: 16px;
   border: 1px solid var(--group-hairline);
   border-radius: var(--radius-lg);
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
+}
+
+.plan-review-body,
+.plan-review-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+}
+
+.plan-review-footer {
+  border-block-start: 1px solid var(--group-hairline);
+}
+
+.plan-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.plan-review-head h2 {
+  margin-inline-start: auto;
 }
 
 .plan-review-byline,
@@ -45,6 +64,10 @@
   grid-template-columns: auto 1fr;
   column-gap: 8px;
   align-items: center;
+}
+
+.plan-review-choice input {
+  accent-color: var(--primary);
 }
 
 .plan-review-choice small {

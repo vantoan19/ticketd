@@ -66,9 +66,9 @@ function yourReview(review: PlanReview | undefined, now: number) {
   if (!review || (!review.once && !review.accepted)) return null;
   const { accepted, report } = review;
   let state: string | null = null;
-  if (accepted) state = `Accepted ${ago(accepted.accepted_at, now)}`;
+  if (accepted) state = `Accepted ${agoSentence(accepted.accepted_at, now)}`;
   else if (report?.current)
-    state = `Waits for you · reported ${ago(report.written_at, now)}`;
+    state = `Waits for you · reported ${agoSentence(report.written_at, now)}`;
   return {
     how: review.once ? "Once, at the end" : "Ticket by ticket",
     now: state,
