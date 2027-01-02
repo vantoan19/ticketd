@@ -2090,14 +2090,20 @@ function Conversation({
         attachments: outgoingAttachments,
         verifiedRecipient,
         commentGuard,
-      } = await prepareCommentSend(
-        client,
-        id,
-        quotes,
-        action,
-        recipient,
-        attachments,
-      );
+      } = hasCommentDraft
+        ? await prepareCommentSend(
+            client,
+            id,
+            quotes,
+            action,
+            recipient,
+            attachments,
+          )
+        : {
+            attachments,
+            verifiedRecipient: recipient,
+            commentGuard: undefined,
+          };
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         id,
