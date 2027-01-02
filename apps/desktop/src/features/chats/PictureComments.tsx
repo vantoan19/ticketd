@@ -36,6 +36,8 @@ export function usePictureComments(
   compact = false,
 ) {
   const status = useStatusLine();
+  const dismissAdded = useRef<(() => void) | void>(undefined);
+  useEffect(() => () => dismissAdded.current?.(), []);
   const recipient = useLineCommentRecipient(review?.chatId);
   const { quotes, addPictureComment, replacement, replacePicture } = useQuotes(
     review?.chatId ?? "",
@@ -168,7 +170,7 @@ export function usePictureComments(
           onSave={(text) => {
             addPictureComment(selected, text, selection.replacement?.id);
             cancel();
-            status.show({
+            dismissAdded.current = status.show({
               message: "Added to your message",
               ...(review.onShowDraft && {
                 action: { label: "Show", run: review.onShowDraft },
