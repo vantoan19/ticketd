@@ -51,20 +51,23 @@ export function dialogRows(preview: TemplatePreview) {
 /** What the template holds that will not work here, in core's words. */
 export function cannotWork(preview: TemplatePreview) {
   const agents = names(preview.unavailable, "agents");
-  const rest = preview.unavailable
-    .filter((entry) => entry.part !== "agents")
-    .map((entry) =>
-      typeof entry.detail === "string"
-        ? `${entry.name}: ${entry.detail}`
-        : entry.name,
-    );
+  // One line for each reason: a reason can hold for every Step of a Workflow.
+  const reasons = new Map<string, Set<string>>();
+  for (const { part, name, detail } of preview.unavailable) {
+    if (part === "agents") continue;
+    const reason = typeof detail === "string" ? detail : "Can’t be added";
+    reasons.set(reason, (reasons.get(reason) ?? new Set()).add(name));
+  }
+  const rest = [...reasons].map(([reason, who]) =>
+    who.size > 3 ? reason : `${words.format(who)}: ${reason}`,
+  );
   return [
     ...(agents.length
       ? [
           "Agents aren’t added by this version of ticketd, so their steps have nobody yet.",
         ]
       : []),
-    ...new Set(rest),
+    ...rest,
   ];
 }
 

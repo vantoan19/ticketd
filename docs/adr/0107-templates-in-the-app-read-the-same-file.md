@@ -14,7 +14,8 @@ hands that text back to preview and add it, so core reads it exactly as it reads
 a file the command is given. The app holds no rules about what a template does:
 what is new, what is yours, where tickets go and what can't work are core's
 answers. A choice of steps for the tickets of a taken type is part of the choice
-that preview and add share (`--move` in the command).
+that preview and add share (`--move` in the command). A preview names a choice by
+Workflow, status and Step name, because a new Workflow gets new IDs each time.
 
 The app reads the file only to draw it: the gallery, the parts and the example.
 
