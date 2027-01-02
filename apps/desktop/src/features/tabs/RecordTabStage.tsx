@@ -32,6 +32,7 @@ import { PlanNavigation } from "@/features/documents/navigation";
 import { PlanOverview } from "@/features/plans/PlanOverview";
 import { overviewWork as projectOverviewWork } from "@/features/plans/plan-overview-work";
 import { usePlanView } from "@/features/plans/usePlanView";
+import type { ArtifactTabRequest } from "@/features/artifacts/chat/artifact-open";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import { OpenTicket, useOpenTicket } from "@/features/tickets/open-ticket";
@@ -71,6 +72,7 @@ export type RecordTabStageProps = {
   /** The Artifact version an Artifact tab shows. */
   version?: string | undefined;
   onVersion?: ((version: string | null) => void) | undefined;
+  onOpenArtifact?: ((request: ArtifactTabRequest) => void) | undefined;
 };
 
 type TicketMutationFingerprint = {
@@ -642,6 +644,7 @@ export function RecordTabStage({
   onCloseTab,
   version,
   onVersion,
+  onOpenArtifact,
 }: RecordTabStageProps) {
   return (
     <StatusLineRegion>
@@ -681,6 +684,7 @@ export function RecordTabStage({
             active={active}
             onVersion={onVersion}
             onUpdateTitle={onUpdateTitle}
+            onOpenArtifact={onOpenArtifact}
           />
         </Suspense>
       ) : (

@@ -14,6 +14,8 @@ import { agentsClient } from "@/features/agents/client";
 import { forgetKept } from "@/features/discussions/kept";
 import { returned, returnToDiscussion } from "@/features/discussions/return-to";
 import { agentRequests } from "@/lib/api/agent-requests";
+import { designConversation } from "@/lib/api/design-conversation";
+import { designWaiting, type DesignWaiting } from "@/lib/api/design-waiting";
 import type { ArtifactView } from "@/lib/api/artifacts";
 import { discussions, type Discussion } from "@/lib/api/discussions";
 import { artifactView } from "../organize/test-fixtures";
@@ -36,6 +38,16 @@ vi.mock("@/lib/api/agent-requests", () => ({
     preview: vi.fn(),
     send: vi.fn(),
     stop: vi.fn(),
+  },
+}));
+vi.mock("@/lib/api/design-conversation", () => ({
+  designConversation: { page: vi.fn() },
+}));
+vi.mock("@/lib/api/design-waiting", () => ({
+  designWaiting: {
+    list: vi.fn(),
+    numbers: vi.fn(),
+    changed: vi.fn(async () => () => {}),
   },
 }));
 vi.mock("@/lib/api/advice", () => ({
@@ -126,8 +138,12 @@ const PICKED = {
 
 const RANGE = { kind: "time" as const, start_ms: 4000, end_ms: 7000 };
 
-const view = (version: number): ArtifactView => ({
+const view = (
+  version: number,
+  type: ArtifactView["artifact_type"] = artifactView.artifact_type,
+): ArtifactView => ({
   ...artifactView,
+  artifact_type: type,
   version_id: `version-${version}`,
   number: version,
   current_version_id: `version-${version}`,
@@ -152,8 +168,10 @@ function Harness({
   picture = places === null,
   narrow = false,
   exact,
+  type,
 }: {
   version: number;
+  type?: ArtifactView["artifact_type"];
   places?: "pdf" | "html" | "media" | null;
   picture?: boolean;
   narrow?: boolean;
@@ -161,7 +179,7 @@ function Harness({
 }) {
   const [open, setOpen] = useState(false);
   const { button, panel, preview } = useArtifactDiscussions({
-    view: view(version),
+    view: view(version, type),
     member: null,
     open,
     narrow,
@@ -243,6 +261,10 @@ beforeEach(() => {
   listed();
   vi.mocked(agentsClient.list).mockResolvedValue([]);
   vi.mocked(agentRequests.list).mockResolvedValue([]);
+  vi.mocked(designWaiting.list).mockResolvedValue([]);
+  vi.mocked(designWaiting.numbers).mockResolvedValue({});
+  // Nothing of the conversation has answered: the button counts the Discussions.
+  vi.mocked(designConversation.page).mockRejectedValue(new Error("unread"));
 });
 
 // No globals here, so nothing unmounts by itself: a screen left over from one test
@@ -264,7 +286,7 @@ describe("Artifact discussions", () => {
     const place = await screen.findByRole("region", { name: "Region" });
     within(place).getByText("Too dark");
     within(place).getByText("Still dark");
-    within(place).getByText("v1");
+    within(place).getByText("On v1");
     within(place).getByRole("button", { name: /1 resolved here/ });
     screen.getByRole("region", { name: "Whole File" });
     expect(screen.queryByText("Fixed")).toBeNull();
@@ -667,7 +689,70 @@ const CELLS = {
   range: "D2:D4",
 };
 
+const waiting = (id: string, patch: Partial<DesignWaiting> = {}) => ({
+  discussion_id: id,
+  artifact_id: "artifact-1",
+  version_id: "version-2",
+  version_number: 2,
+  member: "cover.png",
+  locator: DESIGN_PLACE,
+  words: "Say how long",
+  note: false,
+  reply: false,
+  revision: 1,
+  sending: null,
+  gone: false,
+  ...patch,
+});
+
 describe("comments on a Design, a slide and cells", () => {
+  test("counts what is open on a Design's button, waiting comments too", async () => {
+    listed(
+      discussion("d1", "Why?", {}, DESIGN_PLACE),
+      discussion(
+        "d2",
+        "Done",
+        { resolved_at: "2026-12-23T10:00:00.000Z" },
+        DESIGN_PLACE,
+      ),
+    );
+    // A reply that waits belongs to the comment already counted.
+    vi.mocked(designWaiting.list).mockResolvedValue([
+      waiting("w1"),
+      waiting("d1", { reply: true }),
+    ]);
+    render(<Harness version={2} type="design" />);
+
+    const button = await screen.findByRole("button", {
+      name: "Discussion, 2 open",
+    });
+    expect(button.textContent).toBe("Discussion2");
+  });
+
+  test('"Open" in the panel says the number of its button', async () => {
+    const user = userEvent.setup();
+    listed(discussion("d1", "Why?", {}, DESIGN_PLACE));
+    // The conversation also counts a question that belongs to no comment.
+    vi.mocked(designConversation.page).mockResolvedValue({
+      entries: [],
+      before: null,
+      chapters: [],
+      open: 2,
+    });
+    vi.mocked(designWaiting.list).mockResolvedValue([waiting("w1")]);
+    render(<Harness version={2} type="design" />);
+
+    await user.click(
+      await screen.findByRole("button", { name: "Discussion, 3 open" }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByRole("radio", { name: /^Open/ }).textContent).toBe(
+        "Open 3",
+      ),
+    );
+  });
+
   test.each([
     [
       DESIGN_PLACE,

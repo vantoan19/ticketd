@@ -354,6 +354,7 @@ export function useChatHandover({
       id: queued.id,
       text: queued.text,
       files: queued.attachments ?? [],
+      fromDesign: queued.from_design,
     });
     const start = async () => {
       const pending = startsPending.current;

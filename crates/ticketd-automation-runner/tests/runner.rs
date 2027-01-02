@@ -144,11 +144,16 @@ impl Fixture {
         };
         let context = with_context.then(|| {
             let workspace = opener(&path);
-            let source: ticketd_chat_host::ContextSource = Arc::new(move |chat_id| {
+            let source: ticketd_chat_host::ContextSource = Arc::new(move |chat_id, scratchpad| {
                 let workspace = workspace().map_err(|error| error.to_string())?;
-                ticketd_chat_host::context::for_chat(&workspace, chat_id, &support::ready_cli())
-                    .map(Some)
-                    .map_err(|error| error.to_string())
+                ticketd_chat_host::context::for_chat(
+                    &workspace,
+                    chat_id,
+                    &support::ready_cli(),
+                    scratchpad,
+                )
+                .map(Some)
+                .map_err(|error| error.to_string())
             });
             source
         });
@@ -453,6 +458,25 @@ async fn either_harness_is_told_the_steps_folder_and_the_cli() {
         assert!(!unattended.tools.edit_files);
         assert_eq!(open.ticketd_cli, ticketd_chat_host::cli::executable());
         assert_eq!(unattended.turn_limit, 12);
+    }
+}
+
+/// An Automation's Agent has a scratchpad only when it may edit files.
+#[tokio::test(start_paused = true)]
+async fn an_agent_has_a_scratchpad_only_when_it_may_edit_files() {
+    for edit_files in [false, true] {
+        let f = Fixture::new();
+        let mut core = f.core();
+        let agent = core.automation_agents().unwrap().remove(0);
+        let mut settings = agent.settings;
+        settings.tools.edit_files = edit_files;
+        core.update_automation_agent(&agent.id, settings).unwrap();
+        drop(core);
+        f.agent_working().await;
+
+        let open = f.fake.opens().remove(0);
+        assert_eq!(open.scratchpad.is_some(), edit_files);
+        assert!(open.scratchpad.is_none_or(|folder| folder.is_dir()));
     }
 }
 

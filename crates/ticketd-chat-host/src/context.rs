@@ -5,13 +5,36 @@
 //! and it is built from current records each time, so the agent reads what is saved now.
 //! Nothing here writes harness settings, skills, hooks or permissions.
 use std::fmt::Write;
+use std::path::Path;
 
 use ticketd_core::{ChatBoard, ChatLinkKind, ChatLinkedRecord, Error, InstructionTopic, Workspace};
 
 use crate::cli::CliStatus;
 
-/// The current linked records and available instructions for one Chat.
-pub fn for_chat(workspace: &Workspace, chat_id: &str, cli: &CliStatus) -> Result<String, Error> {
+/// The current linked records and available instructions for one Chat, and where its
+/// Agent's scratchpad is, if it has one.
+pub fn for_chat(
+    workspace: &Workspace,
+    chat_id: &str,
+    cli: &CliStatus,
+    scratchpad: Option<&Path>,
+) -> Result<String, Error> {
+    let mut text = records_for_chat(workspace, chat_id, cli)?;
+    if let Some(folder) = scratchpad {
+        // Writing to a String cannot fail.
+        let _ = write!(text, "\n\n{}", crate::scratchpad::instructions(folder));
+        if let Some(reminder) = workspace.design_copy_reminder(chat_id)? {
+            let _ = write!(text, "\n\n{reminder}");
+        }
+    }
+    Ok(text)
+}
+
+fn records_for_chat(
+    workspace: &Workspace,
+    chat_id: &str,
+    cli: &CliStatus,
+) -> Result<String, Error> {
     workspace.read(|workspace| {
         let chat = workspace.chat(chat_id)?;
         if cli.path.is_none() || cli.version.is_none() || cli.problem().is_some() {

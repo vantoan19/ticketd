@@ -22,6 +22,10 @@
   overflow-wrap: anywhere;
 }
 
+.ui-menu[data-row-radius="segment"] [data-slot="dropdown-menu-item"] {
+  border-radius: var(--radius-segment);
+}
+
 @media (pointer: coarse) {
   .ui-menu
     :is(

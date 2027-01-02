@@ -271,6 +271,78 @@ async fn open(fixture: &str, start: SessionStart, mode: &str) -> (Peer, OpenedRu
     (peer, opening.await.unwrap().unwrap())
 }
 
+#[tokio::test]
+async fn files_in_the_scratchpad_are_approved_by_ticketd_and_others_by_the_person() {
+    let temp = tempfile::tempdir().unwrap();
+    let scratchpad = std::fs::canonicalize(temp.path()).unwrap();
+    let (mut peer, io) = pipes();
+    let opening = tokio::spawn(runtime::open(
+        io,
+        OpenRequest {
+            scratchpad: Some(scratchpad.clone()),
+            ..request(SessionStart::New)
+        },
+        settings::OWN.to_owned(),
+    ));
+    startup(&mut peer, PROMPT).await;
+    let mut opened = opening.await.unwrap().unwrap();
+    assert_eq!(
+        opened.runtime.submit(start_turn("tool")).await,
+        DispatchOutcome::Written
+    );
+    assert_eq!(peer.written().await["method"], "session/prompt");
+    let ask = |id: &str, kind: &str, input: Value| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "session-1",
+                "toolCall": {"toolCallId": id, "title": "Act", "kind": kind, "rawInput": input},
+                "options": [
+                    {"optionId": "always", "name": "Always", "kind": "allow_always"},
+                    {"optionId": "once", "name": "Allow", "kind": "allow_once"}
+                ]
+            }
+        })
+    };
+    let inside = scratchpad.join("draft.html");
+    let inside = inside.to_str().unwrap();
+
+    for (id, kind, input) in [
+        ("write", "edit", json!({"TargetFile": inside})),
+        (
+            "remove",
+            "execute",
+            json!({"CommandLine": format!("rm '{inside}'")}),
+        ),
+    ] {
+        send(&mut peer, &ask(id, kind, input)).await;
+        let answer = peer.written().await;
+        assert_eq!(answer["id"], id);
+        assert_eq!(
+            answer["result"]["outcome"],
+            json!({"outcome": "selected", "optionId": "once"})
+        );
+    }
+    send(
+        &mut peer,
+        &ask(
+            "project",
+            "edit",
+            json!({"TargetFile": "/workspace/main.rs"}),
+        ),
+    )
+    .await;
+    let asked: Vec<_> = drain(&mut opened.events)
+        .await
+        .into_iter()
+        .filter(|event| matches!(event, EventKind::InteractionRequested(_)))
+        .collect();
+    assert_eq!(asked.len(), 1, "only the project file is asked about");
+    close(opened, peer).await;
+}
+
 // A cooperative provider exits when the adapter closes stdin. Leave forced termination to the
 // tests that deliberately keep a child running.
 async fn exit_on_eof(mut peer: Peer) {

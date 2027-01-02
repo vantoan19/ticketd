@@ -53,7 +53,7 @@ async function focused(page, locator) {
   }
 }
 
-async function checkLayout(page, option, width, parent) {
+async function checkLayout(page, option, width, parent, stacked) {
   const menu = option.locator("xpath=ancestor::*[@role='menu'][1]");
   await option.waitFor();
   const bounds = await menu.boundingBox();
@@ -73,7 +73,7 @@ async function checkLayout(page, option, width, parent) {
       );
     }
   }
-  if (width >= 560) {
+  if (!stacked) {
     const main = await parent.boundingBox();
     assert(
       main &&
@@ -94,6 +94,9 @@ export async function verifyNarrowMenu(browser, origin, output) {
     [240, 300, "dark"],
     [390, 844, "light"],
     [480, 600, "dark"],
+    [560, 600, "light"],
+    [640, 600, "dark"],
+    [880, 600, "dark"],
     [960, 600, "light"],
   ]) {
     const page = await chat(browser, origin, width, height, theme);
@@ -101,6 +104,8 @@ export async function verifyNarrowMenu(browser, origin, output) {
       for (const source of width === 240
         ? ["header"]
         : ["composer", "header"]) {
+        const stacked =
+          width < 560 || (source === "composer" && [560, 880].includes(width));
         const trigger = page.getByRole("button", {
           name: source === "composer" ? /Choose an Agent$/ : "Chat actions",
         });
@@ -115,7 +120,7 @@ export async function verifyNarrowMenu(browser, origin, output) {
         await trigger.click();
         const parent = branch.locator("xpath=ancestor::*[@role='menu'][1]");
         await branch.click();
-        await checkLayout(page, reviewer, width, parent);
+        await checkLayout(page, reviewer, width, parent, stacked);
         await page
           .getByRole("menuitem", { name: /^Security Expert\b/ })
           .waitFor();
@@ -127,7 +132,7 @@ export async function verifyNarrowMenu(browser, origin, output) {
           ),
           animations: "disabled",
         });
-        if (width < 560) {
+        if (stacked) {
           await focused(page, back);
           await back.click();
           await focused(page, branch);
@@ -147,9 +152,9 @@ export async function verifyNarrowMenu(browser, origin, output) {
         await page.keyboard.press("h");
         await focused(page, branch);
         await page.keyboard.press("ArrowRight");
-        if (width < 560) await focused(page, back);
+        if (stacked) await focused(page, back);
         if (source === "composer") {
-          await page.keyboard.press(width < 560 ? "ArrowDown" : "Home");
+          await page.keyboard.press(stacked ? "ArrowDown" : "Home");
           await focused(page, reviewer);
           await page.keyboard.press("Enter");
         } else {
@@ -166,7 +171,7 @@ export async function verifyNarrowMenu(browser, origin, output) {
             .getByRole("menuitem", { name: "Switch Harness", exact: true })
             .click();
           const claude = page.getByRole("menuitem", { name: /^Claude Code\b/ });
-          await checkLayout(page, claude, width, parent);
+          await checkLayout(page, claude, width, parent, stacked);
           await claude.click();
           await page
             .getByRole("status")

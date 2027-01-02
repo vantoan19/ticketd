@@ -125,6 +125,7 @@ pub(super) fn give_back(connection: &Connection, handover: &ChatHandover) -> Res
             |row| row.get(0),
         )?;
         if unsent {
+            crate::design_messages::taken_back(connection, message)?;
             delete_user_input(connection, message)?;
         }
         log(connection, &handover.chat_id, "message", message)?;
@@ -356,6 +357,7 @@ impl Workspace {
             move_binding(connection, &handover, Binding::Source)?;
             fail_planning_opening(connection, handover_id)?;
             if let Some(message) = &handover.message_id {
+                crate::design_messages::taken_back(connection, message)?;
                 delete_user_input(connection, message)?;
                 log(connection, chat_id, "chat", chat_id)?;
             }

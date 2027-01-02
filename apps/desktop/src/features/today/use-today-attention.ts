@@ -3,6 +3,7 @@ import { useSyncEntries } from "@/features/sync-review/inbox-entries";
 import { useInboxAttention } from "@/features/tickets/use-inbox-attention";
 import { automationsClient } from "@/features/automations/client";
 import type { TodayList } from "@/lib/api/today";
+import { openQuestionsRead } from "@/lib/api/design-questions";
 import { read, useRead } from "@/lib/workspace-reads";
 import { workingRows } from "./today-working-model";
 import { useNow } from "@/lib/use-now";
@@ -28,6 +29,7 @@ export function useTodayAttention(list: TodayList) {
   const { day } = list;
   const runs = useRead(runsRead, null);
   const attention = useInboxAttention();
+  const questions = useRead(openQuestionsRead, null).value ?? [];
   const sync = useSyncEntries(0);
   const conflicts = sync.entries.filter(({ conflict }) => conflict);
   const now = useNow();
@@ -82,5 +84,6 @@ export function useTodayAttention(list: TodayList) {
     defer,
     sync,
     conflicts,
+    questions,
   };
 }

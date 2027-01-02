@@ -28,7 +28,7 @@ function cover(content: Presentation) {
       type="presentation"
       thumbnail={null}
       primary="a.pptx"
-      deck={deck}
+      version={deck}
     />,
     { wrapper: TestReads },
   );

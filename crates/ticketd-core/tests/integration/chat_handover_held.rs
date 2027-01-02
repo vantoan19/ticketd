@@ -3,14 +3,19 @@
 //! Messages that waited when a Chat was handed over: they stay, under the name of
 //! whoever they were written for, until the person sends, edits or removes each one.
 
+use std::fs;
+
 use rusqlite::params;
+use ticketd_core::app_channel::AppCaller;
 use ticketd_core::{
-    Addressing, BeginHandover, ChatAttachmentContent, ChatCatchUp, ChatDispatch, ChatItem,
-    ChatObservation, ChatQueueEdit, ChatSubmissionIntent, Error, HandoverTiming, HandoverTo,
-    HandoverWait, HeldChatMessage, HeldMessageKind, Workspace,
+    Addressing, ArtifactPin, ArtifactSource, ArtifactType, BeginHandover, ChatAttachmentContent,
+    ChatCatchUp, ChatDispatch, ChatItem, ChatObservation, ChatQueueEdit, ChatSubmissionIntent,
+    ChatTurnOrigin, ChatTurnStarter, DesignAnswer, DesignChanges, DesignCommand, DesignDraft,
+    DesignSpot, Error, FileLocator, HandoverTiming, HandoverTo, HandoverWait, HeldChatMessage,
+    HeldMessageKind, NewArtifact, NewArtifactMember, Workspace,
 };
 
-use crate::chat_handover_continue::{Fixture, acknowledged, fixture, identified};
+use crate::chat_handover_continue::{Fixture, acknowledged, ended, fixture, identified, started};
 
 fn direct() -> ChatDispatch<'static> {
     ChatDispatch::Direct(ChatSubmissionIntent::NewTurn)
@@ -659,4 +664,195 @@ fn an_item_that_is_history_is_still_found() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn a_design_send_stays_held_for_its_recipient_and_passes_no_design_authority() {
+    let mut f = fixture();
+    let chat = f.chat.clone();
+    let security = f.security.clone();
+    hand_over_to(&mut f, &security, "security-opening");
+
+    let path = f.dir.path().join("checkout.html");
+    fs::write(&path, "<h1>Checkout</h1>").unwrap();
+    let design = f
+        .workspace
+        .save_artifact(
+            "design",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![NewArtifactMember {
+                    name: Some("checkout.html".into()),
+                    role: "page".into(),
+                    source: ArtifactSource::Path(path),
+                }],
+                primary: Some("checkout.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let changes = DesignChanges {
+        artifact_id: design.id.clone(),
+        version_id: design.current_version_id.clone(),
+        words: Some("Improve the total".into()),
+        ..DesignChanges::default()
+    };
+    let post = |f: &mut Fixture, request: &str, changes: &DesignChanges| {
+        f.workspace
+            .prepare_design_changes(request, &chat, changes)
+            .unwrap();
+        let text = f
+            .workspace
+            .design_changes_message(request, changes)
+            .unwrap();
+        f.workspace
+            .save_chat_input(Some(request), &chat, &text)
+            .unwrap()
+            .id
+    };
+    let first = post(&mut f, "first-design-ask", &changes);
+    let security_participant = recipient(&f, &first).unwrap();
+    let scratchpad = f.dir.path().join("scratchpad");
+    fs::create_dir(&scratchpad).unwrap();
+    f.workspace
+        .record_chat_dispatch(&chat, &first, "design-attempt", direct(), None)
+        .unwrap();
+    f.observe(vec![
+        started("source-turn"),
+        ChatObservation::SubmissionProcessing {
+            attempt_id: "design-attempt".into(),
+            turn_id: "source-turn".into(),
+        },
+    ]);
+    let open = |f: &mut Fixture, turn: &str, participant: String| {
+        let answer = f
+            .workspace
+            .design_command(
+                DesignCommand::Open {
+                    design: design.id.clone(),
+                    new: None,
+                },
+                &AppCaller {
+                    chat_id: chat.clone(),
+                    turn_id: Some(turn.into()),
+                    participant_id: Some(participant),
+                    ..AppCaller::default()
+                },
+                &scratchpad,
+                &|| Ok(()),
+            )
+            .unwrap();
+        let DesignAnswer::Open(opened) = answer else {
+            panic!("expected a Design");
+        };
+        opened.may_save
+    };
+    assert!(open(&mut f, "source-turn", security_participant.clone()));
+    f.observe(vec![ended("source-turn")]);
+
+    let waiting = f
+        .workspace
+        .keep_design_comment(&DesignDraft {
+            artifact_id: design.id.clone(),
+            version_id: design.current_version_id.clone(),
+            discussion_id: None,
+            spot: Some(DesignSpot {
+                member: "checkout.html".into(),
+                locator: FileLocator::Whole,
+            }),
+            words: "Enlarge the total".into(),
+            note: false,
+            revision: 0,
+        })
+        .unwrap();
+    let queued = post(
+        &mut f,
+        "queued-design-send",
+        &DesignChanges {
+            discussion_ids: vec![waiting.discussion_id.clone()],
+            words: None,
+            ..changes.clone()
+        },
+    );
+    let link = f
+        .workspace
+        .artifact_uri(&design.id, &ArtifactPin::Current)
+        .unwrap();
+    let mention = wait(&mut f, "mention", None, &format!("Read {link}"));
+
+    hand_over(&mut f);
+    assert_eq!(
+        f.workspace.chat_owner(&chat).unwrap().agent.unwrap().id,
+        f.reviewer
+    );
+    assert!(queue(&f).is_empty());
+    let held = held(&f);
+    let design_held = held
+        .iter()
+        .find(|entry| entry.message.id == queued)
+        .unwrap();
+    assert_eq!(design_held.to.agent_id.as_deref(), Some(security.as_str()));
+    assert!(design_held.from_design);
+    assert!(design_held.cannot_send.is_some());
+    assert!(
+        !held
+            .iter()
+            .find(|entry| entry.message.id == mention)
+            .unwrap()
+            .from_design
+    );
+    assert!(
+        f.workspace
+            .design_requests(&design.id)
+            .unwrap()
+            .requests
+            .iter()
+            .any(|request| request.message_id == queued && request.paused)
+    );
+    assert!(
+        f.workspace
+            .confirm_chat_queue_edit(&chat, &queued, "edit-design")
+            .is_err()
+    );
+    assert!(
+        f.workspace
+            .confirm_chat_queue_edit(&chat, &mention, "edit-mention")
+            .unwrap()
+    );
+    assert!(
+        f.workspace
+            .release_held_chat_input("send-held-design", &chat, &queued, None)
+            .is_err()
+    );
+
+    // Even a wake of the destination that reports no starting message cannot work on
+    // an earlier Design request. This also guards a switch that keeps the same Agent.
+    f.observe(vec![ChatObservation::TurnStarted {
+        turn_id: "destination-turn".into(),
+        native_turn_id: None,
+        origin: Some(ChatTurnOrigin {
+            by: ChatTurnStarter::Harness,
+            sub_agent: None,
+        }),
+        harness: None,
+        native_session_id: None,
+    }]);
+    assert!(!open(&mut f, "destination-turn", security_participant));
+
+    f.workspace.withdraw_chat_input(&chat, &queued).unwrap();
+    assert!(
+        f.workspace
+            .design_waiting(&design.id)
+            .unwrap()
+            .iter()
+            .any(|comment| comment.discussion_id == waiting.discussion_id
+                && comment.sending.is_none())
+    );
+    let fresh = post(&mut f, "new-design-ask", &changes);
+    let next = recipient(&f, &fresh).unwrap();
+    assert_eq!(next.split('/').next(), Some(f.reviewer.as_str()));
 }

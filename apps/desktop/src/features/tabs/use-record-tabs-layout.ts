@@ -34,6 +34,7 @@ export function useTabsPanelShown({
   open,
   canvasWidth,
   panelWidth,
+  minMainWidth = MIN_MAIN_WIDTH,
   arriveOnTabs = false,
   onHide,
 }: {
@@ -41,6 +42,7 @@ export function useTabsPanelShown({
   open: boolean;
   canvasWidth: number;
   panelWidth: number;
+  minMainWidth?: number | undefined;
   /** Opens a record on its tabs, if it has any, instead of on the record. */
   arriveOnTabs?: boolean;
   /** The panel left the record on screen because the window became too narrow. */
@@ -63,7 +65,7 @@ export function useTabsPanelShown({
   // A page measures 0 while it is hidden. Its last width still decides best.
   const width = canvasWidth > 0 ? canvasWidth : last.width;
   const onePane =
-    remainingMainWidth(width, true, panelWidth, 0) < MIN_MAIN_WIDTH;
+    remainingMainWidth(width, true, panelWidth, 0, minMainWidth) < minMainWidth;
   let mayFill = last.mayFill;
   if (last.store !== store) {
     mayFill =

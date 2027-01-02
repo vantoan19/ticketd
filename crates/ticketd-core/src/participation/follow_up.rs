@@ -13,6 +13,7 @@ use crate::chats::{
     handover::{CLOSED_OPENING, PENDING_OPENING},
 };
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
+use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{ChatLink, ContextSection, ContextSectionKind, Error, Workspace};
 
 pub(crate) const STORAGE: Storage = Storage {
@@ -84,38 +85,53 @@ impl Workspace {
         })
     }
 
-    /// Records that the new Chat `chat_id` continues `follows` with this Agent, and
-    /// addresses its first input, saved later under `request_id`. Repeating it changes
+    /// Records that the new Chat `chat_id` continues `follows` with this Agent, or with
+    /// its harness alone where there is none, and addresses its first input, saved later under `request_id`. Repeating it changes
     /// nothing. It starts nothing.
     pub fn begin_chat_follow_up(
         &mut self,
         request_id: &str,
         chat_id: &str,
         follows: &str,
-        agent_id: &str,
+        agent_id: Option<&str>,
         excluded: &[String],
     ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
             if let Some(known) = workspace.chat_followed(chat_id)? {
                 if known.chat_id != follows
-                    || known.to.agent_id != agent_id
+                    || known.to.agent_id != agent_id.unwrap_or_default()
                     || known.request_id != request_id
                 {
                     return Err(Error::RequestConflict(request_id.to_owned()));
                 }
                 return Ok(());
             }
-            let agent = workspace.agent(agent_id)?;
+            // With no saved Agent the harness answers, under its own name.
+            let name = match agent_id {
+                Some(id) => workspace.agent(id)?.name,
+                None => {
+                    let harness = workspace.chat(chat_id)?.harness;
+                    find_descriptor(HARNESS_DESCRIPTORS, &harness)
+                        .map_or(harness.clone(), |found| found.name.to_owned())
+                }
+            };
             let through = workspace.last_chat_position(follows)?;
             workspace.connection.execute(
                 "INSERT INTO chat_follow_ups
                    (chat_id, follows_chat_id, through, request_id, agent_id, agent_name)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![chat_id, follows, through, request_id, agent_id, agent.name],
+                params![
+                    chat_id,
+                    follows,
+                    through,
+                    request_id,
+                    agent_id.unwrap_or_default(),
+                    name
+                ],
             )?;
             Ok(())
         })?;
-        self.prepare_chat_input(request_id, chat_id, Some(agent_id), excluded)
+        self.prepare_chat_input(request_id, chat_id, agent_id, excluded)
     }
 
     pub(super) fn chat_followed(&self, chat_id: &str) -> Result<Option<Followed>, Error> {

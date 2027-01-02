@@ -32,6 +32,7 @@ import { todayClient } from "@/lib/api/today";
 import { formatTime } from "@/lib/format";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 import { read, useRead, useWrote } from "@/lib/workspace-reads";
+import { TodayQuestions } from "./TodayQuestions";
 import { TodayTicketCopy } from "./TodayTicketCopy";
 import { TodayChatAttention } from "./TodayChatAttention";
 import { TodayReviewAttention } from "./TodayReviewAttention";
@@ -84,7 +85,7 @@ export function TodayAttention({
   onOpenRecord?: (target: import("@/lib/api/today").TodayRecordTarget) => void;
   onGiveChatToAnotherAgent?: ((chat: ChatSummary) => void) | undefined;
 }) {
-  const { attention, rows, defer, sync, conflicts } = model;
+  const { attention, rows, defer, sync, conflicts, questions } = model;
   const { requestChat } = useChatRequests();
   const chats = useChatClient();
   const wrote = useWrote();
@@ -277,11 +278,12 @@ export function TodayAttention({
   }
 
   const disabled = Boolean(disabledReason) || send.pending || working;
-  const count = rows.length + Number(conflicts.length > 0);
+  const count = rows.length + questions.length + Number(conflicts.length > 0);
   const [seen, setSeen] = useState<readonly string[] | null>(null);
   const [arrival, setArrival] = useState<{ key: string; count: number }>();
   const keys = [
     ...rows.map(({ key }) => key),
+    ...questions.map(({ discussion_id }) => discussion_id),
     ...(conflicts.length ? ["conflicts"] : []),
   ];
   if (seen?.join() !== keys.join()) {
@@ -780,6 +782,7 @@ export function TodayAttention({
             </ContextMenuTarget>
           );
         })}
+        <TodayQuestions questions={questions} chats={attention?.chats ?? []} />
         {conflicts.length > 0 && (
           <li className="today-row-divider">
             <div className="today-row-main min-h-14">

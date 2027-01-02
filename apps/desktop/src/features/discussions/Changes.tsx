@@ -60,6 +60,7 @@ function summary({ request, target, check }: ChangeRequest, readOnly: boolean) {
     case "artifact_saved":
     case "artifact_unchanged":
     case "artifact_stale":
+    case "artifact_waiting":
       return null;
     case "unverifiable":
       return `ticketd cannot confirm this: ${check.reason}. Review it yourself; nothing is recorded.`;

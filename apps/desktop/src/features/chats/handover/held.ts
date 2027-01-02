@@ -19,6 +19,8 @@ export const heldMessageSchema = z.object({
   kind: z.enum(["message", "review", "reply"]),
   /** Why it cannot be sent as it is. */
   cannot_send: z.string().optional(),
+  /** A Design Send is edited and sent from its own field. */
+  from_design: z.boolean().optional(),
 });
 
 export type HeldMessage = ValidatedWire<

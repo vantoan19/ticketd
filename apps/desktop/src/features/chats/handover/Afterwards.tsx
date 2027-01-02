@@ -138,6 +138,7 @@ function Held({
                   aria-label={`Send “${words}” to ${next}`}
                   disabled={
                     message.editing ||
+                    message.from_design ||
                     Boolean(message.cannot_send) ||
                     sending.has(message.id)
                   }
@@ -145,15 +146,17 @@ function Held({
                 >
                   Send to {next}
                 </Button>
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label={`Edit “${words}”`}
-                  onClick={() => onEdit(message.id)}
-                >
-                  <DesktopIcon name="Pencil" />
-                </IconButton>
+                {!message.from_design && (
+                  <IconButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-compact"
+                    label={`Edit “${words}”`}
+                    onClick={() => onEdit(message.id)}
+                  >
+                    <DesktopIcon name="Pencil" />
+                  </IconButton>
+                )}
                 <IconButton
                   type="button"
                   variant="ghost"

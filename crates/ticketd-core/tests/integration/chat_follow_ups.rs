@@ -107,7 +107,7 @@ impl Fixture {
         let new = chat(&mut self.workspace, "claude-code");
         for _retry in 0..2 {
             self.workspace
-                .begin_chat_follow_up("first", &new, &self.earlier, &self.writer, excluded)
+                .begin_chat_follow_up("first", &new, &self.earlier, Some(&self.writer), excluded)
                 .unwrap();
         }
         let input = self.sent(&new, Some("first"), text);
@@ -205,7 +205,7 @@ fn both_chats_name_each_other_and_a_different_follow_up_is_refused() {
 
     assert!(matches!(
         f.workspace
-            .begin_chat_follow_up("other", &new, &f.earlier, &f.writer, &[]),
+            .begin_chat_follow_up("other", &new, &f.earlier, Some(&f.writer), &[]),
         Err(Error::RequestConflict(_))
     ));
 }

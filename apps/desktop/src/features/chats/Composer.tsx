@@ -1,5 +1,10 @@
 import { ComposerNotes } from "@/features/chats/shared-notes";
-import { MidName } from "@/features/chats/MidName";
+import {
+  takerOf,
+  useBesideDesign,
+  useCommentsWait,
+} from "@/features/artifacts/design/comments/beside";
+import { ComposerDesignComments } from "@/features/artifacts/design/comments/ComposerDesignComments";
 import { createPortal } from "react-dom";
 import {
   useCallback,
@@ -10,20 +15,12 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import {
-  TriangleAlert,
-  File,
-  Paperclip,
-  RotateCcw,
-  Square,
-  X,
-} from "@/lib/icons";
-import { formatSize } from "@/features/attachments/format-size";
+import { Paperclip, Square } from "@/lib/icons";
+import { AttachmentList } from "@/features/chats/AttachmentList";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { HomeSourceMenu } from "@/features/chats/HomeSourceMenu";
-import { Spinner } from "@/components/ui/spinner";
 import type { LinkRef } from "@/features/chats/client";
 import { linksOf, type Token } from "@/features/chats/composer-mentions";
 import {
@@ -40,6 +37,7 @@ import "@/features/discussions/discussions.css";
 import { SendButton } from "@/features/chats/SendButton";
 import {
   NO_ATTACHMENTS,
+  pastedFiles,
   type ChatAttachmentInput,
   type ComposerAttachments,
 } from "@/features/chats/composer-attachments";
@@ -65,28 +63,6 @@ type Submit = (
 ) => Promise<SaveResult>;
 
 const NO_TOKENS: Token[] = [];
-
-function isImage<T extends { state: string }>(
-  item: T,
-): item is T & { state: "ready"; content: ChatAttachmentInput } {
-  return (
-    item.state === "ready" &&
-    (item as T & { content: ChatAttachmentInput }).content.dataUrl.startsWith(
-      "data:image/",
-    )
-  );
-}
-
-/** "PDF · 96 KB": the kind its name says and the size of what will be sent. */
-function fileFacts({ name, dataUrl }: ChatAttachmentInput, size?: number) {
-  const dot = name.lastIndexOf(".");
-  const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const bytes = size ?? Math.floor((data.replace(/=+$/, "").length * 3) / 4);
-  return [
-    ...(dot > 0 ? [name.slice(dot + 1).toUpperCase()] : []),
-    formatSize(bytes),
-  ].join(" · ");
-}
 
 /**
  * The message box and its control row. The send button's word comes from
@@ -206,6 +182,8 @@ export function Composer({
       new ComposerDraft(initialAttachments, initialText, initialTokens),
   );
   const draft = sharedDraft ?? localDraft;
+  const design = useBesideDesign(draft);
+  const commentsWait = useCommentsWait(draft);
   const { attachments } = draft;
   const {
     text: draftText,
@@ -300,7 +278,28 @@ export function Composer({
     item.state === "ready" ? [item.content] : [],
   );
   const waiting = receivingClipboardFiles || items.length !== files.length;
-  const own = controls(text, items.length > 0);
+  // Comments waiting beside the Chat go with a message that is only words: a
+  // Design's Send cannot carry anything else.
+  const plain = (current: {
+    queueEdits: string[];
+    notes: string[];
+    recipient: unknown;
+    skipped: string[];
+    tokens: Token[];
+  }) =>
+    !current.queueEdits.length &&
+    !current.notes.length &&
+    !current.recipient &&
+    !current.skipped.length &&
+    !linksOf(current.tokens).length;
+  // Then they are enough to send. Files or an answer go without them.
+  const comments =
+    commentsWait &&
+    !addressed &&
+    !answeringQuestion &&
+    items.length === 0 &&
+    plain({ queueEdits, notes, recipient, skipped, tokens });
+  const own = controls(text, items.length > 0 || comments);
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
     ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
@@ -321,6 +320,7 @@ export function Composer({
           ...(available.steers !== undefined && { steers: false }),
         }
       : available;
+  const primary = state.send === "queue" ? onQueue : onSend;
   const submit = (action: Submit | undefined) => {
     const current = draft.snapshot();
     const submittedAnswer = answeringQuestion
@@ -332,13 +332,24 @@ export function Composer({
     const selected = current.items.flatMap((item) =>
       item.state === "ready" ? [item.content] : [],
     );
+    // Comments that wait on the Design beside this Chat go with the words of the
+    // ordinary Send. A picked or waiting handoff owns its own send and queue.
+    const take =
+      design &&
+      !addressed &&
+      !selected.length &&
+      !answeringQuestion &&
+      action === primary &&
+      plain(current)
+        ? takerOf(draft)
+        : undefined;
     if (
       !action ||
       draft.locked() ||
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit && !message && !selected.length)
+      (!allowEmptySubmit && !(comments && take) && !message && !selected.length)
     )
       return;
     const links = linksOf(
@@ -346,6 +357,10 @@ export function Composer({
         ? (submittedAnswer?.tokens ?? NO_TOKENS)
         : current.tokens,
     );
+    if (take && (message || comments)) {
+      draft.save("send", () => take(message), false);
+      return;
+    }
     // A handoff says by itself who the message is for.
     const to =
       answeringQuestion || addressed?.picked
@@ -385,10 +400,9 @@ export function Composer({
     )
       submit(onSend);
   });
-  const hasInput = text.trim() !== "" || items.length > 0;
+  const hasInput = text.trim() !== "" || items.length > 0 || comments;
   const replaceQueueWithStop =
     Boolean(onStop) && state.send === "queue" && !hasInput;
-  const primary = state.send === "queue" ? onQueue : onSend;
   const submitQueue = () => {
     if (state.queues) submit(onQueue);
   };
@@ -398,6 +412,7 @@ export function Composer({
   };
   return (
     <>
+      {design && <ComposerDesignComments design={design} box={draft} />}
       <ComposerNotes ids={notes} held={held} onRemove={draft.removeNote} />
       <form
         className="chat-composer"
@@ -415,18 +430,10 @@ export function Composer({
           }
           if (attachments === NO_ATTACHMENTS) return;
           const clipboard = event.clipboardData;
-          // The file list and file items can describe the same clipboard data.
-          const pastedFiles = Array.from(clipboard.files);
-          if (!pastedFiles.length) {
-            for (const item of Array.from(clipboard.items ?? [])) {
-              if (item.kind !== "file") continue;
-              const file = item.getAsFile();
-              if (file) pastedFiles.push(file);
-            }
-          }
-          if (pastedFiles.length) {
+          const files = pastedFiles(clipboard);
+          if (files.length) {
             event.preventDefault();
-            attachments.add(pastedFiles);
+            attachments.add(files);
             return;
           }
           if (
@@ -471,76 +478,16 @@ export function Composer({
               : `${recipient.name} is no longer available. Your draft is kept.`}
           </p>
         )}
-        {items.length > 0 && (
-          <ul className="chat-attachments" aria-label="Message attachments">
-            {items.map((item) => (
-              <li
-                key={item.id}
-                data-image={isImage(item) ? "" : undefined}
-                data-failed={item.state === "failed" ? "" : undefined}
-              >
-                {isImage(item) ? (
-                  <img src={item.content.dataUrl} alt={item.name} />
-                ) : item.state === "capturing" ? (
-                  <Spinner size={16} aria-hidden />
-                ) : item.state === "failed" ? (
-                  <TriangleAlert aria-hidden />
-                ) : (
-                  <File aria-hidden />
-                )}
-                <span className="chat-attached">
-                  <MidName name={item.name} className="chat-attached-name" />
-                  <small>
-                    {item.state === "capturing" && (
-                      <span role="status">
-                        {item.size === undefined
-                          ? "Reading…"
-                          : `Reading ${formatSize(item.size)}…`}
-                      </span>
-                    )}
-                    {item.state === "failed" && (
-                      <span role="alert">{item.error}</span>
-                    )}
-                    {item.state === "failed" &&
-                      !item.source &&
-                      !item.overLimit &&
-                      (item.dropped
-                        ? " Drop the file again to retry."
-                        : " Paste the screenshot again to retry.")}
-                    {item.state === "ready" &&
-                      fileFacts(item.content, item.size)}
-                  </small>
-                </span>
-                {item.state === "failed" && item.source && !item.overLimit && (
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="icon-compact"
-                    label={`Retry ${item.name}`}
-                    disabled={busy}
-                    onClick={() => {
-                      if (!draft.locked()) attachments.retry(item.id);
-                    }}
-                  >
-                    <RotateCcw aria-hidden />
-                  </IconButton>
-                )}
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label={`Remove ${item.name}`}
-                  disabled={busy}
-                  onClick={() => {
-                    if (!draft.locked()) attachments.remove(new Set([item.id]));
-                  }}
-                >
-                  <X aria-hidden />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        )}
+        <AttachmentList
+          items={items}
+          busy={busy}
+          onRetry={(id) => {
+            if (!draft.locked()) attachments.retry(id);
+          }}
+          onRemove={(id) => {
+            if (!draft.locked()) attachments.remove(new Set([id]));
+          }}
+        />
         {continuing && <ContinuesNotice agent={continuing} />}
         <ComposerField
           inputRef={inputRef}
@@ -580,7 +527,8 @@ export function Composer({
             event.preventDefault();
             if (steerShortcut && state.steers !== undefined) {
               if (!state.steers) return;
-              if (state.enabled) submit(onSend);
+              // Comments alone are nothing to steer with.
+              if (state.enabled && !(comments && !text.trim())) submit(onSend);
               else if (text.trim() === "" && items.length === 0)
                 onSteerHead?.();
             } else if (steerShortcut && state.queues !== undefined)

@@ -322,7 +322,7 @@ async fn records_are_not_told_again_until_they_change() {
     h.f.host = ChatHost::with_context(
         opener(&h.f.path),
         vec![Arc::new(h.f.fake.clone()), Arc::new(h.to.clone())],
-        Some(Arc::new(move |_: &str| {
+        Some(Arc::new(move |_: &str, _: Option<&std::path::Path>| {
             Ok(Some(source.lock().unwrap().clone()))
         })),
     )

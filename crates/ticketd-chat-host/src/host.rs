@@ -59,10 +59,12 @@ pub const SNAPSHOT_ITEMS: usize = 200;
 /// from the desktop's warm session (ADR 0016), which lets go of the file for a restore.
 pub type WorkspaceOpener = Arc<dyn Fn() -> Result<WorkspaceGuard, Error> + Send + Sync>;
 
-/// The ticketd context for a Chat (see `context::for_chat`), read when a harness
+/// The ticketd context for a Chat (see `context::for_chat`), given the Chat ID and
+/// its Agent's scratchpad, read when a harness
 /// session starts. `Ok(None)` sends nothing; an error is told to the person and the
 /// session starts without context. It may block, so it runs off the async threads.
-pub type ContextSource = Arc<dyn Fn(&str) -> Result<Option<String>, String> + Send + Sync>;
+pub type ContextSource =
+    Arc<dyn Fn(&str, Option<&std::path::Path>) -> Result<Option<String>, String> + Send + Sync>;
 
 /// The name of the tool record that keeps the context text a session was started with,
 /// so the transcript shows what the agent was given apart from the person's words.
@@ -218,6 +220,8 @@ pub enum SendMode {
     Auto,
     /// Save to the visible queue without steering.
     Queue,
+    /// Start a turn when idle; otherwise wait in the queue until the turn ends.
+    AfterTurn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -445,6 +449,8 @@ impl WeakChatHost {
     }
 }
 
+pub(crate) type FindCli = fn() -> Option<std::path::PathBuf>;
+
 /// What every Chat's supervisor last reported, for readers that have no view attached:
 /// the Chats list, the counts, and the checks before Quit or turning Chat off.
 pub(crate) struct Board {
@@ -556,6 +562,8 @@ struct Inner {
     persistence: Arc<crate::persistence::Persistence>,
     context: Option<ContextSource>,
     addressing: std::sync::OnceLock<AddressSource>,
+    /// How a session finds the `ticketd` program; unset means [`crate::cli::executable`].
+    find_cli: std::sync::OnceLock<FindCli>,
     board: Arc<Board>,
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
@@ -890,6 +898,13 @@ impl ChatHost {
 
     /// Starts the host. Stored state from an earlier process has no runtime behind it,
     /// so accepted history is replayed before reconciling lost contact.
+    /// Decides what a session finds as `ticketd`, so that a test never depends on
+    /// which programs happen to lie beside the test program.
+    #[cfg(test)]
+    pub(crate) fn set_find_cli(&self, find_cli: FindCli) {
+        let _ = self.inner.find_cli.set(find_cli);
+    }
+
     pub fn new(
         open_workspace: WorkspaceOpener,
         adapters: Vec<Arc<dyn HarnessAdapter>>,
@@ -1021,6 +1036,7 @@ impl ChatHost {
                 persistence,
                 context,
                 addressing: std::sync::OnceLock::new(),
+                find_cli: std::sync::OnceLock::new(),
                 board: Arc::new(Board::new()),
                 adapters: adapters
                     .into_iter()
@@ -1410,8 +1426,10 @@ impl ChatHost {
             settings,
             recorded_settings,
             isolate_memory: false,
+            scratchpad: None,
             ticketd_cli: None,
             taken_over: false,
+            design_tool: false,
         };
         let open_workspace = self.inner.open_workspace.clone();
         let marks = tokio::task::spawn_blocking(move || {
@@ -1889,10 +1907,8 @@ impl ChatHost {
     pub async fn trash(&self, chat_id: &str) -> Result<Option<String>, HostError> {
         // Trash interrupts this Chat without taking over its Automation or
         // stopping another step of the run. Keep the interrupt ahead of storage.
-        let stopped = self
-            .stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
-            .await;
-        stopped?;
+        self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
+            .await?;
         // No step or Continue of its handover runs while the Chat is trashed.
         let _turn = self.handover_turns().take(chat_id).await;
         let open = self.has_open_handover(chat_id).await;
@@ -1908,7 +1924,19 @@ impl ChatHost {
             // the next request must reach a supervisor of the program it names now.
             self.replace_after_give_back(chat_id).await;
         }
-        trashed
+        let unconfirmed = trashed?;
+        let chat = chat_id.to_owned();
+        let open = self.inner.open_workspace.clone();
+        // The turn has ended: what is only in the folder is saved before it goes.
+        // A folder that could not be removed here goes with a later sweep.
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(mut core) = open() {
+                crate::scratchpad::keep_work(&mut core, &chat);
+                crate::scratchpad::remove(&core, &chat);
+            }
+        })
+        .await;
+        Ok(unconfirmed)
     }
 
     pub(crate) fn inner_lifecycle(&self) -> &HostLifecycle {
@@ -2446,6 +2474,12 @@ impl ChatHost {
             Sources {
                 context: self.inner.context.clone(),
                 addressing: self.inner.addressing.get().cloned(),
+                find_cli: self
+                    .inner
+                    .find_cli
+                    .get()
+                    .copied()
+                    .unwrap_or(crate::cli::executable),
             },
             self.inner.board.clone(),
             self.inner.monitor.clone(),

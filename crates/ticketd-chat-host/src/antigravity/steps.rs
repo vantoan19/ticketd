@@ -28,6 +28,33 @@ const LAUNCH_ROLE: &[&str] = &["Role", "role"];
 const LAUNCH_TYPE: &[&str] = &["TypeName", "typeName", "type_name"];
 const LAUNCH_PROMPT: &[&str] = &["Prompt", "prompt"];
 const MAX_LAUNCH_PROMPT_BYTES: usize = 2048;
+
+/// Whether what Antigravity asks to do stays in the Agent's scratchpad: a file
+/// action on paths inside it, or a command that only removes files there. ticketd
+/// answers such a request itself. Anything else is the person's to answer.
+pub(super) fn stays_in(folder: &std::path::Path, tool: &acp::ToolCallUpdate) -> bool {
+    let input = tool.fields.raw_input.as_ref().unwrap_or(&Value::Null);
+    match tool.fields.kind {
+        Some(acp::ToolKind::Execute) => input_text(input, COMMAND)
+            .is_some_and(|command| crate::scratchpad::only_removes_inside(folder, command)),
+        Some(
+            acp::ToolKind::Read | acp::ToolKind::Edit | acp::ToolKind::Delete | acp::ToolKind::Move,
+        ) => {
+            let named = FILE_PATH
+                .iter()
+                .filter_map(|key| input[*key].as_str().map(std::path::Path::new));
+            let located = tool
+                .fields
+                .locations
+                .iter()
+                .flatten()
+                .map(|location| location.path.as_path());
+            let mut paths = named.chain(located).peekable();
+            paths.peek().is_some() && paths.all(|path| crate::scratchpad::contains(folder, path))
+        }
+        _ => false,
+    }
+}
 const ALL_FILES_ADDED: &str = "_ticketdAllFilesAdded";
 const ADDED_LINES: &str = "_ticketdAddedLines";
 const INPUT_FIELDS: &[&[&str]] = &[

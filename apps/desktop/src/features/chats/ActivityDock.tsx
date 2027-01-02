@@ -76,6 +76,7 @@ import {
   requestChoices as choices,
   requestModifierHeld,
 } from "@/features/chats/dock-focus";
+import { NewDesignSkip } from "@/features/artifacts/new-design/NewDesignHold";
 import { QuestionParts } from "@/features/chats/QuestionParts";
 import { openPart } from "@/features/chats/question-parts";
 import {
@@ -251,6 +252,7 @@ function isConnectorDenyOption(option: IndexedOption["option"]): boolean {
 }
 
 function Request({
+  chatId,
   request,
   position,
   count,
@@ -268,6 +270,7 @@ function Request({
   canChoose,
   focusTitle = false,
 }: {
+  chatId: string;
   request: PendingRequest;
   /** Names the Chat's linked records by their titles. */
   name: RecordName;
@@ -613,7 +616,27 @@ function Request({
           />
         </>
       }
-      aside={pager}
+      aside={
+        question &&
+        !parts &&
+        request.free_text &&
+        !request.options.some((option) =>
+          /^skip$/i.test(option.label.trim()),
+        ) ? (
+          <>
+            <NewDesignSkip
+              chatId={chatId}
+              busy={sending !== null}
+              onSkip={() => {
+                if (canChoose()) submit({ text: "Skip" });
+              }}
+            />
+            {pager}
+          </>
+        ) : (
+          pager
+        )
+      }
     />
   );
   const approvalBody = (
@@ -749,6 +772,7 @@ function Request({
             </p>
           )}
           <QuestionParts
+            chatId={chatId}
             parts={parts}
             draft={answerDraft?.parts}
             sending={sending !== null}
@@ -909,7 +933,7 @@ function QueueCard({
           <QueuedRows
             canSendNow={canSendNow}
             sendLabel={steerEffect === undefined ? "Send now" : "Steer now"}
-            canEdit={!adopted}
+            canEdit={!adopted && !queued.from_design}
             canRemove={canRemove}
             move={move && { up: move.up, down: move.down, run: reorder }}
             onSendNow={sendNow}
@@ -1011,7 +1035,7 @@ function QueueCard({
                   <CornerUpRight aria-hidden />
                 </IconButton>
               )}
-              {!adopted && (
+              {!adopted && !queued.from_design && (
                 <IconButton
                   type="button"
                   label="Edit in the message box"
@@ -1203,6 +1227,7 @@ export function ActivityDock({
         <Presence initial={false} mode="wait">
           {request && (
             <Request
+              chatId={chat.id}
               key={request.id}
               request={request}
               position={activeIndex + 1}

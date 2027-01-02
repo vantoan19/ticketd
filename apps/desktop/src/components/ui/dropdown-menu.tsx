@@ -20,6 +20,9 @@ import "./menu.css";
 const IndicatorColumn = React.createContext(false);
 /** Room for the 14px indicator plus its 8px gap: keys and meta end 30px from the row edge. */
 const reserve = "pr-7.5";
+const collisionGutter = 16;
+// The lower end of the standard dropdown width keeps destination labels legible.
+const minimumDestinationWidth = 220;
 
 type MenuLevel = {
   element: React.RefObject<HTMLDivElement | null>;
@@ -104,13 +107,16 @@ function DropdownMenuContent({
   className,
   ref,
   sideOffset = 4,
-  collisionPadding = 16,
+  collisionPadding = collisionGutter,
   collisionBoundary,
   onCloseAutoFocus,
   indicators = false,
+  rowRadius,
   children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  /** Compact action groups can use the same corners as segmented controls. */
+  rowRadius?: "segment";
   /** Reserve the indicator column: a row holds a submenu, check or radio. */
   indicators?: boolean;
 }) {
@@ -125,6 +131,7 @@ function DropdownMenuContent({
         ref={contentRef}
         data-slot="dropdown-menu-content"
         data-covered={covered ? "" : undefined}
+        data-row-radius={rowRadius}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary ?? boundary}
@@ -396,7 +403,7 @@ function DropdownMenuSub({
   narrowBackLabel,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Sub> & {
-  /** Replace the parent in narrow windows and give the Back row this label. */
+  /** Replace the parent when horizontal space is tight and label the Back row. */
   narrowBackLabel?: string;
 }) {
   const [own, setOwn] = React.useState(defaultOpen);
@@ -404,9 +411,41 @@ function DropdownMenuSub({
   const retiredHover = React.useRef(false);
   const open = controlled ?? own;
   const level = React.use(MenuLevel);
+  const [boundary] = useOverlayBoundary();
   const narrow = useNarrowWindow();
-  const backLabel = narrow ? narrowBackLabel : undefined;
+  const [shortOnSpace, setShortOnSpace] = React.useState(false);
+  const backLabel = narrow || shortOnSpace ? narrowBackLabel : undefined;
   const [placement, setPlacement] = React.useState<InPlaceMenu>();
+  React.useEffect(() => {
+    const anchor = trigger.current;
+    const parent = level?.element.current;
+    if (!narrowBackLabel || !anchor || !parent) return;
+    const measure = () => {
+      const row = anchor.getBoundingClientRect();
+      const bounds = boundary?.getBoundingClientRect();
+      const left = Math.max(0, bounds?.left ?? 0) + collisionGutter;
+      const right =
+        Math.min(window.innerWidth, bounds?.right ?? window.innerWidth) -
+        collisionGutter;
+      setShortOnSpace(
+        row.width > 0 &&
+          Math.max(row.left - left, right - row.right) <
+            minimumDestinationWidth,
+      );
+    };
+    measure();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    observer?.observe(parent);
+    if (boundary) observer?.observe(boundary);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [boundary, level, narrowBackLabel]);
   React.useLayoutEffect(() => {
     const parent = level?.element.current;
     const anchor = trigger.current;
@@ -572,7 +611,7 @@ function DropdownMenuSubTrigger({
 function DropdownMenuSubContent({
   className,
   ref,
-  collisionPadding = 16,
+  collisionPadding = collisionGutter,
   collisionBoundary,
   indicators = false,
   children,

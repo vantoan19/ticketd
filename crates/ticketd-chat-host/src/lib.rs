@@ -37,6 +37,8 @@ mod recording;
 pub mod records;
 mod registry;
 mod runtime;
+mod scratchpad;
+pub use scratchpad::for_caller as caller_scratchpad;
 #[cfg(test)]
 mod scripted;
 mod stdio;

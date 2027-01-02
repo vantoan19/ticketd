@@ -69,6 +69,7 @@ export interface WaitingMessage {
   id: string;
   text: string;
   files: readonly { name: string }[];
+  fromDesign?: boolean | undefined;
 }
 
 function Files({ files }: { files: readonly { name: string }[] }) {
@@ -226,14 +227,16 @@ export function TakesOverQueue({
         </Row>
         {behind.map((message) => (
           <Row key={message.id} text={message.text} files={message.files}>
-            <IconButton
-              type="button"
-              label={`Edit “${message.text}”`}
-              size="icon-compact"
-              onClick={() => onEditBehind(message.id)}
-            >
-              <DesktopIcon name="Pencil" />
-            </IconButton>
+            {!message.fromDesign && (
+              <IconButton
+                type="button"
+                label={`Edit “${message.text}”`}
+                size="icon-compact"
+                onClick={() => onEditBehind(message.id)}
+              >
+                <DesktopIcon name="Pencil" />
+              </IconButton>
+            )}
             <IconButton
               type="button"
               label={`Remove “${message.text}”`}

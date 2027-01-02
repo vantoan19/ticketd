@@ -38,6 +38,7 @@ const placeSchema = lazySchema(() =>
       sheet: z.string(),
       range: z.string(),
     }),
+    z.object({ kind: z.literal("screen"), id: z.string() }),
     z.object({
       kind: z.literal("slide"),
       number: z.number().int(),

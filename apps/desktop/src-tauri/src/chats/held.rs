@@ -29,6 +29,9 @@ pub struct HeldMessage {
     /// `message`, `review` or `reply`.
     #[cfg_attr(test, ts(type = "string"))]
     pub kind: HeldMessageKind,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_design: Option<bool>,
     /// Why it cannot be sent as it is.
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -66,6 +69,7 @@ pub(super) fn held_messages(
             attachments: held.message.attachments,
             editing: held.message.editing,
             kind: held.kind,
+            from_design: held.from_design.then_some(true),
             cannot_send: held.cannot_send,
         })
         .collect())

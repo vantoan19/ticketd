@@ -22,10 +22,13 @@ function ReportMenu({
   align,
   locked,
   showOptions,
+  segmentCorners,
 }: {
   align: "start" | "center" | "end";
   locked: boolean;
   showOptions: boolean;
+  /** Use the tighter row corners of compact Design menus. */
+  segmentCorners: boolean;
 }) {
   const [totals, setTotals] = useState(false);
   const [sort, setSort] = useState("Most recent");
@@ -38,7 +41,11 @@ function ReportMenu({
             Report actions
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} indicators={showOptions}>
+        <DropdownMenuContent
+          align={align}
+          indicators={showOptions}
+          {...(segmentCorners && { rowRadius: "segment" })}
+        >
           <DropdownMenuItem onSelect={() => setOutcome("Report pinned")}>
             <DesktopIcon name="Pin" size={14} />
             Pin report
@@ -107,13 +114,18 @@ const meta = {
           "Group related actions in a menu. Place destructive actions last and describe why a row is unavailable.",
           "Enter opens the menu. Use arrow keys to move between enabled items, Enter to choose and Escape to return to the trigger. Give a lone action its own Button. Use a Popover for fields.",
           "Right Arrow opens Sort rows. Escape returns to Sort rows, then Escape again returns to Report actions. Enter commits a choice.",
-          "Set narrowBackLabel for destination menus that need a full panel. Below 560px, activate Sort rows to replace the parent menu. Back restores focus to Sort rows.",
+          "Set narrowBackLabel for destination menus that need a full panel. In narrow windows or when the side panel would be too small, activate Sort rows to replace the parent menu. Back restores focus to Sort rows.",
           "[DropdownMenu source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/dropdown-menu.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/projects/Projects.tsx)",
         ].join("\n\n"),
       },
     },
   },
-  args: { align: "end", locked: true, showOptions: true },
+  args: {
+    align: "end",
+    locked: true,
+    showOptions: true,
+    segmentCorners: false,
+  },
   argTypes: {
     align: { control: "inline-radio", options: ["start", "center", "end"] },
   },

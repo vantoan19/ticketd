@@ -262,6 +262,7 @@ pub(crate) enum Serving<'a> {
         run_id: Option<&'a str>,
         ticketd_cli: Option<&'a Path>,
         secret: Option<ticketd_core::app_channel::SessionSecret>,
+        scratchpad: Option<&'a Path>,
     },
 }
 
@@ -272,6 +273,7 @@ impl<'a> Serving<'a> {
             run_id: request.unattended.as_ref().map(|run| run.run_id.as_str()),
             ticketd_cli: request.ticketd_cli.as_deref(),
             secret: request.secret,
+            scratchpad: request.scratchpad.as_deref(),
         }
     }
 }
@@ -351,18 +353,20 @@ pub(crate) fn command(executable: &Path, arguments: &[&str], serving: Serving) -
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let (chat_id, run_id, cli, secret) = match serving {
-        Serving::Nothing => (None, None, None, None),
+    let (chat_id, run_id, cli, secret, scratchpad) = match serving {
+        Serving::Nothing => (None, None, None, None, None),
         Serving::Chat {
             chat_id,
             run_id,
             ticketd_cli,
             secret,
+            scratchpad,
         } => (
             Some(chat_id),
             run_id,
             ticketd_cli,
             secret.map(|secret| secret.expose()),
+            scratchpad,
         ),
     };
     if let Some(path) = cli.and_then(|cli| path_with(cli.parent()?)) {
@@ -378,6 +382,11 @@ pub(crate) fn command(executable: &Path, arguments: &[&str], serving: Serving) -
         patterns.push("--set=");
         command.env("MSYS2_ARG_CONV_EXCL", patterns);
     }
+    // Set or removed, so a harness never sees a scratchpad that is not its own.
+    match scratchpad {
+        Some(folder) => command.env(crate::scratchpad::VARIABLE, folder),
+        None => command.env_remove(crate::scratchpad::VARIABLE),
+    };
     // What is not served is removed: an ID ticketd itself inherited must not pass on.
     for (variable, value) in [
         (ticketd_core::CHAT_ID_VARIABLE, chat_id),
@@ -759,6 +768,7 @@ mod tests {
             run_id,
             ticketd_cli: None,
             secret: None,
+            scratchpad: None,
         }
     }
 
@@ -812,6 +822,7 @@ mod tests {
             run_id: None,
             ticketd_cli: None,
             secret: Some(proof),
+            scratchpad: None,
         };
         let value = variable(serving, SESSION_VARIABLE).flatten();
         assert!(value.as_deref().and_then(OsStr::to_str) == Some(&proof.expose()));
@@ -822,6 +833,32 @@ mod tests {
 
     /// L1: the agent runs the ticketd CLI by its name, because its folder comes first
     /// on the harness's `PATH`; the rest of `PATH` is kept. A probe's is unchanged.
+    /// The commands an Agent runs find its scratchpad, and one ticketd itself
+    /// inherited is never passed on.
+    #[test]
+    fn a_chat_runtime_names_its_scratchpad_and_no_other() {
+        let folder = std::env::temp_dir().join("scratch");
+        let serving = Serving::Chat {
+            chat_id: "chat-1",
+            run_id: None,
+            ticketd_cli: None,
+            secret: None,
+            scratchpad: Some(&folder),
+        };
+        assert_eq!(
+            variable(serving, crate::scratchpad::VARIABLE),
+            Some(Some(folder.clone().into_os_string()))
+        );
+        assert_eq!(
+            variable(chat(None), crate::scratchpad::VARIABLE),
+            Some(None)
+        );
+        assert_eq!(
+            variable(Serving::Nothing, crate::scratchpad::VARIABLE),
+            Some(None)
+        );
+    }
+
     #[test]
     fn a_chat_runtime_has_the_ticketd_cli_folder_first_on_its_path() {
         let folder = std::env::temp_dir().join("ticketd cli");
@@ -831,6 +868,7 @@ mod tests {
             run_id: Some("run-1"),
             ticketd_cli: Some(&cli),
             secret: None,
+            scratchpad: None,
         };
         let path = variable(serving, "PATH").flatten().expect("PATH is set");
         let entries: Vec<_> = std::env::split_paths(&path).collect();

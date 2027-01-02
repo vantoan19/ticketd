@@ -29,6 +29,9 @@ const buttonVariants = cva(
         compact: "h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",
         // The Agent and discussion screens' controls: 28px with a 16px icon.
         control: "h-7 gap-2 px-2",
+        // Field actions keep their width when disabled. The picker preserves the mark inside it.
+        "field-action": "h-7 gap-2 px-3 [&_svg]:size-3.5",
+        "field-picker": "h-7 gap-1.5 px-2 [&>svg]:size-3.5",
         suggestion: "ui-button-suggestion",
         "compact-caption":
           "ui-button-compact-caption h-7 gap-1.5 px-2.5 [&_svg]:size-3.5",

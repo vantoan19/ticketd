@@ -1,9 +1,18 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
@@ -30,7 +39,7 @@ import {
   type ArtifactList,
 } from "./artifact-reads";
 import { everything } from "./artifacts-place";
-import { kindLabel, typeNames } from "./artifact-words";
+import { kindLabel, typeIcons, typeNames } from "./artifact-words";
 import { OlderFooter } from "./grouping/OlderFooter";
 import { ArtifactThumb } from "./ArtifactThumb";
 import { AttemptAge, AttemptLine } from "./writing/AttemptLine";
@@ -63,7 +72,9 @@ function Choice({
       <DropdownMenuTrigger asChild>
         <button type="button" className={`artifact-pick is-${variant}`}>
           <span className="sr-only">{label}: </span>
-          {value === "" && variant === "filter" ? label : text}
+          <span className="truncate">
+            {value === "" && variant === "filter" ? label : text}
+          </span>
           <DesktopIcon name="ChevronDown" size={13} />
         </button>
       </DropdownMenuTrigger>
@@ -138,7 +149,7 @@ const ArtifactLibraryRow = memo(function ArtifactLibraryRow({
         type={type}
         thumbnail={entry?.thumbnail ?? null}
         primary={entry?.primary_filename}
-        deck={
+        version={
           entry
             ? {
                 artifactId: entry.id,
@@ -192,7 +203,9 @@ export function ArtifactLibrary({
   onByProject,
   onGallery,
   onAdd,
+  onNewDesign,
   onOpen,
+  scrollRef,
 }: {
   list: PagedState<ArtifactList>;
   /** What is being written or was left unfinished, among what matches. */
@@ -208,7 +221,10 @@ export function ArtifactLibrary({
   onByProject: (byProject: boolean) => void;
   onGallery: () => void;
   onAdd: () => void;
+  onNewDesign: () => void;
   onOpen: (id: string) => void;
+  /** Where the list is scrolled to, kept while it is away. */
+  scrollRef: RefObject<number>;
 }) {
   const today = useNowSelector((now) => startOfLocalDay(new Date(now)));
   const [filtering, setFiltering] = useState(false);
@@ -242,6 +258,11 @@ export function ArtifactLibrary({
     filters.changed_since !== null ||
     filters.changed_until !== null;
   const sentinel = useRef<HTMLDivElement>(null);
+  // The list comes back where it was, after the whole window had its place.
+  const ledger = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (ledger.current) ledger.current.scrollTop = scrollRef.current;
+  }, [scrollRef]);
   useEffect(() => {
     const element = sentinel.current;
     if (!element || !more || loadingMore) return;
@@ -251,7 +272,7 @@ export function ArtifactLibrary({
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [more, loadingMore, showMore]);
+  }, [more, loadingMore, showMore, gallery]);
   const chosen = selectedAttempt ?? selected;
   const current = rows.some((row) => row.key === chosen)
     ? chosen
@@ -284,14 +305,35 @@ export function ArtifactLibrary({
             >
               <DesktopIcon name={gallery ? "List" : "LayoutGrid"} />
             </IconButton>
-            <IconButton label="Add Artifact" onClick={onAdd}>
-              <DesktopIcon name="Plus" />
-            </IconButton>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="Add Artifact">
+                  <DesktopIcon name="Plus" />
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                rowRadius="segment"
+                className="w-51.5"
+              >
+                <DropdownMenuItem onSelect={onNewDesign}>
+                  <DesktopIcon name={typeIcons.design} size="inherit" />
+                  New Design
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={onAdd}>
+                  <DesktopIcon name="FilePlus2" size="inherit" />
+                  Add files…
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </>
         }
       />
       <div className="artifacts-tools">
-        <div className="artifacts-search">
+        <div
+          className="artifacts-search"
+          data-filtered={byProject || filters.view !== "all" || undefined}
+        >
           <Choice
             variant="view"
             label="Library view"
@@ -460,7 +502,13 @@ export function ArtifactLibrary({
           </Button>
         </div>
       )}
+      {/* New for each view: a kept row height of one is wrong in the other. */}
       <div
+        key={gallery ? "gallery" : "list"}
+        ref={ledger}
+        onScroll={(event) => {
+          scrollRef.current = event.currentTarget.scrollTop;
+        }}
         className="artifacts-ledger"
         data-gallery={gallery || undefined}
         data-long={isLongLibrary(total) || undefined}

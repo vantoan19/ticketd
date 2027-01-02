@@ -1,7 +1,7 @@
 //! What reaches the destination is what was reviewed: its opening is the review word for
 //! word, and nothing left out or reworded then arrives by any later way.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use ticketd_chat_host::{
     EventKind, NativeItemId, NativeSessionId, Problem, ProblemKind, ResumeMode, SendMode,
@@ -28,9 +28,9 @@ impl Handoff {
         self.f.host = chat_host_with_memory_and_context(
             opener(&self.f.path),
             vec![Arc::new(self.f.fake.clone()), Arc::new(self.to.clone())],
-            Some(Arc::new(move |chat: &str| {
+            Some(Arc::new(move |chat: &str, scratchpad: Option<&Path>| {
                 let workspace = session().map_err(|error| error.to_string())?;
-                context::for_chat(&workspace, chat, &ready_cli())
+                context::for_chat(&workspace, chat, &ready_cli(), scratchpad)
                     .map(Some)
                     .map_err(|error| error.to_string())
             })),

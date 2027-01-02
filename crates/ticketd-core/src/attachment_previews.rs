@@ -16,10 +16,13 @@ use crate::{
 
 mod artifact_preview;
 pub(crate) mod authorization;
+mod design_pictures;
 mod snapshot_stamp;
 mod standalone;
 mod zip_bundle;
 pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
+pub use design_pictures::DesignPictureKey;
+pub(crate) use design_pictures::forget_versions;
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
 
@@ -154,6 +157,15 @@ pub enum AttachmentHtmlPreview<T> {
     },
 }
 
+/// A revision-qualified address opens a kept payload, a plain one the current payload.
+fn kept_marker(target: &str) -> authorization::Marker<'static> {
+    if target.contains('~') {
+        authorization::Marker::Kept
+    } else {
+        authorization::Marker::Current
+    }
+}
+
 /// A live preview authorized for one Workspace and Attachment target.
 pub struct AttachmentHtmlSession {
     workspace: String,
@@ -190,6 +202,13 @@ impl AttachmentHtmlSession {
         Ok(entry)
     }
 
+    /// Whether the preview can still serve its File: nothing replaced or removed it.
+    pub fn ensure_available(&self, workspace: &Workspace) -> Result<(), Error> {
+        self.check_workspace(workspace)?;
+        let attachment = self.fence_errors(self.current_target(workspace))?;
+        self.check_live_target(workspace, &attachment)
+    }
+
     /// Serialize a nonblocking response write with target changes. The caller
     /// keeps its Workspace guard until this returns to fence Workspace replacement.
     /// The delivery gate remains held through the write after SQLite is released.
@@ -201,7 +220,7 @@ impl AttachmentHtmlSession {
         let gate = {
             let _guard = crate::write_scope::begin_immediate(&workspace.connection)?;
             self.check_workspace(workspace)?;
-            let gate = self.fence_errors(authorization::delivery_lock(&workspace.connection))?;
+            let gate = self.fence_errors(self.delivery_lock(workspace))?;
             let attachment = self.fence_errors(self.current_target(workspace))?;
             self.check_target(workspace, &attachment, gate.as_ref())?;
             let (path, file) = open_retained_snapshot(&workspace.connection, &attachment)
@@ -252,12 +271,16 @@ impl AttachmentHtmlSession {
         })
     }
 
+    fn delivery_lock(&self, workspace: &Workspace) -> Result<Option<File>, Error> {
+        authorization::delivery_lock(&workspace.attachment_directory()?)
+    }
+
     fn check_live_target(
         &self,
         workspace: &Workspace,
         attachment: &Attachment,
     ) -> Result<(), Error> {
-        let gate = self.fence_errors(authorization::delivery_lock(&workspace.connection))?;
+        let gate = self.fence_errors(self.delivery_lock(workspace))?;
         self.check_target(workspace, attachment, gate.as_ref())
     }
 
@@ -271,10 +294,10 @@ impl AttachmentHtmlSession {
             .fence_errors(
                 gate.map(|gate| {
                     authorization::current(
-                        &workspace.connection,
+                        &workspace.attachment_directory()?,
                         gate,
                         &attachment.id,
-                        self.target.contains('~'),
+                        kept_marker(&self.target),
                     )
                 })
                 .transpose(),
@@ -742,7 +765,7 @@ impl Workspace {
             let (path, file) = open_retained_snapshot(&self.connection, &current)
                 .map_err(|failure| Error::Attachment(failure.message))?;
             payload.check(&path, &file)?;
-            authorization::acquire(&self.connection, &current.id, kept.is_some())?
+            authorization::acquire(&self.attachment_directory()?, &current.id, kept_marker(id))?
         };
         Ok(AttachmentHtmlPreview::Session((
             pages,

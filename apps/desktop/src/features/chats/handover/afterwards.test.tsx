@@ -19,6 +19,7 @@ import {
   type HarnessSnapshot,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { handoverSituation } from "./situations";
 import type { HandoverState } from "@/features/chats/handover/state";
 import { ResumeDialog } from "@/features/chats/dialogs";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
@@ -128,6 +129,54 @@ test("a held message is sent once, by hand, to whoever is responsible now", asyn
   // The button leaves with its row, so the next key goes into the message box.
   expect(document.activeElement).toBe(screen.getByRole("textbox"));
 });
+
+test.each(["queued", "held"] as const)(
+  "a %s Design message can be removed from Chat and is edited in the Design",
+  async (phase) => {
+    const text = "Move the checkout button.";
+    const design = {
+      id: "design-request",
+      text,
+      editing: false,
+      from_design: true,
+    };
+    const { user } = await open({
+      agent_name: "Reviewer",
+      ...(phase === "queued"
+        ? {
+            handover: handoverSituation("runs-on", { behind: [design.id] }),
+            queue: [{ ...design, refused_steer: null }],
+          }
+        : {
+            held: [
+              {
+                ...design,
+                to: BUILDER,
+                kind: "message",
+                cannot_send: "Send it from the Design.",
+              },
+            ],
+          }),
+    });
+    if (phase === "held") {
+      await user.click(
+        screen.getByRole("button", {
+          name: "1 message for Builder is on hold",
+        }),
+      );
+      expect(screen.getByText("Send it from the Design.")).toBeTruthy();
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: `Send “${text}” to Reviewer`,
+        }).disabled,
+      ).toBe(true);
+    }
+    expect(
+      await screen.findByRole("button", { name: `Remove “${text}”` }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: `Edit “${text}”` })).toBeNull();
+  },
+);
 
 const FILE_WITH_TEXT = {
   id: "receipt",

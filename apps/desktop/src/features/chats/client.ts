@@ -1,4 +1,5 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
+import type { DesignSentLine } from "@/lib/api/design-requests";
 import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
@@ -1484,6 +1485,7 @@ export const chatStateSchema = z.object({
       editing: z.boolean().optional(),
       /** Sent to steer, and the harness did not take it: the host's reason. */
       refused_steer: z.string().nullish(),
+      from_design: z.boolean().optional(),
     }),
   ),
   /** Messages a handoff left waiting, which the person sends by hand. */
@@ -1881,6 +1883,8 @@ export interface ChatClient {
     attachments?: ChatAttachmentInput[];
     /** Whiteboard notes that go with the first message. */
     notes?: string[];
+    /** New Design: the first message is its request. */
+    new_design?: boolean;
     /** The Whiteboard board the Chat is started beside. */
     board?: string;
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
@@ -1979,6 +1983,8 @@ export interface ChatClient {
   sendHeld?(input: SendHeld): Promise<void>;
   /** The text of a waiting reply. From then on it is the person's to pass on. */
   readWaitingReply?(chatId: string, adviceId: string): Promise<string>;
+  /** What each message sent from a Design took along. */
+  sentDesigns?(id: string): Promise<DesignSentLine[]>;
   /** Who this Chat can address and which of its inputs were addressed. */
   agents?(id: string): Promise<ChatAgents>;
   /** Exactly what a message typed now would be given, in order. Reads only. */

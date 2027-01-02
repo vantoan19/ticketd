@@ -36,9 +36,12 @@ pub struct HeldChatMessage {
     pub message: ChatMessage,
     pub to: HandoverSide,
     pub kind: HeldMessageKind,
+    pub from_design: bool,
     /// `None` when it may be sent as it is; otherwise why not.
     pub cannot_send: Option<String>,
 }
+
+const SEND_FROM_DESIGN: &str = "Send this again from the Design.";
 
 const NOT_A_REPLY: &str = "This message carries a question from a discussion, so it cannot be sent from here yet. Edit it or remove it.";
 
@@ -239,7 +242,10 @@ impl Workspace {
                     continue;
                 };
                 let kind = kind(connection, chat_id, &id)?;
-                let cannot_send = if kind == HeldMessageKind::Reply {
+                let from_design = crate::design_messages::sent_from_design(connection, &id)?;
+                let cannot_send = if from_design {
+                    Some(SEND_FROM_DESIGN.to_owned())
+                } else if kind == HeldMessageKind::Reply {
                     Some(NOT_A_REPLY.to_owned())
                 } else if message.editing {
                     Some("This message is being edited.".to_owned())
@@ -250,6 +256,7 @@ impl Workspace {
                     message,
                     to,
                     kind,
+                    from_design,
                     cannot_send,
                 });
             }
@@ -306,6 +313,9 @@ impl Workspace {
             }
             if message.editing {
                 return refused("This message is being edited.");
+            }
+            if crate::design_messages::sent_from_design(connection, message_id)? {
+                return refused(SEND_FROM_DESIGN);
             }
             if kind(connection, chat_id, message_id)? == HeldMessageKind::Reply {
                 return refused(NOT_A_REPLY);

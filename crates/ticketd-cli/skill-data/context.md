@@ -192,39 +192,8 @@ file is refused: download it and save the path. Types are `design`, `image`,
 `video`, `audio`, `presentation`, `spreadsheet` and `file` (default). All
 members save together or none do. Retry with the same request ID and input.
 
-A Design opens named screens, states and playable flows when the version has a
-member `ticketd-design.json`. Name a state for every empty, error and success
-view, reachable from its address alone (a `hash` or `query` the page reads on
-load), not from stored or clicked state. Keep the prototype self-contained: its
-preview has no network, and members refer to each other by member name.
-
-```json
-{
-  "screens": [
-    {
-      "id": "payment",
-      "title": "Payment",
-      "file": "index.html",
-      "hash": "payment",
-      "size": { "width": 390, "height": 844 }
-    }
-  ],
-  "states": [
-    {
-      "id": "declined",
-      "title": "Card declined",
-      "screen": "payment",
-      "hash": "declined"
-    }
-  ],
-  "flows": [
-    { "id": "failed", "title": "Failed card", "steps": ["payment", "declined"] }
-  ]
-}
-```
-
-A save whose list cannot be used still succeeds and prints `design_problem`; fix
-the list and save the next version.
+Run `ticketd skills get design` before you make or change a Design. It covers the
+list of screens (`ticketd-design.json`), the pages and the final check.
 
 Give `--note` on every save and revise: one line, at most 200 characters, saying
 what this version changes. The person reads it in the version history. It cannot
@@ -246,6 +215,14 @@ pages --total 16`, then `add --done 9 --member ...` with the newest complete set
 With several Files, name the one that opens first: `finish --primary NAME`.
 `finish` makes one ordinary version. If current moved meanwhile nothing is saved:
 ask the person, then `finish --expect CURRENT_ID` or `--alternative`.
+
+In a ticketd Chat, `start` and `continue` on a Design also put its files into a
+folder in your scratchpad (`copy.folder` in the answer; an existing Design needs
+no `--design`). Change the files there. ticketd saves what you changed when you
+hand a screen over with `add ATTEMPT_ID --screen ID` (no `--member`), at `finish`
+and when your turn ends, and keeps it through Stop and a restart. After one, run
+`continue`, read `copy.note`, and check the screens it names. Where the folder and
+the saved work differ, the saved file is beside yours as `NAME.saved`.
 
 An attempt is unfinished after a stop, the end of its Chat, a failed save or 10
 quiet minutes. A call that says so means stop; run `attempt continue ID` only if
@@ -305,8 +282,9 @@ or `--version VERSION_ID` to fix one. An Activity or evidence item always pins.
 In Markdown, `ticketd://artifact/WORKSPACE_ID/ID` follows current and
 `...ID~VERSION_ID` pins; an Activity or Plan update accepts only the pinned
 form. A pinned link may name one place: `#slide=NUMBER&id=SLIDE_ID` in a
-Presentation, or `#sheet=NAME&range=D2:D4` (percent-encoded name) in a
-Spreadsheet. A ticket's link is not its Plan's. `links` lists what one record itself
+Presentation, `#sheet=NAME&range=D2:D4` in a Spreadsheet, or `#screen=ID` for a
+screen or state of a Design (name and ID percent-encoded). A ticket's link is
+not its Plan's. `links` lists what one record itself
 refers to, and `show` lists every reference. A target with
 `"state":"unresolved"` has competing versions: show the person the candidates
 and do not pick one. `ticketd://attachment/` links still mean a File.

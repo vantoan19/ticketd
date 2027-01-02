@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { keepPreviewAlive } from "@/features/attachments/html-preview-session";
 import type { HtmlPreviewSession } from "@/lib/api/attachments";
 import {
   artifactDesign,
@@ -8,58 +9,168 @@ import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
+import { useOnWorkspaceChange } from "@/lib/workspace-change";
 
 export type DesignPreview =
   | { state: "loading" }
   | { state: "failed"; failure: FailureDescription }
   | {
       state: "open";
+      /** The version this is the list of. */
+      versionId: string;
       status: ArtifactDesignStatus;
-      /** Only a version with a usable list of screens opens a preview. */
+      /**
+       * Only a version with a usable list of screens opens a preview, a moment
+       * later; with `onePage`, one without a list does too, if it can.
+       */
       session: HtmlPreviewSession | null;
     };
 
-/** The list of screens and the preview session of exactly one version. */
-export function useDesignPreview(artifactId: string, versionId: string) {
+const failedToOpen = (error: unknown, sentence?: string): DesignPreview => {
+  const failure = describeFailure(error, "open this Design");
+  return {
+    state: "failed",
+    failure: sentence ? { ...failure, sentence } : failure,
+  };
+};
+
+/**
+ * The list of screens and the preview session of one version. While another
+ * version of the same Design is read, the one before stays up. A session is opened
+ * only for the version the person has come to rest at (`rested`), is kept alive
+ * while this is mounted, and is replaced if the desktop ended it.
+ */
+export function useDesignPreview(
+  artifactId: string,
+  /** None while there is no version to read. */
+  versionId: string | null,
+  rested = versionId,
+  /** The version may be a single page without a list. */
+  onePage = false,
+) {
   const [attempt, setAttempt] = useState(0);
   const key = `${artifactId}/${versionId}/${attempt}`;
-  const [loaded, setLoaded] = useState<{ key: string; value: DesignPreview }>();
+  const [loaded, setLoaded] = useState<{
+    artifactId: string;
+    versionId: string;
+    key: string;
+    value: DesignPreview;
+  }>();
+  const [opened, setOpened] = useState<{
+    key: string;
+    session: HtmlPreviewSession;
+  }>();
+  /** The single page that could not be opened as a screen. */
+  const [refused, setRefused] = useState<string>();
+  const kept = useRef<ReturnType<typeof keepPreviewAlive>>(undefined);
+  // A removed File ends its preview, so ask as soon as anything changed.
+  useOnWorkspaceChange(() => kept.current?.check());
+
   useEffect(() => {
+    if (!versionId) return;
     let cancelled = false;
-    let token: string | undefined;
-    const close = (opened: string) =>
-      void artifactDesign.closePreview(opened).catch(() => {});
-    void (async () => {
-      try {
-        const status = await artifactDesign.status(artifactId, versionId);
-        if (cancelled) return;
-        const session =
-          status.status === "ready" && status.design.screens.length > 0
-            ? await artifactDesign.openPreview(artifactId, versionId)
-            : null;
-        if (session) {
-          if (cancelled) return close(session.token);
-          token = session.token;
-        }
-        setLoaded({ key, value: { state: "open", status, session } });
-      } catch (error) {
-        if (cancelled) return;
-        setLoaded({
-          key,
-          value: {
-            state: "failed",
-            failure: describeFailure(error, "Couldn’t open this Design"),
-          },
-        });
-      }
-    })();
+    const read = (value: DesignPreview) => {
+      // A list that arrives late never replaces a newer choice.
+      if (!cancelled) setLoaded({ artifactId, versionId, key, value });
+    };
+    void artifactDesign.status(artifactId, versionId).then(
+      // Frames and names are drawn from the list, before the preview is open.
+      (status) => read({ state: "open", versionId, status, session: null }),
+      (error: unknown) => read(failedToOpen(error)),
+    );
     return () => {
       cancelled = true;
-      if (token) close(token);
     };
   }, [artifactId, versionId, key]);
-  const preview: DesignPreview =
-    loaded?.key === key ? loaded.value : { state: "loading" };
+
+  // Set once the version's screens are up and it is the one come to rest at.
+  const found =
+    loaded?.key === key && loaded.value.state === "open"
+      ? loaded.value.status
+      : null;
+  const alone = onePage && found?.status === "none";
+  const toOpen =
+    rested === versionId &&
+    (alone || (found?.status === "ready" && found.design.screens.length > 0))
+      ? key
+      : null;
+  useEffect(() => {
+    if (!toOpen || !versionId) return;
+    let cancelled = false;
+    let token: string | undefined;
+    const close = (id: string) =>
+      void artifactDesign.closePreview(id).catch(() => {});
+    const release = () => {
+      kept.current?.();
+      kept.current = undefined;
+      if (token) close(token);
+      token = undefined;
+    };
+    const fail = (error: unknown, sentence?: string) => {
+      if (cancelled) return;
+      setLoaded({
+        artifactId,
+        versionId,
+        key: toOpen,
+        value: failedToOpen(error, sentence),
+      });
+    };
+    const open = async () => {
+      const session = await artifactDesign.openPreview(artifactId, versionId);
+      if (cancelled) return close(session.token);
+      token = session.token;
+      kept.current = keepPreviewAlive(session.token, () => {
+        release();
+        // The old screens stay up until the new session is there.
+        open().catch((error: unknown) =>
+          fail(
+            error,
+            "It is no longer available here. Its Files may have been removed.",
+          ),
+        );
+      });
+      setOpened({ key: toOpen, session });
+    };
+    open().catch((error: unknown) => {
+      // Without a preview a single page stays the ordinary one.
+      if (alone && !cancelled) setRefused(toOpen);
+      else fail(error);
+    });
+    return () => {
+      cancelled = true;
+      release();
+      setOpened(undefined);
+    };
+  }, [artifactId, versionId, toOpen, alone]);
+
+  /** The single page shown last, which stands while the next one is read. */
+  const [held, setHeld] = useState<{
+    artifactId: string;
+    preview: Extract<DesignPreview, { state: "open" }>;
+  }>();
+  let preview: DesignPreview = { state: "loading" };
+  if (loaded?.artifactId === artifactId) {
+    const { value } = loaded;
+    // A failure of another version or try says nothing about this one.
+    if (value.state === "open") {
+      const session = opened?.key === key ? opened.session : null;
+      // A single page is shown as one screen or not at all, so it waits.
+      const waits =
+        onePage &&
+        value.status.status === "none" &&
+        !session &&
+        refused !== loaded.key;
+      if (!waits) preview = { ...value, session };
+      else if (held?.artifactId === artifactId) preview = held.preview;
+      if (
+        onePage &&
+        value.status.status === "none" &&
+        session &&
+        held?.preview.session !== session
+      )
+        setHeld({ artifactId, preview: { ...value, session } });
+    } else if (loaded.key === key) preview = value;
+  }
   return { preview, retry: () => setAttempt((count) => count + 1) };
 }
 
@@ -82,30 +193,4 @@ export function useElementSize(element: HTMLElement | null) {
     return () => observer.disconnect();
   }, [element]);
   return size;
-}
-
-/**
- * Whether a frame is within one screen of its scrolling mat. A large Design
- * keeps only those frames loaded.
- */
-export function useNearMat(
-  mat: HTMLElement | null,
-  element: RefObject<HTMLElement | null>,
-) {
-  const supported = typeof IntersectionObserver !== "undefined";
-  const [near, setNear] = useState(!supported);
-  useEffect(() => {
-    const target = element.current;
-    if (!supported || !mat || !target) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const last = entries.at(-1);
-        if (last) setNear(last.isIntersecting);
-      },
-      { root: mat, rootMargin: "100%" },
-    );
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [mat, element, supported]);
-  return near;
 }

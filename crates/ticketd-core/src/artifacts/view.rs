@@ -13,6 +13,7 @@ use crate::{
 };
 
 use super::suggest;
+use crate::documents::HEADING;
 
 /// One File of the shown version.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -32,6 +33,8 @@ pub struct ArtifactViewFile {
     pub target: Option<String>,
     /// Why these bytes cannot be read now.
     pub missing: Option<String>,
+    /// Its File was removed, so these bytes are not coming back by themselves.
+    pub removed: bool,
 }
 
 /// A record that links to the Artifact.
@@ -211,6 +214,16 @@ pub(crate) fn member_targets(
 }
 
 impl Workspace {
+    pub(crate) fn file_removed(&self, file_id: &str) -> bool {
+        match crate::attachments::read_attachment(&self.connection, file_id) {
+            Ok(file) => {
+                file.quarantined || file.purge_state != crate::AttachmentPurgeState::Retained
+            }
+            // A File that was never here is missing, not removed.
+            Err(_) => false,
+        }
+    }
+
     /// Open the current version, or exactly the one asked for. While offline saves
     /// compete there is no current version, so the newest of them opens.
     pub fn artifact_view(&self, id: &str, version: Option<&str>) -> Result<ArtifactView, Error> {
@@ -260,7 +273,8 @@ impl Workspace {
                 let mut links: Vec<ArtifactViewLink> = Vec::new();
                 let mut link_index: HashMap<LinkKey, usize> = HashMap::new();
                 {
-                    let mut stmt = tx.prepare_cached(
+                    // A note without a title is listed by the words it shows elsewhere.
+                    let mut stmt = tx.prepare_cached(&format!(
                         "SELECT r.owner_kind,
                                 CASE r.owner_kind
                                     WHEN 'ticket' THEN t.reference
@@ -270,7 +284,7 @@ impl Workspace {
                                 CASE r.owner_kind
                                     WHEN 'ticket' THEN t.reference
                                     WHEN 'plan' THEN p.name
-                                    ELSE d.title
+                                    ELSE {HEADING}
                                 END AS owner_label,
                                 r.version_id,
                                 r.via,
@@ -283,8 +297,8 @@ impl Workspace {
                            ON r.version_id != '' AND v.artifact_id = r.artifact_id AND v.id = r.version_id
                          WHERE r.artifact_id = ?1
                            AND r.owner_kind IN ('ticket', 'plan', 'document')
-                         ORDER BY r.rowid",
-                    )?;
+                         ORDER BY r.rowid"
+                    ))?;
                     let mut rows = stmt.query([&artifact.id])?;
                     while let Some(row) = rows.next()? {
                         let Some(record) = row.get::<_, Option<String>>(1)? else {
@@ -368,6 +382,7 @@ impl Workspace {
                 locator: super::locator(&member.file_id, &member.payload_id, &member.filename),
                 target,
                 missing: missing_by_name.remove(&member.name),
+                removed: self.file_removed(&member.file_id),
             })
             .collect::<Vec<_>>();
         Ok(ArtifactView {

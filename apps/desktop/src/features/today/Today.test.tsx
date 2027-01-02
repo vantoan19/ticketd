@@ -28,6 +28,8 @@ import {
   AutomationNavigation,
   RunNavigation,
 } from "@/features/automations/navigation";
+import { ArtifactPageNavigation } from "@/features/artifacts/chat/artifact-open";
+import { designQuestions } from "@/lib/api/design-questions";
 beforeEach(() => {
   vi.resetAllMocks();
   bridge.choices.mockResolvedValue({ items: [], has_more: false });
@@ -1485,4 +1487,65 @@ test("returns an answered delegation from the other computer to the to-do list",
   const todos = await screen.findByRole("list", { name: "To-dos" });
   expect(within(todos).getByText("Answer on Studio Mac")).toBeTruthy();
   expect(screen.queryByRole("list", { name: "Working now" })).toBeNull();
+});
+
+test("a design question is one row under What needs you, and opens its Design at the pin", async () => {
+  bridge.list.mockResolvedValue({ day: "2026-12-29", rows: [] });
+  vi.spyOn(designQuestions, "open").mockResolvedValue([
+    {
+      discussion_id: "q",
+      artifact_id: "checkout",
+      title: "Checkout",
+      question: "Keep the address after a decline?",
+      answers: ["Keep it", "Clear it"],
+      asked_by: "Claude Code",
+      asked_at: "2026-12-29T10:00:00Z",
+      open: true,
+      pinned: {
+        revision_id: "r",
+        payload_id: "p",
+        filename: "pay.html",
+        locator: {
+          kind: "design",
+          screen: "pay",
+          state: null,
+          flow: null,
+          step: null,
+          title: "Payment",
+          selector: null,
+          words: "",
+          control: false,
+          x: 9500,
+          y: 500,
+          width: 0,
+          height: 0,
+        },
+        artifact: { version_id: "v1", member: "pay.html" },
+      },
+      chat_id: null,
+      agent_id: null,
+    },
+  ]);
+  const open = vi.fn();
+  render(
+    <ArtifactPageNavigation value={open}>
+      <Today />
+    </ArtifactPageNavigation>,
+    { wrapper: TestReads },
+  );
+
+  const list = await screen.findByRole("list", { name: "What needs you" });
+  expect(within(list).getByText("Claude Code asks · Checkout")).toBeTruthy();
+  fireEvent.click(
+    within(list).getByRole("button", {
+      name: "Answer Keep the address after a decline?",
+    }),
+  );
+
+  expect(open).toHaveBeenCalledWith({
+    id: "checkout",
+    version: null,
+    expanded: true,
+    entry: { kind: "screen", id: "pay", focus: true },
+  });
 });

@@ -10,6 +10,10 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import {
+  showBeside,
+  takeWithWords,
+} from "@/features/artifacts/design/comments/beside";
 import { draftOf } from "@/features/chats/drafts";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatProvider } from "@/features/chats/ChatProvider";
@@ -20,6 +24,7 @@ import {
   type LinkedRecord,
   type TranscriptItem,
 } from "@/features/chats/client";
+import { designWaiting } from "@/lib/api/design-waiting";
 import { addQuote, clearQuotes } from "@/features/chats/quotes";
 import { chatState, createMockChatClient } from "@/features/chats/mock-client";
 import { notifyOwnerTerminalsChanged } from "@/features/tabs/terminal/use-owner-terminals";
@@ -277,6 +282,50 @@ test("Send hands off once, and never as an ordinary message", async () => {
   });
   expect(ordinary).not.toHaveBeenCalled();
 });
+
+test.each(["picked", "waiting"] as const)(
+  "Design comments cannot take over Send while a handoff is %s",
+  async (phase) => {
+    const { box, draft, enter, pickReviewer, sendHandover, write } = await open(
+      phase === "waiting" ? { handover: handoverSituation("runs-on") } : {},
+    );
+    const carry = vi.fn(async () => {});
+    const designChanges = vi
+      .spyOn(designWaiting, "changed")
+      .mockResolvedValue(() => {});
+    let stopShowing: (() => void) | undefined;
+    let stopTaking: (() => void) | undefined;
+    act(() => {
+      stopShowing = showBeside(draft, {
+        chatId: "c1",
+        artifactId: "the-design",
+        versionId: "first-version",
+        title: "Bag page",
+      });
+      stopTaking = takeWithWords(draft, carry, true);
+    });
+    try {
+      if (phase === "picked") await pickReviewer();
+      write(WORDS);
+      enter();
+      if (phase === "picked") {
+        await waitFor(() => expect(sendHandover).toHaveBeenCalledOnce());
+        expect(sendHandover.mock.calls[0]![0]).toMatchObject({ text: WORDS });
+      } else {
+        await screen.findByRole("button", { name: `Edit “${WORDS}”` });
+        expect(sendHandover).not.toHaveBeenCalled();
+      }
+      expect(carry).not.toHaveBeenCalled();
+      await waitFor(() => expect(box().value).toBe(""));
+    } finally {
+      act(() => {
+        stopTaking?.();
+        stopShowing?.();
+      });
+      designChanges.mockRestore();
+    }
+  },
+);
 
 test("Full access names the chosen Agent and stays with them when the next pick uses the same Harness", async () => {
   const { enter, pickAgent, pickReviewer, sendHandover, write } = await open({

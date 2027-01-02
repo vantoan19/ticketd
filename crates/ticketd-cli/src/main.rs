@@ -23,6 +23,7 @@ mod artifact_cleanup;
 mod artifact_links;
 mod board;
 mod connector;
+mod design;
 mod instructions;
 mod output;
 mod plugin;
@@ -72,6 +73,11 @@ enum CliCommand {
     Advice {
         #[command(subcommand)]
         command: advice::Command,
+    },
+    /// Open and save a Design as the Agent of a ticketd Chat
+    Design {
+        #[command(subcommand)]
+        command: design::Command,
     },
     #[command(flatten)]
     Workspace(Command),
@@ -943,6 +949,7 @@ enum Command {
     /// Read and change the daily to-do list
     Today(today::Arguments),
     /// Save, revise, accept and read Artifacts: deliverables made of complete, immutable versions of Files
+    #[command(after_help = artifact::DESIGN_GUIDE_HINT)]
     Artifact {
         #[command(subcommand)]
         command: artifact::ArtifactCommand,
@@ -4010,6 +4017,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         CliCommand::Chat { command } => return chat_command(output, origin, command),
         CliCommand::Terminal { command } => return terminal_command(output, origin, command),
         CliCommand::Advice { command } => return advice::run(output, origin, command),
+        CliCommand::Design { command } => return design::run(output, origin, command),
         CliCommand::Workspace(command) => command,
     };
     let command = match command {
