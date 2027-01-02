@@ -4,4 +4,4 @@ import type { StepWho } from "./StepWho";
 import type { TicketTagColor } from "./TicketTagColor";
 import type { WorkflowOutcome } from "./WorkflowOutcome";
 
-export type StepEntries = { name?: string, kind?: Status, color?: TicketTagColor, default?: boolean, start?: boolean, who?: StepWho, says?: string, outcomes?: Array<WorkflowOutcome>, only_outcomes?: boolean, always_asks?: boolean, };
+export type StepEntries = { name?: string, kind?: Status, color?: TicketTagColor, default?: boolean, start?: boolean, about?: string, who?: StepWho, says?: string, outcomes?: Array<WorkflowOutcome>, only_outcomes?: boolean, always_asks?: boolean, };

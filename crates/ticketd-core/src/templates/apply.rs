@@ -12,6 +12,7 @@ use crate::{
 
 use super::{
     Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, agents, plan, refusal,
+    topics,
 };
 
 const APPLY: &str = "use_template";
@@ -31,6 +32,8 @@ struct Undo {
     groups: Vec<TicketTagGroup>,
     documents: Vec<Document>,
     guide: Option<String>,
+    #[serde(default)]
+    topics: Vec<topics::Filled>,
     #[serde(default)]
     agents: Vec<agents::Brought>,
 }
@@ -205,6 +208,9 @@ fn apply_plan(
         }
         undo.documents.push(document);
     }
+    for fill in plan.topics {
+        undo.topics.push(topics::fill(workspace, project, fill)?);
+    }
     for id in added_agents {
         undo.agents.push(agents::brought(workspace, &id)?);
     }
@@ -360,7 +366,7 @@ pub(super) fn undo_template(
         let TemplateApply::Applied(applied) = receipt.result else {
             return Err(refusal("No applied template has that ID"));
         };
-        let undo = receipt
+        let mut undo = receipt
             .undo
             .ok_or_else(|| refusal("This template added no parts"))?;
         verify_undo(workspace, &undo)?;
@@ -374,10 +380,12 @@ pub(super) fn undo_template(
                 )));
             }
         }
+        let mut notices = applied.preview.notices;
+        notices.extend(topics::empty(workspace, std::mem::take(&mut undo.topics))?);
         remove_parts(workspace, undo)?;
         let result = TemplateUndone {
             undone: used.into(),
-            notices: applied.preview.notices,
+            notices,
         };
         write_scope::save_outcome(&workspace.connection, request_id, &request, &result)?;
         Ok(result)

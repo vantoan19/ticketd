@@ -295,6 +295,7 @@ export function editorSteps(
     tickets: 0,
     only_outcomes: !!step.only_outcomes,
     ...(step.who !== undefined && { who: editorWho(step, agents)! }),
+    ...(step.about !== undefined && { about: step.about }),
     ...(step.always_asks !== undefined && { always_asks: step.always_asks }),
     outcomes: step.outcomes.map(({ id, name, to }) => ({
       id,

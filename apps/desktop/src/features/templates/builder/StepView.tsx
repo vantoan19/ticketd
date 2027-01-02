@@ -116,7 +116,6 @@ export function StepView({
       }}
     >
       <div className="wf-step-inspector-body q-scroll">
-        {stored.about && <p className="flow-panel-note">{stored.about}</p>}
         <StepSettings
           project={workflow.name}
           item={item}
@@ -136,6 +135,16 @@ export function StepView({
           }}
           onRevert={typed === null ? undefined : () => setTyped(null)}
           onChange={patch}
+          about={{
+            value: stored.about ?? "",
+            onSave: (about) =>
+              change((into) => {
+                const step = into.steps.find(({ id }) => id === stepId);
+                if (!step) return;
+                if (about) step.about = about;
+                else delete step.about;
+              }),
+          }}
           onDelete={() => {
             change((into) => removeStep(into, stepId));
             onClose();

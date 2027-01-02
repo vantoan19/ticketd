@@ -59,6 +59,10 @@ pub struct WorkflowStep {
     pub color: TicketTagColor,
     pub default: bool,
     pub start: bool,
+    /// What happens here, in one line.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub about: String,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub who: Option<StepWho>,
@@ -143,6 +147,8 @@ pub struct StepEntries {
     pub default: Option<bool>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub start: Option<bool>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub about: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub who: Option<StepWho>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
@@ -240,7 +246,7 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
     let mut stmt = connection.prepare_cached(
         "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
                 o.outcomes, COALESCE(o.only_outcomes, 0), m.who, COALESCE(m.says, ''),
-                COALESCE(m.always_asks, 0)
+                COALESCE(m.always_asks, 0), COALESCE(m.about, '')
          FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
          LEFT JOIN workflow_outcomes o ON o.status_id = s.id
          WHERE s.trashed = 0 AND (s.project_id IS NULL OR s.project_id IN (SELECT id FROM workflows)
@@ -277,6 +283,7 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
             who: read_who(row.get(9)?)?,
             says: row.get(10)?,
             always_asks: row.get(11)?,
+            about: row.get(12)?,
         });
     }
     Ok(workflows)
@@ -339,6 +346,7 @@ pub(super) fn virtual_steps() -> Vec<WorkflowStep> {
             outcomes: Vec::new(),
             only_outcomes: false,
             always_asks: false,
+            about: String::new(),
             who: None,
             says: String::new(),
             start: kind == Status::Todo,
@@ -616,8 +624,16 @@ pub(super) fn save_step(
             .map(|step| step.outcomes.clone())
             .unwrap_or_default(),
     };
+    let about = entries
+        .about
+        .clone()
+        .unwrap_or_else(|| current.map(|step| step.about.clone()).unwrap_or_default());
+    if about.len() > 64 * 1024 {
+        return Err(validation("a step description is at most 64 KB"));
+    }
     let mut next = WorkflowStep {
         id,
+        about,
         who: current.and_then(|step| step.who.clone()),
         says: current.map(|step| step.says.clone()).unwrap_or_default(),
         always_asks: entries
@@ -832,6 +848,9 @@ fn store_step_entries(
         old.outcomes != step.outcomes || old.only_outcomes != step.only_outcomes
     }) {
         outcomes::store(connection, &step.id, &step.outcomes, step.only_outcomes)?;
+    }
+    if old.map_or(!step.about.is_empty(), |old| old.about != step.about) {
+        super::step_about::store(connection, &step.id, &step.about)?;
     }
     let set = step.who.is_some() || !step.says.is_empty() || step.always_asks;
     if old.map_or(set, |old| {

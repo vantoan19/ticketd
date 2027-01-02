@@ -18,6 +18,7 @@ pub(crate) mod definitions;
 pub(crate) mod outcomes;
 mod placement;
 mod project;
+pub(crate) mod step_about;
 use definitions::{EVERYDAY, WorkflowWrite};
 pub(crate) use definitions::{EVERYDAY as EVERYDAY_ID, copy_step_id};
 pub use definitions::{
@@ -1881,6 +1882,7 @@ pub(crate) fn ticket_place(
                 outcomes: Vec::new(),
                 only_outcomes: false,
                 always_asks: false,
+                about: String::new(),
                 who: None,
                 says: String::new(),
             })

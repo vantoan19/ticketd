@@ -519,7 +519,7 @@ pub(super) fn owner_steps(
     let mut stmt = connection.prepare_cached(
         "SELECT s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
                 o.outcomes, COALESCE(o.only_outcomes, 0), m.who, COALESCE(m.says, ''),
-                COALESCE(m.always_asks, 0)
+                COALESCE(m.always_asks, 0), COALESCE(m.about, '')
            FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
            LEFT JOIN workflow_outcomes o ON o.status_id = s.id
           WHERE s.project_id IS ?1 AND s.trashed = 0
@@ -540,6 +540,7 @@ pub(super) fn owner_steps(
             who: definitions::read_who(row.get(8)?)?,
             says: row.get(9)?,
             always_asks: row.get(10)?,
+            about: row.get(11)?,
         });
     }
     Ok(steps)

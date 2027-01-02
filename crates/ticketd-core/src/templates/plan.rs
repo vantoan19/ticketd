@@ -20,7 +20,7 @@ use super::{
         TemplateExample, TemplateField, TemplateInstruction, TemplatePerson, TemplateTag,
         TemplateWho,
     },
-    refusal,
+    refusal, topics,
 };
 
 pub(super) struct Plan {
@@ -31,6 +31,7 @@ pub(super) struct Plan {
     pub placements: Vec<Placement>,
     pub tags: Vec<Tag>,
     pub instructions: Vec<Instruction>,
+    pub topics: Vec<topics::Fill>,
     pub new_types: Vec<String>,
     pub new_workflows: Vec<String>,
     pub new_agents: Vec<agents::NewAgent>,
@@ -82,6 +83,7 @@ struct Planner<'a> {
     new_types: Vec<String>,
     new_workflows: Vec<String>,
     placements: Vec<Placement>,
+    topics: Vec<topics::Fill>,
     /// The Agents of yours and of the template, by name.
     agents: BTreeMap<String, String>,
     new_agents: Vec<agents::NewAgent>,
@@ -260,7 +262,6 @@ impl Planner<'_> {
                         });
                     }
                 }
-                let named = format!("{} / {}", workflow.name, step.name);
                 let who = match &step.who {
                     Some(TemplateWho::Person(person)) => Some(match person {
                         TemplatePerson::You => StepWho::You,
@@ -284,6 +285,7 @@ impl Planner<'_> {
                         color: step.color,
                         default: Some(step.default),
                         start: Some(step.start),
+                        about: step.about.clone(),
                         outcomes: Some(outcomes),
                         only_outcomes: Some(step.only_outcomes),
                         always_asks: step.always_asks,
@@ -294,14 +296,6 @@ impl Planner<'_> {
                         },
                     },
                 });
-                if step.about.is_some() {
-                    note(
-                        &mut self.unavailable,
-                        TemplatePart::Workflows,
-                        &named,
-                        "Step descriptions are unavailable",
-                    );
-                }
             }
             note(
                 &mut self.added,
@@ -675,6 +669,7 @@ impl Planner<'_> {
             && !matches!(guide.source, EffectiveGuideSource::ProjectNone { .. });
         let mut selected = false;
         let mut instructions = Vec::new();
+        let mut of_topics = Vec::new();
         for named in &self.template.instructions {
             if let Some(target) = &named.read_for
                 && !matches!(name_key(target).as_str(), "every ticket" | "all")
@@ -700,6 +695,10 @@ impl Planner<'_> {
                 }
                 continue;
             }
+            if let Some(topic) = topics::named(&named.name) {
+                of_topics.push((topic, named));
+                continue;
+            }
             if titles.contains(&name_key(&named.name)) {
                 note(
                     &mut self.existing,
@@ -722,6 +721,17 @@ impl Planner<'_> {
                 serde_json::to_value(&instruction)?,
             );
             instructions.push(instruction);
+        }
+        let topics::Planned { fills, lines } =
+            topics::plan(self.workspace, self.scope, &of_topics)?;
+        self.topics = fills;
+        for (name, line) in lines {
+            let (list, detail) = match line {
+                topics::Line::Added(detail) => (&mut self.added, detail),
+                topics::Line::Existing(reason) => (&mut self.existing, reason.into()),
+                topics::Line::Kept(detail) => (&mut self.unavailable, detail),
+            };
+            note(list, TemplatePart::Instructions, &name, detail);
         }
         Ok(instructions)
     }
@@ -793,6 +803,7 @@ pub(super) fn build(
         new_types: Vec::new(),
         new_workflows: Vec::new(),
         placements: Vec::new(),
+        topics: Vec::new(),
         agents: BTreeMap::new(),
         new_agents: Vec::new(),
     };
@@ -872,6 +883,7 @@ pub(super) fn build(
         placements: planner.placements,
         tags,
         instructions,
+        topics: planner.topics,
         new_types: planner.new_types,
         new_workflows: planner.new_workflows,
         new_agents: planner.new_agents,
