@@ -13,39 +13,17 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip } from "@/components/ui/tooltip";
 import type { Agent } from "@/features/agents/client";
 import { agentsRead } from "@/features/agents/reads-boot";
+import {
+  stepStartId,
+  useStepName,
+  useStepProjects,
+} from "@/features/automations/step-names";
 import { AutomationNavigation } from "@/features/automations/navigation";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
-import { projectsRead } from "@/features/tickets/ticket-workspace-reads";
 import { accessLabel } from "@/features/workflow/step-starts";
 import { WorkflowNavigation } from "@/features/workflow/navigation";
 import type { StepAutomation } from "@/lib/api/steps";
 import { useRead } from "@/lib/workspace-reads";
-import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
-
-/** The ID by which the Automations page opens a step's start. */
-export const stepStartId = (step: StepAutomation) => `step:${step.step_id}`;
-
-/** The Project whose copy of a workflow this is; none for the Workspace's. */
-function useStepProjects() {
-  const setup = useWorkflowSetup().value;
-  const projects = useRead(projectsRead, undefined).value;
-  return (workflowId: string) => {
-    const project = setup?.workflows.find(
-      ({ id }) => id === workflowId,
-    )?.project_id;
-    return project
-      ? { id: project, name: projects?.find((p) => p.id === project)?.name }
-      : undefined;
-  };
-}
-
-export function useStepName() {
-  const project = useStepProjects();
-  return (step: StepAutomation) => {
-    const own = project(step.workflow_id)?.name;
-    return `${step.workflow}${own ? ` (${own})` : ""}: ${step.step}`;
-  };
-}
 
 export function StepStartsList({
   steps,
@@ -63,45 +41,46 @@ export function StepStartsList({
   const name = useStepName();
   if (!steps.length) return null;
   return (
-    <Disclosure
-      className="auto-step-starts"
-      label="From workflows"
-      count={steps.length}
-      open={open}
-      onOpenChange={onOpenChange}
-    >
-      <ul className="chat-rows" aria-label="Automations from workflows">
-        {steps.map((step) => (
-          <li key={step.step_id}>
-            <Item asChild variant="navigator">
-              <button
-                type="button"
-                className="chat-row"
-                data-off={!step.on || undefined}
-                aria-current={
-                  selected === stepStartId(step) ? "true" : undefined
-                }
-                onClick={() => onOpen(stepStartId(step))}
-              >
-                <span className="chat-row-mark">
-                  <DesktopIcon name="Workflow" size={15} />
-                </span>
-                <Tooltip overflowOnly content={name(step)}>
-                  <span className="chat-row-title">{name(step)}</span>
-                </Tooltip>
-                <span className="chat-row-time" />
-                <span className="chat-row-sub">
-                  <span>{`Status → ${step.step}`}</span>
-                  <span className="mgmt-automation-state">
-                    {step.on ? "On" : "Off"}
+    <div className="auto-step-starts">
+      <Disclosure
+        label="From workflows"
+        count={steps.length}
+        open={open}
+        onOpenChange={onOpenChange}
+      >
+        <ul className="chat-rows" aria-label="Automations from workflows">
+          {steps.map((step) => (
+            <li key={step.step_id}>
+              <Item asChild variant="navigator">
+                <button
+                  type="button"
+                  className="chat-row"
+                  data-off={!step.on || undefined}
+                  aria-current={
+                    selected === stepStartId(step) ? "true" : undefined
+                  }
+                  onClick={() => onOpen(stepStartId(step))}
+                >
+                  <span className="chat-row-mark">
+                    <DesktopIcon name="Workflow" size={15} />
                   </span>
-                </span>
-              </button>
-            </Item>
-          </li>
-        ))}
-      </ul>
-    </Disclosure>
+                  <Tooltip overflowOnly content={name(step)}>
+                    <span className="chat-row-title">{name(step)}</span>
+                  </Tooltip>
+                  <span className="chat-row-time" />
+                  <span className="chat-row-sub">
+                    <span>{`Status → ${step.step}`}</span>
+                    <span className="mgmt-automation-state">
+                      {step.on ? "On" : "Off"}
+                    </span>
+                  </span>
+                </button>
+              </Item>
+            </li>
+          ))}
+        </ul>
+      </Disclosure>
+    </div>
   );
 }
 

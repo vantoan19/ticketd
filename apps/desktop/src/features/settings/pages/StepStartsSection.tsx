@@ -3,12 +3,15 @@ import { Disclosure } from "@/components/ui/disclosure";
 import { Switch } from "@/components/ui/switch";
 import { agentsRead } from "@/features/agents/reads-boot";
 import type { Agent } from "@/features/agents/client";
-import { useStepName } from "@/features/automations/StepStarts";
+import { useStepName } from "@/features/automations/step-names";
 import {
   SettingsList,
   SettingsRow,
 } from "@/features/settings/layout/SettingsList";
-import { accessLabel, useStepAutomations } from "@/features/workflow/step-starts";
+import {
+  accessLabel,
+  useStepAutomations,
+} from "@/features/workflow/step-starts";
 import { useStepSwitch } from "@/features/workflow/use-step-switch";
 import { useRead } from "@/lib/workspace-reads";
 

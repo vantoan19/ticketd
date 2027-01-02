@@ -29,7 +29,6 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type {
   OutcomeStepEntries,
   StepOwnerEntries,
-  StepWho,
 } from "@/lib/api/workflow-contract";
 import { AutomationNavigation } from "@/features/automations/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
@@ -55,7 +54,10 @@ export function StepWhoSettings({
   save,
 }: {
   step: StepOwnerEntries &
-    OutcomeStepEntries & { id?: string | undefined; kind?: TicketStatus };
+    OutcomeStepEntries & {
+      id?: string | null | undefined;
+      kind?: TicketStatus;
+    };
   busy: boolean;
   /** The Project whose steps are shown; none for the Workspace's. */
   project?: Project | undefined;

@@ -444,7 +444,7 @@ export function NamedWorkflowEditor({
               who={step.who}
               agents={agents}
               holder={incomingHolder(step, steps, routes)}
-              off={off.has(step.id)}
+              off={off.has(step.key)}
             />
           </>
         ) : (

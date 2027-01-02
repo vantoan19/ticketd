@@ -87,8 +87,8 @@ import { AllRunsList } from "@/features/automations/RunsList";
 import {
   StepStartPane,
   StepStartsList,
-  stepStartId,
 } from "@/features/automations/StepStarts";
+import { stepStartId } from "@/features/automations/step-names";
 import { useStepAutomations } from "@/features/workflow/step-starts";
 import { useStepSwitch } from "@/features/workflow/use-step-switch";
 import { LoadingRows } from "@/components/ui/loading-rows";
