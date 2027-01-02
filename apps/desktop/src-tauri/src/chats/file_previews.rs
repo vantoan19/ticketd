@@ -517,7 +517,9 @@ impl Chats {
                     id,
                     revision,
                 } => {
-                    self.check_managed_comment_source(workspace, id, revision)?;
+                    self.workspace()?
+                        .check_attachment_selection_revision(workspace, id, revision)
+                        .map_err(|error| comment_changed(error.to_string()))?;
                 }
             }
         }
