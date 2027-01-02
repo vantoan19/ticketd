@@ -24,6 +24,26 @@ export const outcomeSchema = g.object({
 });
 export type OutcomeTarget = Infer<typeof outcomeTargetSchema>;
 export type Outcome = Infer<typeof outcomeSchema>;
+const stepAccessSchema = g.enum(["read", "check", "edit"]);
+const stepWhoSchema = g.discriminatedUnion("kind", [
+  g.object({ kind: g.literal("you") }),
+  g.object({ kind: g.literal("holder") }),
+  g.object({ kind: g.literal("nobody") }),
+  g.object({
+    kind: g.literal("agent"),
+    agent: g.string(),
+    starts: g.enum(["by_hand", "by_itself"]),
+    access: stepAccessSchema,
+    asks_for: stepAccessSchema.optional(),
+  }),
+]);
+
+export type StepWho = Infer<typeof stepWhoSchema>;
+export type StepOwnerEntries = {
+  who?: StepWho | undefined;
+  says?: string | undefined;
+};
+
 export type OutcomeStepEntries = {
   outcomes?: Outcome[] | undefined;
   only_outcomes?: boolean | undefined;
@@ -33,6 +53,8 @@ export const workflowStepSchema = lazySchema(() =>
   statusChoiceSchema.extend({
     default: g.boolean(),
     start: g.boolean(),
+    who: stepWhoSchema.optional(),
+    says: g.string().optional(),
     outcomes: g.array(outcomeSchema).optional(),
     only_outcomes: g.boolean().optional(),
   }),
@@ -45,15 +67,20 @@ export const workflowSchema = lazySchema(() =>
     steps: g.array(workflowStepSchema),
   }),
 );
-export const waySchema = lazySchema(() =>
+export const resolvedWorkflowOutcomeSchema = lazySchema(() =>
   g.object({
     outcome: g.string(),
     name: g.string(),
     to: statusChoiceSchema,
     way: g.enum(["on", "back", "pause", "end"]),
     instead: g.boolean(),
-    basis: g.string(),
   }),
+);
+export type ResolvedWorkflowOutcome = Infer<
+  typeof resolvedWorkflowOutcomeSchema
+>;
+export const waySchema = lazySchema(() =>
+  resolvedWorkflowOutcomeSchema.extend({ basis: g.string() }),
 );
 export type Way = Infer<typeof waySchema>;
 

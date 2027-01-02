@@ -23,13 +23,16 @@ import { WorkflowMenu, type WorkflowAction } from "./WorkflowMenu";
 import { WorkflowUsage, WorkflowUsageDetails } from "./WorkflowUsage";
 import { WorkflowName } from "./WorkflowName";
 import { FieldsStudio } from "./FieldsStudio";
-import { NamedWorkflowEditor } from "./NamedWorkflowEditor";
+import {
+  NamedWorkflowEditor,
+  type WorkflowEditorView,
+} from "./NamedWorkflowEditor";
 import { NewWorkflowDialog } from "./NewWorkflowDialog";
 import { WorkflowSetupReview } from "./WorkflowSetupReview";
 import { useWorkflowChange, type SetupOperation } from "./use-workflow-change";
 import { ProjectWorkflowDirectory } from "./ProjectWorkflowDirectory";
 import { ProjectWorkflowScopeDialog } from "./ProjectWorkflowScopeDialog";
-import { StatusFlow, type WorkflowView } from "./StatusFlow";
+import { StatusFlow } from "./StatusFlow";
 import { EVERYDAY, WorkflowDirectory } from "./WorkflowDirectory";
 import { WorkflowScopePicker } from "./WorkflowScopePicker";
 import type {
@@ -68,7 +71,10 @@ export function SettingsWorkflow({
   const shell = useRef<HTMLDivElement>(null);
   const returnScroll = useRef(0);
   const everydayOpener = useRef<HTMLButtonElement>(null);
-  const [view, setView] = useState<WorkflowView>("board");
+  const [namedView, setNamedView] = useState<WorkflowEditorView>();
+  const [graphFits, setGraphFits] = useState(true);
+  const [trial, setTrial] = useState(false);
+  const tryButton = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const opening = useRef(!!initialDestination);
   const [returningId, setReturningId] = useState<string>();
@@ -83,13 +89,16 @@ export function SettingsWorkflow({
     operation?: SetupOperation;
   }>();
   const workflows = setup?.workflows ?? [];
-  const destinationProject = initialDestination?.id
-    ? workflows.find(({ id }) => id === initialDestination.id)?.project_id
-    : null;
+  const destinationProject =
+    initialDestination?.projectId !== undefined
+      ? initialDestination.projectId
+      : (workflows.find(({ id }) => id === initialDestination?.id)
+          ?.project_id ?? null);
   const effectiveProjectId =
     projectId === undefined ? destinationProject : projectId;
   const project = active.find(({ id }) => id === effectiveProjectId);
   const workspaceWorkflows = tab === "statuses" && !project;
+
   const [namedId, setNamedId] = useState(initialDestination?.id);
   const [dialog, setDialog] = useState<WorkflowDialog>();
   const [adding, setAdding] = useState(false);
@@ -105,6 +114,14 @@ export function SettingsWorkflow({
         )
       : undefined;
   const everyday = workspaceWorkflows && everydayOpen && !named;
+  const legacyHasRoutes = (
+    project
+      ? setup?.project_steps?.[project.id]
+      : workflows.find(({ id }) => id === EVERYDAY_WORKFLOW_ID)?.steps
+  )?.some(({ outcomes }) => outcomes?.length);
+  const editorView =
+    namedView ??
+    (named || legacyHasRoutes ? (graphFits ? "graph" : "list") : "board");
   const directory = workspaceWorkflows && !named && !everydayOpen;
   const projectDirectory =
     tab === "statuses" &&
@@ -287,6 +304,9 @@ export function SettingsWorkflow({
   }
 
   function openEditor(id: string, last?: StatusReference) {
+    setNamedView(undefined);
+    setTrial(false);
+    setGraphFits(true);
     returnScroll.current =
       shell.current?.closest<HTMLElement>(".settings-page")?.scrollTop ?? 0;
     opening.current = true;
@@ -366,6 +386,7 @@ export function SettingsWorkflow({
               setEverydayOpen(false);
               setKeptOpen(false);
               setNamedId(undefined);
+              setTrial(false);
               setAdding(false);
             },
           },
@@ -380,6 +401,18 @@ export function SettingsWorkflow({
                   projects={projects}
                   total={totalFor(named.id)}
                 />
+              )}
+              {named.steps.some(({ start }) => start) && (
+                <Button
+                  ref={tryButton}
+                  variant="outline"
+                  size="sm"
+                  aria-label="Try it"
+                  aria-pressed={trial}
+                  onClick={() => setTrial(!trial)}
+                >
+                  <DesktopIcon name="Play" size={14} /> Try it
+                </Button>
               )}
               {project ? (
                 named.project_id === project.id && named.copy_of ? (
@@ -465,15 +498,33 @@ export function SettingsWorkflow({
           />
         }
         headerAction={
-          everyday || named ? (
+          named || everyday || keptOpen ? (
             <SegmentedControl
               aria-label="Workflow view"
               variant="section"
-              value={view}
-              onValueChange={setView}
+              value={editorView}
+              onValueChange={setNamedView}
               options={[
-                { value: "list", label: "List" },
-                { value: "board", label: "Board" },
+                {
+                  value: "graph",
+                  label: "Graph",
+                  icon: <DesktopIcon name="Workflow" />,
+                },
+                {
+                  value: "focus",
+                  label: "Focus",
+                  icon: <DesktopIcon name="Scan" />,
+                },
+                {
+                  value: "list",
+                  label: "List",
+                  icon: <DesktopIcon name="List" />,
+                },
+                {
+                  value: "board",
+                  label: "Board",
+                  icon: <DesktopIcon name="Columns3" />,
+                },
               ]}
             />
           ) : (
@@ -537,8 +588,22 @@ export function SettingsWorkflow({
             projects={projects}
             counts={counts?.steps}
             countScope={project?.name}
+            countProject={project?.id ?? named.project_id}
             scopePending={!!scope}
-            view={view}
+            view={editorView}
+            onGraphFit={setGraphFits}
+            trial={trial}
+            setTrial={setTrial}
+            tryButton={tryButton}
+            routes={setup?.routes ?? {}}
+            exampleType={setup?.ticket_types.find(({ id }) =>
+              setup.follows.some(
+                (follow) =>
+                  follow.ticket_type_id === id &&
+                  follow.project_id === (project?.id ?? null) &&
+                  follow.workflow_id === named.id,
+              ),
+            )}
             adding={adding}
             onAdding={setAdding}
             operation={{ ...operation, apply: scopedApply }}
@@ -554,7 +619,9 @@ export function SettingsWorkflow({
               key={project?.id ?? "workspace"}
               project={project}
               projects={projects}
-              view={everyday ? view : "board"}
+              view={everyday || keptOpen ? editorView : "board"}
+              onGraphFit={setGraphFits}
+              opened={everyday ? initialDestination?.step : undefined}
               initialIntent={project ? undefined : workspaceStatusEdit}
               onIntentConsumed={
                 project

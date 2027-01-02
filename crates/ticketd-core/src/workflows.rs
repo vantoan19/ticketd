@@ -21,9 +21,9 @@ use definitions::{EVERYDAY, WorkflowWrite};
 pub(crate) use definitions::{EVERYDAY as EVERYDAY_ID, copy_step_id};
 pub use definitions::{MappingGroup, StatusChoice, StepEntries, Workflow, WorkflowStep};
 pub use outcomes::{
-    DecisionKind, OutcomeWay, TakeWorkflowOutcome, VisitChange, WorkflowDecision,
-    WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowResultOrigin,
-    WorkflowVisit, WorkflowWay,
+    DecisionKind, OutcomeWay, ResolvedWorkflowOutcome, TakeWorkflowOutcome, VisitChange,
+    WorkflowDecision, WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget,
+    WorkflowResultOrigin, WorkflowVisit, WorkflowWay,
 };
 pub(crate) use project::first_copy_record;
 pub use project::{ProjectTypeChoice, ProjectWorkflowEdit, WorkflowFollow};
@@ -206,6 +206,10 @@ pub struct WorkflowSetup {
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_steps: BTreeMap<String, Vec<WorkflowStep>>,
+    /// Effective outcomes by source step, for the Settings views and trial.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub routes: BTreeMap<String, Vec<ResolvedWorkflowOutcome>>,
     #[serde(default)]
     pub follows: Vec<WorkflowFollow>,
 }
@@ -563,11 +567,19 @@ pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
                 .retain(|tag| winning.get(tag) == Some(&kind.id));
         }
     }
+    let routes = outcomes::setup_routes(
+        connection,
+        definitions
+            .values()
+            .filter(|stored| !stored.trashed)
+            .map(|stored| &stored.workflow),
+    )?;
     Ok(WorkflowSetup {
         follows,
         ticket_types,
         workflows: definitions::ordered_live(definitions),
         project_steps,
+        routes,
         deleted_ticket_types: deleted
             .into_iter()
             .map(|stored| TicketTypeName {
