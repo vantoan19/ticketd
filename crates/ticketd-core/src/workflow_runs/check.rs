@@ -449,6 +449,7 @@ impl Weighed {
         activity: &str,
     ) -> Result<(), Error> {
         let result = WorkflowResultOrigin {
+            waited: None,
             id: self.way.outcome.clone(),
             name: self.way.name.clone(),
             kind: Some(DecisionKind::Outcome),
