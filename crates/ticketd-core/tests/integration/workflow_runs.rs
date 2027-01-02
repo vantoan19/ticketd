@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use ticketd_core::{
     AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter,
-    ChatObservation, EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep,
-    StartedBy, Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice,
-    TicketPatch, TicketTagColor, Workspace,
+    ChatObservation, ChatTurnState, EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith,
+    Standing, StartStep, StartedBy, Status, StepOutcome, StepStarted, TakeWorkflowOutcome,
+    Template, TemplateChoice, TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -782,6 +782,19 @@ fn worked_to_done() -> (Fixture, PathBuf) {
     f.workspace
         .advance_automation_run(&run, Some(StepOutcome::Completed))
         .unwrap();
+    f.workspace
+        .record_chat_observations(
+            &start.chat_id,
+            vec![ChatObservation::TurnEnded {
+                turn_id: "turn-1".into(),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            }],
+        )
+        .unwrap();
     assert_eq!(
         f.workspace.show_ticket(&f.ticket).unwrap().status,
         Status::Done
@@ -843,12 +856,8 @@ fn a_restored_workspace_starts_a_ticket_in_a_folder_of_its_own() {
     let StepStarted::Runs { run, .. } = f.workspace.start_step("again", &request).unwrap() else {
         panic!("a run starts");
     };
-    let start = match f.begin(&run) {
-        RunAction::RunAgent(start) => start,
-        other => panic!(
-            "the Agent is to be run, got {other:?}: {:?}",
-            f.workspace.step_states(std::slice::from_ref(&f.ticket))
-        ),
+    let RunAction::RunAgent(start) = f.begin(&run) else {
+        panic!("the Agent is to be run");
     };
 
     let own = PathBuf::from(f.workspace.chat(&start.chat_id).unwrap().execution_folder);
