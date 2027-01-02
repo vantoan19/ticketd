@@ -7,6 +7,7 @@
 mod api;
 mod credentials;
 mod gh;
+mod pull_request_changes;
 mod pull_requests;
 pub(crate) use pull_requests::HOST as PULL_REQUEST_HOST;
 mod transport;

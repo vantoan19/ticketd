@@ -315,6 +315,62 @@ test("Send hands off once, and never as an ordinary message", async () => {
   expect(ordinary).not.toHaveBeenCalled();
 });
 
+test("a picked handoff keeps anchored comments for ordinary Send", async () => {
+  const { user, box, pickReviewer, sendHandover, ordinary, write, enter } =
+    await open();
+  const comment = {
+    source: "src/retry.ts:4",
+    text: "Keep the original retry key.",
+    record: null,
+    code: {
+      lineText: "charge(retryKey);",
+      location: {
+        source: { kind: "file", path: "src/retry.ts" },
+        path: "src/retry.ts",
+        revision: "viewed-revision",
+        line: 4,
+        side: "new",
+      },
+      recipient: null,
+    },
+  } as const;
+  try {
+    await pickReviewer();
+    act(() => addQuote("c1", comment));
+    write(WORDS);
+    const send = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Send",
+    });
+    await waitFor(() => expect(send.disabled).toBe(false));
+    enter();
+    expect(
+      await screen.findByText(/cancel the handoff and send them in this Chat/),
+    ).toBeTruthy();
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(sendHandover).not.toHaveBeenCalled();
+    expect(box().value).toBe(WORDS);
+    expect(
+      within(screen.getByRole("list", { name: "Quotes" })).getByText(
+        comment.text,
+      ),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Stay with Builder" }));
+    await waitFor(() => expect(line(/takes over/)).toBeNull());
+    enter();
+    await waitFor(() => expect(box().value).toBe(""));
+    expect(ordinary).toHaveBeenCalledOnce();
+    expect(ordinary.mock.calls[0]?.[1]).toContain(comment.text);
+    expect(ordinary.mock.calls[0]?.[8]).toMatchObject({
+      action: "send",
+      lines: [comment.code],
+    });
+    expect(sendHandover).not.toHaveBeenCalled();
+  } finally {
+    act(() => clearQuotes("c1"));
+  }
+});
+
 test.each(["picked", "waiting"] as const)(
   "Design comments cannot take over Send while a handoff is %s",
   async (phase) => {

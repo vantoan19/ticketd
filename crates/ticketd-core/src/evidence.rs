@@ -544,6 +544,24 @@ impl Workspace {
         })
     }
 
+    /// One evidence item, bounded to the Ticket that owns it.
+    pub fn ticket_evidence(&self, reference: &str, id: &str) -> Result<Option<Evidence>, Error> {
+        self.read(|_| {
+            let ticket = relationships::id(&self.connection, reference)?;
+            self.connection
+                .query_row(
+                    &format!(
+                        "SELECT {} FROM evidence e WHERE ticket_id=?1 AND id=?2",
+                        columns()
+                    ),
+                    params![ticket, id],
+                    row,
+                )
+                .optional()
+                .map_err(Into::into)
+        })
+    }
+
     fn evidence_page_for_ticket(
         &self,
         ticket: &str,

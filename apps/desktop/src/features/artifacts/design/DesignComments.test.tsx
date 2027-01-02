@@ -1043,7 +1043,7 @@ describe("comments on a Design", () => {
     });
   });
 
-  it("sends what waits with the Send of the Chat's own box, words or none", async () => {
+  it("keeps Design comments waiting while the Chat sends its line comments", async () => {
     const at = backend([waits({})]);
     mocked = true;
     const box = new ComposerDraft(NO_ATTACHMENTS);
@@ -1054,19 +1054,21 @@ describe("comments on a Design", () => {
       versionId: "v",
       title: "Checkout",
     });
-    render(
+    const composer = (hasLineComments: boolean) => (
       <TestReads>
         <Composer
           draft={box}
           placeholder="Message"
+          hasLineComments={hasLineComments}
           controls={(text, hasAttachments) => ({
             send: "send",
             enabled: text.trim() !== "" || hasAttachments,
           })}
           onSend={onSend}
         />
-      </TestReads>,
+      </TestReads>
     );
+    const { rerender } = render(composer(true));
     const tray = await screen.findByRole("group", {
       name: "Comments on Checkout",
     });
@@ -1078,6 +1080,13 @@ describe("comments on a Design", () => {
     });
     await waitFor(() => expect(send.disabled).toBe(false));
     fireEvent.click(send);
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("", []));
+    expect(at.sent("design_send")).toHaveLength(0);
+    expect(tray.textContent).toContain(`Make it wider ${place.words}`);
+
+    rerender(composer(false));
+    await waitFor(() => expect(send.disabled).toBe(false));
+    fireEvent.click(send);
 
     await waitFor(() => expect(at.sent("design_send")).toHaveLength(1));
     expect(at.sent("design_send")[0]).toEqual({
@@ -1086,7 +1095,7 @@ describe("comments on a Design", () => {
         chat_id: "beside",
       }),
     });
-    expect(onSend).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
     stops();
   });
 

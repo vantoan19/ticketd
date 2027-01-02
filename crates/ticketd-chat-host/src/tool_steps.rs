@@ -18,6 +18,32 @@ pub struct ToolEvidence<'a> {
 
 pub type StepReader = for<'a> fn(ToolEvidence<'a>) -> Vec<ToolStep>;
 
+/// The action named by a known browser tool, independent of MCP name spelling.
+pub fn browser_tool_action(name: &str) -> Option<&str> {
+    let qualified = name
+        .strip_prefix("mcp__")
+        .and_then(|name| name.split_once("__"))
+        .or_else(|| name.split_once('.'));
+    match qualified {
+        Some((
+            "playwright" | "chrome-devtools" | "browser-use" | "browser_use" | "browser",
+            action,
+        )) => Some(action),
+        None if matches!(
+            name,
+            "browser_click"
+                | "browser_navigate"
+                | "open_browser"
+                | "browser_resize"
+                | "browser_take_screenshot"
+        ) =>
+        {
+            Some(name)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolStep {
     pub action: StepAction,

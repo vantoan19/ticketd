@@ -58,6 +58,7 @@ pub(super) struct Options {
     pub output_poll: Duration,
     /// What `inspect` reported, shared by every bridge the adapter starts.
     pub inspected: Inspected,
+    pub pictures: crate::step_pictures::Pictures,
 }
 
 /// What `inspect` reported about an executable, by its path, size and modified time:
@@ -72,6 +73,7 @@ impl Default for Options {
             close_timeout: ADAPTER_CLOSE_TIMEOUT,
             output_poll: Duration::from_secs(1),
             inspected: Inspected::default(),
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 }
@@ -705,6 +707,12 @@ impl Connection {
                 &payload,
             )]);
         }
+        if name == "tool_result"
+            && event.get("pictures").is_some()
+            && event["generation"] != self.wire.generation().0
+        {
+            return Applied::default();
+        }
         let id = event["id"].as_str().unwrap_or_default();
         let by_id = |command: &str, _: &Kind| command == id;
         match name {
@@ -1304,7 +1312,9 @@ pub(super) async fn open_over(
     claude: &Path,
     options: Options,
 ) -> Result<OpenedRuntime, Problem> {
+    let pictures = options.pictures.session(request.chat_id.clone());
     let (connection, events) = Connection::start(io, request.generation, options);
+    connection.state().session.set_pictures(pictures);
     match connection.open_session(request, claude).await {
         Ok(capabilities) => Ok(OpenedRuntime {
             runtime: Arc::new(ClaudeRuntime { connection }),

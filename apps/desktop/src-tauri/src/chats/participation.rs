@@ -11,8 +11,9 @@ use ticketd_core::{
 };
 
 use super::{
-    AttachmentInput, ChatFailure, Chats, Created, LinkKind, LinkRef, MAX_BACKUP_FILE_BYTES,
-    NewChatInput, Outcome, RESTORING_WORKSPACE, blocking, failed, lock, managed_chat_folders,
+    AttachmentInput, ChatFailure, Chats, CommentSendGuard, Created, LinkKind, LinkRef,
+    MAX_BACKUP_FILE_BYTES, NewChatInput, Outcome, RESTORING_WORKSPACE, blocking, failed, lock,
+    managed_chat_folders,
 };
 use crate::chat_view::WORK_ON_LEAD;
 
@@ -89,6 +90,7 @@ pub(super) enum Follows {
         chat_id: String,
         agent_id: String,
         excluded: Vec<String>,
+        comment_guard: Option<CommentSendGuard>,
     },
     Ticket {
         ticket_id: String,
@@ -389,7 +391,11 @@ impl Chats {
     /// Continues a Chat with an Agent on another Chat app: a new Chat in the same
     /// folder with the same linked records, whose first message is this one. The
     /// earlier Chat is only read.
-    pub async fn continue_with(self: &Arc<Self>, input: ContinueChatInput) -> Outcome<Created> {
+    pub async fn continue_with(
+        self: &Arc<Self>,
+        input: ContinueChatInput,
+        comment_guard: Option<CommentSendGuard>,
+    ) -> Outcome<Created> {
         let chats = Arc::clone(self);
         let (new, follows) = blocking(move || -> Outcome<_> {
             let workspace = chats.workspace()?;
@@ -427,6 +433,7 @@ impl Chats {
                 chat_id: earlier.id,
                 agent_id: agent.id,
                 excluded: input.excluded,
+                comment_guard,
             };
             Ok((new, follows))
         })

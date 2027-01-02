@@ -49,14 +49,26 @@ pub struct ChatAttachment {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// In-memory input to the shared attachment preview stages. PDF bytes travel separately.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatAttachmentPreview {
-    Image { src: String },
+    Image {
+        src: String,
+    },
     Pdf,
-    Html { text: String },
-    Svg { text: String },
-    Text { text: String },
+    Html {
+        text: String,
+    },
+    Svg {
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+    View {
+        #[cfg_attr(feature = "desktop-bindings", ts(type = "unknown"))]
+        view: super::files::ChatLocalFilePreview,
+    },
     Unsupported,
 }
 
@@ -445,23 +457,90 @@ impl Workspace {
         chat_id: &str,
         id: &str,
     ) -> Result<ChatAttachmentPreview, Error> {
-        self.with_chat_attachment_blob(chat_id, id, |name, media_type, mut blob| {
-            let size = blob.len();
-            if size as u64 > attachment_previews::PDF_PREVIEW_BYTES {
-                return Ok(ChatAttachmentPreview::Unsupported);
+        enum PreviewRead {
+            Known(ChatAttachmentPreview),
+            Local { name: String, bytes: Vec<u8> },
+            Content(ChatAttachmentContent),
+        }
+
+        let preview =
+            self.with_chat_attachment_blob(chat_id, id, |name, media_type, mut blob| {
+                let size = blob.len();
+                let path = Path::new(&name);
+                let extension = path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                if matches!(
+                    extension.as_str(),
+                    "xlsx"
+                        | "xlsm"
+                        | "pptx"
+                        | "pptm"
+                        | "csv"
+                        | "tsv"
+                        | "docx"
+                        | "doc"
+                        | "heic"
+                        | "heif"
+                        | "zip"
+                ) {
+                    if size as u64 > super::files::local_preview_limit(path) {
+                        return Ok(PreviewRead::Known(ChatAttachmentPreview::Unsupported));
+                    }
+                    return Ok(PreviewRead::Local {
+                        name,
+                        bytes: read_blob(blob)?,
+                    });
+                }
+                if size as u64 > attachment_previews::PDF_PREVIEW_BYTES {
+                    return Ok(PreviewRead::Known(ChatAttachmentPreview::Unsupported));
+                }
+                let image =
+                    supported_image(&media_type) && size as u64 <= super::files::LOCAL_IMAGE_BYTES;
+                if !image && looks_like_pdf(&mut blob, size)? {
+                    return Ok(PreviewRead::Known(ChatAttachmentPreview::Pdf));
+                }
+                Ok(PreviewRead::Content(ChatAttachmentContent {
+                    name,
+                    media_type,
+                    bytes: read_blob(blob)?,
+                }))
+            })?;
+        Ok(match preview {
+            PreviewRead::Known(preview) => preview,
+            PreviewRead::Content(content) => content.preview(),
+            PreviewRead::Local { name, bytes } => {
+                use super::ChatLocalFilePreview;
+                let view = if attachment_previews::is_zip_name(&name) {
+                    match super::read_zip_listing(&bytes) {
+                        Ok(entries) => ChatLocalFilePreview::Archive { entries },
+                        Err(reason) => ChatLocalFilePreview::Unreadable { reason },
+                    }
+                } else {
+                    super::files::preview_local_bytes(Path::new(&name), bytes)
+                };
+                ChatAttachmentPreview::View { view }
             }
-            let image =
-                supported_image(&media_type) && size as u64 <= super::files::LOCAL_IMAGE_BYTES;
-            if !image && looks_like_pdf(&mut blob, size)? {
-                return Ok(ChatAttachmentPreview::Pdf);
-            }
-            Ok(ChatAttachmentContent {
-                name,
-                media_type,
-                bytes: read_blob(blob)?,
-            }
-            .preview())
         })
+    }
+
+    pub fn chat_attachment_zip_entry(
+        &self,
+        chat_id: &str,
+        id: &str,
+        entry: &str,
+    ) -> Result<super::ChatLocalFilePreview, Error> {
+        let bytes = self.with_chat_attachment_blob(chat_id, id, |name, _, blob| {
+            if !attachment_previews::is_zip_name(&name)
+                || blob.len() as u64 > super::files::local_preview_limit(Path::new(&name))
+            {
+                return Err(invalid("This attachment is not a previewable ZIP archive."));
+            }
+            read_blob(blob)
+        })?;
+        Ok(super::read_zip_entry(&bytes, entry))
     }
 
     /// The bounded PDF snapshot for the desktop's binary preview response.

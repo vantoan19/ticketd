@@ -9,9 +9,8 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Plus, RefreshCw, X } from "@/lib/icons";
+import { MessageSquarePlus } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
 import {
   highlightedCode,
   useSyntaxHighlighting,
@@ -19,37 +18,22 @@ import {
 import { attachQuietScroll } from "@/features/tickets/detail-scroll";
 import { plural } from "@/lib/format";
 import { useChatClient, type ChatClient, type ChatFileDiff } from "./client";
-import {
-  addReviewComment,
-  removeReviewComment,
-  useDiffReviewComments,
-  type DiffReviewComment,
-  type DiffReviewSide,
-} from "./diff-review-drafts";
-import { addQuote } from "./quotes";
+import { addQuote, useQuotes } from "./quotes";
+import { languageOf } from "@/features/markdown/code-language";
+import { useLineCommentRecipient } from "./line-comment-rows";
 import "./diff-review.css";
 
+type DiffReviewSide = "old" | "new";
+
 const prefix = { context: " ", add: "+", remove: "-" } as const;
-const languages = new Map([
-  ["ts", "typescript"],
-  ["tsx", "typescript"],
-  ["js", "javascript"],
-  ["jsx", "javascript"],
-  ["mjs", "javascript"],
-  ["cjs", "javascript"],
-  ["rs", "rust"],
-  ["py", "python"],
-  ["md", "markdown"],
-  ["sh", "bash"],
-  ["html", "xml"],
-  ["svg", "xml"],
-]);
 
 type OpenDraft = {
   line: number;
   side: DiffReviewSide;
   lineText: string;
   hunkKey: string;
+  revision: string;
+  recipient: string | null;
   body: string;
 };
 
@@ -80,6 +64,14 @@ function DiffCommentDraftForm({
   onQuote: () => void;
 }) {
   const [body, setBody] = useState(openDraft.body);
+  const [failed, setFailed] = useState(false);
+  const submit = () => {
+    try {
+      onCommit(body);
+    } catch {
+      setFailed(true);
+    }
+  };
   const [trackedDraft, setTrackedDraft] = useState(openDraft);
   if (trackedDraft !== openDraft) {
     setTrackedDraft(openDraft);
@@ -95,7 +87,7 @@ function DiffCommentDraftForm({
       className="diff-comment-draft"
       onSubmit={(event) => {
         event.preventDefault();
-        onCommit(body);
+        submit();
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -129,10 +121,15 @@ function DiffCommentDraftForm({
               !event.nativeEvent.isComposing
             ) {
               event.preventDefault();
-              onCommit(body);
+              submit();
             }
           }}
         />
+        {failed && (
+          <p role="alert">
+            Couldn’t save this comment. Your words are still here.
+          </p>
+        )}
       </div>
       <div className="diff-comment-draft-footer">
         <Button
@@ -165,98 +162,11 @@ function DiffCommentDraftForm({
             size="compact"
             disabled={!body.trim()}
           >
-            Add comment
+            Add to chat
           </Button>
         </div>
       </div>
     </form>
-  );
-}
-
-function DiffLineAnnotations({
-  chatId,
-  path,
-  displayLine,
-  lineComments,
-  lineText,
-  openDraft,
-  draftInputRef,
-  onMirrorBody,
-  onCommit,
-  onDismiss,
-  onQuote,
-}: {
-  chatId: string;
-  path: string;
-  displayLine: number | undefined;
-  lineComments: readonly DiffReviewComment[] | undefined;
-  /** What the line says now. */
-  lineText: string;
-  openDraft: OpenDraft | null;
-  draftInputRef: RefObject<HTMLTextAreaElement | null>;
-  onMirrorBody: (value: string) => void;
-  onCommit: (body: string) => void;
-  onDismiss: () => void;
-  onQuote: () => void;
-}) {
-  if ((!lineComments || lineComments.length === 0) && !openDraft) return null;
-
-  return (
-    <div className="diff-line-slot">
-      {lineComments && lineComments.length > 0 && (
-        <div
-          className="diff-review-thread"
-          role="group"
-          aria-label={`Review comments on line ${displayLine}`}
-        >
-          {lineComments.map((comment) => (
-            <div key={comment.id} className="diff-review-comment">
-              <div className="diff-review-comment-head">
-                <span className="diff-review-meta">
-                  Line {comment.line}
-                  {comment.side === "old" && " (removed)"}
-                </span>
-                <IconButton
-                  type="button"
-                  variant="ghost"
-                  size="icon-compact"
-                  label={
-                    comment.side === "old"
-                      ? `Remove review comment on line ${comment.line} (removed)`
-                      : `Remove review comment on line ${comment.line}`
-                  }
-                  onClick={() => removeReviewComment(chatId, comment.id)}
-                >
-                  <X aria-hidden />
-                </IconButton>
-              </div>
-              {comment.lineText !== lineText && (
-                <>
-                  <p className="diff-review-moved">
-                    <RefreshCw size={14} aria-hidden />
-                    This line changed after you wrote this. It was
-                  </p>
-                  <code className="diff-review-was">{comment.lineText}</code>
-                </>
-              )}
-              <p className="diff-review-body">{comment.body}</p>
-            </div>
-          ))}
-        </div>
-      )}
-      {openDraft && (
-        <DiffCommentDraftForm
-          chatId={chatId}
-          path={path}
-          openDraft={openDraft}
-          draftInputRef={draftInputRef}
-          onMirrorBody={onMirrorBody}
-          onCommit={onCommit}
-          onDismiss={onDismiss}
-          onQuote={onQuote}
-        />
-      )}
-    </div>
   );
 }
 
@@ -281,6 +191,9 @@ export function InlineDiffView({
   variant,
   targetLine,
   jumpId,
+  reviewPath = diff.path,
+  reviewToolId,
+  onShowDraft,
 }: {
   diff: ChatFileDiff;
   chatId?: string | undefined;
@@ -289,9 +202,15 @@ export function InlineDiffView({
   variant?: "chat";
   targetLine?: number | undefined;
   jumpId?: number | undefined;
+  reviewPath?: string | undefined;
+  reviewToolId?: string | undefined;
+  onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
-  const reviewEnabled = Boolean(chatId) && canReview;
+  const revision = diff.revision;
+  const reviewEnabled = Boolean(chatId && revision) && canReview;
+  const recipient = useLineCommentRecipient(chatId);
+  const { addComment } = useQuotes(chatId ?? "", reviewEnabled);
   const containerRef = useRef<HTMLDivElement>(null);
   const attachScroller = useCallback((element: HTMLDivElement | null) => {
     containerRef.current = element;
@@ -304,7 +223,7 @@ export function InlineDiffView({
   }, []);
   const draftInputRef = useRef<HTMLTextAreaElement>(null);
   const gutterRefs = useRef(new Map<string, HTMLButtonElement>());
-  const scopeKey = `${chatId ?? ""}\0${diff.path}`;
+  const scopeKey = JSON.stringify([chatId, reviewPath, reviewToolId]);
   const [draft, setDraft] = useState(
     () => typedDraftsByClient.get(client)?.get(scopeKey) ?? null,
   );
@@ -314,23 +233,7 @@ export function InlineDiffView({
     setDraft(typedDraftsByClient.get(client)?.get(scopeKey) ?? null);
   }
 
-  const comments = useDiffReviewComments(reviewEnabled ? chatId : undefined);
-  const commentsByLine = useMemo(() => {
-    if (!reviewEnabled || comments.length === 0) return null;
-    const map = new Map<string, DiffReviewComment[]>();
-    for (const comment of comments) {
-      if (comment.path !== diff.path) continue;
-      const key = `${comment.side}:${comment.line}`;
-      const bucket = map.get(key);
-      if (bucket) bucket.push(comment);
-      else map.set(key, [comment]);
-    }
-    return map.size > 0 ? map : null;
-  }, [comments, diff.path, reviewEnabled]);
-
-  const extension =
-    diff.path.split("/").at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
-  const language = languages.get(extension) ?? extension;
+  const language = languageOf(diff.path);
   const highlighter = useSyntaxHighlighting(
     !diff.binary && !!diff.hunks.length,
   );
@@ -404,12 +307,14 @@ export function InlineDiffView({
   const draftLine = draft?.line;
   const draftLineText = draft?.lineText;
   const draftHunkKey = draft?.hunkKey;
+  const draftRevision = draft?.revision;
   // A shifted duplicate can have the original line's text and coordinates.
   const draftHunkIndex = useMemo(
     () =>
       reviewEnabled &&
       !diff.binary &&
       !diff.baseline_missing &&
+      draftRevision === revision &&
       draftSide !== undefined &&
       draftLine !== undefined &&
       draftLineText !== undefined &&
@@ -428,12 +333,14 @@ export function InlineDiffView({
       diff.baseline_missing,
       diff.binary,
       draftHunkKey,
+      draftRevision,
       draftLine,
       draftLineText,
       draftSide,
       hunkKeys,
       numberedHunks.mapped,
       reviewEnabled,
+      revision,
     ],
   );
   const openDraftKey =
@@ -490,17 +397,28 @@ export function InlineDiffView({
   };
 
   const commitDraft = (rawBody: string) => {
-    if (!chatId || !draft) return;
+    if (!chatId || !draft || draftHunkIndex < 0) return;
     const body = rawBody.trim();
     if (!body) return;
-    addReviewComment(chatId, {
-      path: diff.path,
-      line: draft.line,
-      side: draft.side,
-      lineText: draft.lineText,
+    addComment(
+      {
+        source: {
+          kind: "diff",
+          path: reviewPath,
+          toolId: reviewToolId ?? null,
+        },
+        path: diff.path,
+        revision: draft.revision,
+        line: draft.line,
+        side: draft.side,
+        hunk: draftHunkIndex,
+      },
+      draft.recipient,
+      draft.lineText,
       body,
-    });
+    );
     dismissDraft();
+    onShowDraft?.();
   };
 
   const storedDraftBody = draft
@@ -588,10 +506,6 @@ export function InlineDiffView({
             const rowKey = `${side}:${displayLine}`;
             const isDraftOpen =
               draftHunkIndex === index && openDraftKey === rowKey;
-            const lineComments =
-              displayLine !== undefined
-                ? commentsByLine?.get(`${side}:${displayLine}`)
-                : undefined;
             const gutterLabel =
               displayLine !== undefined
                 ? side === "old"
@@ -606,7 +520,7 @@ export function InlineDiffView({
                   data-kind={line.kind}
                   data-comment-open={isDraftOpen ? "" : undefined}
                 >
-                  {reviewEnabled && displayLine !== undefined && (
+                  {reviewEnabled && revision && displayLine !== undefined && (
                     <button
                       ref={(node) => {
                         if (node) gutterRefs.current.set(rowKey, node);
@@ -631,11 +545,13 @@ export function InlineDiffView({
                           side,
                           lineText: line.text,
                           hunkKey: hunkKeys[index] ?? JSON.stringify(hunk),
+                          revision,
+                          recipient: recipient(),
                           body: "",
                         });
                       }}
                     >
-                      <Plus size={12} aria-hidden />
+                      <MessageSquarePlus size={12} aria-hidden />
                     </button>
                   )}
                   {(chatId || variant === "chat") &&
@@ -662,20 +578,19 @@ export function InlineDiffView({
                     {"\\ No newline at end of file"}
                   </div>
                 )}
-                {chatId && reviewEnabled && (
-                  <DiffLineAnnotations
-                    chatId={chatId}
-                    path={diff.path}
-                    displayLine={displayLine}
-                    lineComments={lineComments}
-                    lineText={line.text}
-                    openDraft={isDraftOpen ? draft : null}
-                    draftInputRef={draftInputRef}
-                    onMirrorBody={mirrorDraftBody}
-                    onCommit={commitDraft}
-                    onDismiss={dismissDraft}
-                    onQuote={dismissDraft}
-                  />
+                {chatId && draft && isDraftOpen && (
+                  <div className="diff-line-slot">
+                    <DiffCommentDraftForm
+                      chatId={chatId}
+                      path={diff.path}
+                      openDraft={draft}
+                      draftInputRef={draftInputRef}
+                      onMirrorBody={mirrorDraftBody}
+                      onCommit={commitDraft}
+                      onDismiss={dismissDraft}
+                      onQuote={dismissDraft}
+                    />
+                  </div>
                 )}
               </Fragment>
             );

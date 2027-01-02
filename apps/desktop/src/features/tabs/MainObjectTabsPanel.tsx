@@ -24,6 +24,21 @@ import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 const AttachmentTabStage = lazyView(() =>
   import("./AttachmentTabStage").then((module) => module.AttachmentTabStage),
 );
+const LocalPickedFileStage = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.PickedFileStage,
+  ),
+);
+const TicketCommitStage = lazy(() =>
+  import("@/features/chats/ChatFileStage").then((module) => ({
+    default: module.TicketCommitStage,
+  })),
+);
+const PullRequestStage = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.PullRequestStage,
+  ),
+);
 const DocumentTabStage = lazy(() =>
   import("./DocumentTabStage").then((module) => ({
     default: module.DocumentTabStage,
@@ -35,7 +50,12 @@ import {
   useMainObjectTabs,
   type MainObjectTabsExtensions,
 } from "./main-object-tabs-context";
-import type { MainObjectOwner, OwnerTab, OwnerTabs } from "./owner-tabs";
+import {
+  pickedFileTab,
+  type MainObjectOwner,
+  type OwnerTab,
+  type OwnerTabs,
+} from "./owner-tabs";
 import { terminalShortcuts, useOwnerTabsRuntime } from "./owner-tabs-runtime";
 import { isEditablePanelTarget } from "./tab-targets";
 import { useTabsShortcuts } from "./use-tabs-shortcuts";
@@ -116,6 +136,9 @@ function defaultTabIcon(tab: OwnerTab): ReactNode {
     case "attachment":
     case "file":
       return <DesktopIcon name="FileText" size={15} />;
+    case "turn-changes":
+    case "pull-request":
+      return <DesktopIcon name="FileDiff" size={15} />;
     case "record":
       if (tab.recordKind === "artifact") return <ArtifactTabIcon id={tab.id} />;
       if (tab.recordKind === "ticket") {
@@ -186,8 +209,29 @@ function renderTabStage(
   }
   const runtime = runtimeStage(tab, active);
   if (runtime) return runtime;
+  if (tab.kind === "file" && tab[pickedFileTab]) {
+    return <LocalPickedFileStage tab={tab} active={active} />;
+  }
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
+  }
+  if (
+    owner.kind === "ticket" &&
+    tab.kind === "pull-request" &&
+    tab.evidenceId
+  ) {
+    return <PullRequestStage owner={owner} tab={tab} />;
+  }
+  if (
+    owner.kind === "ticket" &&
+    tab.kind === "turn-changes" &&
+    tab.evidenceId
+  ) {
+    return (
+      <Suspense fallback={null}>
+        <TicketCommitStage ticketId={owner.id} evidenceId={tab.evidenceId} />
+      </Suspense>
+    );
   }
   return (
     <div className="main-tab-placeholder" role="region" aria-label={tab.title}>

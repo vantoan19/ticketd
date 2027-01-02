@@ -40,7 +40,7 @@ use crate::{
 };
 
 #[cfg(target_os = "linux")]
-mod linux_mounts;
+pub(crate) mod linux_mounts;
 mod owners;
 mod pending;
 mod prepare;

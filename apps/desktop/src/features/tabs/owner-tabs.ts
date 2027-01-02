@@ -1,6 +1,10 @@
 import { g, type GuardLike } from "@/lib/wire-guard";
+import {
+  githubPullRequestSchema,
+  type GithubPullRequestKey,
+} from "@/lib/api/github-pull-requests";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
-import type { ChatAttachment } from "@/features/chats/client";
+import type { ChatAttachment, LocalFilePreview } from "@/features/chats/client";
 import { clearMainObjectViewMemory } from "./record-tab-navigation";
 import {
   attachmentTabSchema,
@@ -45,17 +49,40 @@ export type MainObjectOwner = {
 
 export type ChatOutput = { command: string; text: string; wrap: boolean };
 
+export type ScreenshotPair = { stepId: string; before: string; after: string };
+
 export type TabTarget = { title: string } &
   /** `compare` changes each time the comparison is asked for. */
   (
     | { kind: "attachment"; target: PreviewTarget; compare?: number }
+    | {
+        kind: "pull-request";
+        request: GithubPullRequestKey;
+        evidenceId?: string;
+      }
     | { kind: "sent"; file: ChatAttachment }
     | { kind: "image"; path: string; src?: string }
+    | {
+        kind: "pictures";
+        pictureId: string;
+        jumpId?: number;
+        pair?: ScreenshotPair;
+      }
     | {
         kind: "diff";
         path: string;
         toolId?: string;
         line?: number;
+        jumpId?: number;
+      }
+    | {
+        kind: "turn-changes";
+        toolId?: string;
+        comparison?: string;
+        evidenceId?: string;
+        proposalId?: string;
+        scope: string;
+        path?: string;
         jumpId?: number;
       }
     | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
@@ -67,6 +94,12 @@ export type TabTarget = { title: string } &
     | { kind: "new-design"; chatId: string }
     | {
         kind: "file";
+        [releaseFileTab]?: () => void;
+        [pickedFileTab]?: {
+          view: LocalFilePreview;
+          recording_url: string | null;
+          external_id?: string | undefined;
+        };
         path: string;
         line?: number | undefined;
         jumpId?: number | undefined;
@@ -77,6 +110,9 @@ export type TabTarget = { title: string } &
   );
 
 export type MainObjectRecordKind = RecordTabFields["recordKind"];
+
+export const pickedFileTab = Symbol("pickedFileTab");
+export const releaseFileTab = Symbol("releaseFileTab");
 
 export type OwnerTab = TabTarget & { key: string; preview: boolean };
 export type TerminalOwnerTab = Extract<OwnerTab, { kind: "terminal" }>;
@@ -139,6 +175,16 @@ function targetIdentity(target: TabTarget): string {
       return JSON.stringify([target.kind, target.path]);
     case "diff":
       return JSON.stringify([target.kind, target.path, target.toolId]);
+    case "turn-changes":
+      return JSON.stringify([target.kind, target.scope]);
+    case "pull-request":
+      return JSON.stringify([
+        target.kind,
+        target.request.repository,
+        target.request.number,
+      ]);
+    case "pictures":
+      return JSON.stringify([target.kind]);
     case "output":
     case "document":
       return JSON.stringify([target.kind, target.id]);
@@ -180,6 +226,18 @@ const diffTabSchema = g.object({
   path: g.string(),
   toolId: g.string().optional().catch(undefined),
   line: finiteNumber,
+  jumpId: finiteNumber,
+});
+
+const turnChangesTabSchema = g.object({
+  kind: g.literal("turn-changes"),
+  title: g.string(),
+  toolId: g.string().min(1).optional(),
+  comparison: g.string().min(1).optional(),
+  evidenceId: g.string().min(1).optional(),
+  proposalId: g.string().min(1).optional(),
+  scope: g.string().min(1),
+  path: g.string().optional().catch(undefined),
   jumpId: finiteNumber,
 });
 
@@ -229,9 +287,16 @@ const fileTabSchema = g.object({
 
 const tabTargetSchema = g.discriminatedUnion("kind", [
   attachmentTabSchema,
+  g.object({
+    kind: g.literal("pull-request"),
+    title: g.string(),
+    request: githubPullRequestSchema,
+    evidenceId: g.string().min(1).optional(),
+  }),
   sentTabSchema,
   imageTabSchema,
   diffTabSchema,
+  turnChangesTabSchema,
   outputTabSchema,
   backgroundTaskTabSchema,
   documentTabSchema,
@@ -421,7 +486,9 @@ function createOwnerTabs(
   let nextJump = 0;
   for (const tab of state.open) {
     if (
-      (tab.kind === "diff" || tab.kind === "file") &&
+      (tab.kind === "diff" ||
+        tab.kind === "file" ||
+        tab.kind === "turn-changes") &&
       tab.jumpId &&
       tab.jumpId > nextJump
     ) {
@@ -438,6 +505,10 @@ function createOwnerTabs(
     );
 
   function persist(next: OwnerTabsSnapshot) {
+    const tabs = next.open.filter(
+      (tab) =>
+        tab.kind !== "pictures" && !(tab.kind === "file" && tab[pickedFileTab]),
+    );
     writeMainObjectTabs(
       objectKey,
       {
@@ -446,8 +517,10 @@ function createOwnerTabs(
           owner.kind === "chat" || owner.kind === "board"
             ? next.panelOpen
             : next.open.length > 0,
-        active: next.active,
-        tabs: next.open.map((tab) => ({
+        active: tabs.some((tab) => tab.key === next.active)
+          ? next.active
+          : null,
+        tabs: tabs.map((tab) => ({
           key: tab.key,
           preview: tab.preview,
           target: savedTarget(tab),
@@ -477,6 +550,17 @@ function createOwnerTabs(
     closedNew = [...closedNew, ...newChats(state.open)].filter(
       (id) => !open.includes(id),
     );
+    const retained = new Set(
+      next.open.map((tab) => tab.kind === "file" && tab[releaseFileTab]),
+    );
+    for (const tab of state.open) {
+      if (
+        tab.kind === "file" &&
+        tab[releaseFileTab] &&
+        !retained.has(tab[releaseFileTab])
+      )
+        tab[releaseFileTab]();
+    }
     state = next;
     persist(next);
     notify();
@@ -532,8 +616,10 @@ function createOwnerTabs(
       const files = given.length > 0 ? given : [target];
       messageFilesByKey.set(key, files);
       const nextTarget: TabTarget =
-        (target.kind === "diff" || target.kind === "file") &&
-        target.line !== undefined
+        ((target.kind === "diff" || target.kind === "file") &&
+          target.line !== undefined) ||
+        (target.kind === "turn-changes" && target.path !== undefined) ||
+        target.kind === "pictures"
           ? { ...target, jumpId: ++nextJump }
           : target;
       const existingIndex = state.open.findIndex((tab) => tab.key === key);
@@ -832,6 +918,10 @@ export function createOwnerTabsRegistry(options?: { storage?: Storage }) {
     setPanelWidth,
     forOwner,
     reset() {
+      for (const store of stores.values()) {
+        for (const tab of store.snapshot().open)
+          if (tab.kind === "file") tab[releaseFileTab]?.();
+      }
       stores.clear();
       clearMainObjectViewMemory();
     },

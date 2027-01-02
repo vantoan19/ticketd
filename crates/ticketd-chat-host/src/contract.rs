@@ -6,14 +6,18 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use ticketd_core::ChatFileDiff;
 use tokio::sync::{Mutex, OwnedMutexGuard, mpsc};
 
 /// Capacity of a runtime's event channel. The supervisor keeps receiving while
 /// commands are pending. Each adapter handles saturation in its transport.
 pub const EVENT_BUFFER: usize = 1028;
 
-/// Upper bound for one [`ProviderDetail`] payload.
+/// Upper bound for ordinary [`ProviderDetail`] payloads, excluding applied edits.
 pub const MAX_PROVIDER_DETAIL_BYTES: usize = 16 * 1024;
+/// Complete applied edits have a separate budget from ordinary Step details.
+pub(crate) const MAX_APPLIED_EDIT_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_PROPOSED_EDIT_BYTES: usize = 256 * 1024;
 
 macro_rules! string_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -1512,11 +1516,14 @@ pub enum InteractionKind {
         reason: Option<String>,
         /// The decisions this harness accepts for this request.
         decisions: Vec<ApprovalDecision>,
+        /// Live proposed text. An empty list means this edit has no reliable preview.
+        proposed_edits: Option<Vec<ChatFileDiff>>,
     },
     NativeApproval {
         description: String,
         reason: Option<String>,
         options: Vec<ApprovalOption>,
+        proposed_edits: Option<Vec<ChatFileDiff>>,
     },
     Question {
         questions: Vec<Question>,
@@ -1558,7 +1565,15 @@ impl InteractionKind {
             description: description.to_owned(),
             reason: reason.map(str::to_owned),
             decisions,
+            proposed_edits: None,
         }
+    }
+
+    pub(crate) fn with_proposed_edits(mut self, edits: Vec<ChatFileDiff>) -> Self {
+        if let Self::Approval { proposed_edits, .. } = &mut self {
+            *proposed_edits = Some(edits);
+        }
+        self
     }
 }
 
@@ -1727,6 +1742,16 @@ impl ProviderDetail {
 #[async_trait]
 pub trait HarnessAdapter: Send + Sync {
     fn harness(&self) -> Harness;
+
+    /// Reads verified in-memory preview bytes scoped to the Chat they came from.
+    fn read_step_picture(&self, _chat_id: &str, _id: &str, _original: bool) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The current Step picture availability for this Chat, with observed local loss.
+    fn list_step_pictures(&self, _chat_id: &str) -> Vec<crate::StepPictureAvailability> {
+        Vec::new()
+    }
 
     /// Static attachment constraints. The live runtime rechecks the current model and
     /// permissions when it prepares the saved input for delivery.

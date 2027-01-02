@@ -108,3 +108,38 @@ test("a Chat's File is saved from its Chat, and linked only when chosen", async 
     },
   ]);
 });
+
+test("saving an unavailable Step picture reports the failure without accepting a save", async () => {
+  const user = userEvent.setup();
+  const onSaved = vi.fn();
+  mockIPC((command) => {
+    if (command === "artifact_save_options")
+      return {
+        filename: "screenshot.png",
+        suggested_type: "image",
+        links: [],
+        owner: null,
+        continuations: [],
+      };
+    if (command === "save_artifact")
+      return Promise.reject({
+        code: "artifact",
+        message: "The picture is no longer available.",
+      });
+  });
+  render(
+    <SaveArtifactDialog
+      source={{ kind: "step_picture", chat_id: "chat-1", id: "picture-1" }}
+      onClose={() => {}}
+      onSaved={onSaved}
+      onConflict={() => {}}
+    />,
+    { wrapper: TestReads },
+  );
+  const title = await screen.findByRole("textbox", { name: "Artifact title" });
+  await user.type(title, "Checkout");
+  await user.click(screen.getByRole("button", { name: "Save new" }));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(onSaved).not.toHaveBeenCalled();
+});

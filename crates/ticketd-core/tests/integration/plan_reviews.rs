@@ -2,15 +2,22 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::{thread::sleep, time::Duration};
+use std::{io::Cursor, thread::sleep, time::Duration};
 
+use serde_json::json;
 use ticketd_core::{
     AgentChanges, Error, EvidenceInput, EvidenceKind, OnceFor, PlanChangeTarget, PlanEventChange,
     PlanFeedEntry, PlanReview, PlanReviewChange, PointMet, ReportPoint, ReportProof, RunAction,
     RunEnd, RunsWith, SetupRequest, Status, StepOutcome, TicketPatch, Workspace,
+    source::{
+        Engine, ExternalEvent, ExternalEventKind, ExternalState, RefreshOptions, StateCategory,
+    },
+    sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
 };
 
+use crate::support::fake_source::{FakeSource, issue};
 use crate::support::sync_desks::Devices;
+use crate::support::worktree_git::git;
 use crate::workflow_starts::move_to;
 
 const FLOW: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a01";
@@ -451,8 +458,6 @@ fn backup_restore_and_export_carry_the_review_and_its_switch() {
 
 #[test]
 fn another_computer_reads_the_same_review_report_and_answer() {
-    use crate::support::sync_desks::Devices;
-
     let mut peers = Devices::new(&["Studio", "Road"]);
     configure(&mut peers.workspaces[0], true);
     let studio = &mut peers.workspaces[0];
@@ -717,6 +722,14 @@ fn a_started_report_is_written_by_its_own_chat_in_a_folder_of_the_plan() {
         .writing
         .expect("at work");
     assert_eq!(writing.chat_id.as_deref(), Some(start.chat_id.as_str()));
+    // The Chat shows under its Agent, as the Chat of a step does.
+    let agents = desk.workspace.agent_chats().unwrap();
+    assert!(
+        agents
+            .iter()
+            .any(|agent| agent.name == "Folio" && agent.chat_ids.contains(&start.chat_id)),
+        "{agents:?}"
+    );
 
     let mut chat = Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
     chat.act_for_chat_call(&start.chat_id, None).unwrap();
@@ -1103,4 +1116,322 @@ fn an_agent_a_person_drives_cannot_be_chosen_to_report() {
             .is_err_and(|error| error.to_string().contains("can't write a report")),
         "{refused:?}"
     );
+}
+
+fn refresh(workspace: &mut Workspace, engine: &Engine) -> Vec<String> {
+    let report = workspace
+        .refresh_sources(engine, &RefreshOptions::default())
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    report.updated
+}
+
+#[test]
+fn a_ticket_github_closed_gives_the_same_list_on_two_computers() {
+    let fake = FakeSource::default();
+    let mut engine = Engine::new();
+    engine.register_source(Box::new(fake.clone())).unwrap();
+    // Road never asks the source: it learns of the closure by sync alone.
+    let mut devices = Devices::new(&["Studio", "Desk", "Road"]);
+    let config = json!({"repositories": ["o/r"]})
+        .as_object()
+        .unwrap()
+        .clone();
+    configure(&mut devices.workspaces[0], false);
+    devices.workspaces[0]
+        .save_source(&engine, "fake", &config)
+        .unwrap();
+    {
+        let mut remote = fake.0.lock().unwrap();
+        remote.matching.push(1);
+        remote.issues.insert(1, issue(1, "Broken export"));
+    }
+    refresh(&mut devices.workspaces[0], &engine);
+    let ticket = devices.workspaces[0]
+        .list_tickets()
+        .unwrap()
+        .pop()
+        .unwrap()
+        .reference;
+    let plan = devices.workspaces[0].create_plan("CSV export").unwrap().id;
+    devices.workspaces[0]
+        .set_plan(&ticket, Some(&plan), None)
+        .unwrap();
+    devices.workspaces[0]
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    for peer in [0, 1, 2] {
+        devices.sync(peer);
+    }
+    devices.workspaces[1]
+        .save_source(&engine, "fake", &config)
+        .unwrap();
+
+    {
+        let mut remote = fake.0.lock().unwrap();
+        remote.conversations.insert(
+            1,
+            ticketd_core::source::Conversation {
+                comments: Vec::new(),
+                events: vec![ExternalEvent {
+                    id: "closed".into(),
+                    kind: ExternalEventKind::Closed(StateCategory::Completed),
+                    actor: Some("octo".into()),
+                    subject: None,
+                    created_at: "2026-03-01T00:00:00Z".into(),
+                }],
+            },
+        );
+        let closed = remote.issues.get_mut(&1).unwrap();
+        closed.state = ExternalState::named(StateCategory::Completed, "Closed");
+        closed.updated_at = "2026-03-01T00:00:00Z".into();
+    }
+    assert_eq!(refresh(&mut devices.workspaces[0], &engine).len(), 1);
+    // The issue changes again before the second computer looks.
+    fake.0
+        .lock()
+        .unwrap()
+        .issues
+        .get_mut(&1)
+        .unwrap()
+        .updated_at = "2026-03-02T00:00:00Z".into();
+    assert_eq!(refresh(&mut devices.workspaces[1], &engine).len(), 1);
+    devices.workspaces[0]
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
+        .unwrap();
+    for peer in [0, 1, 2, 0, 1, 2] {
+        devices.sync(peer);
+    }
+
+    for workspace in &devices.workspaces {
+        let review = workspace.plan_review(&plan).unwrap();
+        assert_eq!((review.done, review.open.len()), (1, 0));
+        let report = review.report.expect("the report arrived");
+        assert!(report.current, "{report:?}");
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+    }
+}
+
+/// An older ticketd skips a kind of record it does not know, so what it reads of a
+/// review is what the review changed in every other file.
+#[test]
+fn an_older_ticketd_reads_what_a_review_leaves_and_takes_nothing_from_it() {
+    let mut devices = Devices::new(&["Studio", "Older"]);
+    let studio = &mut devices.workspaces[0];
+    let plan = studio.create_plan("CSV export").unwrap().id;
+    let ticket = studio.create_ticket("Export").unwrap().reference;
+    studio.set_plan(&ticket, Some(&plan), None).unwrap();
+    studio
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    configure(studio, false);
+    devices.sync(0);
+    let before = devices.versions();
+
+    let studio = &mut devices.workspaces[0];
+    studio
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let report = studio
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
+        .unwrap()
+        .report
+        .expect("a report")
+        .id;
+    studio
+        .change_plan_review("accept", &plan, PlanReviewChange::Accept { report })
+        .unwrap();
+    devices.sync(0);
+
+    let after = devices.versions();
+    let changed: Vec<&RemoteKey> = after
+        .iter()
+        .filter(|(key, version)| before.get(key) != Some(version))
+        .map(|(key, _)| key)
+        .collect();
+    // Besides its own kind, only the Plan's file changes: it gains the report as an
+    // ordinary update of the Plan, in a format an older ticketd reads.
+    let others: Vec<&RemoteKey> = changed
+        .iter()
+        .copied()
+        .filter(|key| key.kind != RemoteKind::PlanReview)
+        .collect();
+    assert_eq!(changed.len() - others.len(), 3, "{changed:?}");
+    let plan_key = RemoteKey::new(RemoteKind::Plan, &plan);
+    assert_eq!(others, [&plan_key]);
+    let text = String::from_utf8(devices.desks.file(&plan_key).1).unwrap();
+    assert!(text.contains("It exports."), "{text}");
+    assert!(
+        text.lines()
+            .filter_map(|line| line.strip_prefix("format: "))
+            .all(|format| format.parse::<i64>().unwrap() < 25),
+        "{text}"
+    );
+    assert!(before.keys().all(|key| after.contains_key(key)));
+
+    // An older ticketd writes the Plan's file again, knowing nothing of the review.
+    let (version, bytes) = devices.desks.file(&plan_key);
+    let renamed = String::from_utf8(bytes)
+        .unwrap()
+        .replace("CSV export", "Renamed by an older desktop");
+    let folder = devices.desks.folder();
+    devices
+        .desks
+        .remote
+        .write(
+            &folder,
+            &plan_key,
+            "Renamed by an older desktop.md",
+            Some(&version),
+            &mut Cursor::new(renamed.into_bytes()),
+        )
+        .unwrap();
+    devices.sync(0);
+
+    let studio = &devices.workspaces[0];
+    assert_eq!(
+        studio.show_plan(&plan).unwrap().plan.name,
+        "Renamed by an older desktop"
+    );
+    let review = studio.plan_review(&plan).unwrap();
+    assert!(review.once);
+    assert!(review.accepted.is_some());
+}
+
+/// A Plan whose two Done tickets each have a commit on a branch of their own, writing
+/// `first` and `second`; and the report's start.
+fn report_over_two_branches(first: &str, second: &str) -> (Desk, RunAction) {
+    let mut desk = desk(false);
+    let source = desk.directory.path().join("project");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(&source, &["config", "user.name", "Fixture"]);
+    git(&source, &["config", "user.email", "fixture@example.test"]);
+    git(&source, &["config", "commit.gpgSign", "false"]);
+    // Git on Windows would otherwise check files out with other line ends.
+    git(&source, &["config", "core.autocrlf", "false"]);
+    git(&source, &["commit", "--allow-empty", "-m", "Project base"]);
+    let project = desk
+        .workspace
+        .create_project("Export", source.to_str().unwrap())
+        .unwrap()
+        .id;
+    for (number, file) in [first, second].into_iter().enumerate() {
+        let branch = format!("work-{number}");
+        git(&source, &["checkout", "-b", &branch, "main"]);
+        std::fs::write(source.join(file), format!("work of ticket {number}\n")).unwrap();
+        git(&source, &["add", file]);
+        git(&source, &["commit", "-m", &branch]);
+        let sha = git(&source, &["rev-parse", "HEAD"]);
+        git(&source, &["checkout", "main"]);
+        let ticket = desk
+            .workspace
+            .create_ticket_in_project(&branch, Some(&project))
+            .unwrap()
+            .reference;
+        desk.workspace
+            .set_plan(&ticket, Some(&desk.plan), None)
+            .unwrap();
+        desk.workspace.add_evidence(&ticket, commit(&sha)).unwrap();
+        desk.workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    status: Some(Status::Done),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let folio = desk
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    desk.workspace
+        .change_plan_review(
+            "choose-folio",
+            &desk.plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: Some(folio),
+            },
+        )
+        .unwrap();
+    let run = desk
+        .workspace
+        .start_plan_report("start", &desk.plan)
+        .unwrap();
+    desk.workspace.start_automation_runs(2).unwrap();
+    let action = desk.workspace.advance_automation_run(&run, None).unwrap();
+    (desk, action)
+}
+
+#[test]
+fn the_plans_folder_holds_the_work_of_every_done_ticket() {
+    let (desk, action) = report_over_two_branches("list.txt", "titles.txt");
+
+    assert!(matches!(action, RunAction::RunAgent(_)), "{action:?}");
+    let folder = desk.workspace.managed_worktrees().unwrap().remove(0).path;
+    assert_eq!(
+        std::fs::read_to_string(folder.join("list.txt")).unwrap(),
+        "work of ticket 0\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("titles.txt")).unwrap(),
+        "work of ticket 1\n"
+    );
+}
+
+#[test]
+fn a_report_does_not_start_when_the_work_of_two_tickets_clashes() {
+    let (desk, action) = report_over_two_branches("list.txt", "list.txt");
+
+    let RunAction::End(RunEnd::NeedsAttention { reason }) = action else {
+        panic!("the start stops: {action:?}");
+    };
+    assert!(reason.contains("don't clash"), "{reason}");
+    let writing = desk
+        .workspace
+        .plan_review(&desk.plan)
+        .unwrap()
+        .writing
+        .expect("it says why it stopped");
+    assert_eq!(writing.stopped.as_deref(), Some(reason.as_str()));
 }

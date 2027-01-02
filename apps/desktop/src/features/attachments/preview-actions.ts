@@ -2,6 +2,12 @@ import type { StatusLineMessage } from "@/components/ui/use-status-line";
 import { attachments, type Attachment } from "@/lib/api/attachments";
 import type { Preview } from "./use-attachment-preview";
 
+export function previewFileLabel(file: Attachment, fallback: string) {
+  return file.kind === "external_reference"
+    ? `Google Drive · ${file.display_name || fallback}`
+    : file.original_filename || file.display_name || fallback;
+}
+
 /** Why neither Open nor Export can work right now, or null when the bytes are here. */
 export function storedBlocked(preview: Preview): string | null {
   if (preview.gone) return "Its stored copy was deleted.";

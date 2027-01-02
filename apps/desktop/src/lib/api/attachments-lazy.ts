@@ -692,8 +692,19 @@ export const attachmentsLazy = {
     await invoke("open_html_preview_link", { token, url });
   },
   /** The bytes of a stored PDF, for the viewer to render. One raw binary response. */
-  async pdf(workspace: string, id: string): Promise<Uint8Array> {
-    return rawBytes(await invoke("attachment_pdf", { workspace, id }), "PDF");
+  async pdf(
+    workspace: string,
+    id: string,
+    expectedLocator?: string,
+  ): Promise<Uint8Array> {
+    return rawBytes(
+      await invoke("attachment_pdf", {
+        workspace,
+        id,
+        ...(expectedLocator !== undefined && { expectedLocator }),
+      }),
+      "PDF",
+    );
   },
   /** The display text of a plain-text file: all of it, or its end when it is very long. */
   async text(workspace: string, id: string): Promise<string> {

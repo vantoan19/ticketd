@@ -9,10 +9,10 @@
  * - removal of scripts, event handlers, links, forms, frames and `<base>`, so
  *   nothing in the report navigates or runs (links do nothing in the preview).
  *
- * The report is parsed with `DOMParser`, which never runs scripts.
+ * Working reports are parsed in an inert template that cannot start resource loads.
  */
 export const REPORT_CSP =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
+  "default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
 export type PreparedReport = {
   /** The document to put in the frame. */
@@ -26,7 +26,7 @@ export type PreparedReport = {
 };
 
 const REMOVED =
-  "script, base, link, meta[http-equiv], iframe, frame, frameset, object, embed";
+  "script, base, link, meta[http-equiv], iframe, frame, frameset, object, embed, animate, animateMotion, animateTransform, set";
 const MEDIA = "svg, canvas, video, audio, table, hr, input, button, textarea";
 const SVG_FETCHING = new Set(["image", "use", "feImage"]);
 const NOT_TEXT = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TITLE"]);
@@ -34,6 +34,20 @@ const NOT_TEXT = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TITLE"]);
 // One lookahead past the quote and spaces, so `url("data:…")` is not read as remote.
 const CSS_REMOTE = /@import|url\(\s*(?!["']?\s*(?:data:|#))/i;
 const LOCAL_URL = /^\s*(?:data:|#|about:blank\s*$)/i;
+
+export function reportWords(source: string) {
+  const { root } = parseMarkup(source, true);
+  for (const node of root.querySelectorAll(
+    "head, script, style, noscript, template, title, [hidden], [aria-hidden='true']",
+  ))
+    node.remove();
+  for (const node of root.querySelectorAll(
+    "br, p, h1, h2, h3, h4, h5, h6, li, tr, div",
+  ))
+    node.after("\n");
+  for (const node of root.querySelectorAll("td, th")) node.after(" ");
+  return root.textContent ?? "";
+}
 
 function external(value: string | null): boolean {
   return value !== null && value.trim() !== "" && !LOCAL_URL.test(value);
@@ -46,13 +60,16 @@ function external(value: string | null): boolean {
  * stripped again until it comes out the same, leaving only the policy meta that was added.
  * Markup still changing after the last pass was never checked, so it returns `null`.
  */
-export function settle(markup: string): string | null {
+export function settle(markup: string, inert = false): string | null {
   let current = markup;
   for (let pass = 0; pass < 4; pass += 1) {
-    const doc = new DOMParser().parseFromString(current, "text/html");
+    const { root, serialize } = parseMarkup(current, inert);
     let changed = false;
-    for (const element of doc.querySelectorAll(REMOVED)) {
+    for (const element of root.querySelectorAll(
+      inert ? `${REMOVED}, template, noscript` : REMOVED,
+    )) {
       if (
+        !inert &&
         element.localName === "meta" &&
         element.getAttribute("content") === REPORT_CSP
       )
@@ -60,20 +77,17 @@ export function settle(markup: string): string | null {
       element.remove();
       changed = true;
     }
-    for (const element of doc.querySelectorAll("*")) {
+    for (const element of root.querySelectorAll("*")) {
       for (const attribute of [...element.attributes]) {
-        if (attribute.name.toLowerCase().startsWith("on")) {
+        const name = attribute.name.toLowerCase();
+        const link = element.localName === "a" || element.localName === "area";
+        if (
+          name.startsWith("on") ||
+          (link && ["href", "xlink:href", "target", "ping"].includes(name))
+        ) {
           element.removeAttribute(attribute.name);
           changed = true;
         }
-      }
-      if (
-        (element.localName === "a" || element.localName === "area") &&
-        (element.hasAttribute("href") || element.hasAttribute("target"))
-      ) {
-        element.removeAttribute("href");
-        element.removeAttribute("target");
-        changed = true;
       }
       if (element.localName === "form" && element.hasAttribute("action")) {
         element.removeAttribute("action");
@@ -85,24 +99,47 @@ export function settle(markup: string): string | null {
       }
     }
     if (!changed) return current;
-    current = `<!doctype html>${doc.documentElement.outerHTML}`;
+    current = serialize();
   }
   return null;
 }
 
-export function prepareReport(source: string): PreparedReport {
+function parseMarkup(source: string, inert: boolean) {
+  if (inert) {
+    const template = document.createElement("template");
+    // Template content has no browsing context while the parser creates resource elements.
+    template.innerHTML = source;
+    return {
+      root: template.content,
+      body: template.content,
+      doc: null,
+      serialize: () => template.innerHTML,
+    };
+  }
   const doc = new DOMParser().parseFromString(source, "text/html");
-  let scripts = doc.querySelector("script") !== null;
+  return {
+    root: doc,
+    body: doc.body,
+    doc,
+    serialize: () => `<!doctype html>${doc.documentElement.outerHTML}`,
+  };
+}
+
+const LIGHT_SCHEME = ":root{color-scheme:light !important}";
+
+export function prepareReport(source: string, inert = false): PreparedReport {
+  const { root, body, doc, serialize } = parseMarkup(source, inert);
+  let scripts = root.querySelector("script") !== null;
   let outside = false;
   let stylesheets = false;
-  for (const link of doc.querySelectorAll("link[rel~='stylesheet' i]")) {
+  for (const link of root.querySelectorAll("link[rel~='stylesheet' i]")) {
     stylesheets = true;
     if (external(link.getAttribute("href"))) outside = true;
   }
   const styled =
-    doc.querySelector("style") !== null ||
-    doc.querySelector("[style]") !== null;
-  for (const element of doc.querySelectorAll("*")) {
+    root.querySelector("style") !== null ||
+    root.querySelector("[style]") !== null;
+  for (const element of root.querySelectorAll("*")) {
     for (const attribute of [...element.attributes]) {
       const name = attribute.name.toLowerCase();
       if (name.startsWith("on")) {
@@ -144,23 +181,21 @@ export function prepareReport(source: string): PreparedReport {
     if (element.hasAttribute("formaction"))
       element.removeAttribute("formaction");
   }
-  for (const element of doc.querySelectorAll(REMOVED)) element.remove();
+  for (const element of root.querySelectorAll(REMOVED)) element.remove();
 
-  const head = doc.head;
-  const csp = doc.createElement("meta");
-  csp.setAttribute("http-equiv", "Content-Security-Policy");
-  csp.setAttribute("content", REPORT_CSP);
-  head.prepend(csp);
-  // The frame sits on white paper in either theme, so the page must read as light: a report
-  // that opts into a dark scheme (`color-scheme: dark light`) and paints no background of its
-  // own would otherwise draw light text on that paper. Important and last, so it wins.
-  const scheme = doc.createElement("style");
-  scheme.textContent = ":root{color-scheme:light !important}";
-  head.append(scheme);
+  if (doc) {
+    const csp = doc.createElement("meta");
+    csp.setAttribute("http-equiv", "Content-Security-Policy");
+    csp.setAttribute("content", REPORT_CSP);
+    doc.head.prepend(csp);
+    // The page sits on white paper in either theme.
+    const scheme = doc.createElement("style");
+    scheme.textContent = LIGHT_SCHEME;
+    doc.head.append(scheme);
+  }
 
-  const body = doc.body;
   let text = false;
-  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node && !text; node = walker.nextNode())
     text =
       (node.textContent ?? "").trim() !== "" &&
@@ -170,7 +205,11 @@ export function prepareReport(source: string): PreparedReport {
       !external(image.getAttribute("src")) && image.hasAttribute("src"),
   );
   const visible = text || picture || body.querySelector(MEDIA) !== null;
-  const srcdoc = settle(`<!doctype html>${doc.documentElement.outerHTML}`);
+  const safe = settle(serialize(), inert);
+  const srcdoc =
+    doc || safe === null
+      ? safe
+      : `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}"></head><body>${safe}<style>${LIGHT_SCHEME}</style></body></html>`;
   return {
     srcdoc: srcdoc ?? "",
     scripts,

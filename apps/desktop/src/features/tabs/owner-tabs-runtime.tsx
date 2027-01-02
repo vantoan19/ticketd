@@ -1,10 +1,18 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { fileTabTitle } from "@/features/chats/chat-file-tabs";
+import { localFilePreviewSchema } from "@/features/chats/client";
+import { failureText } from "@/lib/api/describe-failure";
+import { pickedFileTab, releaseFileTab } from "./owner-tabs";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Suspense,
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -58,6 +66,21 @@ export type OwnerTabsRuntimeOptions = {
 };
 
 type TerminalRuntime = { status: TerminalStatus; commandFailed: boolean };
+
+const pickedPreviewSchema = z
+  .object({
+    path: z.string().min(1),
+    view: localFilePreviewSchema,
+    recording_url: z
+      .string()
+      .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/recording\/[a-f0-9]{32}$/)
+      .nullable(),
+    external_id: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional(),
+  })
+  .nullable();
 
 const RUNNING: TerminalStatus = { kind: "running" };
 
@@ -504,9 +527,64 @@ export function useOwnerTabsRuntime({
     return undefined;
   };
 
+  const statusLine = useStatusLine();
+  const activePicker = useRef<symbol | null>(null);
+  useEffect(
+    () => () => {
+      activePicker.current = null;
+    },
+    [store],
+  );
+
+  const pickFile = async () => {
+    if (activePicker.current) return;
+    const request = Symbol();
+    activePicker.current = request;
+    try {
+      const selection = pickedPreviewSchema.parse(
+        await invoke("pick_file_preview"),
+      );
+      if (!selection) return;
+      const { path, view, external_id: externalId } = selection;
+      const release = () => {
+        if (view.kind === "recording" && view.recording_id)
+          void invoke("chat_close_recording", {
+            recordingId: view.recording_id,
+          }).catch(() => {});
+        for (const id of [view.archive_id, externalId]) {
+          if (id)
+            void invoke("chat_close_file_preview", {
+              chatId: "",
+              refreshId: id,
+            }).catch(() => {});
+        }
+      };
+      if (activePicker.current !== request) {
+        release();
+        return;
+      }
+      store.open({
+        kind: "file",
+        path,
+        title: fileTabTitle(path),
+        [pickedFileTab]: selection,
+        [releaseFileTab]: release,
+      });
+    } catch (reason) {
+      if (activePicker.current === request)
+        statusLine.show({
+          tone: "error",
+          message: failureText(reason, "open the file"),
+        });
+    } finally {
+      if (activePicker.current === request) activePicker.current = null;
+    }
+  };
+
   const newTabControl = (
     <TabsPlusMenu
       leading={plusRows}
+      onPickFile={() => void pickFile()}
       defaultFolder={defaultFolder}
       chooseFolder={chooseTerminalFolder}
       onNewTerminal={openTerminal}

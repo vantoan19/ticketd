@@ -39,6 +39,8 @@ export type ChatSearchMatch = {
   stretch?: string;
 };
 
+export const STEP_TOOL_SEARCH_PREFIX = "step-tool:";
+
 const markdown = unified().use(remarkParse).use(remarkGfm);
 const responseText = new WeakMap<ItemOf<"response">, string>();
 const blockTypes = new Set([
@@ -165,7 +167,19 @@ export function findChatMatches(
           return { ...part, text: folder + name };
         }),
       );
+      const before = matches.length;
       add(words.suffix ? `${label} · ${words.suffix.text}` : label, target);
+      // A plain-language label can move the original tool name into the disclosure.
+      if (
+        matches.length === before &&
+        row.step.kind === "other" &&
+        row.step.description
+      ) {
+        add(row.step.target, {
+          ...target,
+          anchor: STEP_TOOL_SEARCH_PREFIX + row.key,
+        });
+      }
     }
     if (row.kind === "progress") add(replyText(row.item), target);
     if (row.kind === "note") add(markerText(row.item, writer, false), target);

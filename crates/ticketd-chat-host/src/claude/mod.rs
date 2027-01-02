@@ -183,6 +183,14 @@ impl ClaudeAdapter {
 
 #[async_trait]
 impl HarnessAdapter for ClaudeAdapter {
+    fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.options.pictures.read(chat_id, id, original)
+    }
+
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
+        self.options.pictures.available(chat_id)
+    }
+
     fn harness(&self) -> Harness {
         &ticketd_core::harnesses::CLAUDE_CODE
     }
@@ -549,26 +557,22 @@ fn capabilities() -> Capabilities {
 /// The real Claude runtime over scripted pipes, for `crate::host_script`.
 #[cfg(test)]
 pub(crate) fn scripted() -> crate::host_script::Runtime {
+    let real = Arc::new(ClaudeAdapter::new("/opt/claude/bridge"));
+    let options = Options {
+        // No script plays a `task_output` exchange. The default poll would fall due
+        // when `HostScript::drain_saved` moves the paused clock during a slow save.
+        output_poll: std::time::Duration::from_secs(60 * 60),
+        ..real.options.clone()
+    };
     crate::host_script::Runtime {
-        real: Arc::new(ClaudeAdapter::new("/opt/claude/bridge")),
+        real,
         capabilities: capabilities(),
-        open: |io, request| {
+        open: Box::new(move |io, request| {
+            let options = options.clone();
             Box::pin(async move {
-                runtime::open_over(
-                    io,
-                    &request,
-                    Path::new("/opt/claude/bin/claude"),
-                    Options {
-                        // No script plays a `task_output` exchange. The default 1 s poll would
-                        // fall due on the paused clock, which `HostScript::drain_saved` moves
-                        // forward while SQLite is slow, and write a frame no fixture expects.
-                        output_poll: std::time::Duration::from_secs(60 * 60),
-                        ..Options::default()
-                    },
-                )
-                .await
+                runtime::open_over(io, &request, Path::new("/opt/claude/bin/claude"), options).await
             })
-        },
+        }),
     }
 }
 

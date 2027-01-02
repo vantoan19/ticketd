@@ -1,4 +1,10 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
+import { wordPageSchema } from "@/features/attachments/word-page-data";
+import {
+  presentationSchema,
+  spreadsheetSchema,
+} from "@/lib/api/artifact-viewers";
+import { lazySchema } from "@/lib/api/lazy-schema";
 import type { DesignSentLine } from "@/lib/api/design-requests";
 import {
   projectStatusRefZodSchema as projectStatusRefSchema,
@@ -31,6 +37,8 @@ import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
+import type { LineCommentAnchor } from "./comment-anchors";
+import type { CommentSendGuard } from "./prepare-comment-send";
 import type { ContextSection } from "@/lib/api/agent-requests";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
 import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
@@ -594,6 +602,72 @@ export const ticketdCallSchema = z.object({
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
+const stepPictureCaptureSchema = z.object({
+  page_id: z.string().uuid().optional(),
+  viewport: z
+    .object({
+      width: z.number().int().min(1).max(65535),
+      height: z.number().int().min(1).max(65535),
+    })
+    .optional(),
+  captured_at_ms: z.number().int().min(0).max(8_640_000_000_000_000).optional(),
+  theme: z.enum(["light", "dark"]).optional(),
+});
+
+const stepPictureSchema = z
+  .object({
+    id: z.string().uuid(),
+    kind: z.enum([
+      "screenshot",
+      "opened_image",
+      "generated_image",
+      "tool_image",
+    ]),
+    width: z.number().int().min(1).max(4096).nullable(),
+    height: z.number().int().min(1).max(4096).nullable(),
+    source: z.enum(["inline", "verified_file", "unverified_file"]).optional(),
+    capture: stepPictureCaptureSchema.catch({}).optional(),
+  })
+  .refine(({ width, height, source }) =>
+    width === null || height === null
+      ? width === height
+      : source !== "unverified_file" && width * height <= 8 * 1024 * 1024,
+  );
+export const stepPictureLossSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(["gone", "changed", "unavailable"]),
+});
+export type StepPictureAvailability =
+  string | z.infer<typeof stepPictureLossSchema>;
+
+export type StepPicture = z.infer<typeof stepPictureSchema>;
+
+export const turnScreenshotSchema = z
+  .object({
+    pictures: z.array(stepPictureSchema),
+    before: stepPictureSchema.nullable(),
+    after: stepPictureSchema,
+    changed_since: z.number().int().nonnegative(),
+  })
+  .nullable();
+export type TurnScreenshotReport = z.infer<typeof turnScreenshotSchema>;
+
+const pixelCoordinate = z.number().int().min(0).max(4096);
+export const pictureComparisonSchema = z
+  .object({
+    same: z.boolean(),
+    region: z
+      .tuple([
+        pixelCoordinate,
+        pixelCoordinate,
+        pixelCoordinate.min(1),
+        pixelCoordinate.min(1),
+      ])
+      .nullable(),
+  })
+  .nullable();
+export type PictureComparison = z.infer<typeof pictureComparisonSchema>;
+
 /** The host classifies every step; the view only words it (`stepWords`). */
 const stepSchema = z.object({
   kind: z.enum([
@@ -611,13 +685,24 @@ const stepSchema = z.object({
   /** Readable text for a step without targets: the command, tool or note. */
   target: z.string(),
   targets: z.array(stepTargetSchema).optional(),
+  pictures: z
+    .unknown()
+    .transform((value): StepPicture[] | undefined =>
+      Array.isArray(value)
+        ? value.slice(0, 16).flatMap((item) => {
+            const parsed = stepPictureSchema.safeParse(item);
+            return parsed.success ? [parsed.data] : [];
+          })
+        : undefined,
+    )
+    .optional(),
   /** Omitted file paths, with a count when the stored evidence includes it. */
   omitted_files: z
     .object({ count: z.number().int().positive().nullable() })
     .optional(),
   /** The command without its shell wrappers. */
   command: z.string().nullish(),
-  /** The harness's own one-line account of the command. Absent from older hosts and records. */
+  /** A command's description from the harness or a plain-language tool label from the host. */
   description: z.string().nullish(),
   exit_code: z.number().int().nullish(),
   /** Where the command ran, when that is not the Chat's folder. */
@@ -929,9 +1014,77 @@ export const chatImageSource = z
   .string()
   .regex(/^data:image\/(?:png|jpeg|gif|webp|bmp);base64,[A-Za-z0-9+/]+={0,2}$/);
 
+export const localFilePreviewSchema = lazySchema(() =>
+  z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("image"), src: chatImageSource }),
+      z.object({ kind: z.literal("svg"), text: z.string() }),
+      z.object({ kind: z.literal("text"), text: z.string() }),
+      z.object({
+        kind: z.literal("log"),
+        text: z.string(),
+        start: z.number().int().nonnegative(),
+        total_bytes: z.number().int().nonnegative(),
+        continued_from: z.number().int().nonnegative().optional(),
+      }),
+      z.object({
+        kind: z.literal("recording"),
+        media_type: z.string().regex(/^(?:audio|video)\/[a-z0-9+.-]+$/),
+        recording_id: z.string().regex(/^[a-f0-9]{32}$/),
+        total_bytes: z.number().int().positive(),
+      }),
+      z.object({ kind: z.literal("html"), text: z.string() }),
+      z.object({ kind: z.literal("csv"), text: z.string() }),
+      z
+        .object({ kind: z.literal("pdf"), data_base64: z.base64() })
+        .transform(({ kind, data_base64 }) => ({
+          kind,
+          bytes: Uint8Array.from(atob(data_base64), (byte) =>
+            byte.charCodeAt(0),
+          ),
+        })),
+      z.object({ kind: z.literal("spreadsheet"), content: spreadsheetSchema }),
+      z.object({ kind: z.literal("word"), page: wordPageSchema }),
+      z.object({
+        kind: z.literal("archive"),
+        entries: z
+          .array(
+            z.object({
+              path: z.string(),
+              size: z.number().int().nonnegative(),
+              modified_date: z.string().optional(),
+            }),
+          )
+          .max(2000),
+      }),
+      z.object({
+        kind: z.literal("presentation"),
+        content: presentationSchema,
+      }),
+      z.object({ kind: z.literal("unreadable"), reason: z.string() }),
+      z.object({ kind: z.literal("unsupported") }),
+    ])
+    .and(
+      z.object({
+        refresh_id: z.string().optional(),
+        archive_id: z
+          .string()
+          .regex(/^[a-f0-9]{32}$/)
+          .optional(),
+        refresh_version: z.number().int().nonnegative().optional(),
+        refresh_paused: z.boolean().optional(),
+        size: z.number().int().nonnegative().optional(),
+        modified_ms: z.number().int().optional(),
+        revision: z.string().optional(),
+      }),
+    ),
+);
+export type LocalFilePreview = z.infer<typeof localFilePreviewSchema>;
+
 export const chatFileDiffSchema = z.object({
   path: z.string(),
   binary: z.boolean(),
+  revision: z.string().optional(),
   baseline_missing: z.boolean().optional(),
   change: z.enum(["added", "deleted"]).optional(),
   hunks: z.array(
@@ -951,6 +1104,30 @@ export const chatFileDiffSchema = z.object({
   ),
 });
 export type ChatFileDiff = z.infer<typeof chatFileDiffSchema>;
+
+export const turnChangesSchema = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      paths: z.array(z.string()),
+      anchor: z.string().optional(),
+      from: z.string().nullable(),
+      incomplete: z.boolean(),
+      changed_again: z.boolean().optional(),
+      change: z.enum(["added", "deleted"]).optional(),
+      fold_reason: z.enum(["font", "generated", "lock_file"]).optional(),
+      pictures: z
+        .object({ before: chatImageSource, after: chatImageSource })
+        .optional(),
+      diffs: z.array(chatFileDiffSchema),
+    }),
+  ),
+  commands: z.array(z.string().nullable()),
+  incomplete: z.boolean(),
+  choices: z.array(z.object({ id: z.string(), label: z.string() })).optional(),
+  selected: z.string().optional(),
+});
+export type TurnChanges = z.infer<typeof turnChangesSchema>;
 
 export const chatGitStatusSchema = z.object({
   is_git_repo: z.boolean(),
@@ -978,6 +1155,7 @@ export const chatGitCommitResultSchema = z.object({
 export type ChatGitCommitResult = z.infer<typeof chatGitCommitResultSchema>;
 
 export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("view"), view: localFilePreviewSchema }),
   z.object({ kind: z.literal("image"), src: chatImageSource }),
   z.object({ kind: z.literal("pdf") }),
   z.object({ kind: z.literal("html"), text: z.string() }),
@@ -1123,6 +1301,7 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     /** A command that only calls ticketd, said after the title ("wants to"). */
     ticketd: z.array(ticketdCallSchema).nullish(),
     connector_approval: connectorApprovalSchema.optional(),
+    proposed_edits: z.array(chatFileDiffSchema).optional(),
   }),
   z.object({
     ...item,
@@ -1919,7 +2098,10 @@ export interface ChatClient {
    * Asks an Agent on another Chat app, in a new Chat that continues `chat_id`.
    * `command_id` works as it does for {@link ChatClient.createChat}.
    */
-  continueChat?(input: ContinueChatInput): Promise<CreatedChat>;
+  continueChat?(
+    input: ContinueChatInput,
+    commentGuard?: CommentSendGuard,
+  ): Promise<CreatedChat>;
   /**
    * Starts the Agent assigned to a ticket, in a Chat of its own with the ticket
    * linked. One start is one Chat, so a repeat answers with it.
@@ -1956,6 +2138,7 @@ export interface ChatClient {
     excluded?: string[],
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
+    commentGuard?: CommentSendGuard,
   ): Promise<void>;
   /** Reuse the exact saved input and its attachments for the failed turn. */
   retryMessage?(
@@ -2017,6 +2200,7 @@ export interface ChatClient {
     recipient?: string,
     excluded?: string[],
     notes?: string[],
+    commentGuard?: CommentSendGuard,
   ): Promise<void>;
   /** The Chats outside the trash linked to one record. Refetch on `revision`. */
   linkedTo(link: LinkRef): Promise<ChatSummary[]>;
@@ -2065,7 +2249,12 @@ export interface ChatClient {
     offset?: number,
   ): Promise<BackgroundTaskOutput>;
   /** Sends directly to a loaded sub-agent whose capability confirms support. */
-  sendSubAgent(id: string, subAgent: string, text: string): Promise<void>;
+  sendSubAgent(
+    id: string,
+    subAgent: string,
+    text: string,
+    commentGuard?: CommentSendGuard,
+  ): Promise<void>;
   /** Rejects with a `stale` ChatError unless the request is the live one. */
   answer(id: string, requestId: string, answer: RequestAnswer): Promise<void>;
   /** The person's decision about a submission that may or may not have arrived. */
@@ -2118,13 +2307,75 @@ export interface ChatClient {
   /**
    * Opens a file in the Chat's folder in the system's default app: one a step
    * named (relative to the folder) or one a turn changed (absolute). Fails with
-   * `gone` when the file is no longer there; a path outside the folder fails.
+   * `gone` when the file is no longer there. With a recording ID only the checked
+   * original is eligible, regardless of the supplied path.
    */
-  openFile(id: string, path: string): Promise<void>;
+  openFile(
+    id: string,
+    path: string,
+    reveal?: boolean,
+    recordingId?: string,
+    refreshId?: string,
+  ): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
+  readStepPicture(
+    chatId: string,
+    id: string,
+    original: boolean,
+  ): Promise<Uint8Array>;
+  listStepPictures(chatId: string): Promise<StepPictureAvailability[]>;
+  turnScreenshots(
+    chatId: string,
+    stepId: string,
+  ): Promise<TurnScreenshotReport>;
+  compareStepPictures(
+    chatId: string,
+    stepId: string,
+    before: string,
+    after: string,
+  ): Promise<PictureComparison>;
+  hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
+  previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  checkFileCommentRevision(
+    chatId: string,
+    path: string,
+    revision: string,
+  ): Promise<void>;
+  validateLineComments(
+    chatId: string,
+    comments: LineCommentAnchor[],
+    recipient?: string,
+  ): Promise<string | null>;
+  previewArchiveEntry(
+    id: string,
+    archiveId: string,
+    path: string,
+  ): Promise<LocalFilePreview>;
+  openRecording(id: string, recordingId: string): Promise<string>;
+  closeRecording(recordingId: string): Promise<void>;
+  closeFilePreview(id: string, refreshId: string): Promise<void>;
+  refreshFile(
+    id: string,
+    refreshId: string,
+    before?: number,
+    viewedVersion?: number,
+  ): Promise<LocalFilePreview | null>;
+  previewClickedFile(
+    id: string,
+    path: string,
+  ): Promise<LocalFilePreview | null>;
   /** One bounded unified diff, preferring the captured patch of a Step or files report. */
   fileDiff(id: string, path: string, toolId?: string): Promise<ChatFileDiff>;
+  turnChanges(
+    id: string,
+    toolId: string | null,
+    scope?: string,
+  ): Promise<TurnChanges>;
+  ticketCommitChanges(
+    ticketId: string,
+    evidenceId: string,
+  ): Promise<TurnChanges>;
   /** A step's whole output, which views carry only the last lines of; null when there is none. */
   stepOutput(id: string, toolId: string): Promise<string | null>;
   /** Save a response or checklist when its contents are committed. */
