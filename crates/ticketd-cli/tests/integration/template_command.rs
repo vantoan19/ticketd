@@ -548,3 +548,44 @@ fn the_command_line_reads_who_waits_and_cannot_say_yes() {
     assert_eq!(workspace.change_token().unwrap(), before);
     assert!(!workspace.step_automations().unwrap()[0].on);
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn the_templates_that_ship_are_listed_and_previewed_by_name() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    Workspace::open(&path).unwrap();
+
+    let listed = success(cli(&path).args(["template", "list"]).output().unwrap());
+    let listed = listed.as_array().unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|entry| &entry["name"])
+            .collect::<Vec<_>>(),
+        [
+            "Software Development",
+            "Product Manager",
+            "UI Designer",
+            "Copywriter"
+        ]
+    );
+    for entry in listed {
+        let file = entry["file"].as_str().unwrap();
+        let preview = success(
+            cli(&path)
+                .args(["template", "preview", file])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(preview["name"], entry["name"]);
+        assert_eq!(preview["conflicts"], json!([]));
+    }
+
+    let unknown = cli(&path)
+        .args(["template", "preview", "built-in:nothing"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("ticketd template list"));
+}

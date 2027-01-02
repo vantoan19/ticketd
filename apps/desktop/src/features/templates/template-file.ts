@@ -70,7 +70,13 @@ const schema = g.object({
     )
     .default(() => []),
   tags: g
-    .array(g.object({ name: g.string(), color: color.optional() }))
+    .array(
+      g.object({
+        name: g.string(),
+        color: color.optional(),
+        one_of: g.string().optional(),
+      }),
+    )
     .default(() => []),
   instructions: g
     .array(
@@ -142,6 +148,12 @@ export const CATEGORIES = [
   { value: "design", label: "Product & design" },
   { value: "content", label: "Content" },
 ];
+
+/** The kinds of work that have a template. */
+export const categoriesOf = (templates: readonly Template[]) =>
+  CATEGORIES.filter(({ value }) =>
+    templates.some(({ data }) => data.category === value),
+  );
 
 export function workflowOf(template: Template, type: string | undefined) {
   const { types, workflows } = template.data;

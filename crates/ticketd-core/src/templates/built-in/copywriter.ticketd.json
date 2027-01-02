@@ -1,0 +1,213 @@
+{
+ "ticketd": "template",
+ "format": 1,
+ "name": "Copywriter",
+ "version": 1,
+ "author": "ticketd",
+ "for": "Draft and fact-check copy before publication.",
+ "category": "content",
+ "color": "purple",
+ "search": [
+  "copywriter",
+  "writing",
+  "copy",
+  "text",
+  "content",
+  "blog",
+  "article",
+  "email",
+  "newsletter",
+  "fact",
+  "check",
+  "edit",
+  "publish"
+ ],
+ "types": [
+  {
+   "name": "Copy",
+   "about": "A text somebody will read: a page, an email, a post.",
+   "icon": "type",
+   "color": "yellow",
+   "workflow": "Copy Review",
+   "agent": "Quill",
+   "fields": [
+    "Channel",
+    "Publish date"
+   ],
+   "starting_description": "## Who will read it\n\n## What they should do or know afterwards\n\n## Facts and links to use\n\n## Tone and length\n"
+  }
+ ],
+ "workflows": [
+  {
+   "name": "Copy Review",
+   "about": "Brief, draft, fact check, you decide, then you publish.",
+   "steps": [
+    {
+     "name": "Brief",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Who reads it and what they should do.",
+     "who": "you",
+     "on": {
+      "Ready to write": "Drafting"
+     }
+    },
+    {
+     "name": "Drafting",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The text is being written.",
+     "who": {
+      "agent": "Quill",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Write one draft from the brief. Offer two other headlines. List every claim with its source under the draft."
+     },
+     "on": {
+      "Drafted": "Fact check"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Fact check",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not write it checks every claim.",
+     "who": {
+      "agent": "Ida",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Check names, numbers, dates, prices, links and promises against their sources. Then read it as the reader would."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs your review"
+     },
+     "back": {
+      "Changes requested": "Drafting"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs your review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Read it aloud, then decide.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Accepted": "Ready to publish"
+     },
+     "back": {
+      "Changes requested": "Drafting"
+     }
+    },
+    {
+     "name": "Ready to publish",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "Publish it yourself, then mark it published.",
+     "who": "you",
+     "on": {
+      "Published": "Done"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Published. The approved text stays here.",
+     "who": "nobody"
+    }
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "name": "Channel",
+   "type": "multiple",
+   "options": {
+    "Website": "teal",
+    "Email": "purple",
+    "Social": "orange",
+    "In product": "yellow"
+   }
+  },
+  {
+   "name": "Publish date",
+   "type": "date"
+  }
+ ],
+ "tags": [
+  {
+   "name": "legal check",
+   "color": "red"
+  },
+  {
+   "name": "evergreen",
+   "color": "green"
+  }
+ ],
+ "instructions": [
+  {
+   "name": "Agent guide",
+   "read_for": "every ticket",
+   "body": "Plain words, short sentences, what matters first. A person publishes.\n\n## Before you hand it on\n\nList each claim with its source, and what still has none."
+  },
+  {
+   "name": "Copy",
+   "read_for": "Copy",
+   "body": "Follow the brief's tone and length. Read the linked earlier texts and use the same words for the same things."
+  },
+  {
+   "name": "Evidence",
+   "read_for": "every ticket",
+   "body": "Name the build or version, the checks you ran, what you expected and what you saw.\n\nLink each failure to the ticket that tracks it. Say what nobody checked."
+  }
+ ],
+ "agents": [
+  {
+   "name": "Quill",
+   "role": "Writer",
+   "picture": "ghost",
+   "runs_with": "claude-code",
+   "instructions": "Write for the reader in plain words, with what matters first.\n\nUse only facts you were given or can show a source for. Mark a gap instead of filling it."
+  },
+  {
+   "name": "Ida",
+   "role": "Fact checker",
+   "picture": "cat",
+   "runs_with": "claude-code",
+   "instructions": "Check each claim against where it comes from. Change nothing yourself.\n\nList what you could not confirm."
+  }
+ ],
+ "examples": [
+  {
+   "type": "Copy",
+   "title": "Announce CSV export",
+   "ask": "For people who send a weekly list to somebody outside. They should try Export. Under 120 words.",
+   "fields": {
+    "Channel": [
+     "Email"
+    ]
+   },
+   "tags": [],
+   "says": [
+    "",
+    "Draft of 96 words, two other subject lines, and three claims with their sources.",
+    "The claim that private tickets stay out matches the test. The menu is called Export, not Download."
+   ],
+   "result": {
+    "lead": "A 96-word email that says where Export is and what stays out.",
+    "text": "All three claims match their sources.",
+    "proof": "Claim list, 3 of 3",
+    "open": "Send date"
+   }
+  }
+ ]
+}

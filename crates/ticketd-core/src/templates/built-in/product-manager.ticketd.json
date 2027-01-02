@@ -1,0 +1,237 @@
+{
+ "ticketd": "template",
+ "format": 1,
+ "name": "Product Manager",
+ "version": 1,
+ "author": "ticketd",
+ "for": "Turn customer feedback into decisions and scope.",
+ "category": "design",
+ "color": "yellow",
+ "search": [
+  "product",
+  "manager",
+  "pm",
+  "feedback",
+  "discovery",
+  "research",
+  "requests",
+  "scope",
+  "spec",
+  "roadmap",
+  "decision",
+  "interview"
+ ],
+ "types": [
+  {
+   "name": "Request",
+   "about": "Feedback or an idea that needs a decision.",
+   "icon": "lightbulb",
+   "color": "purple",
+   "workflow": "Discovery",
+   "agent": "Sol",
+   "fields": [
+    "Source",
+    "Time it is worth"
+   ],
+   "starting_description": "## What people said, in their words\n\n## What you want to find out\n"
+  }
+ ],
+ "workflows": [
+  {
+   "name": "Discovery",
+   "about": "Sort the feedback, shape it, check it against what people said, you decide.",
+   "steps": [
+    {
+     "name": "New feedback",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Something people said that may need a change.",
+     "who": {
+      "agent": "Tess",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Find requests that say the same. Name the problem, who has it and how often."
+     },
+     "on": {
+      "Sorted": "Shaping"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     },
+     "end": {
+      "Already raised": "Duplicate"
+     }
+    },
+    {
+     "name": "Shaping",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The problem and a first scope are being written.",
+     "who": {
+      "agent": "Sol",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Write the problem as one real case, the evidence, a rough solution, its risks and what is left out. Fit it to the time it is worth. Keep it under 300 words, and name messages by ticket instead of quoting them all. List the tickets that would build it, each small enough to check."
+     },
+     "on": {
+      "Shaped": "Checking the evidence"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Checking the evidence",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not write it traces each claim.",
+     "who": {
+      "agent": "Ida",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Trace each claim to the feedback or data it rests on. Report only what is wrong or a guess, in a few lines."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs your decision"
+     },
+     "back": {
+      "Changes requested": "Shaping"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs your decision",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Build it, ask for more, or let it be.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Build it": "Done"
+     },
+     "back": {
+      "Look again": "Shaping"
+     },
+     "end": {
+      "Not now": "Not now"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Decided to build. The scope lists the tickets to create.",
+     "who": "nobody"
+    },
+    {
+     "name": "Not now",
+     "kind": "Canceled",
+     "color": "neutral",
+     "about": "Decided against, with the reason.",
+     "who": "nobody"
+    }
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "name": "Source",
+   "type": "single",
+   "options": {
+    "Support": "teal",
+    "Sales": "orange",
+    "Interview": "purple",
+    "Review": "yellow",
+    "Our team": "neutral"
+   }
+  },
+  {
+   "name": "Time it is worth",
+   "type": "single",
+   "options": {
+    "A few days": "green",
+    "Two weeks": "yellow",
+    "Six weeks": "red"
+   }
+  }
+ ],
+ "tags": [
+  {
+   "name": "new customer",
+   "color": "teal"
+  },
+  {
+   "name": "at risk",
+   "color": "red"
+  }
+ ],
+ "instructions": [
+  {
+   "name": "Agent guide",
+   "read_for": "every ticket",
+   "body": "Feedback is evidence, not an order. A person decides what gets built.\n\n## Before you hand it on\n\nName your sources, and say what you only assume."
+  },
+  {
+   "name": "Request",
+   "read_for": "Request",
+   "body": "Start with the problem, not the feature that was asked for.\n\nList in the scope the tickets that would build it. A person decides, and creates them."
+  },
+  {
+   "name": "Evidence",
+   "read_for": "every ticket",
+   "body": "Name the build or version, the checks you ran, what you expected and what you saw.\n\nLink each failure to the ticket that tracks it. Say what nobody checked."
+  }
+ ],
+ "agents": [
+  {
+   "name": "Tess",
+   "role": "Triage",
+   "picture": "owl",
+   "runs_with": "claude-code",
+   "instructions": "Compare a new ticket with the ones that exist. Say what is missing before anyone starts.\n\nAsk one clear question. Never close a ticket you are not sure about."
+  },
+  {
+   "name": "Sol",
+   "role": "Product analyst",
+   "picture": "fox",
+   "runs_with": "claude-code",
+   "instructions": "Keep what people said apart from what you think it means. Quote them and say where it is from.\n\nSay how much evidence there is, also when it is little."
+  },
+  {
+   "name": "Ida",
+   "role": "Fact checker",
+   "picture": "cat",
+   "runs_with": "claude-code",
+   "instructions": "Check each claim against where it comes from. Change nothing yourself.\n\nList what you could not confirm."
+  }
+ ],
+ "examples": [
+  {
+   "type": "Request",
+   "title": "People want to export what they filtered",
+   "ask": "\"I copy the list into a sheet by hand every Friday.\" Three customers said something like it.",
+   "fields": {
+    "Source": "Support",
+    "Time it is worth": "A few days"
+   },
+   "tags": [
+    "at risk"
+   ],
+   "says": [
+    "Three requests say the same. All three send the list to somebody outside.",
+    "The problem is the weekly report, not export as such. A CSV of the filtered list fits in a few days; scheduled sending is left out.",
+    "Two quotes are in the support tickets. The third is from a call and has no notes."
+   ],
+   "result": {
+    "lead": "Export the filtered list to CSV, and nothing else yet.",
+    "text": "Three customers need it for a weekly report. Scheduled sending is left out.",
+    "proof": "3 linked requests",
+    "open": "One of three requests has no notes"
+   }
+  }
+ ]
+}

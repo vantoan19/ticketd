@@ -779,6 +779,10 @@
   min-height: 20px;
   color: var(--icon-foreground);
 }
+.tpl-row-chips {
+  justify-content: flex-end;
+  max-width: 430px;
+}
 .tpl-rows b {
   display: block;
   font-size: var(--text-row);
@@ -834,6 +838,8 @@
 }
 .tpl-paper-row {
   display: grid;
+  grid-auto-flow: column;
+  justify-content: start;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -854,6 +860,8 @@
   outline-offset: -2px;
 }
 .tpl-agent-row {
+  grid-auto-flow: row;
+  justify-content: stretch;
   grid-template-columns: 28px minmax(0px, 1fr);
   min-height: 44px;
 }
@@ -1634,5 +1642,16 @@
   .tpl-first {
     grid-template-columns: minmax(0px, 1fr);
     padding: 8px 12px 12px;
+  }
+}
+/* A row's chips go under its words before the words get too narrow to read. */
+@container tpl-page (max-width: 819px) {
+  .tpl-rows > li:has(> .tpl-row-chips) {
+    grid-template-columns: auto minmax(0px, 1fr);
+  }
+  .tpl-rows > li > .tpl-row-chips {
+    grid-column: 2;
+    justify-content: flex-start;
+    max-width: none;
   }
 }

@@ -177,6 +177,7 @@ mod template_drafts;
 mod template_saving;
 mod template_topics;
 mod templates;
+mod templates_built_in;
 mod ticket_change;
 mod ticket_creation;
 mod ticket_discussions;

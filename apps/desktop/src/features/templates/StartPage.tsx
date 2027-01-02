@@ -10,13 +10,14 @@ import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { askForTemplate } from "./added";
 import { useTemplateLibrary } from "./api";
 import { RouteArt } from "./RouteArt";
-import { CATEGORIES } from "./template-file";
+import { categoriesOf } from "./template-file";
 import { TemplateStage } from "./TemplateStage";
 import { UseDialog } from "./UseDialog";
 import "./templates.css";
 
 /**
- * What an empty Workspace offers first: four templates for one kind of work.
+ * What an empty Workspace offers first: up to four templates, by kind of work
+ * when there are more.
  * `guide` is today's first-run guide, for a person who starts without one, and
  * while there is nothing to offer.
  */
@@ -32,12 +33,15 @@ export function StartPage({
   const setup = useWorkflowSetup();
   const settings = useContext(SettingsNavigation);
   const [skipped, setSkipped] = useState(false);
-  const [category, setCategory] = useState(CATEGORIES[0]!.value);
+  const [chosen, setCategory] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [using, setUsing] = useState(false);
   const templates = library.value ?? [];
+  // Four fit in one row, so a library that small needs no kinds of work.
+  const categories = templates.length > 4 ? categoriesOf(templates) : [];
+  const category = chosen || categories[0]?.value;
   const picks = templates
-    .filter(({ data }) => data.category === category)
+    .filter(({ data }) => !category || data.category === category)
     .slice(0, 4);
   const template = picks.find(({ id }) => id === picked) ?? picks[0];
   // A Workspace that already has ticket types has been set up.
@@ -89,15 +93,17 @@ export function StartPage({
               All {templates.length} templates
             </Button>
           </header>
-          <div className="tpl-types">
-            <SegmentedControl
-              variant="section"
-              aria-label="Kind of work"
-              value={category}
-              onValueChange={setCategory}
-              options={CATEGORIES}
-            />
-          </div>
+          {categories.length > 0 && (
+            <div className="tpl-types">
+              <SegmentedControl
+                variant="section"
+                aria-label="Kind of work"
+                value={category!}
+                onValueChange={setCategory}
+                options={categories}
+              />
+            </div>
+          )}
           <div className="start-picks" role="radiogroup" aria-label="Templates">
             {picks.map((entry) => (
               <button
