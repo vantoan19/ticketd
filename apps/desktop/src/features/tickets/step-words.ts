@@ -19,6 +19,8 @@ export type StepWords = {
   state: string;
   line: string;
   actions: StepAction[];
+  /** Said under the line. */
+  note?: string;
 };
 
 export type StepNames = {
@@ -95,6 +97,18 @@ function blocked(
           { kind: "start", label: "Try again" },
         ],
       };
+    case "own_work":
+      return {
+        state,
+        line: `${agent} made this change, so it can’t check it.`,
+        actions: [{ kind: "choose_agent" }],
+      };
+    case "outdated":
+      return {
+        state: "Changed after this check",
+        line: `${agent} checked an older version.`,
+        actions: [{ kind: "start", label: "Check again" }],
+      };
     case "agent_gone":
       return {
         state,
@@ -106,6 +120,29 @@ function blocked(
 
 /** Nothing goes on at an open step, so it has no card. */
 export function stepWords(
+  step_: StepState,
+  names: StepNames,
+): StepWords | null {
+  const words = standingWords(step_, names);
+  if (!words) return null;
+  const { check, unwatched, standing } = step_;
+  // Who checks this one ticket is the person's to pick.
+  const chooses =
+    check &&
+    (standing.kind === "waits" || standing.kind === "stopped") &&
+    !words.actions.some(({ kind }) => kind === "choose_agent");
+  return {
+    ...words,
+    actions: chooses
+      ? [...words.actions, { kind: "choose_agent" }]
+      : words.actions,
+    ...(unwatched && {
+      note: `This folder has no Git, so ticketd can’t tell whether ${names.agent} changes a file.`,
+    }),
+  };
+}
+
+function standingWords(
   { standing, chat_id, run }: StepState,
   names: StepNames,
 ): StepWords | null {

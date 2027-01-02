@@ -119,6 +119,9 @@ export function StepCard({
   const automations = async () =>
     (await import("@/features/automations/client")).automationsClient;
 
+  const canTakeOver = ({ id }: Agent) =>
+    id !== step.agent && !step.own_work.includes(id);
+
   function button(action: StepAction) {
     const ghost = compact ? ("ghost" as const) : ("outline" as const);
     switch (action.kind) {
@@ -132,7 +135,11 @@ export function StepCard({
             onClick={() => start()}
           >
             <DesktopIcon
-              name={action.label === "Start again" ? "RotateCw" : "Play"}
+              name={
+                action.label === "Start again" || action.label === "Check again"
+                  ? "RotateCw"
+                  : "Play"
+              }
               size={14}
               data-icon="inline-start"
             />
@@ -235,7 +242,7 @@ export function StepCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {(agents ?? []).map((other: Agent) => (
+              {(agents ?? []).filter(canTakeOver).map((other: Agent) => (
                 <DropdownMenuItem
                   key={other.id}
                   onSelect={() => start(other.id)}
@@ -284,6 +291,7 @@ export function StepCard({
               ) : (
                 words.line
               )}
+              {words.note && ` ${words.note}`}
             </span>
           </div>
           <div className="ticket-review-ribbon-actions">
@@ -312,6 +320,7 @@ export function StepCard({
             </span>
           </div>
           <p className="ticket-decision-byline">{words.line}</p>
+          {words.note && <p className="ticket-decision-byline">{words.note}</p>}
           {working && step.chat_id && (
             <p className="ticket-decision-byline">
               <ChatDoing chatId={step.chat_id} />

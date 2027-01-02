@@ -48,6 +48,14 @@ pub struct PlaceCheck {
     pub activity_id: Option<String>,
     /// A newer version was linked since the Agent looked.
     pub outdated: bool,
+    /// The newest commit it didn't look at.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_revision: Option<String>,
+    /// The Agent that linked that commit, where one did.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newer_by: Option<String>,
 }
 
 /// One version linked on a ticket, and the Agent that linked it, where one did.
@@ -298,9 +306,26 @@ pub(crate) fn of_visit(
     {
         return Ok(None);
     }
-    let outdated = items(connection, ticket)?
+    let newer: Vec<String> = items(connection, ticket)?
+        .into_iter()
+        .filter(|item| is_newer(&check.looked_at, item))
+        .collect();
+    let newer_revision = revision(&newer);
+    let newer_by = match newer
         .iter()
-        .any(|item| is_newer(&check.looked_at, item));
+        .rev()
+        .find_map(|item| item.strip_prefix("commit:"))
+    {
+        Some(sha) => connection
+            .prepare_cached(
+                "SELECT o.actor FROM evidence e
+                   JOIN record_origins o ON o.kind = 'evidence' AND o.record_id = e.id
+                  WHERE e.ticket_id = ?1 AND trim(e.value) = ?2 AND o.agent_id IS NOT NULL",
+            )?
+            .query_row(params![ticket, sha], |row| row.get(0))
+            .optional()?,
+        None => None,
+    };
     Ok(Some(PlaceCheck {
         step: check.step,
         outcome: given.result.name,
@@ -309,7 +334,9 @@ pub(crate) fn of_visit(
         agent: given.agent,
         revision: check.revision,
         activity_id: given.result.activity_id,
-        outdated,
+        outdated: !newer.is_empty(),
+        newer_revision,
+        newer_by,
     }))
 }
 

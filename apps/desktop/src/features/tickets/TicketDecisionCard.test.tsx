@@ -2477,3 +2477,59 @@ test("feedback from the decided visit remains visible beside a Plan after a relo
   ).toBeTruthy();
   expect(within(card).queryByText("A later unrelated note.")).toBeNull();
 });
+
+test("a check of an older version offers Check again in place of the way on", async () => {
+  ticket = {
+    ...review,
+    place: {
+      workflow: { id: "flow", name: "Bug Fixing" },
+      step: {
+        id: "yours",
+        name: "Your review",
+        kind: "In review",
+        color: "purple",
+        default: false,
+        start: false,
+      },
+      ticket_type: null,
+      visit: { id: "visit-2", since: "2027-01-02T00:00:00Z", came_with: null },
+      check: {
+        step: "iris-check",
+        outcome: "Passed",
+        passed: true,
+        agent: "Iris",
+        revision: "a11ce00",
+        outdated: true,
+        newer_revision: "b21e6fa",
+        newer_by: "Folio",
+      },
+    },
+  };
+  const answers = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args?: object) =>
+    command === "check_again"
+      ? { kind: "runs", run: "run-9" }
+      : answers(command, args),
+  );
+  open();
+  const card = within(
+    await screen.findByRole("region", { name: "Ready for review" }),
+  );
+
+  expect(
+    card.getByRole("heading", { name: "Changed after this check" }),
+  ).toBeTruthy();
+  expect(
+    await card.findByText("Folio changed the fix after this check: b21e6fa"),
+  ).toBeTruthy();
+  expect(card.queryByRole("button", { name: /Move to Done/ })).toBeNull();
+  expect(card.getByRole("button", { name: /Ask for a change/ })).toBeTruthy();
+
+  await userEvent.click(card.getByRole("button", { name: "Check again" }));
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("check_again", {
+      requestId: expect.any(String),
+      start: { reference: "T-KQ1", visit: "visit-2" },
+    }),
+  );
+});

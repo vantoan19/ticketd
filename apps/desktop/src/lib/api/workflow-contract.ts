@@ -117,6 +117,20 @@ export const ticketPlaceSchema = lazySchema(() =>
         visit: g.string().nullish(),
       })
       .nullish(),
+    check: g
+      .object({
+        step: g.string(),
+        outcome: g.string(),
+        passed: g.boolean(),
+        agent_id: g.string().nullish(),
+        agent: g.string().nullish(),
+        revision: g.string().nullish(),
+        activity_id: g.string().nullish(),
+        outdated: g.boolean(),
+        newer_revision: g.string().nullish(),
+        newer_by: g.string().nullish(),
+      })
+      .nullish(),
   }),
 );
 export const mappingGroupSchema = lazySchema(() =>

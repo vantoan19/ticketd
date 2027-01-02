@@ -147,7 +147,10 @@ pub fn chat_task(ticket: &Ticket) -> Option<(String, String)> {
     for way in &place.ways {
         let _ = write!(task, "\n- {:?} goes to {:?}.", way.name, way.to.name);
     }
-    task.push_str("\n\nDon't push, and leave other branches alone.");
+    task.push_str(
+        "\n\nList what you did not try in the brief, under a `## Open checks` heading, \
+         one `- [ ]` line each.\n\nDon't push, and leave other branches alone.",
+    );
     Some((visit, task))
 }
 

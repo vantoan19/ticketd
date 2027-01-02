@@ -60,6 +60,8 @@ import {
 } from "./ticket-agent-state";
 import { splitReportLead } from "./report-lead";
 import { DecisionCardContent } from "./decision-card-motion";
+import { CheckAgainButton } from "./CheckAgain";
+import { outdatedLine } from "./check-words";
 import { StepCard } from "./StepCard";
 import { useStepState } from "./step-state";
 import { NewUpdateDot } from "./NewUpdateDot";
@@ -112,6 +114,9 @@ export function TicketDecisionCard({
     !ticket.trashed &&
     ticket.status === "In review" &&
     (who === undefined || who === "you");
+  const check = review ? ticket.place?.check : undefined;
+  // A passed check counts for what it looked at, and nothing linked since.
+  const outdated = check?.passed && check.outdated ? check : null;
   const reviewReport = useOpenTicket("reviewReport", active && review);
   const update = reviewReport.value ?? latestReport;
   const {
@@ -249,7 +254,7 @@ export function TicketDecisionCard({
       )
     )
       return;
-    if (canMove && matchesShortcut(event, "ticket-review-done")) {
+    if (canMove && !outdated && matchesShortcut(event, "ticket-review-done")) {
       event.preventDefault();
       startMove();
     } else if (
@@ -529,6 +534,7 @@ export function TicketDecisionCard({
           <TicketReport
             ticketReference={reference}
             review={review}
+            changed={outdated ? outdatedLine(outdated) : null}
             select={select}
             update={update}
             loading={latestUpdate.value === undefined && !latestUpdate.failure}
@@ -616,13 +622,14 @@ export function TicketDecisionCard({
                       {shortcutLabel("ticket-review-send-back")}
                     </ButtonKeyHint>
                   </Button>
-                  {moveInstead && (
+                  {moveInstead && !outdated && (
                     <span className="ticket-decision-byline">
                       The saved step was removed. Moves to {moveInstead}{" "}
                       instead.
                     </span>
                   )}
-                  {moveLabel && (!owner || canMove) && (
+                  {outdated ? <CheckAgainButton ticket={ticket} /> : null}
+                  {!outdated && moveLabel && (!owner || canMove) && (
                     <Button
                       type="button"
                       size="compact"
@@ -1021,6 +1028,7 @@ function ReportProse({
 function TicketReport({
   ticketReference,
   review,
+  changed = null,
   select,
   update,
   loading,
@@ -1032,6 +1040,8 @@ function TicketReport({
 }: {
   ticketReference: string;
   review: boolean;
+  /** What changed after the check that brought the ticket here. */
+  changed?: string | null;
   select: (reference: string) => void;
   update: LatestUpdate | null;
   loading: boolean;
@@ -1060,7 +1070,11 @@ function TicketReport({
     (update?.origin || update?.updated_at !== update?.reported_at
       ? "Update"
       : "You");
-  const state = review ? "Ready for review" : "Latest update";
+  const state = changed
+    ? "Changed after this check"
+    : review
+      ? "Ready for review"
+      : "Latest update";
   // An update that opens with a question is waiting for you.
   const asks = !review && /^[^.!?\n]*\?/.test(source ?? "");
   const reviewWithoutReport = review && !update;
@@ -1074,7 +1088,10 @@ function TicketReport({
       key={update?.activity_id ?? ticketReference}
       onEvidence={onEvidence}
       review={review}
-      openChecks={reviewChecks?.checks ?? []}
+      openChecks={[
+        ...(changed ? [changed] : []),
+        ...(reviewChecks?.checks ?? []),
+      ]}
     />
   );
   return (
@@ -1100,8 +1117,8 @@ function TicketReport({
           }
           data-asks={asks || undefined}
         >
-          {reviewWithoutReport ? (
-            <StatusDot tone="attention" />
+          {reviewWithoutReport || changed ? (
+            <StatusDot tone="attention" {...(changed && { size: 6 })} />
           ) : review ? (
             <StatusIcon status="In review" decorative />
           ) : (

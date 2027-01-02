@@ -44,6 +44,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Outcome**: A named result of a workflow step and the place it leads to. A result belongs to one **Visit**. A Workflow Chat reports one outcome with an update when it finishes.
 
+**Check**: An Agent's look at work it did not do, at a **Step** with one **Outcome** to your review or an end and one back. It counts for the versions linked on the ticket when the Agent looked. A check is not an acceptance. _Avoid_: Agent review, approval.
+
 **Visit**: One stay of a ticket at a workflow step, from arrival until it leaves. Moving between steps of the same **Status kind** starts a new visit.
 
 **Needs info**: A shared status of kind `Todo` where a ticket waits for one answer. A ticket there has no **Ready** or **Blocked** indicator. An answer returns it to the step that asked, or to the workflow's start if that step is gone.

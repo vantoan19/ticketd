@@ -237,7 +237,8 @@ impl Fixture {
 fn commit(sha: &str) -> EvidenceInput {
     EvidenceInput {
         kind: EvidenceKind::Commit,
-        name: "Fix".into(),
+        // One item for each name: the same name again would replace the commit.
+        name: format!("Fix {}", &sha[..1]),
         value: sha.into(),
         editing_agent: None,
     }

@@ -46,6 +46,8 @@ pub struct StepState {
     // The Chat of this ticket and step, while there is one.
     pub chat_id: Option<String>,
     pub standing: Standing,
+    // The step is a check by another Agent.
+    pub check: bool,
     // Agents that can't check this ticket, having done work on it.
     pub own_work: Vec<String>,
     // A check runs checks in a folder without Git, where ticketd can't tell what changed.
@@ -398,7 +400,8 @@ fn first_message(
     };
     message.push_str(&format!(
         "\n\nWhen you are done, give exactly one result:\n{}\nIn the brief, say what you did, \
-         what proves it, and what you did not try.",
+         what proves it. List what you did not try under a `## Open checks` heading, \
+         one `- [ ]` line each.",
         result_command(reference, &ways)
     ));
     let own = agent.settings.instructions.trim();
@@ -679,6 +682,7 @@ impl Workspace {
             run,
             chat_id: chat,
             standing,
+            check: is_check,
             own_work,
             unwatched,
         }))
