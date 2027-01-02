@@ -206,7 +206,7 @@ impl Fixture {
     }
 
     fn question(&self) -> Option<(Option<String>, Option<String>)> {
-        let attention = self.workspace.inbox_attention(&[]).unwrap();
+        let attention = self.workspace.inbox_attention().unwrap();
         attention
             .needs_info
             .into_iter()
