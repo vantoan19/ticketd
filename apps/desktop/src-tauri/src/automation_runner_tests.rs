@@ -205,8 +205,11 @@ async fn a_failing_pass_logs_when_it_starts_changes_kind_and_recovers_not_on_eve
     assert_eq!(
         summary,
         [
+            ("WARN", "Storage cleanup failed", "not_found"),
             ("WARN", "an Automation pass failed", "not_found"),
+            ("WARN", "Storage cleanup failed", "failed"),
             ("WARN", "an Automation pass failed", "failed"),
+            ("INFO", "Storage cleanup works again", ""),
             ("INFO", "Automation passes work again", ""),
         ]
     );

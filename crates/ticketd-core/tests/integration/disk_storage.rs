@@ -356,6 +356,93 @@ fn an_ignored_directory_with_its_own_repository_stays() {
 }
 
 #[test]
+fn an_ignored_bare_repository_stays_in_reviews_made_before_and_after_it_appears() {
+    use ticketd_core::StorageFreed;
+
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    fs::write(source.join(".git/info/exclude"), "build/\n").unwrap();
+    fs::create_dir(checkout.path.join("build")).unwrap();
+    fs::write(checkout.path.join("build/output"), b"generated").unwrap();
+    let item = StorageItem::Worktree(checkout.id);
+    let depths = [StorageDepth::BuildFiles, StorageDepth::Everything];
+    let earlier = depths.map(|depth| workspace.review_storage(&[item], depth).unwrap());
+    assert!(
+        earlier
+            .iter()
+            .all(|review| review.entries[0].fingerprint.is_some())
+    );
+
+    git(
+        &checkout.path,
+        &["clone", "--mirror", ".", "build/mirror.git"],
+    );
+    let mirror = checkout.path.join("build/mirror.git");
+    let head = git(&mirror, &["rev-parse", "HEAD"]);
+    let stayed = [StorageFreed::Stayed {
+        item,
+        blocker: WorktreeRemovalBlocker::UnsupportedSubmodule,
+    }];
+    for review in &earlier {
+        assert_eq!(workspace.free_storage(review).unwrap(), stayed);
+    }
+    for depth in depths {
+        let review = workspace.review_storage(&[item], depth).unwrap();
+        assert_eq!(
+            review.entries[0].blocker,
+            Some(WorktreeRemovalBlocker::UnsupportedSubmodule)
+        );
+        assert!(review.entries[0].fingerprint.is_none());
+        workspace.free_storage(&review).unwrap();
+    }
+    assert_eq!(git(&mirror, &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        fs::read(checkout.path.join("build/output")).unwrap(),
+        b"generated"
+    );
+}
+
+#[test]
+fn a_chat_folder_that_holds_a_bare_repository_stays() {
+    use ticketd_core::{NewChat, Workspace};
+    use uuid::Uuid;
+
+    let temp = TempDir::new().unwrap();
+    let mut workspace = Workspace::open(temp.path().join("storage.sqlite")).unwrap();
+    // One repository in a subfolder, and one that is the Chat folder itself.
+    for inside in ["mirror.git", "."] {
+        let id = Uuid::new_v4();
+        let scratch = workspace
+            .managed_chat_folders()
+            .unwrap()
+            .join(id.to_string());
+        fs::create_dir_all(&scratch).unwrap();
+        git(&scratch, &["init", "--bare", "-b", "main", inside]);
+        workspace
+            .create_chat(
+                None,
+                NewChat {
+                    title: Some("Synthetic mirror".into()),
+                    harness: "claude-code".into(),
+                    execution_folder: scratch.to_str().unwrap().to_owned(),
+                    folder_managed: true,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let review = workspace
+            .review_storage(&[StorageItem::ChatFolder(id)], StorageDepth::Everything)
+            .unwrap();
+        assert_eq!(
+            review.entries[0].blocker,
+            Some(WorktreeRemovalBlocker::UnsupportedSubmodule)
+        );
+        workspace.free_storage(&review).unwrap();
+        assert!(scratch.join(inside).join("HEAD").is_file());
+    }
+}
+
+#[test]
 fn everything_reviews_build_files_when_an_ignored_file_keeps_the_checkout() {
     use ticketd_core::{NewChat, StorageFreed};
     use uuid::Uuid;

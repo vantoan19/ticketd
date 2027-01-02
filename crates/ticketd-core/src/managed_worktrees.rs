@@ -832,7 +832,11 @@ impl Workspace {
     }
 
     /// Validates the worktree and the path shown in New Chat for a reuse request.
-    pub fn reuse_managed_worktree(&self, id: Uuid, path: &Path) -> Result<ManagedWorktree, Error> {
+    pub fn reuse_managed_worktree(
+        &mut self,
+        id: Uuid,
+        path: &Path,
+    ) -> Result<ManagedWorktree, Error> {
         let checkout = self
             .managed_worktree(id)?
             .ok_or_else(|| error("choose a worktree recorded in this Workspace"))?;

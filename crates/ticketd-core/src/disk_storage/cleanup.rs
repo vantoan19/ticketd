@@ -53,7 +53,11 @@ impl Workspace {
 
     /// Actual desktop navigation, including reopening a ticket after removal.
     /// Merely reading a Ticket via CLI, refresh, or list never calls this.
-    pub fn record_ticket_opened(&self, reference: &str, now: DateTime<Utc>) -> Result<(), Error> {
+    pub fn record_ticket_opened(
+        &mut self,
+        reference: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), Error> {
         self.connection.execute(
             "INSERT INTO disk_storage_ticket_times(id, opened_at)
                SELECT id, ?2 FROM tickets WHERE reference = ?1 AND status IN ('Done', 'Canceled', 'Duplicate')
@@ -67,7 +71,7 @@ impl Workspace {
 
     /// Called by the Plan report acceptance transition on this computer.
     pub fn record_plan_report_accepted(
-        &self,
+        &mut self,
         plan_id: &str,
         now: DateTime<Utc>,
     ) -> Result<(), Error> {
@@ -81,7 +85,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub fn keep_worktree(&self, id: Uuid, keep: bool) -> Result<(), Error> {
+    pub fn keep_worktree(&mut self, id: Uuid, keep: bool) -> Result<(), Error> {
         self.connection.execute(
             "INSERT INTO disk_storage_worktree_preferences(id, keep)
                SELECT id, ?2 FROM disk_storage_worktree_policy WHERE id = ?1
@@ -92,7 +96,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(crate) fn record_worktree_chosen_for_chat(&self, id: Uuid) -> Result<(), Error> {
+    pub(crate) fn record_worktree_chosen_for_chat(&mut self, id: Uuid) -> Result<(), Error> {
         self.connection.execute(
             "INSERT INTO disk_storage_worktree_preferences(id, chosen_for_chat) VALUES (?1, 1)
                ON CONFLICT(id) DO UPDATE SET chosen_for_chat = 1",
@@ -103,7 +107,9 @@ impl Workspace {
 
     /// Runs from the desktop maintenance pass. SQLite reserves the hourly slot
     /// before inspecting any folder, and there is no transaction over disk I/O.
-    pub fn tidy_storage(&self, now: DateTime<Utc>) -> Result<(), Error> {
+    /// Returns false when this hour's pass belongs to an earlier call or another
+    /// process, so that a caller can tell a completed pass from a skipped one.
+    pub fn tidy_storage(&mut self, now: DateTime<Utc>) -> Result<bool, Error> {
         let cutoff = now
             .timestamp_millis()
             .saturating_sub(INTERVAL.num_milliseconds());
@@ -113,14 +119,14 @@ impl Workspace {
             |row| row.get(0),
         )?;
         if recent {
-            return Ok(());
+            return Ok(false);
         }
         let lock = self.storage_cleanup_lock()?;
         if let Err(cause) = fs2::FileExt::try_lock_exclusive(&lock) {
             if cause.kind() == io::ErrorKind::WouldBlock
                 || cause.raw_os_error() == fs2::lock_contended_error().raw_os_error()
             {
-                return Ok(());
+                return Ok(false);
             }
             return Err(cause.into());
         }
@@ -131,7 +137,7 @@ impl Workspace {
             params![now.timestamp_millis(), cutoff],
         )? == 0
         {
-            return Ok(());
+            return Ok(false);
         }
 
         for id in self.finished_worktree_candidates(Some(now))? {
@@ -147,7 +153,7 @@ impl Workspace {
                 );
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn check_worktree_space(&self, root: &Path) -> Result<(), Error> {

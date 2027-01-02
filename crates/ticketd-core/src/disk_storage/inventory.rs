@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{StorageItem, cleanup::cleanup_date};
 use crate::{Error, Workspace, WorktreeRemovalBlocker, managed_worktrees::error};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct StorageSnapshot {
     pub rows: Vec<StorageRow>,
@@ -16,6 +17,7 @@ pub struct StorageSnapshot {
     pub unmeasured: usize,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct StorageRow {
     pub item: StorageItem,
@@ -213,7 +215,7 @@ impl Workspace {
 
     /// Refresh a bounded number of folders. Filesystem work happens in autocommit,
     /// with one short write per completed inspection.
-    pub fn measure_storage(&self, items: &[StorageItem]) -> Result<(), Error> {
+    pub fn measure_storage(&mut self, items: &[StorageItem]) -> Result<(), Error> {
         if items.len() > 8 {
             return Err(error("measure at most eight Storage folders at a time"));
         }

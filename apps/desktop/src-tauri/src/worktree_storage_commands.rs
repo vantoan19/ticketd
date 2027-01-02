@@ -196,7 +196,7 @@ pub async fn storage_snapshot() -> Result<StorageSnapshot, BridgeFailure> {
 #[tauri::command]
 pub async fn storage_measure(items: Vec<StorageItem>) -> Result<StorageSnapshot, BridgeFailure> {
     blocking(move || {
-        let workspace = open_workspace()?;
+        let mut workspace = open_workspace()?;
         workspace.measure_storage(&items)?;
         Ok(workspace.storage()?)
     })
@@ -214,6 +214,7 @@ pub async fn storage_review(
         .map_err(BridgeFailure::from)?
 }
 
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Serialize)]
 pub struct AppliedStorageReview {
     outcomes: Vec<StorageFreed>,
@@ -237,7 +238,7 @@ pub async fn storage_free(review: StorageReview) -> Result<AppliedStorageReview,
 #[tauri::command]
 pub async fn storage_keep(id: Uuid, keep: bool) -> Result<StorageSnapshot, BridgeFailure> {
     blocking(move || {
-        let workspace = open_workspace()?;
+        let mut workspace = open_workspace()?;
         workspace.keep_worktree(id, keep)?;
         Ok(workspace.storage()?)
     })
