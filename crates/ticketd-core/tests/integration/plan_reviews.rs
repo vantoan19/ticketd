@@ -2,14 +2,20 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::{thread::sleep, time::Duration};
+use std::{io::Cursor, thread::sleep, time::Duration};
 
+use serde_json::json;
 use ticketd_core::{
     AgentChanges, Error, EvidenceInput, EvidenceKind, OnceFor, PlanChangeTarget, PlanEventChange,
     PlanFeedEntry, PlanReview, PlanReviewChange, PointMet, ReportPoint, ReportProof, RunAction,
     RunEnd, RunsWith, SetupRequest, Status, StepOutcome, TicketPatch, Workspace,
+    source::{
+        Engine, ExternalEvent, ExternalEventKind, ExternalState, RefreshOptions, StateCategory,
+    },
+    sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
 };
 
+use crate::support::fake_source::{FakeSource, issue};
 use crate::support::sync_desks::Devices;
 use crate::workflow_starts::move_to;
 
@@ -451,8 +457,6 @@ fn backup_restore_and_export_carry_the_review_and_its_switch() {
 
 #[test]
 fn another_computer_reads_the_same_review_report_and_answer() {
-    use crate::support::sync_desks::Devices;
-
     let mut peers = Devices::new(&["Studio", "Road"]);
     configure(&mut peers.workspaces[0], true);
     let studio = &mut peers.workspaces[0];
@@ -1103,4 +1107,198 @@ fn an_agent_a_person_drives_cannot_be_chosen_to_report() {
             .is_err_and(|error| error.to_string().contains("can't write a report")),
         "{refused:?}"
     );
+}
+
+fn refresh(workspace: &mut Workspace, engine: &Engine) -> Vec<String> {
+    let report = workspace
+        .refresh_sources(engine, &RefreshOptions::default())
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    report.updated
+}
+
+#[test]
+fn a_ticket_github_closed_gives_the_same_list_on_two_computers() {
+    let fake = FakeSource::default();
+    let mut engine = Engine::new();
+    engine.register_source(Box::new(fake.clone())).unwrap();
+    // Road never asks the source: it learns of the closure by sync alone.
+    let mut devices = Devices::new(&["Studio", "Desk", "Road"]);
+    let config = json!({"repositories": ["o/r"]})
+        .as_object()
+        .unwrap()
+        .clone();
+    configure(&mut devices.workspaces[0], false);
+    devices.workspaces[0]
+        .save_source(&engine, "fake", &config)
+        .unwrap();
+    {
+        let mut remote = fake.0.lock().unwrap();
+        remote.matching.push(1);
+        remote.issues.insert(1, issue(1, "Broken export"));
+    }
+    refresh(&mut devices.workspaces[0], &engine);
+    let ticket = devices.workspaces[0]
+        .list_tickets()
+        .unwrap()
+        .pop()
+        .unwrap()
+        .reference;
+    let plan = devices.workspaces[0].create_plan("CSV export").unwrap().id;
+    devices.workspaces[0]
+        .set_plan(&ticket, Some(&plan), None)
+        .unwrap();
+    devices.workspaces[0]
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    for peer in [0, 1, 2] {
+        devices.sync(peer);
+    }
+    devices.workspaces[1]
+        .save_source(&engine, "fake", &config)
+        .unwrap();
+
+    {
+        let mut remote = fake.0.lock().unwrap();
+        remote.conversations.insert(
+            1,
+            ticketd_core::source::Conversation {
+                comments: Vec::new(),
+                events: vec![ExternalEvent {
+                    id: "closed".into(),
+                    kind: ExternalEventKind::Closed(StateCategory::Completed),
+                    actor: Some("octo".into()),
+                    subject: None,
+                    created_at: "2026-03-01T00:00:00Z".into(),
+                }],
+            },
+        );
+        let closed = remote.issues.get_mut(&1).unwrap();
+        closed.state = ExternalState::named(StateCategory::Completed, "Closed");
+        closed.updated_at = "2026-03-01T00:00:00Z".into();
+    }
+    assert_eq!(refresh(&mut devices.workspaces[0], &engine).len(), 1);
+    // The issue changes again before the second computer looks.
+    fake.0.lock().unwrap().issues.get_mut(&1).unwrap().updated_at = "2026-03-02T00:00:00Z".into();
+    assert_eq!(refresh(&mut devices.workspaces[1], &engine).len(), 1);
+    devices.workspaces[0]
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
+        .unwrap();
+    for peer in [0, 1, 2, 0, 1, 2] {
+        devices.sync(peer);
+    }
+
+    for workspace in &devices.workspaces {
+        let review = workspace.plan_review(&plan).unwrap();
+        assert_eq!((review.done, review.open.len()), (1, 0));
+        let report = review.report.expect("the report arrived");
+        assert!(report.current, "{report:?}");
+        assert!(workspace.sync_conflicts().unwrap().is_empty());
+    }
+}
+
+/// An older ticketd skips a kind of record it does not know, so what it reads is
+/// every other file of the folder.
+#[test]
+fn an_older_ticketd_sees_no_change_from_a_review_and_takes_nothing_from_it() {
+    let mut devices = Devices::new(&["Studio", "Older"]);
+    let studio = &mut devices.workspaces[0];
+    let plan = studio.create_plan("CSV export").unwrap().id;
+    let ticket = studio.create_ticket("Export").unwrap().reference;
+    studio.set_plan(&ticket, Some(&plan), None).unwrap();
+    studio
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    configure(studio, false);
+    devices.sync(0);
+    let before = devices.versions();
+
+    let studio = &mut devices.workspaces[0];
+    studio
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let report = studio
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
+        .unwrap()
+        .report
+        .expect("a report")
+        .id;
+    studio
+        .change_plan_review("accept", &plan, PlanReviewChange::Accept { report })
+        .unwrap();
+    devices.sync(0);
+
+    let after = devices.versions();
+    let changed: Vec<&RemoteKey> = after
+        .iter()
+        .filter(|(key, version)| before.get(key) != Some(version))
+        .map(|(key, _)| key)
+        .collect();
+    assert_eq!(changed.len(), 3, "{changed:?}");
+    assert!(
+        changed.iter().all(|key| key.kind == RemoteKind::PlanReview),
+        "{changed:?}"
+    );
+    assert!(before.keys().all(|key| after.contains_key(key)));
+
+    // An older ticketd writes the Plan's file again, knowing nothing of the review.
+    let key = RemoteKey::new(RemoteKind::Plan, &plan);
+    let (version, bytes) = devices.desks.file(&key);
+    let renamed = String::from_utf8(bytes)
+        .unwrap()
+        .replace("CSV export", "Renamed by an older desktop");
+    let folder = devices.desks.folder();
+    devices
+        .desks
+        .remote
+        .write(
+            &folder,
+            &key,
+            "Renamed by an older desktop.md",
+            Some(&version),
+            &mut Cursor::new(renamed.into_bytes()),
+        )
+        .unwrap();
+    devices.sync(0);
+
+    let studio = &devices.workspaces[0];
+    assert_eq!(
+        studio.show_plan(&plan).unwrap().plan.name,
+        "Renamed by an older desktop"
+    );
+    let review = studio.plan_review(&plan).unwrap();
+    assert!(review.once);
+    assert!(review.accepted.is_some());
 }
