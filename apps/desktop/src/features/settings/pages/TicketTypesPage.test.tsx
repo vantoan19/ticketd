@@ -814,3 +814,102 @@ test("a type that took a tag can be turned back through a reviewed change", asyn
   await screen.findByText("No ticket types yet.");
   expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
 });
+
+test("a starting description keeps pasted text and explains why it cannot take files", async () => {
+  const bug = {
+    id: "bugs",
+    name: "Bug",
+    icon: "bug",
+    color: "red",
+    about: "",
+    description: "",
+    agent_id: null,
+    instructions: "",
+  };
+  let setup = { ticket_types: [bug] };
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "workflow_setup":
+        return setup;
+      case "workflow_counts":
+        return { ticket_types: {} };
+      case "agent_list":
+      case "workspace_fields":
+      case "draft_retentions":
+        return [];
+      case "change_setup": {
+        const description = args?.request.changes[0].entries.description;
+        if (typeof description !== "string")
+          throw new Error("Expected a starting description");
+        setup = { ticket_types: [{ ...bug, description }] };
+        return {
+          kind: "applied",
+          change: "edit-bug",
+          setup,
+          affected_tickets: 0,
+        };
+      }
+      default:
+        return null;
+    }
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketTypesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open Bug" }));
+  const region = await screen.findByRole("region", {
+    name: "Description starts with",
+  });
+  const editor = within(region).getByRole("textbox");
+  const screenshot = new File(["synthetic"], "proof.png", {
+    type: "image/png",
+  });
+  const fileItem = {
+    kind: "file",
+    type: "image/png",
+    getAsFile: () => screenshot,
+  };
+  const link = "[Steps](https://example.invalid/steps)";
+  expect(
+    within(region).queryByRole("button", { name: "Insert attachment" }),
+  ).toBeNull();
+
+  fireEvent.drop(editor, {
+    dataTransfer: { types: ["Files"], files: [screenshot] },
+  });
+  expect(
+    await screen.findByText("Add attachments after creating the ticket."),
+  ).toBeTruthy();
+  fireEvent.paste(editor, {
+    clipboardData: { items: [fileItem], getData: () => "" },
+  });
+  fireEvent.click(
+    within(region).getByRole("button", { name: "Edit Markdown source" }),
+  );
+  const source = await within(region).findByRole("textbox", {
+    name: "Description starts with source",
+  });
+  fireEvent.paste(source, {
+    clipboardData: {
+      items: [fileItem],
+      getData: (type: string) => (type === "text/plain" ? link : ""),
+    },
+  });
+  const save = await screen.findByRole("button", { name: "Save changes" });
+  await act(async () => {
+    fireEvent.click(save);
+  });
+  expect(setup.ticket_types[0]?.description.trim()).toBe(link);
+  expect(
+    invoke.mock.calls.some(
+      ([command]) =>
+        command === "capture_attachment" || command === "import_attachment",
+    ),
+  ).toBe(false);
+  expect(screen.queryByRole("dialog", { name: "Attach file" })).toBeNull();
+});

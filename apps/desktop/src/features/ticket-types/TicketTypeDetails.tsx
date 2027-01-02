@@ -146,7 +146,7 @@ function TypeText({
             onChange={setDraft}
             onPendingChange={setPendingMarkdown}
             chrome="compact"
-            showAttachmentButton={false}
+            attachmentCaptureUnavailable="Add attachments after creating the ticket."
             placeholder="Write a starting description…"
             contentClassName="min-h-32"
           />

@@ -2383,6 +2383,52 @@ test("the Next group pauses a ticket and Answer returns it to the given step", a
   });
 });
 
+test.each([true, false])(
+  "distinguishes a confirmed fallback from an unresolved Answer return (%s)",
+  async (resolved) => {
+    const waiting = {
+      id: "3e080ae5-dc6d-57cf-af73-01430aa6bbdb",
+      name: "Needs info",
+      kind: "Todo" as const,
+      color: "neutral" as const,
+      start: false,
+      default: false,
+    };
+    ticket = {
+      ...review,
+      status: "Todo",
+      project_status: waiting,
+      place: {
+        workflow: { id: "bugs", name: "Bug fixing" },
+        ticket_type: null,
+        step: waiting,
+        visit: { id: "waiting-visit", since: "2027-01-01T12:05:00Z" },
+        ...(resolved && {
+          returns_to: { ...waiting, id: "triage", name: "Needs triage" },
+          returns_instead: true,
+          decision_basis: "fallback-basis",
+        }),
+      },
+    };
+    open();
+    const card = within(
+      await screen.findByRole("region", { name: "Waits for your answer" }),
+    );
+    if (resolved) {
+      expect(
+        card.getByText("The original step is no longer available."),
+      ).toBeTruthy();
+      expect(card.getByText("Goes to Needs triage instead")).toBeTruthy();
+      expect(card.getByRole("button", { name: "Answer" })).toBeTruthy();
+    } else {
+      expect(
+        card.getByText("Waiting for the return step to sync."),
+      ).toBeTruthy();
+      expect(card.queryByRole("button", { name: "Answer" })).toBeNull();
+    }
+  },
+);
+
 test("feedback from the decided visit remains visible beside a Plan after a reload", async () => {
   ticket = {
     ...review,

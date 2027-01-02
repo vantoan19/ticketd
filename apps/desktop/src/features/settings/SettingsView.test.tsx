@@ -645,10 +645,12 @@ test("Storage returns focus to Worktrees when the last folder is removed", async
 
 test("Storage shows the cleanup day and Keep survives reopening Settings", async () => {
   const date = new Date(2027, 0, 8, 12).toISOString();
+  const [storageRow] = storageTestRows();
+  if (!storageRow) throw new Error("Expected a worktree row.");
   let row: { cleanup_at: string | null; blocker: null } & Omit<
     ReturnType<typeof storageTestRows>[number],
     "cleanup_at" | "blocker"
-  > = { ...storageTestRows()[0], cleanup_at: date, blocker: null };
+  > = { ...storageRow, cleanup_at: date, blocker: null };
   const snapshot = () => ({
     rows: [row],
     bytes: 4096,
