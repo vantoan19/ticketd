@@ -185,6 +185,14 @@ test.each(["gone", "replaced"] as const)(
         total_bytes: 27,
         text: "Tail line\nAppended\n",
       })
+      .mockResolvedValueOnce({
+        ...first,
+        refresh_version: 2,
+        start: 100,
+        total_bytes: 107,
+        continued_from: 27,
+        text: "Latest\n",
+      })
       .mockRejectedValueOnce(new ChatError(code, "Log unavailable"));
     vi.useFakeTimers();
     try {
@@ -214,6 +222,18 @@ test.each(["gone", "replaced"] as const)(
       expect(screen.getByRole("region", { name: "import.log" })).toBe(pane);
       expect(pane.scrollTop).toBe(12);
       await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.getByText("Earlier")).toBeTruthy();
+      expect(pane.scrollTop).toBe(12);
+      expect(screen.queryByText("Latest")).toBeNull();
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Show latest lines" }),
+        );
+      });
+      expect(screen.getByText("Latest")).toBeTruthy();
+      expect(screen.queryByText("Earlier")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.queryByText("Latest")).toBeNull();
       expect(screen.queryByText("Earlier")).toBeNull();
       expect(screen.queryByText("Appended")).toBeNull();
       expect(

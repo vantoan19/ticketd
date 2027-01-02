@@ -127,8 +127,16 @@ impl Chats {
         &self,
         chat: &Chat,
         generation: u64,
-        (preview, source, recording, archive): RefreshableChatFilePreview,
+        (preview, mut source, recording, archive): RefreshableChatFilePreview,
     ) -> Outcome<ChatFilePreview> {
+        if chat.archived
+            && matches!(preview, ChatLocalFilePreview::Log { .. })
+            && let Some(source) = &mut source
+        {
+            source
+                .pin_archived_log()
+                .map_err(|_| stale("The log changed. Open it again."))?;
+        }
         let mut restore = lock(&self.restore_state);
         if restore.replacing || restore.generation != generation {
             return Err(failed(RESTORING_WORKSPACE));

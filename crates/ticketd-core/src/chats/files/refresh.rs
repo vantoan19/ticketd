@@ -33,6 +33,7 @@ pub struct ChatFilePreviewReceipt {
     parents: Vec<FileIdentity>,
     revision: FileRevision,
     digest: [u8; 32],
+    archived_log: Option<[u8; 32]>,
     verified_at: Instant,
 }
 
@@ -150,6 +151,7 @@ impl ChatFilePreviewReceipt {
                 .collect::<io::Result<_>>()?,
             revision: FileRevision::read(&opened.file)?,
             digest: [0; 32],
+            archived_log: None,
             verified_at: Instant::now(),
         })
     }
@@ -228,6 +230,30 @@ impl ChatFilePreviewReceipt {
         (current.finish(&opened.file, &bytes) && current.digest == self.digest).then_some(bytes)
     }
 
+    /// Only archived logs lack a live refresh and need to pin even the unread pages.
+    pub fn pin_archived_log(&mut self) -> Result<(), ChatFileRefreshError> {
+        let (opened, current) = self.reopen()?;
+        if current.revision != self.revision {
+            return Err(ChatFileRefreshError::Changed);
+        }
+        self.archived_log = Some(self.log_digest(&opened.file)?);
+        Ok(())
+    }
+
+    fn log_digest(&self, file: &File) -> Result<[u8; 32], ChatFileRefreshError> {
+        use std::io::Read;
+        let mut hash = Sha256::new();
+        let size = io::copy(
+            &mut file.take(self.revision.size.saturating_add(1)),
+            &mut hash,
+        )
+        .map_err(|error| ChatFileRefreshError::Unavailable(error.into()))?;
+        if size != self.revision.size || FileRevision::read(file).ok() != Some(self.revision) {
+            return Err(ChatFileRefreshError::Changed);
+        }
+        Ok(hash.finalize().into())
+    }
+
     pub fn earlier_log(&self, before: u64) -> Result<ChatLogPage, ChatFileRefreshError> {
         use ChatFileRefreshError::{Changed, Unavailable};
         let (opened, current) = self.reopen()?;
@@ -240,7 +266,10 @@ impl ChatFilePreviewReceipt {
                 "That part of the log is unavailable.",
             )));
         }
-        if current.revision != self.revision {
+        if current.revision != self.revision
+            || (self.archived_log.is_some()
+                && Some(self.log_digest(&opened.file)?) != self.archived_log)
+        {
             return Err(Changed);
         }
         let page = log_page::page(&opened, self.revision.size, before).map_err(Unavailable)?;
@@ -269,9 +298,18 @@ impl ChatFilePreviewReceipt {
                 "The file changed while reading it. Open the file again.",
             ))
         };
-        let preview = if let Some(page) =
+        let preview = if let Some(mut page) =
             log_page::preview(&self.path, &opened).map_err(Unavailable)?
         {
+            // With no overlap in the window, check the previous tail before keeping the reader's place.
+            let end = self.revision.size;
+            if end > 0
+                && page.start >= end
+                && let Ok(previous) = log_page::page(&opened, page.total_bytes, end)
+                && Sha256::digest(previous.text.as_bytes())[..] == self.digest
+            {
+                page.continued_from = Some(end);
+            }
             if !current.finish_log(&opened.file, &page) {
                 return Err(ChatFileRefreshError::Changed);
             }
