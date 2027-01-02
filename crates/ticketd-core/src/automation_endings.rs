@@ -112,9 +112,7 @@ fn decide(status: AutomationRunStatus, reported: bool, cause: Cause) -> Option<E
         (Cause::TurnedOff, Queued | Running) => {
             Some(needs_attention(TURNED_OFF, Reaction::Answered))
         }
-        (Cause::Replaced, Queued | Running) => {
-            Some(needs_attention(REPLACED, Reaction::Answered))
-        }
+        (Cause::Replaced, Queued | Running) => Some(needs_attention(REPLACED, Reaction::Answered)),
         (Cause::Deleted, Queued | Running) => Some(needs_attention(DELETED, Reaction::Answered)),
         (Cause::MovedOn, Queued | Running) => Some(needs_attention(MOVED_ON, Reaction::Answered)),
         (Cause::Abandoned(reason), Running) => Some(needs_attention(reason, Reaction::Announce)),
@@ -130,11 +128,7 @@ fn decide(status: AutomationRunStatus, reported: bool, cause: Cause) -> Option<E
         // status must be decided here.
         (Cause::Path(_), Queued | Completed | NeedsAttention | TakenOver)
         | (
-            Cause::Stopped
-            | Cause::TurnedOff
-            | Cause::Replaced
-            | Cause::Deleted
-            | Cause::MovedOn,
+            Cause::Stopped | Cause::TurnedOff | Cause::Replaced | Cause::Deleted | Cause::MovedOn,
             Completed | NeedsAttention | TakenOver,
         )
         | (Cause::Abandoned(_), Queued | Completed | NeedsAttention | TakenOver)

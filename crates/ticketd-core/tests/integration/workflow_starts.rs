@@ -574,7 +574,9 @@ fn you_can_start_one_that_is_in_line() {
     // The one that stood in line says what became of it.
     let replaced = f.workspace.ticket_automation_runs(&held).unwrap();
     assert!(
-        replaced.iter().any(|run| run.reason.as_deref() == Some("You started it yourself instead.")),
+        replaced
+            .iter()
+            .any(|run| run.reason.as_deref() == Some("You started it yourself instead.")),
         "{replaced:?}"
     );
 
