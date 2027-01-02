@@ -63,8 +63,47 @@ const preview = {
   examples: [],
 };
 
+const bugType = {
+  id: "bugs",
+  name: "Bug",
+  icon: "",
+  color: "neutral",
+  about: "",
+  description: "",
+  agent_id: null,
+  instructions: "",
+};
+
+const status = (id: string, name: string) => ({
+  id,
+  name,
+  kind: "Todo",
+  color: "neutral",
+});
+
+// Where Bug's tickets go, once it takes the template's workflow.
+const taken = {
+  ...preview,
+  setup: {
+    basis: "reviewed",
+    affected_tickets: 3,
+    older_devices: [],
+    inactive_devices: [],
+    mappings: [
+      {
+        key: "bug fixing:builtin-2",
+        source: status("builtin-2", "Todo"),
+        workflow_id: "fixing",
+        count: 3,
+        suggested: status("Needs triage", "Needs triage"),
+        choices: [status("Needs triage", "Needs triage")],
+      },
+    ],
+  },
+};
+
 function bridge(library: string[], types: unknown[] = []) {
-  invoke.mockImplementation(async (command) => {
+  invoke.mockImplementation(async (command, args) => {
     switch (command) {
       case "template_library":
         return library;
@@ -75,7 +114,9 @@ function bridge(library: string[], types: unknown[] = []) {
       case "workflow_counts":
         return { ticket_types: { bugs: 8 } };
       case "preview_template":
-        return preview;
+        return (args as { choice: { take: string[] } }).choice.take.length
+          ? taken
+          : preview;
       case "use_template":
         return { kind: "applied", id: "used", preview };
       case "undo_template":
@@ -99,21 +140,7 @@ const writes = () =>
   );
 
 test("looking inside writes nothing; the dialog says what is new and yours, then adds and undoes", async () => {
-  bridge(
-    [file],
-    [
-      {
-        id: "bugs",
-        name: "Bug",
-        icon: "",
-        color: "neutral",
-        about: "",
-        description: "",
-        agent_id: null,
-        instructions: "",
-      },
-    ],
-  );
+  bridge([file], [bugType]);
   page(<TemplatesPage />);
   fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
   expect(screen.getByText("Nobody reported this before.")).toBeTruthy();
@@ -121,9 +148,11 @@ test("looking inside writes nothing; the dialog says what is new and yours, then
 
   fireEvent.click(screen.getByRole("button", { name: "Use this template" }));
   const dialog = screen.getByRole("dialog");
-  expect(
-    await within(dialog).findByText(/Adds 1 tag\. You have Bug/),
-  ).toBeTruthy();
+  fireEvent.click(
+    await within(dialog).findByRole("button", { name: "What it adds" }),
+  );
+  expect(within(dialog).getByText("Tags")).toBeTruthy();
+  expect(within(dialog).getByText("prod")).toBeTruthy();
   expect(within(dialog).getByText("8 tickets")).toBeTruthy();
   expect(within(dialog).getByText(/Your Bug stays as it is/)).toBeTruthy();
   expect(writes()).toEqual([]);
@@ -139,6 +168,42 @@ test("looking inside writes nothing; the dialog says what is new and yours, then
     choice: { project: null, take: [], without: [] },
   });
   expect(writes()[1]![1]).toMatchObject({ used: "used" });
+});
+
+test("a type that takes the new workflow shows where its tickets go, under it", async () => {
+  bridge([file], [bugType]);
+  page(<TemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Use this template" }));
+  const table = await within(screen.getByRole("dialog")).findByRole("list", {
+    name: "Which workflow your types follow",
+  });
+  expect(within(table).queryByText("Todo")).toBeNull();
+
+  fireEvent.keyDown(
+    within(table).getByRole("combobox", { name: "Workflow of Bug" }),
+    { key: "Enter" },
+  );
+  fireEvent.click(screen.getByRole("option", { name: "Bug Fixing" }));
+
+  expect(await within(table).findByText("Todo")).toBeTruthy();
+  expect(within(table).getByText("3 tickets")).toBeTruthy();
+  expect(
+    within(table).getByRole("combobox", { name: "Bug tickets at Todo go to" }),
+  ).toBeTruthy();
+});
+
+test("the drawing goes only as far as the example ticket has come", async () => {
+  bridge([file]);
+  page(<TemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+  const drawing = () =>
+    document.querySelector<HTMLElement>(".tpl-stage .route")!;
+  expect(drawing().dataset.made).toBeUndefined();
+
+  fireEvent.click(screen.getByRole("button", { name: /^Next step/ }));
+
+  expect(drawing().dataset.made).toBe("true");
 });
 
 test("an empty Workspace offers templates first, and today's guide without one", async () => {

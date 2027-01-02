@@ -2380,7 +2380,7 @@ pub use workflows::{
     StatusChoice, StepAccess, StepEntries, StepStarts, StepWho, TagConversionChoice,
     TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
     TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef,
-    TypeEntries, UndoneTickets, VisitChange, Workflow, WorkflowCounts, WorkflowDecision,
+    TypeEntries, UndoneTickets, VisitChange, WaitedFor, Workflow, WorkflowCounts, WorkflowDecision,
     WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
     WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
 };

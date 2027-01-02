@@ -157,7 +157,7 @@ export const SETTINGS_SECTIONS = [
     label: "Templates",
     group: "Workspace",
     icon: LayoutGrid,
-    job: "Ready-made setups for different kinds of work.",
+    job: "Ready-made setups for different kinds of work, and your own.",
   },
   {
     id: "command-line",
