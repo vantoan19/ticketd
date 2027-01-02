@@ -145,7 +145,7 @@ fn a_builders_chat_saves_its_own_draft_and_core_refuses_every_other_write() {
     assert_eq!(agent.chat_template_draft(&chat).unwrap().unwrap().id, own.id);
     assert!(workspace.change_token().unwrap() != before);
     assert_eq!(workspace.saved_template(&other.id).unwrap().revision, 1);
-    assert_eq!(workspace.ticket(&ticket.reference).unwrap().title, "Mine");
+    assert_eq!(workspace.show_ticket(&ticket.reference).unwrap().title, "Mine");
 }
 
 #[test]

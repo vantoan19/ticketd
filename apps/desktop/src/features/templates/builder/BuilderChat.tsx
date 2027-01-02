@@ -9,6 +9,8 @@ import { NewChat } from "@/features/chats/NewChat";
 import { BesideTicket } from "@/features/tickets/navigation";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { buildingClient } from "./building-client";
+// A Chat beside what it builds is drawn as a Chat in a tab is.
+import "@/features/chats/chat-tab.css";
 
 /** The apps whose Chat can be limited to one draft. */
 const BUILDERS = ["claude-code", "codex"];
@@ -66,7 +68,6 @@ export function BuilderChat({
               <ChatClientContext.Provider
                 value={buildingClient(client, draftId)}
               >
-                {review}
                 <NewChat
                   {...pane}
                   inTab
@@ -75,6 +76,7 @@ export function BuilderChat({
                   draftId={`template:${draftId}`}
                   onCreated={() => void wrote()}
                 />
+                {review}
               </ChatClientContext.Provider>
             )}
           </div>
