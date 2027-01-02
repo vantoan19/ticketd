@@ -4,8 +4,4 @@ import type { PrivateText } from "./PrivateText";
 /**
  * A template made from this Workspace, and the texts in it that are perhaps private.
  */
-export type TemplateBuilt = { 
-/**
- * Without the private texts, except those asked to be kept.
- */
-file: string, found: Array<PrivateText>, };
+export type TemplateBuilt = { file: string, found: Array<PrivateText>, };

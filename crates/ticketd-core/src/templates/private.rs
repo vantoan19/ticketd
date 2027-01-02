@@ -26,9 +26,9 @@ pub enum PrivateKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateText {
     pub kind: PrivateKind,
-    /// As a person reads it, without the editor's backslashes. Give it back to keep it.
+    // As a person reads it, without the editor's backslashes. Give it back to keep it.
     pub text: String,
-    /// The parts of the template that hold it, such as "Agent guide" or "Bug Fixing / Fixing".
+    // The parts of the template that hold it, such as "Agent guide" or "Bug Fixing / Fixing".
     pub places: Vec<String>,
 }
 

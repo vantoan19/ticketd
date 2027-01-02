@@ -39,7 +39,7 @@ pub(crate) struct SavedFile {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub(crate) struct TemplateBuilt {
-    /// Without the private texts, except those asked to be kept.
+    // Without the private texts, except those asked to be kept.
     file: String,
     found: Vec<PrivateText>,
 }
