@@ -2,7 +2,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -14,6 +13,7 @@ import type { Automation, ListedRun } from "@/features/automations/client";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { selectAutomationView } from "@/test/automation-navigation";
+import { renderWithReads } from "@/test/render-with-reads";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 window.ResizeObserver = class {
@@ -89,7 +89,7 @@ afterEach(() => {
 });
 
 const show = () =>
-  render(
+  renderWithReads(
     <ChatClientContext value={createMockChatClient()}>
       <AutomationsView />
     </ChatClientContext>,

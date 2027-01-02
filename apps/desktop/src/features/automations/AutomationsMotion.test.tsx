@@ -2,7 +2,6 @@
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -22,6 +21,7 @@ import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import { applyTokens, rootTokens } from "@/test/motion-tokens";
 import { selectAutomationView } from "@/test/automation-navigation";
+import { renderWithReads } from "@/test/render-with-reads";
 
 // Opening Automations (DESIGN.md section 12): the page header, then the rest of
 // the page (the list, or the empty state and each starter) fades up in turn; in the editor a step added to an open flow takes
@@ -74,7 +74,7 @@ afterEach(() => {
 });
 
 const page = () =>
-  render(
+  renderWithReads(
     <MotionProvider>
       <ChatClientContext value={createMockChatClient()}>
         <AutomationsView />
@@ -273,7 +273,7 @@ test("a step's connecting line is drawn along its length, straight or bending to
     targetY: 80,
     targetPosition: Position.Top,
   };
-  const { container } = render(
+  const { container } = renderWithReads(
     <svg>
       <DrawnEdge {...(geometry as EdgeProps)} data={{ smooth: false }} />
       <DrawnEdge

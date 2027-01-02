@@ -84,6 +84,13 @@ import {
   type ProjectStatusColumn,
 } from "@/lib/api/client";
 import { AllRunsList } from "@/features/automations/RunsList";
+import {
+  StepStartPane,
+  StepStartsList,
+} from "@/features/automations/StepStarts";
+import { stepStartId } from "@/features/automations/step-names";
+import { useStepAutomations } from "@/features/workflow/step-starts";
+import { useStepSwitch } from "@/features/workflow/use-step-switch";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import { RunNavigation } from "@/features/automations/navigation";
 import { RunView } from "@/features/automations/RunView";
@@ -354,6 +361,10 @@ export function AutomationsView({
   onRunOpened?: () => void;
 }) {
   const harnessCatalog = useHarnessCatalog();
+  const stepStarts = useStepAutomations().value ?? [];
+  const stepSwitch = useStepSwitch();
+  /** The steps' heading is closed until the person opens it. */
+  const [stepsOpen, setStepsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("automations");
   /** The run open in place of its Automation. */
   const [run, setRun] = useState<string | null>(null);
@@ -512,6 +523,7 @@ export function AutomationsView({
     setExpanded(false);
     setRun(null);
     setOpenIds((current) => ({ ...current, automations: asking.id }));
+    if (asking.id.startsWith("step:")) setStepsOpen(true);
   }
   const automationOpened = useEffectEvent(() => onAutomationOpened?.());
   useEffect(() => {
@@ -572,6 +584,10 @@ export function AutomationsView({
   const openAutomation =
     tab === "automations"
       ? automations?.find((a) => a.id === openId)
+      : undefined;
+  const openStep =
+    tab === "automations"
+      ? stepStarts.find((step) => stepStartId(step) === openId)
       : undefined;
   const listedRun = tab === "runs" ? openId : null;
   const returningToRun = useRef<string | null>(null);
@@ -979,6 +995,13 @@ export function AutomationsView({
                 ))
               : automations?.map(automationRow)}
           </ul>
+          <StepStartsList
+            steps={stepStarts}
+            selected={openId}
+            onOpen={setOpenId}
+            open={stepsOpen}
+            onOpenChange={setStepsOpen}
+          />
         </>
       ) : (
         <>
@@ -1059,6 +1082,14 @@ export function AutomationsView({
       onFail={fail}
       onRead={read}
     />
+  ) : openStep ? (
+    <StepStartPane
+      key={openStep.step_id}
+      step={openStep}
+      busy={stepSwitch.busy}
+      onSwitch={(on) => stepSwitch.set([openStep], on)}
+      onClose={close}
+    />
   ) : listedRun ? (
     <RunView
       workflow={workflow}
@@ -1116,9 +1147,10 @@ export function AutomationsView({
       )}
     </section>
   );
-  const open = openAgent ?? openAutomation ?? listedRun;
+  const open = openAgent ?? openAutomation ?? openStep ?? listedRun;
   return (
     <div ref={workspaceRef} className="plan-workspace" data-own-entrance="">
+      {stepSwitch.question}
       <AutomationRowDialogs
         dialog={rowDialog}
         onChange={setRowDialog}

@@ -32,6 +32,7 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { agentsRead } from "@/features/agents/reads-boot";
+import { useStepAutomations } from "@/features/workflow/step-starts";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { skip, useRead } from "@/lib/workspace-reads";
 import type { TicketType } from "@/lib/api/ticket-types";
@@ -193,9 +194,12 @@ function RecoveredCreateTicketDialog({
   const types = workflowRead.value?.ticket_types ?? [];
   const chosenTypeId = (savedDraft ?? closingDraft)?.ticketType;
   const chosenType = types.find((type) => type.id === chosenTypeId);
+  const starts = useStepAutomations(open).value;
   const agents = useRead(
     agentsRead,
-    open && chosenType?.agent_id ? null : skip,
+    open && (chosenType?.agent_id || starts?.some(({ on }) => on))
+      ? null
+      : skip,
   ).value;
   const defaultAgent = agents?.find(
     (agent) => agent.id === chosenType?.agent_id,
@@ -461,6 +465,9 @@ function RecoveredCreateTicketDialog({
         ({ kind, default: preferred }) => preferred && kind === draft.status,
       )?.id ??
       draft.status);
+  // One Agent is named: the one that looks at the new ticket first.
+  const starter = starts?.find((step) => step.on && step.step_id === chosenId);
+  const starterName = agents?.find(({ id }) => id === starter?.agent)?.name;
   const choices = statusChoices(statuses, draft.status).filter(
     ({ id }) => id !== "Duplicate",
   );
@@ -1059,10 +1066,18 @@ function RecoveredCreateTicketDialog({
               />
             ))}
           </div>
-          {chosenType?.agent_id && agents && (
+          {starter && starterName ? (
             <p className="text-ui text-muted-foreground">
-              Assigned to {defaultAgent?.name || "an unavailable Agent"}.
+              Follows {starter.workflow}. Starts at {starter.step}, where{" "}
+              {starterName} starts by itself.
             </p>
+          ) : (
+            chosenType?.agent_id &&
+            agents && (
+              <p className="text-ui text-muted-foreground">
+                Assigned to {defaultAgent?.name || "an unavailable Agent"}.
+              </p>
+            )
           )}
         </fieldset>
         {error && (

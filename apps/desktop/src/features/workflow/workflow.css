@@ -1535,6 +1535,9 @@
   color: var(--muted-foreground);
 }
 .wf-graph-starts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   margin-inline-start: auto;
 }
 .wf-graph-detail > span {
@@ -1592,4 +1595,16 @@
   display: grid;
   gap: 6px;
   margin-block-start: 4px;
+}
+
+.wf-none-starts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-block-end: 8px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
 }
