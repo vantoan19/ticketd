@@ -1,7 +1,7 @@
 .chat-turn-screenshots {
   container-type: inline-size;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   background: var(--recessed);
 }
 
