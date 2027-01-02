@@ -24,7 +24,23 @@ export function WaitingQuestionRow({
     <li>
       <div className="inbox-entry" aria-current={current || undefined}>
         <span className="inbox-dot" />
-        <button type="button" className="inbox-ticket" onClick={onAnswer}>
+        <button
+          type="button"
+          className="inbox-ticket"
+          onClick={onAnswer}
+          onKeyDown={(event) => {
+            // ↑/↓ move between rows, as in every Inbox row.
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+            event.preventDefault();
+            const rows = [
+              ...(event.currentTarget
+                .closest(".inbox-body")
+                ?.querySelectorAll<HTMLElement>(".inbox-ticket") ?? []),
+            ];
+            const index = rows.indexOf(event.currentTarget);
+            rows[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+          }}
+        >
           <span className="inbox-title-line">
             <span className="inbox-icon">
               {question.agent_id ? (

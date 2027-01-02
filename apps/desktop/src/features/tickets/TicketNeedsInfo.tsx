@@ -28,6 +28,7 @@ import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { useOpenTicket } from "./open-ticket";
 import { workflowDecision } from "./ticket-outcomes";
 import {
@@ -176,16 +177,20 @@ export function TicketNeedsInfo({
           <div className="ticket-decision-byline ticket-report-byline">
             {questionAuthor && author && (
               <>
-                <HarnessMark
-                  harness={editingHarness(author)}
-                  name={author}
-                  decorative
-                />
+                {questionAuthor.origin?.agent_id ? (
+                  <RecordAgentFace id={questionAuthor.origin.agent_id} />
+                ) : (
+                  <HarnessMark
+                    harness={editingHarness(author)}
+                    name={author}
+                    decorative
+                  />
+                )}
                 <span className="font-medium text-foreground">{author}</span>
                 <Time value={questionAuthor.reported_at} />
               </>
             )}
-            <h3 className="ticket-report-state ms-auto">
+            <h3 className="ticket-report-state ms-auto" data-asks>
               <StatusDot tone="attention" />
               Waits for your answer
             </h3>
