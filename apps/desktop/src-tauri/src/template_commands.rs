@@ -122,8 +122,9 @@ fn open_file(path: &Path) -> TemplateFile {
         },
         // The parser's own words belong under Details.
         Err(TemplateError::Damaged(details)) => TemplateFile::Refused {
-            message: "The template file is damaged, so a part of it may be missing. Ask for it again."
-                .into(),
+            message:
+                "The template file is damaged, so a part of it may be missing. Ask for it again."
+                    .into(),
             details: Some(details),
         },
         Err(error) => TemplateFile::Refused {

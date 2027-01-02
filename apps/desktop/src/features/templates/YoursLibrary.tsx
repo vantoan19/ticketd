@@ -10,7 +10,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { IconButton } from "@/components/ui/icon-button";
-import { useMenuParts } from "@/components/ui/menu-parts";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import type { SettingsPageMeta } from "@/features/settings/settings-sections";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -18,6 +17,7 @@ import type { Project } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { OpenTemplateDialog } from "./OpenTemplateDialog";
+import { OpenedFrom, YoursRows } from "./YoursParts";
 import { RouteArt } from "./RouteArt";
 import { SaveTemplateDialog } from "./SaveTemplateDialog";
 import { readTemplate, type Template } from "./template-file";
@@ -248,50 +248,4 @@ export function useYours(projects: readonly Project[], meta: SettingsPageMeta) {
   };
 
   return { page, actions, dialogs, shelf, count: templates.length };
-}
-
-function YoursRows({
-  onShare,
-  onDelete,
-}: {
-  onShare: () => void;
-  onDelete: () => void;
-}) {
-  const { Item } = useMenuParts();
-  return (
-    <>
-      <Item onSelect={onShare}>
-        <DesktopIcon name="Upload" size="inherit" />
-        Share file…
-      </Item>
-      <Item onSelect={onDelete} variant="destructive">
-        <DesktopIcon name="Trash2" size="inherit" />
-        Delete
-      </Item>
-    </>
-  );
-}
-
-function OpenedFrom({
-  name,
-  template,
-  onKeep,
-}: {
-  name: string;
-  template: Template;
-  onKeep: () => void;
-}) {
-  const { version } = JSON.parse(template.file) as { version: number };
-  return (
-    <div className="tpl-opened">
-      <DesktopIcon name="FileText" />
-      <p>
-        Opened from <strong>{name}</strong>, version {version} by{" "}
-        {template.data.author}. Nothing was added yet.
-      </p>
-      <Button type="button" variant="outline" size="compact" onClick={onKeep}>
-        Keep this template
-      </Button>
-    </div>
-  );
 }
