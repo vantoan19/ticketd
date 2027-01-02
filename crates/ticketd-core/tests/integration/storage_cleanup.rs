@@ -262,15 +262,17 @@ fn keep_persists_and_only_an_hourly_pass_can_remove_after_unkeeping() {
         .workspace
         .keep_worktree(fixture.checkout.id, false)
         .unwrap();
-    fixture
+    let ran = fixture
         .workspace
         .tidy_storage(now + Duration::minutes(59))
         .unwrap();
+    assert!(!ran);
     assert!(fixture.checkout.path.is_dir());
-    fixture
+    let ran = fixture
         .workspace
         .tidy_storage(now + Duration::hours(1))
         .unwrap();
+    assert!(ran);
     assert!(!fixture.checkout.path.exists());
 }
 
@@ -825,4 +827,23 @@ fn interrupted_trim_quarantines_the_tree_and_recovery_keeps_checkout_identity() 
     assert_eq!(restored.path, fixture.checkout.path);
     assert_eq!(restored.branch, fixture.checkout.branch);
     assert_eq!(git(&restored.path, &["rev-parse", "HEAD"]), commit);
+}
+
+#[test]
+fn cleanup_keeps_a_finished_checkout_with_an_ignored_bare_repository() {
+    let mut fixture = Fixture::new();
+    fs::write(fixture.repo.join(".git/info/exclude"), "build/\n").unwrap();
+    fs::create_dir(fixture.checkout.path.join("build")).unwrap();
+    git(
+        &fixture.checkout.path,
+        &["clone", "--mirror", ".", "build/mirror.git"],
+    );
+    let mirror = fixture.checkout.path.join("build/mirror.git");
+    let head = git(&mirror, &["rev-parse", "HEAD"]);
+    fixture.finish(Status::Done);
+    fixture
+        .workspace
+        .tidy_storage(Utc::now() + Duration::days(8))
+        .unwrap();
+    assert_eq!(git(&mirror, &["rev-parse", "HEAD"]), head);
 }
