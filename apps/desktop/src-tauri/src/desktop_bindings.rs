@@ -418,6 +418,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
     // Automation definitions, settings, and run summaries/details.
     export!(
         core::StepState,
+        core::StepAutomation,
+        core::StepOtherAutomation,
         core::CheckRecord,
         core::PlaceCheck,
         core::Standing,

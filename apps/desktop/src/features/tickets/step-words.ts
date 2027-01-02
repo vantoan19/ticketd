@@ -107,6 +107,56 @@ function blocked(
         line: "The Agent of this step was deleted on another computer.",
         actions: [{ kind: "choose_agent" }],
       };
+    case "off_here":
+      return {
+        state,
+        line: `${agent} is switched off for this step on this computer.`,
+        actions: [start],
+      };
+    case "too_often":
+      return {
+        state,
+        line: `${agent} started three times here without you.`,
+        actions: [start],
+      };
+    case "made_by_agent":
+      return {
+        state,
+        line: "An Agent made this ticket, so you start it.",
+        actions: [start],
+      };
+    case "trashed":
+      return { state, line: "This ticket is in the Trash.", actions: [] };
+    case "project_archived":
+      return {
+        state,
+        line: `${project ?? "This Project"} is archived.`,
+        actions: [],
+      };
+    case "folder_held":
+      return {
+        state,
+        line: `${both(reason.chats)} is using this ticket’s folder.`,
+        actions: [start],
+      };
+  }
+}
+
+function waiting(
+  { behind, holders }: Extract<StepState["standing"], { kind: "in_line" }>,
+  agent: string,
+) {
+  switch (behind) {
+    case "undo":
+      return `${agent} starts in a moment.`;
+    case "places":
+      return `${agent} starts when one of the Agents at work is done.`;
+    case "blockers":
+      return `${agent} starts when the blockers are done.`;
+    case "agent_at_work":
+      return `${agent} starts when the work on this ticket is over.`;
+    case "folder":
+      return `${agent} starts when ${both(holders ?? [])} leaves the folder.`;
   }
 }
 
@@ -153,9 +203,15 @@ function standingWords(
       };
     case "in_line":
       return {
-        state: "Starting",
-        line: `${agent} starts in a moment.`,
+        state: standing.behind === "undo" ? "Starting" : "In line",
+        line: waiting(standing, agent),
         actions: run ? [{ kind: "undo" }] : [],
+      };
+    case "working_elsewhere":
+      return {
+        state: "Working",
+        line: `${agent} is working on this ticket on ${standing.computer}.`,
+        actions: [],
       };
     case "waits":
       return blocked(standing.reason, names, "start");
