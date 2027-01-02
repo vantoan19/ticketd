@@ -18,6 +18,7 @@ const ICONS: Record<SyncPendingItem["kind"], DesktopIconName> = {
   note: "Whiteboard",
   workspace_instructions: "BookOpen",
   plan: "Layers",
+  plan_review: "Layers",
   project: "Folder",
   project_status: "CircleDot",
   workflow: "Workflow",

@@ -13,7 +13,7 @@ use crate::workflows::outcomes::{self, OutcomeWay};
 use crate::{Error, Status, StatusChoice, StepWho, Ticket, Workspace, plans, read_scope};
 
 /// The report's Agent cannot start yet, so the app does not offer "once at the end".
-const REPORTS_CAN_START: bool = false;
+pub(crate) const REPORTS_CAN_START: bool = false;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],

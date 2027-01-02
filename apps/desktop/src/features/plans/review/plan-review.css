@@ -1,0 +1,67 @@
+.plan-review {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block: 16px;
+  padding: 16px;
+  border: 1px solid var(--group-hairline);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.plan-review-byline,
+.plan-review-note {
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.plan-review-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.plan-review-report summary {
+  cursor: pointer;
+}
+
+.plan-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.plan-review-form,
+.plan-review-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--text-sm);
+}
+
+.plan-review-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: center;
+}
+
+.plan-review-choice small {
+  grid-column: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.plan-review-agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-review-changes {
+  list-style: disc;
+  padding-inline-start: 18px;
+  color: var(--muted-foreground);
+}

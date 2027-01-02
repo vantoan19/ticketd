@@ -2,6 +2,8 @@ import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import { planReviewRead } from "./review/reads";
+import type { PlanReview } from "@/lib/api/plan-reviews";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
 import {
   useActiveMainObjectDocumentId,
@@ -59,6 +61,20 @@ const FILES_FOLD_ABOVE = 9;
  * Files from tickets is a separate, labelled group, so a Plan's own files never
  * include a member's (ADR 0043).
  */
+/** Where your answer to a Plan reviewed once stands; nothing otherwise. */
+function yourReview(review: PlanReview | undefined, now: number) {
+  if (!review || (!review.once && !review.accepted)) return null;
+  const { accepted, report } = review;
+  let state: string | null = null;
+  if (accepted) state = `Accepted ${ago(accepted.accepted_at, now)}`;
+  else if (report?.current)
+    state = `Waits for you · reported ${ago(report.written_at, now)}`;
+  return {
+    how: review.once ? "Once, at the end" : "Ticket by ticket",
+    now: state,
+  };
+}
+
 export function PlanDetailsSidebar({
   plan,
   view,
@@ -106,6 +122,7 @@ export function PlanDetailsSidebar({
     }
   };
 
+  const reviewState = yourReview(useRead(planReviewRead, plan.id).value, now);
   const counts = view?.counts ?? null;
   const ready = work?.sections.ready.length ?? 0;
   const blocked = work?.sections.blocked.length ?? 0;
@@ -323,6 +340,15 @@ export function PlanDetailsSidebar({
               </button>
             </li>
           </ul>
+        </MainObjectDetailsSection>
+      )}
+
+      {reviewState && (
+        <MainObjectDetailsSection title="Your review">
+          <p className="plan-details-note">{reviewState.how}</p>
+          {reviewState.now && (
+            <p className="plan-details-note">{reviewState.now}</p>
+          )}
         </MainObjectDetailsSection>
       )}
 
