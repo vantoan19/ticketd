@@ -677,44 +677,55 @@ test("a device refusal explains why there is no file to preview", async () => {
   expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
 });
 
-test("a relative read associates with the same file in the Chat folder without an edit report", async () => {
-  const path = "C:\\project\\src\\old.txt";
-  const at = "2027-01-01T12:00:00Z";
-  const previewLocalFile = vi
-    .fn<ChatClient["previewLocalFile"]>()
-    .mockResolvedValue({
-      kind: "text",
-      text: "more recent",
-      modified_ms: Date.parse(at) + 5000,
-    });
-  render(
-    <ChatClientContext value={{ ...createMockChatClient(), previewLocalFile }}>
-      <ChatFileStage
-        chatId="current-chat"
-        folder={"C:\\project"}
-        tab={{ kind: "file", key: path, path, title: "old.txt", preview: true }}
-        items={[
-          {
-            kind: "steps",
-            id: "read",
-            at,
-            steps: [
-              {
-                kind: "read",
-                target: "src/old.txt",
-                targets: [{ text: "src/old.txt" }],
-                state: "done",
-              },
-            ],
-          },
-        ]}
-      />
-    </ChatClientContext>,
-  );
-  expect(
-    await screen.findByText("Changed since the agent read it"),
-  ).toBeTruthy();
-});
+test.each(["src/old.txt", "./src/./old.txt", ".\\src\\old.txt"])(
+  "a relative read of %s matches the file in the Chat folder without an edit report",
+  async (readPath) => {
+    const path = "C:\\project\\src\\old.txt";
+    const at = "2027-01-01T12:00:00Z";
+    const previewLocalFile = vi
+      .fn<ChatClient["previewLocalFile"]>()
+      .mockResolvedValue({
+        kind: "text",
+        text: "more recent",
+        modified_ms: Date.parse(at) + 5000,
+      });
+    render(
+      <ChatClientContext
+        value={{ ...createMockChatClient(), previewLocalFile }}
+      >
+        <ChatFileStage
+          chatId="current-chat"
+          folder={"C:\\project"}
+          tab={{
+            kind: "file",
+            key: path,
+            path,
+            title: "old.txt",
+            preview: true,
+          }}
+          items={[
+            {
+              kind: "steps",
+              id: "read",
+              at,
+              steps: [
+                {
+                  kind: "read",
+                  target: readPath,
+                  targets: [{ text: readPath }],
+                  state: "done",
+                },
+              ],
+            },
+          ]}
+        />
+      </ChatClientContext>,
+    );
+    expect(
+      await screen.findByText("Changed since the agent read it"),
+    ).toBeTruthy();
+  },
+);
 
 test("the comparison menu accepts an older commit by ID without accepting Git expressions", async () => {
   const user = userEvent.setup();

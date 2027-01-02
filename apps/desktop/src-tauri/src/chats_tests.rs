@@ -9403,6 +9403,29 @@ async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_act
     original.revalidate().unwrap();
     f.chats.close_recording(id);
     assert!(f.chats.recording_original(&chat, id).is_err());
+
+    let retry = f
+        .chats
+        .preview_clicked_file(&chat, path.to_str().unwrap(), |_| false)
+        .unwrap()
+        .unwrap();
+    let retry = serde_json::to_value(retry).unwrap();
+    let id = retry["recording_id"].as_str().unwrap();
+    assert!(
+        f.chats
+            .start_recording(&chat, id, |_| Err(
+                std::io::ErrorKind::AddrNotAvailable.into()
+            ))
+            .is_err()
+    );
+    f.chats
+        .recording_original(&chat, id)
+        .unwrap()
+        .revalidate()
+        .unwrap();
+    assert!(f.chats.recording_original(&other, id).is_err());
+    f.chats.close_recording(id);
+    assert!(f.chats.recording_original(&chat, id).is_err());
 }
 
 #[tokio::test]
