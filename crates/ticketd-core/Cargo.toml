@@ -23,7 +23,7 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 directories = "6"
 fs2 = "0.4"
 rmcp = { version = "=3.17.0", default-features = false, features = ["client", "transport-async-rw"] }
-rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions", "serialize"] }
+rusqlite = { version = "0.37", features = ["bundled", "backup", "blob", "functions", "hooks", "serialize"] }
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 jsonschema = { version = "=0.68.0", default-features = false }
 sha2 = "0.10"

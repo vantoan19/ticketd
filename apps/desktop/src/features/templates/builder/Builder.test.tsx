@@ -140,7 +140,7 @@ beforeEach(() => {
         revision: (over?.revision ?? 0) + 1,
         file: args.file as string,
         chat_id: null,
-        before: args.before as string | null,
+        before: (args.before ?? null) as string | null,
         // As core says of a draft with no ticket type yet.
         missing: JSON.parse(args.file as string).types
           ? []

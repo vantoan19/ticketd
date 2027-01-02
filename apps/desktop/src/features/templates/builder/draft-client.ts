@@ -37,7 +37,12 @@ export const draftsClient = {
     before: string | null = null,
   ): Promise<Infer<typeof savedSchema>> {
     return savedSchema.parse(
-      await invoke("save_template_draft", { draft, file, before }),
+      await invoke("save_template_draft", {
+        draft,
+        file,
+        // Left out, it says that nothing waits to be decided.
+        ...(before !== null && { before }),
+      }),
     );
   },
   async remove(id: string): Promise<void> {
