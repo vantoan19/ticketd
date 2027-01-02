@@ -93,7 +93,7 @@ fn apply_plan(
     };
     let project = undo.project.as_deref();
     if let Some(setup) = plan.setup {
-        let applied = workflows::write_template_setup(&workspace.connection, setup)?;
+        let applied = workflows::write_template_setup(&workspace.connection, setup, &plan.moves)?;
         undo.setup = Some(applied.change);
         for name in &plan.new_types {
             let kind = workspace.ticket_type(name)?;

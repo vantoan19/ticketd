@@ -25,6 +25,7 @@ use super::{
 pub(super) struct Plan {
     pub preview: TemplatePreview,
     pub setup: Option<workflows::SetupPlan>,
+    pub moves: BTreeMap<String, String>,
     pub fields: Vec<Field>,
     pub tags: Vec<Tag>,
     pub instructions: Vec<Instruction>,
@@ -750,6 +751,7 @@ pub(super) fn build(
     Ok(Plan {
         preview,
         setup,
+        moves: choice.moves.clone(),
         fields,
         tags,
         instructions,

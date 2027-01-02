@@ -11,6 +11,15 @@ use crate::{Error, SetupPreview, Workspace, workflows::outcomes};
 
 pub use file::{MAX_TEMPLATE_BYTES, Template, TemplateError};
 
+/// The templates that ship with ticketd, each as the text of its file, so the
+/// app and the command line read them the same way as any other file.
+const BUILT_IN: &[&str] = &[];
+
+pub fn built_in_templates() -> &'static [&'static str] {
+    BUILT_IN
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TemplatePart {
@@ -23,6 +32,7 @@ pub enum TemplatePart {
     Examples,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateChoice {
@@ -33,6 +43,11 @@ pub struct TemplateChoice {
     pub take: BTreeSet<String>,
     #[serde(default)]
     pub rename_fields: BTreeMap<String, String>,
+    /// Where tickets of a type that takes a Workflow go: a mapping key from
+    /// the preview to one of the statuses it offers. Others keep the closest.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub moves: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -42,13 +57,16 @@ pub struct TemplateWriter<'a> {
     pub run: Option<&'a str>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateEntry {
     pub part: TemplatePart,
     pub name: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "unknown"))]
     pub detail: serde_json::Value,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplatePreview {
     pub name: String,
@@ -59,12 +77,15 @@ pub struct TemplatePreview {
     pub unavailable: Vec<TemplateEntry>,
     pub conflicts: Vec<TemplateEntry>,
     pub omitted: BTreeSet<TemplatePart>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     pub setup: Option<SetupPreview>,
+    #[cfg_attr(feature = "desktop-bindings", ts(type = "Array<unknown>"))]
     pub examples: Vec<serde_json::Value>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TemplateApply {
@@ -72,17 +93,21 @@ pub enum TemplateApply {
     Review(TemplatePreview),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsedTemplate {
     pub id: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     pub preview: TemplatePreview,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateUndone {
     pub undone: String,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
 }
