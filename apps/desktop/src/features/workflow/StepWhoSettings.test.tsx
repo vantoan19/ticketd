@@ -118,8 +118,11 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
     screen.getByRole("textbox", { name: "Instructions for this step" }),
     "Check the export.",
   );
-  await user.click(screen.getByRole("button", { name: "Save instructions" }));
-  expect(save).toHaveBeenLastCalledWith({ says: "Check the export." });
+  await user.tab();
+  expect(save).toHaveBeenLastCalledWith(
+    { says: "Check the export." },
+    expect.any(Function),
+  );
 
   const choice = screen.getByRole("combobox", { name: "Who" });
   expect(within(choice).queryByText("Folio")).not.toBeNull();
@@ -191,5 +194,25 @@ test("an Automatic step that is off on this computer says so and switches on", a
   await userEvent.click(screen.getByRole("button", { name: "Switch on" }));
   await waitFor(() =>
     expect(bridge.switched).toEqual([{ steps: ["s-1"], on: true }]),
+  );
+});
+
+test("instructions are kept when the person leaves the box", async () => {
+  const user = userEvent.setup();
+  const save = show(automatic);
+  const box = screen.getByRole("textbox", {
+    name: "Instructions for this step",
+  });
+  await user.type(box, "Check the export.{Escape}");
+  expect(save).toHaveBeenLastCalledWith(
+    { says: "Check the export." },
+    expect.any(Function),
+  );
+  save.mockClear();
+  await user.type(box, " Twice.");
+  await user.tab();
+  expect(save).toHaveBeenCalledWith(
+    { says: "Check the export. Twice." },
+    expect.any(Function),
   );
 });

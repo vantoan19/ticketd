@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -912,4 +913,71 @@ test("a starting description keeps pasted text and explains why it cannot take f
     ),
   ).toBe(false);
   expect(screen.queryByRole("dialog", { name: "Attach file" })).toBeNull();
+});
+
+test("a starting description is kept when Back comes before Save changes", async () => {
+  const bug = {
+    id: "bugs",
+    name: "Bug",
+    icon: "bug",
+    color: "red",
+    about: "",
+    description: "",
+    agent_id: null,
+    instructions: "",
+  };
+  const written: unknown[] = [];
+  invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "workflow_setup":
+        return { ticket_types: [bug] };
+      case "workflow_counts":
+        return { ticket_types: {} };
+      case "agent_list":
+      case "workspace_fields":
+      case "draft_retentions":
+        return [];
+      case "change_setup":
+        written.push(args?.request.changes[0].entries.description);
+        return {
+          kind: "applied",
+          change: "edit-bug",
+          setup: { ticket_types: [bug] },
+          affected_tickets: 0,
+        };
+      default:
+        return null;
+    }
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TicketTypesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open Bug" }));
+  const region = await screen.findByRole("region", {
+    name: "Description starts with",
+  });
+  fireEvent.click(
+    await within(region).findByRole("button", { name: "Edit Markdown source" }),
+  );
+  fireEvent.change(
+    await within(region).findByRole("textbox", {
+      name: "Description starts with source",
+    }),
+    { target: { value: "Steps to see it" } },
+  );
+  // Escape is Back, with the box still holding the focus.
+  await act(async () => {
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+
+  expect(
+    screen.queryByRole("region", { name: "Description starts with" }),
+  ).toBeNull();
+  await waitFor(() => expect(written.length).toBe(1));
+  expect(String(written[0]).trim()).toBe("Steps to see it");
 });

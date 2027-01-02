@@ -12,7 +12,7 @@ import {
   EVERYDAY_WORKFLOW_ID,
   type Workflow as WorkflowDefinition,
 } from "@/lib/api/workflow-contract";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import {
@@ -111,11 +111,31 @@ function TypeText({
   const text = kind === "short" ? input.trim() : input;
   const changed = text !== value;
   const valid = !required || !!text;
+  // Back and Escape take the box away before it loses focus, so what was
+  // typed and not yet saved is saved as it goes.
+  const unsaved = useRef<string | null>(null);
+  const saveLeft = useRef(onSave);
+  useEffect(() => {
+    saveLeft.current = onSave;
+  });
+  useEffect(
+    () => () => {
+      if (unsaved.current !== null)
+        void saveLeft.current(unsaved.current).catch(() => {});
+    },
+    [],
+  );
+  const type = (next: string) => {
+    const typed = kind === "short" ? next.trim() : next;
+    unsaved.current = typed !== value && (!required || typed) ? typed : null;
+    setDraft(next);
+  };
   const save = async () => {
     if (!valid) return;
+    unsaved.current = null;
     if (!changed || (await commit(text))) {
       setDraft((current) => (current === draft ? null : current));
-    }
+    } else unsaved.current = text;
   };
   const textField = {
     id,
@@ -124,7 +144,7 @@ function TypeText({
     "aria-invalid": !valid || undefined,
     onChange: (
       event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-    ) => setDraft(event.target.value),
+    ) => type(event.target.value),
     onBlur: () => {
       if (changed) void save();
     },
@@ -141,7 +161,7 @@ function TypeText({
           <LazyMarkdownEditor
             label={label}
             value={input}
-            onChange={setDraft}
+            onChange={type}
             onPendingChange={setPendingMarkdown}
             chrome="compact"
             attachmentCaptureUnavailable="Add attachments after creating the ticket."

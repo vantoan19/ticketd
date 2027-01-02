@@ -113,6 +113,11 @@ export function StepWhoSettings({
   const driveOnly = app?.unattended === null;
   const name = chosen?.name ?? "The Agent";
 
+  function keepSays() {
+    if (draft !== undefined && draft !== (step.says ?? ""))
+      save({ says: draft }, () => setDraft(undefined));
+  }
+
   function chooseStart(starts: AgentWho["starts"]) {
     if (owner?.kind !== "agent") return;
     // A template switches nothing on, so there is nothing to ask about.
@@ -456,23 +461,13 @@ export function StepWhoSettings({
               value={says}
               disabled={busy}
               onChange={(event) => setDraft(event.currentTarget.value)}
-              // A template's draft saves itself.
-              onBlur={() => {
-                if (template && draft !== undefined && says !== step.says)
-                  save({ says }, () => setDraft(undefined));
+              onBlur={keepSays}
+              // Escape closes the panel without the box losing focus first.
+              onKeyDown={(event) => {
+                if (event.key === "Escape") keepSays();
               }}
             />
           </label>
-          {!template && draft !== undefined && draft !== (step.says ?? "") && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => save({ says }, () => setDraft(undefined))}
-            >
-              Save instructions
-            </Button>
-          )}
         </>
       )}
       <SwitchOnQuestion
