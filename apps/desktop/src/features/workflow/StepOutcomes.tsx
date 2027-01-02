@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip } from "@/components/ui/tooltip";
 import type {
   Outcome,
   OutcomeStepEntries,
@@ -91,49 +92,48 @@ export function StepOutcomes({
       className="flow-panel-section wf-outcomes"
       aria-labelledby={heading}
     >
-      <label className="flow-panel-section wf-switch">
-        <span>Only move where its outcomes lead</span>
-        <Switch
-          size="compact"
-          checked={only}
-          aria-label="Only move where its outcomes lead"
-          disabled={busy}
-          onCheckedChange={(enabled) =>
-            setDraft({ outcomes, only_outcomes: enabled })
-          }
-        />
-        <small>Canceled and Duplicate stay possible.</small>
-      </label>
       <h3 id={heading}>Outcomes</h3>
       {outcomes.length > 0 && (
         <ol className="wf-outcome-rows">
           {outcomes.map((outcome, index) => {
             const number = index + 1;
             const key = targetKey(outcome.to);
+            const destination = destinations.find(
+              ({ id }) => key === `step:${id}`,
+            );
             const missing =
-              outcome.to.kind === "step" &&
-              outcome.to.id !== "" &&
-              !destinations.some(({ id }) => key === `step:${id}`);
+              key.startsWith("step:") && key !== "step:" && !destination;
+            const specialName = specialTargets.find(
+              ({ value }) => value === key,
+            )?.name;
             return (
               <li className="wf-outcome-row" key={outcome.id}>
-                <Input
-                  ref={(node) => {
-                    if (node) namesById.current.set(outcome.id, node);
-                    else namesById.current.delete(outcome.id);
-                    if (node && focusName.current === outcome.id) {
-                      focusName.current = null;
-                      node.focus();
+                <Tooltip
+                  content={<span>{outcome.name}</span>}
+                  disabled={!outcome.name}
+                  overflowOnly
+                >
+                  <Input
+                    variant="inline"
+                    className="h-8"
+                    ref={(node) => {
+                      if (node) namesById.current.set(outcome.id, node);
+                      else namesById.current.delete(outcome.id);
+                      if (node && focusName.current === outcome.id) {
+                        focusName.current = null;
+                        node.focus();
+                      }
+                    }}
+                    aria-label={`Outcome ${number} name`}
+                    placeholder="Outcome name"
+                    value={outcome.name}
+                    disabled={busy}
+                    onChange={(event) =>
+                      update(outcome.id, { name: event.currentTarget.value })
                     }
-                  }}
-                  aria-label={`Outcome ${number} name`}
-                  placeholder="Outcome name"
-                  value={outcome.name}
-                  disabled={busy}
-                  onChange={(event) =>
-                    update(outcome.id, { name: event.currentTarget.value })
-                  }
-                />
-                <span className="text-muted-foreground">
+                  />
+                </Tooltip>
+                <span className="wf-outcome-arrow text-muted-foreground">
                   <DesktopIcon name="ArrowRight" size={14} />
                 </span>
                 <Select
@@ -149,19 +149,26 @@ export function StepOutcomes({
                   }
                 >
                   <SelectTrigger
-                    size="sm"
+                    size="compact"
+                    variant="filled"
                     aria-label={`Outcome ${number} leads to`}
                   >
                     <SelectValue placeholder="Choose destination">
-                      {outcome.to.kind !== "step"
-                        ? specialTargets.find(
-                            ({ value }) => value === outcome.to.kind,
-                          )?.name
-                        : undefined}
+                      {destination ? (
+                        <>
+                          <ColorIcon item={destination} />
+                          <span className="wf-outcome-destination">
+                            {destination.name}
+                          </span>
+                        </>
+                      ) : (
+                        (specialName ?? (missing ? "Step removed" : undefined))
+                      )}
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent
-                    position="popper"
+                    data-outcome-choices=""
+                    align="end"
                     onKeyDown={(event) => {
                       if (event.key === "Escape") event.stopPropagation();
                     }}
@@ -174,7 +181,9 @@ export function StepOutcomes({
                     {destinations.map((step) => (
                       <SelectItem key={step.key} value={`step:${step.id}`}>
                         <ColorIcon item={step} />
-                        {step.name}
+                        <span className="wf-outcome-destination">
+                          {step.name}
+                        </span>
                       </SelectItem>
                     ))}
                     <SelectSeparator />
@@ -237,6 +246,7 @@ export function StepOutcomes({
       <Button
         variant="ghost"
         size="sm"
+        className="self-start"
         disabled={busy || outcomes.length >= 20}
         onClick={() => {
           const id = crypto.randomUUID();
@@ -250,6 +260,19 @@ export function StepOutcomes({
         <DesktopIcon name="Plus" data-icon="inline-start" />
         Add an outcome
       </Button>
+      <label className="flow-panel-section wf-switch">
+        <span>Only move where its outcomes lead</span>
+        <Switch
+          size="compact"
+          checked={only}
+          aria-label="Only move where its outcomes lead"
+          disabled={busy}
+          onCheckedChange={(enabled) =>
+            setDraft({ outcomes, only_outcomes: enabled })
+          }
+        />
+        <small>Canceled and Duplicate stay possible.</small>
+      </label>
       {changed && (
         <>
           {!valid && (
