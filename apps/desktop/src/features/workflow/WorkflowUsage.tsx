@@ -152,7 +152,11 @@ export function WorkflowUsage({ workflow, projects, types, total }: Usage) {
         >
           {!everyday &&
             users.map((type) => (
-              <span key={type.id} className="inline-flex align-middle" aria-hidden="true">
+              <span
+                key={type.id}
+                className="inline-flex align-middle"
+                aria-hidden="true"
+              >
                 <TicketTypeMark type={type} iconOnly />
               </span>
             ))}

@@ -126,6 +126,7 @@ export function workflowGraphLayout(
         return {
           ...link,
           from,
+          side,
           line: `M ${center} ${start} V ${end}`,
           x: center + 16,
           y: (end + start) / 2,

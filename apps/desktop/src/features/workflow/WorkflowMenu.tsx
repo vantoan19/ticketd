@@ -65,26 +65,26 @@ export function WorkflowMenu({
         )}
         {!project && (
           <>
-        <DropdownMenuItem onSelect={() => choose("copy")}>
-          <DesktopIcon name="Copy" />
-          New workflow from this one…
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => choose("usage")}>
-          <DesktopIcon name="Shapes" />
-          Who uses this workflow?
-        </DropdownMenuItem>
-        {!everyday && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => choose("delete")}
-            >
-              <DesktopIcon name="Trash2" />
-              Delete…
+            <DropdownMenuItem onSelect={() => choose("copy")}>
+              <DesktopIcon name="Copy" />
+              New workflow from this one…
             </DropdownMenuItem>
-          </>
-        )}
+            <DropdownMenuItem onSelect={() => choose("usage")}>
+              <DesktopIcon name="Shapes" />
+              Who uses this workflow?
+            </DropdownMenuItem>
+            {!everyday && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => choose("delete")}
+                >
+                  <DesktopIcon name="Trash2" />
+                  Delete…
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>

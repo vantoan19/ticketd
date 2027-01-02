@@ -726,7 +726,7 @@ export function NamedWorkflowEditor({
             if (!open) closeAdding();
           }}
           title="Add step"
-          returnFocus={insertButton.current ? insertButton : addOpener}
+          returnFocus={insertAt === undefined ? addOpener : insertButton}
           primaryLabel="Add step"
           blockedReason={newName.trim() ? null : "Enter a step name."}
           busy={operation.busy}
