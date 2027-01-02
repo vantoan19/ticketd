@@ -234,8 +234,8 @@ fn an_agent_waits_at_needs_info_only_with_a_question() {
         .args([
             "change",
             &f.ticket,
-            "--status",
-            "Needs info",
+            "--outcome",
+            "Missing info",
             "--agent",
             "Iris",
         ])
