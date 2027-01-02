@@ -137,11 +137,21 @@ pub(crate) fn saved(
         Some((_, call)) => turn_of(connection, chat, call.as_deref())?,
         None => None,
     };
+    credit(connection, version_id, chat, turn.as_deref())
+}
+
+/// Record which Chat and turn saved a version.
+pub(crate) fn credit(
+    connection: &Connection,
+    version_id: &str,
+    chat_id: &str,
+    turn_id: Option<&str>,
+) -> Result<(), Error> {
     connection.execute(
         "INSERT OR IGNORE INTO chat_artifact_versions(version_id, chat_id, turn_id, saved_at)
          SELECT ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%fZ','now')
          WHERE EXISTS(SELECT 1 FROM chats WHERE id = ?2)",
-        params![version_id, chat, turn],
+        params![version_id, chat_id, turn_id],
     )?;
     Ok(())
 }

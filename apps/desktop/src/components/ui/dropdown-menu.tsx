@@ -86,9 +86,12 @@ function DropdownMenuContent({
   collisionBoundary,
   onCloseAutoFocus,
   indicators = false,
+  rowRadius,
   children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content> & {
+  /** Compact action groups can use the same corners as segmented controls. */
+  rowRadius?: "segment";
   /** Reserve the indicator column: a row holds a submenu, check or radio. */
   indicators?: boolean;
 }) {
@@ -102,6 +105,7 @@ function DropdownMenuContent({
         layoutScroll
         ref={contentRef}
         data-slot="dropdown-menu-content"
+        data-row-radius={rowRadius}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary ?? boundary}

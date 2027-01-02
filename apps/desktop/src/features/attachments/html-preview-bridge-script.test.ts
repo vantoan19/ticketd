@@ -88,3 +88,23 @@ test.each(["drawFrame", "load"] as const)(
     expect(report.metrics).toEqual([668, 668]);
   },
 );
+
+test.each([true, false])(
+  "a Design's page, unlike a report, has no way to WebRTC (%s)",
+  (destinations) => {
+    const connection = class {};
+    const window: Record<string, unknown> = {
+      RTCPeerConnection: connection,
+      webkitRTCPeerConnection: connection,
+    };
+    // A frame nested in the page: the bridge does nothing else there.
+    window.parent = window;
+    new Function(
+      "window",
+      `${source}\nstartHtmlPreviewBridge({ destinations: ${destinations} });`,
+    )(window);
+
+    expect("RTCPeerConnection" in window).toBe(!destinations);
+    expect("webkitRTCPeerConnection" in window).toBe(!destinations);
+  },
+);

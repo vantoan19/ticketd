@@ -353,6 +353,20 @@ fn supported_image(media_type: &str) -> bool {
     )
 }
 
+/// The files of a saved message, with their bytes.
+pub(super) fn contents(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Vec<ChatAttachmentContent>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT name, media_type, bytes FROM chat_attachments
+             WHERE message_id = ?1 ORDER BY position",
+        )?
+        .query_map([message_id], read_content)?
+        .collect::<Result<_, _>>()?)
+}
+
 pub(super) fn save(
     connection: &Connection,
     message_id: &str,
@@ -375,7 +389,7 @@ pub(super) fn save(
     Ok(())
 }
 
-pub(super) fn list(
+pub(crate) fn list(
     connection: &Connection,
     message_id: &str,
 ) -> Result<Vec<ChatAttachment>, Error> {

@@ -101,6 +101,16 @@ import type { Agent } from "@/features/agents/client";
 import { useAgentRecords } from "@/features/chats/use-agent-records";
 import { useAgentFilter } from "@/features/agents/use-agent-filter";
 import { useChatRequests, useChatList } from "@/features/chats/use-chats";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { NewDesignPane } from "@/features/artifacts/new-design/NewDesignPane";
+import {
+  MIN_NEW_DESIGN_CHAT_WIDTH,
+  newDesignTarget,
+  NOTHING_MADE,
+} from "@/features/artifacts/new-design/new-design-tab";
+import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
+import { MIN_TABS_PANEL_WIDTH } from "@/features/tabs/tabs-storage";
+import { useContainerWidth } from "@/features/tabs/use-container-width";
 
 /** The title names the scope once and is its menu's trigger (CH-04). */
 const SCOPES: { id: Retention; title: string }[] = [
@@ -542,6 +552,8 @@ export function ChatsView({
   const [seenRequest, setSeenRequest] = useState(0);
   /** Rises when New Chat is asked for: its message box takes focus. */
   const [newFocus, setNewFocus] = useState(0);
+  const statusLine = useStatusLine();
+  const mainTabs = useOptionalMainObjectTabs();
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   // A clicked notification opens its Chat under its own list, title focused.
   // The screen mounts on its first visit, so a request present at mount is the
@@ -713,7 +725,19 @@ export function ChatsView({
   const narrow = useNarrowPane(workspaceRef, STACK_MIN_WIDTH);
   const [inspecting, setInspecting] = useState(false);
   const effectiveInspecting = open?.kind === "chat" && inspecting;
-  const shouldAutoCollapse = effectiveInspecting;
+  const externalBeside = Boolean(beside && open?.kind !== "chat");
+  const newDesignDraft =
+    !externalBeside &&
+    open?.kind === "new" &&
+    open.start &&
+    "design" in open.start;
+  const shouldAutoCollapse = effectiveInspecting || newDesignDraft;
+  const { connect: connectDraftLayout, width: draftLayoutWidth } =
+    useContainerWidth();
+  const showsDraftCanvas =
+    newDesignDraft &&
+    (draftLayoutWidth === 0 ||
+      draftLayoutWidth >= MIN_NEW_DESIGN_CHAT_WIDTH + MIN_TABS_PANEL_WIDTH);
   const [inspectCollapseOverride, setInspectCollapseOverride] = useState<
     boolean | null
   >(null);
@@ -724,7 +748,6 @@ export function ChatsView({
     ? (inspectCollapseOverride ?? true)
     : listCollapsed;
   const single = narrow || expanded;
-  const externalBeside = Boolean(beside && open?.kind !== "chat");
   const rail = !single && !externalBeside && effectiveCollapsed;
   const split = !single && !rail && !externalBeside;
   const listPanel = usePanelRef();
@@ -1249,6 +1272,11 @@ export function ChatsView({
         onCreated={(id) => {
           setScope("active");
           show({ kind: "chat", id });
+          // Its tab "New Design" goes on beside the Chat it just made.
+          if (open?.start && "design" in open.start)
+            mainTabs?.registry
+              .forOwner({ kind: "chat", id })
+              .open(newDesignTarget(id), { keep: true });
         }}
       />
     );
@@ -1317,6 +1345,7 @@ export function ChatsView({
                 <BesideTicket.Provider value={beside}>
                   <div
                     className="chat-beside"
+                    ref={newDesignDraft ? connectDraftLayout : undefined}
                     data-beside={
                       externalBeside
                         ? stacked
@@ -1328,6 +1357,15 @@ export function ChatsView({
                     <div ref={chatContainerRef} className="chat-beside-chat">
                       {detailPane}
                     </div>
+                    {showsDraftCanvas && (
+                      <NewDesignPane
+                        canvasWidth={draftLayoutWidth}
+                        onClose={() => {
+                          show({ kind: "new" });
+                          statusLine.show({ message: NOTHING_MADE });
+                        }}
+                      />
+                    )}
                     {externalBeside && beside && active && (
                       <ChatTicketPane
                         reference={beside}

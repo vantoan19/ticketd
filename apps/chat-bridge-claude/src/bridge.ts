@@ -13,6 +13,7 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { DESIGN_TOOL, designServer, isDesignTool } from "./design-tool";
 import { managedClaudeProcess } from "./managed-process";
 import {
   PROTOCOL_VERSION,
@@ -158,6 +159,8 @@ interface SessionState {
   foregroundTasks: Map<string, Json>;
   /** The tool name of every tool_use block seen, by tool_use id (to tell Monitor apart). */
   toolNames: Map<string, string>;
+  /** Ends what a tool of this bridge still runs when the session ends. */
+  stop: AbortController;
   ended: boolean;
 }
 
@@ -825,6 +828,17 @@ export function createBridge(deps: BridgeDeps) {
     openWithSession(command, command.resume_session_id, undefined);
   }
 
+  /**
+   * The rule that lets Claude Code edit inside `folder` without asking. `//` starts
+   * an absolute path, and a Windows path is matched as `/c/...`.
+   */
+  function editRule(folder: string) {
+    const path = folder
+      .replace(/\\/g, "/")
+      .replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`);
+    return `Edit(/${path}/**)`;
+  }
+
   function openWithSession(
     command: Extract<Command, { cmd: "open" }>,
     resumeSessionId: string | undefined,
@@ -846,6 +860,7 @@ export function createBridge(deps: BridgeDeps) {
       foregroundTasks: new Map(),
       toolNames: new Map(),
       ended: false,
+      stop: new AbortController(),
     };
     const managed = command.managed_process_markers
       ? managedClaudeProcess(
@@ -871,8 +886,29 @@ export function createBridge(deps: BridgeDeps) {
       systemPrompt: { type: "preset", preset: "claude_code" },
       settingSources: ["user", "project", "local"],
       includePartialMessages: true,
+      // The Agent's scratchpad, for this session only: nothing is saved to the
+      // person's settings, and the project still asks as their settings say.
+      ...(command.scratchpad && {
+        additionalDirectories: [command.scratchpad],
+        allowedTools: [editRule(command.scratchpad)],
+      }),
+      // Added to the person's own servers, never instead of them.
+      ...(command.design_tool &&
+        !command.unattended && {
+          mcpServers: {
+            [DESIGN_TOOL]: designServer(
+              command.design_tool,
+              command.cwd,
+              state.stop.signal,
+            ),
+          },
+        }),
+      // Claude Code asks here only when the person's own rules and hooks have not
+      // decided, so what they deny stays denied.
       canUseTool: (toolName, input, context) =>
-        requestDecision(state, toolName, input, context),
+        command.design_tool && isDesignTool(toolName, context.mcpServer)
+          ? Promise.resolve({ behavior: "allow", updatedInput: input })
+          : requestDecision(state, toolName, input, context),
       stderr: deps.diagnostic,
       ...(resumeSessionId && { resume: resumeSessionId }),
       ...(command.model && { model: command.model }),
@@ -929,7 +965,10 @@ export function createBridge(deps: BridgeDeps) {
         // The SDK replaces the environment when `env` is given, so the bridge's
         // own (with the ticketd CLI's folder on PATH) is passed on whole.
         env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-        allowedTools: command.unattended.allowed_tools,
+        allowedTools: [
+          ...command.unattended.allowed_tools,
+          ...(command.scratchpad ? [editRule(command.scratchpad)] : []),
+        ],
         disallowedTools: command.unattended.disallowed_tools,
         maxTurns: command.unattended.max_turns,
         ...(command.unattended.model && { model: command.unattended.model }),
@@ -1531,6 +1570,7 @@ export function createBridge(deps: BridgeDeps) {
   ) {
     if (current.ended) return;
     current.ended = true;
+    current.stop.abort();
     for (const requestId of [...current.requests.keys()]) {
       cancelRequest(current, requestId, "session_ended");
     }

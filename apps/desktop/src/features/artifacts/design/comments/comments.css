@@ -1,0 +1,718 @@
+/* Comments on the canvas: the outline, the box beside a part and the field. */
+
+/* Point at a part, or drag over an open screen to mark an area. Space and the middle
+   button still move you around. */
+.design-point {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  /* The keyboard's ring goes round the screen's own corners. */
+  border-radius: var(--radius-tray);
+  cursor: crosshair;
+  touch-action: none;
+}
+.design-point:focus-visible {
+  outline: calc(2px * var(--k)) solid var(--ring);
+  outline-offset: calc(2px * var(--k));
+}
+/* The ring of a part: rounded, three pixels outside it, on the glass. */
+.design-outline-at {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+.design-comment-target,
+.design-outline {
+  position: absolute;
+  outline: calc(1.5px * var(--k)) solid var(--tag-purple-solid);
+  outline-offset: calc(1.5px * var(--k));
+  border-radius: calc(3px * var(--k));
+}
+.design-comment-target[data-area],
+.design-outline[data-kind="area"] {
+  background: color-mix(in srgb, var(--tag-purple-solid) 6%, transparent);
+}
+/* The size you ask for: dashed, because it is not there yet. */
+.design-outline[data-kind="wish"] {
+  outline-style: dashed;
+  background: color-mix(in srgb, var(--tag-purple-solid) 6%, transparent);
+}
+.design-comment-target > b,
+.design-outline > b {
+  position: absolute;
+  top: 100%;
+  left: calc(-3px * var(--k));
+  margin-top: calc(8px * var(--k));
+  padding: 1px 7px;
+  border-radius: var(--radius);
+  background: var(--tag-purple-solid);
+  color: var(--tag-solid-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  scale: var(--k);
+  transform-origin: 0 0;
+}
+.design-comment-target > b[data-side="above"],
+.design-outline > b[data-side="above"] {
+  top: auto;
+  bottom: 100%;
+  margin: 0 0 calc(8px * var(--k));
+  transform-origin: 0 100%;
+}
+.design-comment-target > b[data-side="in"],
+.design-outline > b[data-side="in"] {
+  top: auto;
+  bottom: 0;
+  left: 0;
+  margin: 0 0 calc(6px * var(--k)) calc(6px * var(--k));
+  transform-origin: 0 100%;
+}
+
+/* The edges can be pulled; four small squares say so. */
+.design-handle {
+  position: absolute;
+  pointer-events: all;
+  touch-action: none;
+}
+.design-handle:is([data-edge="n"], [data-edge="s"]) {
+  right: calc(3px * var(--k));
+  left: calc(3px * var(--k));
+  height: calc(10px * var(--k));
+  cursor: ns-resize;
+}
+.design-handle:is([data-edge="e"], [data-edge="w"]) {
+  top: calc(3px * var(--k));
+  bottom: calc(3px * var(--k));
+  width: calc(10px * var(--k));
+  cursor: ew-resize;
+}
+.design-handle[data-edge="n"] {
+  top: calc(-8px * var(--k));
+}
+.design-handle[data-edge="s"] {
+  bottom: calc(-8px * var(--k));
+}
+.design-handle[data-edge="e"] {
+  right: calc(-8px * var(--k));
+}
+.design-handle[data-edge="w"] {
+  left: calc(-8px * var(--k));
+}
+.design-handle:is(
+  [data-edge="ne"],
+  [data-edge="nw"],
+  [data-edge="se"],
+  [data-edge="sw"]
+) {
+  width: calc(16px * var(--k));
+  height: calc(16px * var(--k));
+}
+.design-handle:is(
+    [data-edge="ne"],
+    [data-edge="nw"],
+    [data-edge="se"],
+    [data-edge="sw"]
+  )::before {
+  content: "";
+  position: absolute;
+  inset: calc(4px * var(--k));
+  border-radius: calc(2px * var(--k));
+  background: var(--tag-solid-foreground);
+  box-shadow: 0 0 0 calc(1.5px * var(--k)) var(--tag-purple-solid);
+}
+.design-handle:is([data-edge="nw"], [data-edge="ne"]) {
+  top: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="sw"], [data-edge="se"]) {
+  bottom: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="nw"], [data-edge="sw"]) {
+  left: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="ne"], [data-edge="se"]) {
+  right: calc(-10px * var(--k));
+}
+.design-handle:is([data-edge="nw"], [data-edge="se"]) {
+  cursor: nwse-resize;
+}
+.design-handle:is([data-edge="ne"], [data-edge="sw"]) {
+  cursor: nesw-resize;
+}
+
+/* A pin points at its part with its sharp corner. Sent ones are filled. */
+.design-canvas .design-anchor {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border-bottom-left-radius: var(--radius-sm);
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+  cursor: pointer;
+}
+/* The open one has a soft halo. */
+.design-canvas .design-anchor[aria-current] {
+  background: var(--tag-purple-solid);
+  color: var(--tag-solid-foreground);
+  box-shadow:
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 0 0 6px color-mix(in srgb, var(--tag-purple-solid) 26%, transparent);
+}
+/* Hollow until Send: the Agent does not have it yet. It lies on the paper in
+   both themes. */
+.design-canvas .design-anchor[data-waits]:not([aria-current]) {
+  background: var(--tag-solid-foreground);
+  color: var(--tag-purple-solid);
+  box-shadow:
+    inset 0 0 0 1.5px var(--tag-purple-solid),
+    0 0 0 1.5px var(--tag-solid-foreground),
+    0 2px 5px color-mix(in srgb, var(--tooltip) 22%, transparent);
+}
+/* With the Agent: a ring turns around it. */
+.design-canvas .design-anchor[data-with]::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border: 1.5px solid
+    color-mix(in srgb, var(--tag-purple-solid) 25%, transparent);
+  border-top-color: var(--tag-purple-solid);
+  border-radius: 50%;
+  animation: var(--animate-spin);
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-canvas .design-anchor[data-with]::before {
+    animation: none;
+  }
+}
+/* Blue is what you have not read yet. */
+.design-canvas .design-anchor[data-fresh]::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--status-unread);
+  box-shadow: 0 0 0 2px var(--tag-solid-foreground);
+}
+.design-canvas[data-small] .design-anchor {
+  display: none;
+}
+
+/* One plain card: the words stand directly on it, and the caret shows the focus. */
+.design-box {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  width: 336px;
+  border-radius: var(--radius-tray);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-menu);
+  pointer-events: all;
+  cursor: default;
+  scale: var(--k);
+  transform-origin: 0 0;
+  transition: opacity var(--dur-1) ease;
+  animation: design-box-in var(--dur-4) var(--ease-out);
+}
+.design-box[data-pulling] {
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes design-box-in {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--motion-rise) * var(--k));
+    filter: blur(var(--motion-blur-in));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-box {
+    animation: none;
+  }
+}
+.design-box-text {
+  display: flex;
+  align-items: flex-start;
+}
+.design-box-text textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 160px;
+  margin: 0;
+  padding: 12px 14px 10px;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.design-box textarea:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+.design-box textarea::placeholder {
+  color: var(--placeholder);
+}
+.design-box-text > button {
+  margin: 8px 8px 0 0;
+  color: var(--icon-foreground);
+}
+/* The bin comes with the first word. */
+.design-box-text > button[data-empty] {
+  visibility: hidden;
+}
+.design-box-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 8px 6px;
+}
+.design-box-foot > span:empty {
+  flex: 1;
+}
+.design-box-foot [data-who] {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-box kbd {
+  color: color-mix(in srgb, currentColor 75%, transparent);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-weight: 500;
+}
+.design-box-state {
+  padding: 0 14px 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+/* A thread: a head, what was said, and a line to answer. */
+.design-box > header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+.design-box > header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-box > header > button {
+  color: var(--icon-foreground);
+}
+.design-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 320px;
+  margin: 0;
+  padding: 14px;
+  overflow-y: auto;
+  list-style: none;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  user-select: text;
+}
+.design-thread p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.design-mine {
+  display: flex;
+  justify-content: flex-end;
+}
+.design-mine > p {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: var(--radius-panel);
+  border-bottom-right-radius: var(--radius-sm);
+  background: var(--accent);
+}
+.design-theirs > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-theirs > div:first-child > time {
+  margin-left: auto;
+  color: var(--muted-foreground);
+}
+/* A harness is marked in the same square as an Agent's face. */
+.design-theirs > div:first-child > .harness-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.design-theirs > p {
+  margin-top: 2px;
+  padding-left: 32px;
+}
+.design-reply {
+  margin-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+.design-reply .design-box-text textarea {
+  padding: 12px 14px;
+}
+.design-reply .design-box-text:has(+ .design-box-state),
+.design-reply .design-box-text:has(~ .design-box-foot) textarea {
+  padding-bottom: 10px;
+}
+.design-closed {
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* The resolved notice has the same separation as a reply. */
+.design-box-foot.design-closed:has(> span:not(:empty)) {
+  min-height: 44px;
+  margin-top: 12px;
+  padding: 8px 8px 8px 14px;
+}
+.design-closed > span {
+  flex: 1;
+}
+
+/* The comments behind one pin. */
+.design-crowd {
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+.design-crowd button {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: var(--radius);
+  text-align: left;
+  font-size: var(--text-ui);
+  line-height: var(--text-row-line);
+}
+.design-crowd button:hover {
+  background: var(--accent);
+}
+.design-crowd button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.design-crowd b {
+  color: var(--muted-foreground);
+}
+
+.design-dot {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  z-index: 9;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tag-purple-solid);
+  pointer-events: none;
+}
+
+/* The field and timeline share the same two margins. A tight canvas
+   reserves the wide margin only on the side with the zoom control. */
+@container artifact-main (width >= 760px) {
+  .artifacts-viewer {
+    --design-dock-end: 96px;
+  }
+}
+/* Clear of the zoom control: in the middle where there is room, else beside it. */
+.design-foot {
+  --design-field-edge: 16px;
+  position: absolute;
+  right: 0;
+  left: 0;
+  bottom: var(--design-field-edge);
+  z-index: 5;
+  display: grid;
+  grid-template-columns: minmax(96px, 1fr) minmax(0, 620px) minmax(
+      var(--design-dock-end, var(--design-field-edge)),
+      1fr
+    );
+  pointer-events: none;
+}
+.design-foot > * {
+  grid-column: 2;
+}
+.design-field {
+  display: grid;
+  /* A long line gives way; the card keeps its width. */
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: var(--radius-tray);
+  background: var(--popover);
+  box-shadow: var(--shadow-large);
+  pointer-events: all;
+}
+.design-field-host {
+  display: contents;
+}
+.design-field:empty,
+.design-field:has(> .design-field-host:empty) {
+  display: none;
+}
+.design-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 14px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-line:not(:only-child) {
+  border-bottom: 1px solid var(--hairline);
+}
+.design-line > p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-line[data-wrap] > p {
+  white-space: normal;
+}
+.design-line > svg {
+  flex: none;
+  color: var(--icon-foreground);
+}
+.design-line > p + span {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+.design-field-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px;
+}
+.design-field-row textarea,
+.design-field-row textarea:focus-visible {
+  flex: 1;
+  min-width: 0;
+  min-height: 20px;
+  max-height: 120px;
+  margin: 4px 4px 4px 8px;
+  padding: 0;
+  field-sizing: content;
+  resize: none;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+/* The hint is one line, cut where the field is narrow. */
+.design-field-row textarea:placeholder-shown {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.design-field:has(textarea:focus),
+.design-field:has([data-over]) {
+  outline: 1px solid var(--control-boundary);
+  outline-offset: -1px;
+}
+.design-field-row [data-attach] {
+  color: var(--icon-foreground);
+}
+.design-field-row [data-comments] {
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--accent);
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-comments]:hover,
+.design-field-row [data-comments][aria-expanded="true"] {
+  background: var(--track);
+}
+.design-field-row [data-comments] > svg {
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 3.5);
+  color: var(--tag-purple-glyph);
+}
+.design-field-row [data-field-send]:disabled {
+  font-weight: 500;
+}
+.design-field-row [data-field-send][data-composing-comment] {
+  font-weight: 400;
+}
+.design-tray {
+  display: grid;
+  /* Long quoted parts give way instead of widening the field. */
+  grid-template-columns: minmax(0, 1fr);
+  padding: 4px;
+  border-bottom: 1px solid var(--hairline);
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.design-tray li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 2px 0 10px;
+}
+.design-tray li > svg {
+  flex: none;
+  color: var(--tag-purple-glyph);
+}
+.design-tray li > button:last-child:not(:first-of-type) {
+  width: 24px;
+  height: 24px;
+  color: var(--icon-foreground);
+}
+.design-tray li > button:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-tray li span,
+.design-tray-part {
+  color: var(--muted-foreground);
+}
+
+/* A small window: the field takes two lines. */
+/* Beside a Chat the line stands right of the zoom control, close to the edges. */
+.artifact-tab .design-foot {
+  --design-field-edge: 12px;
+  grid-template-columns: 82px minmax(0, 1fr) var(--design-field-edge);
+}
+@media (max-width: 640px) {
+  .design-field-row {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* With focus and in the conversation too: the words keep their own row. */
+  .design-field-host form.design-field-row textarea {
+    flex: 1 0 calc(100% - var(--spacing) * 4);
+    margin: 4px 8px;
+    order: -1;
+  }
+  .design-field-row > [data-attach] {
+    margin-left: auto;
+  }
+  .design-field-row
+    [data-who]:disabled:has(.harness-mark, .agent-face)
+    > [data-who-name] {
+    display: none;
+  }
+}
+/* The name is read like your words; grey only while an Agent works. */
+.design-field-row [data-who] {
+  color: var(--foreground);
+  font-weight: 400;
+}
+.design-field-row [data-who] > svg {
+  color: var(--icon-foreground);
+}
+.design-field-row [data-who]:disabled {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.design-field-row [data-who]:disabled > svg {
+  opacity: 0;
+}
+.design-talk
+  .design-field-row
+  [data-who]:disabled:has(.harness-mark, .agent-face)
+  > [data-who-name] {
+  display: none;
+}
+[data-who] > [data-who-name] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The Design picker fits two-line rows up to the smaller of the v9
+   height limit and the available space. Longer lists scroll as usual. */
+[data-who-list] {
+  width: 296px;
+  max-height: min(480px, var(--radix-dropdown-menu-content-available-height));
+}
+[data-who-list] [data-slot="dropdown-menu-label"]:first-child {
+  padding-top: 4px;
+}
+[data-who-list] [data-slot="dropdown-menu-separator"] {
+  margin: 5px -5px;
+}
+[data-who-list] [role="menuitem"]:has(.design-who-row) {
+  min-height: 50px;
+}
+.design-who-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.design-who-row {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.design-who-row > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.design-who-row small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
+/* Stop's sign is the Chat's own, small and filled. */
+:is(.design-canvas, .design-field-row, .talk-answers)
+  .chat-stop-mark.chat-stop-mark {
+  width: 10px;
+  height: 10px;
+}

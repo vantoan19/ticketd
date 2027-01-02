@@ -33,7 +33,7 @@ use super::mapping::{
     Call, Session, acknowledged_turn, child_input_acknowledged, rejection_reason, unknown,
 };
 use super::report::{self, Overrides};
-use super::ticket_tool::{self, TicketTool};
+use super::ticket_tool::{self, Scope, TicketTool};
 
 #[derive(Clone)]
 pub(super) struct Options {
@@ -107,7 +107,7 @@ impl Peer for CodexPeer {
                     let ours = self.session.thread().is_some_and(|thread| {
                         !thread.trim().is_empty() && params["threadId"].as_str() == Some(thread)
                     });
-                    let called = params["tool"].as_str() == Some(ticket_tool::NAME)
+                    let called = params["tool"].as_str() == Some(tool.name())
                         && params["namespace"].is_null();
                     let response = if ours && called {
                         let input = params.get_mut("arguments").map_or(Value::Null, Value::take);
@@ -115,7 +115,10 @@ impl Peer for CodexPeer {
                     } else {
                         Response::Immediate(json!({"id": id, "error": {
                             "code": -32601,
-                            "message": "ticketd offers only its own `ticketd` tool on this thread",
+                            "message": format!(
+                                "ticketd offers only its own `{}` tool on this thread",
+                                tool.name()
+                            ),
                         }}))
                     };
                     return (Vec::new(), Some(response));
@@ -396,7 +399,11 @@ impl AppServer {
             }
         };
         if let Some(unattended) = &request.unattended {
-            let (thread, turn) = super::unattended_params(unattended, &request.working_directory);
+            let (thread, turn) = super::unattended_params(
+                unattended,
+                &request.working_directory,
+                request.scratchpad.as_deref(),
+            );
             merge(&mut params, thread);
             let config = self.effective_config(&cwd).await;
             let mut overrides = super::personal_tools_off(config.as_ref());
@@ -414,7 +421,7 @@ impl AppServer {
                 // shell may be off and its sandbox read-only.
                 // A resumed thread keeps the tool it was started with.
                 if matches!(request.session, SessionStart::New) {
-                    params["dynamicTools"] = json!([ticket_tool::spec()]);
+                    params["dynamicTools"] = json!([ticket_tool::spec(Scope::Everything)]);
                 }
                 params["developerInstructions"] = json!(ticket_tool::INSTRUCTIONS);
             }
@@ -433,17 +440,21 @@ impl AppServer {
         }
         // A Chat taken over from a run resumes a thread that was started with the
         // tool, which Codex may still offer its model: answer it, as the person's
-        // own Chat (no run).
-        if let Some(cli) = &request.ticketd_cli
-            && (request.unattended.is_some() || request.taken_over)
-        {
-            self.rpc.state().peer.ticket_tool = Some(Arc::new(TicketTool::new(
-                cli.clone(),
-                request.working_directory.clone(),
-                request.chat_id.clone(),
-                request.unattended.as_ref().map(|run| run.run_id.clone()),
-                request.secret,
-            )));
+        // own Chat (no run). A person's own Chat has the Design tool. Codex takes a
+        // tool only with `thread/start`, but a resumed or branched thread may have
+        // been started with it, so it is answered there too.
+        let scope = if request.unattended.is_some() || request.taken_over {
+            Some(Scope::Everything)
+        } else {
+            request.design_tool.then_some(Scope::Design)
+        };
+        if let Some(tool) = scope.and_then(|scope| TicketTool::of(scope, request)) {
+            if tool.name() == ticketd_core::DESIGN_TOOL
+                && matches!(request.session, SessionStart::New)
+            {
+                params["dynamicTools"] = json!([ticket_tool::spec(Scope::Design)]);
+            }
+            self.rpc.state().peer.ticket_tool = Some(Arc::new(tool));
         }
         let result = match self.call(method, |_| Ok((params, Call::OpenThread))).await {
             CallOutcome::Reply(result) => result,
@@ -1569,13 +1580,23 @@ mod tests {
             let answer = {
                 let mut state = connection.rpc.state();
                 let peer = &mut state.peer;
-                peer.ticket_tool = Some(Arc::new(TicketTool::new(
-                    std::env::current_exe().unwrap(),
-                    directory.path().to_owned(),
-                    "chat-1".into(),
-                    None,
-                    None,
-                )));
+                let request = OpenRequest {
+                    generation: RuntimeGeneration(1),
+                    chat_id: "chat-1".into(),
+                    secret: None,
+                    codex_account: None,
+                    working_directory: directory.path().to_owned(),
+                    session: SessionStart::New,
+                    unattended: None,
+                    settings: Default::default(),
+                    recorded_settings: None,
+                    ticketd_cli: Some(std::env::current_exe().unwrap()),
+                    taken_over: false,
+                    isolate_memory: false,
+                    scratchpad: None,
+                    design_tool: false,
+                };
+                peer.ticket_tool = TicketTool::of(Scope::Everything, &request).map(Arc::new);
                 peer.replied(
                     Call::OpenThread,
                     &Ok(json!({"thread": {"id": "thr_1"}})),

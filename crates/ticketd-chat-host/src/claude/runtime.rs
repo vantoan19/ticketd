@@ -519,6 +519,23 @@ impl Connection {
         if request.isolate_memory {
             open["isolate_memory"] = json!(true);
         }
+        if let Some(folder) = &request.scratchpad {
+            open["scratchpad"] = json!(folder.to_string_lossy());
+            self.state().session.scratchpad = Some(folder.clone());
+        }
+        // The Design commands as a tool that asks nothing (ADR 0081). The program is
+        // named by its path: a lookup on PATH could find a file in the project.
+        if request.design_tool
+            && request.unattended.is_none()
+            && let Some(cli) = &request.ticketd_cli
+        {
+            open["design_tool"] = json!({
+                "cli": cli.to_string_lossy(),
+                "verbs": ticketd_core::DesignCommand::verbs(),
+                "refused_options": ticketd_core::DesignCommand::REFUSED_OPTIONS,
+                "description": crate::codex::design_description(),
+            });
+        }
         if let Some(unattended) = &request.unattended {
             open["unattended"] = super::unattended_options(unattended);
             self.state().session.mark_unattended();

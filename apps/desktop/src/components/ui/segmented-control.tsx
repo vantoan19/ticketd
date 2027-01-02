@@ -99,8 +99,8 @@ export function SegmentedControl<T extends string>({
   "aria-labelledby"?: string;
   className?: string;
   iconOnly?: boolean;
-  /** Short, content-sized options beside a section heading. */
-  variant?: "section";
+  /** Short section labels, or content-sized filters with quieter inactive labels. */
+  variant?: "section" | "filter";
   /** Kept for callers of the default 28px treatment. */
   compact?: boolean;
 }) {

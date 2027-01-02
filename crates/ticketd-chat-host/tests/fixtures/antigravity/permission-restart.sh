@@ -1,11 +1,17 @@
 #!/bin/sh
 
 if [ "$1" = "--version" ]; then
-    printf 'agy 1.5.15\n'
+    printf 'agy 1.6.4\n'
     exit 0
 fi
 [ "$1" = "acp" ] || exit 1
-printf 'launch %s\n' "$*" >> agy.calls
+# The scratchpad is each Chat's own: log it by the variable that must hold the same path.
+# Shell only: the tests give this script no other programs.
+args=$*
+case "$args" in
+    *" ${TICKETD_SCRATCHPAD:-unset}") args="${args% "$TICKETD_SCRATCHPAD"} \$TICKETD_SCRATCHPAD" ;;
+esac
+printf 'launch %s\n' "$args" >> agy.calls
 
 id=0
 permission=default

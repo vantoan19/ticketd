@@ -368,6 +368,9 @@ impl HarnessAdapter for ScriptedAdapter {
             .push(request.clone());
         // The wire recording uses a stable folder name across machines.
         request.working_directory = PathBuf::from(&shared.fixture_folder);
+        // The recorded frames name no folder, and each Chat's is its own. The open
+        // frame's scratchpad is checked by the adapter's and the host's own tests.
+        request.scratchpad = None;
         let process = shared
             .processes
             .lock()
@@ -519,7 +522,11 @@ impl WorkspaceFixture {
             shared: Arc::clone(shared),
         };
         // Keep the fixture alive until startup releases its Workspace guard, even on replay errors.
-        ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host")
+        let host =
+            ChatHost::new(Arc::clone(&opener), vec![Arc::new(adapter)]).expect("a Chat host");
+        // No `ticketd` for a scripted session: its frames must not depend on the disk.
+        host.set_find_cli(|| None);
+        host
     }
 
     // Borrow the whole fixture so the opener keeps the directory and the session alive.

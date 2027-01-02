@@ -92,3 +92,31 @@ test("after a steer only the later saves show", async () => {
   await screen.findAllByRole("button");
   expect(names()).toEqual(["Open Checkout flow, Design · v2"]);
 });
+
+test("the card of the newest version opens the Design that follows the next one", async () => {
+  const newest = save("turn-1", 2, "2026-12-01T12:00:00Z");
+  newest.card.current_version_id = newest.card.version_id;
+  mockIPC((command) => {
+    if (command === "chat_artifacts") return [newest];
+    if (command === "artifact_versions") return [];
+    return undefined;
+  });
+  const open = vi.fn();
+  render(
+    <TestReads>
+      <ArtifactTabOpener.Provider value={open}>
+        <TurnArtifactCards
+          chatId="chat-1"
+          saves={{ turnId: "turn-1" }}
+          response={undefined}
+        />
+      </ArtifactTabOpener.Provider>
+    </TestReads>,
+  );
+  await userEvent.click(await screen.findByRole("button"));
+  expect(open).toHaveBeenCalledWith({
+    id: "art-1",
+    version: null,
+    title: "Checkout flow",
+  });
+});

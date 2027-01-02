@@ -141,6 +141,7 @@ export function lastAsk(items: TranscriptItem[]): string | undefined {
 /** The person's last sent message with text, recalled by ↑ in an empty box. */
 export function lastUserMessageText(
   items: TranscriptItem[],
+  passed: readonly { id: string }[] = [],
 ): string | undefined {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
@@ -148,6 +149,7 @@ export function lastUserMessageText(
       item?.kind === "user" &&
       item.delivery !== "not_sent" &&
       item.delivery !== "set_aside" &&
+      !passed.some((each) => each.id === item.id) &&
       item.text.trim() !== ""
     ) {
       return item.text;

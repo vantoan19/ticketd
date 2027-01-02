@@ -273,8 +273,10 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     (peer, opened)
@@ -1855,6 +1857,8 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
+        design_tool: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -1900,6 +1904,8 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
+        design_tool: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -2043,8 +2049,10 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -2077,8 +2085,10 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -2475,6 +2485,27 @@ fn agent(
     agent
 }
 
+/// An agent that may edit files may write in its scratchpad too; one that may not has
+/// a read-only sandbox, scratchpad or none.
+#[test]
+fn an_unattended_agent_that_edits_may_write_in_its_scratchpad() {
+    let params = |edit_files| {
+        super::unattended_params(
+            &agent(true, edit_files, false, false),
+            Path::new("/work/chat-1"),
+            Some(Path::new("/temp/scratch/chat-1")),
+        )
+    };
+    assert_eq!(
+        params(true).1["sandboxPolicy"]["writableRoots"],
+        json!(["/work/chat-1", "/temp/scratch/chat-1"])
+    );
+    assert_eq!(
+        params(false).1["sandboxPolicy"],
+        json!({"type": "readOnly", "networkAccess": false})
+    );
+}
+
 /// Edit off is a read-only sandbox, Edit on writes only in the step's folder (the
 /// ticketd tool needs no other), Run off removes Codex's shell, and with neither Edit
 /// nor Run the agent has no environment at all: only ticketd's tool. "Read files"
@@ -2489,11 +2520,12 @@ fn the_switches_become_codex_sandbox_shell_and_environment_settings() {
     ] {
         let reading = |read_files| agent(read_files, edit_files, run_commands, use_web);
         assert_eq!(
-            super::unattended_params(&reading(true), Path::new("/work/chat-1")),
-            super::unattended_params(&reading(false), Path::new("/work/chat-1")),
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None),
+            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None),
             "reading is not a Codex setting"
         );
-        let (thread, turn) = super::unattended_params(&reading(true), Path::new("/work/chat-1"));
+        let (thread, turn) =
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None);
         let policy = if edit_files {
             json!({
                 "type": "workspaceWrite",
@@ -2559,8 +2591,10 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread opens");
@@ -2591,8 +2625,10 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     tokio::join!(open_over(io, &request, options()), peer.play()).0
 }
@@ -2709,6 +2745,144 @@ async fn excess_ticketd_calls_get_a_busy_result_while_rpc_stays_live() {
     assert_eq!(retry["result"]["success"], true, "{retry}");
 }
 
+/// A person's own Chat that may have the Design tool, over a fixture that holds `$SPEC`
+/// and `$VERBS` where ticketd fills in what it sends.
+async fn open_with_design_tool(
+    fixture: &str,
+    session: SessionStart,
+    working_directory: &Path,
+    cli: PathBuf,
+    scratchpad: Option<PathBuf>,
+) -> (Peer, OpenedRuntime) {
+    let script = fixture
+        .replace("\"/work/chat-1\"", &json!(working_directory).to_string())
+        .replace(
+            "$SPEC",
+            &super::ticket_tool::spec(super::ticket_tool::Scope::Design).to_string(),
+        )
+        .replace("$VERBS", &ticketd_core::DesignCommand::verbs().join(", "));
+    let (mut peer, io) = pipes();
+    peer.load(&script);
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: working_directory.to_owned(),
+        session,
+        unattended: None,
+        ticketd_cli: Some(cli),
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        scratchpad,
+        design_tool: true,
+        recorded_settings: None,
+        settings: StartSettings::default(),
+    };
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
+    (peer, opened.expect("the thread opens"))
+}
+
+/// A person's new Chat declares the Design tool and no instructions of ticketd's own.
+/// Another command, another tool and another thread are refused.
+#[tokio::test(start_paused = true)]
+async fn a_persons_new_thread_declares_the_design_tool_and_answers_only_it() {
+    let (mut peer, _opened) = open_with_design_tool(
+        fixture!("person_design_tool"),
+        SessionStart::New,
+        Path::new("/work/chat-1"),
+        PathBuf::from("/bin/ticketd"),
+        None,
+    )
+    .await;
+
+    peer.play().await;
+    peer.assert_nothing_written().await;
+}
+
+/// Codex takes a tool only when a thread starts, so a resumed thread declares nothing.
+/// It may have been started with the tool, so a call is answered.
+#[tokio::test(start_paused = true)]
+async fn a_persons_resumed_thread_declares_nothing_and_still_answers_the_design_tool() {
+    let (mut peer, _opened) = open_with_design_tool(
+        fixture!("person_design_tool_resume"),
+        SessionStart::Resume(NativeSessionId::new("thr_1")),
+        Path::new("/work/chat-1"),
+        PathBuf::from("/bin/ticketd"),
+        None,
+    )
+    .await;
+
+    peer.play().await;
+    peer.assert_nothing_written().await;
+}
+
+/// The call runs `ticketd design …` as the Chat, with its scratchpad, and the Agent reads
+/// what the command printed. No shell reads the arguments.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_design_tool_call_runs_the_design_command_as_the_chat() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let directory = tempfile::tempdir().unwrap();
+    let working_directory = directory.path();
+    let cli = working_directory.join("fixture-cli");
+    fs::write(
+        &cli,
+        concat!(
+            "#!/bin/sh\n",
+            "for word in \"$@\"; do printf '[%s]' \"$word\"; done\n",
+            "printf ' %s %s %s' \"$TICKETD_CHAT_ID\" \"${TICKETD_SCRATCHPAD##*/}\" \"$(cat)\"\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    let (mut peer, opened) = open_with_design_tool(
+        fixture!("person_design_tool"),
+        SessionStart::New,
+        working_directory,
+        cli,
+        Some(working_directory.join("pad")),
+    )
+    .await;
+    peer.play().await;
+
+    peer.send(&format!(
+        "{}\n",
+        json!({"id": "save", "method": "item/tool/call", "params": {
+            "threadId": "thr_1", "turnId": "turn_1", "callId": "c", "namespace": null,
+            "tool": "ticketd_design",
+            "arguments": {"arguments": ["save", "a b; rm -rf /"], "stdin": "from stdin"},
+        }})
+    ))
+    .await;
+    let reply = peer.written().await;
+
+    assert_eq!(reply["result"]["success"], true, "{reply}");
+    assert_eq!(
+        reply["result"]["contentItems"][0]["text"],
+        "[design][save][a b; rm -rf /] chat-1 pad from stdin"
+    );
+    drop(opened);
+}
+
+/// A Design tool call reads in the Chat like the command it stands for.
+#[test]
+fn a_design_tool_call_shows_as_the_design_command() {
+    let mut session = Session::default();
+    let item = json!({"type": "dynamicToolCall", "id": "item_4", "tool": "ticketd_design",
+        "namespace": null, "arguments": {"arguments": ["save", "artifact-1"]},
+        "status": "completed", "success": true,
+        "contentItems": [{"type": "inputText", "text": "{}"}]});
+    let params = json!({"turnId": "turn_1", "item": item});
+    match session.notification("item/completed", &params).as_slice() {
+        [EventKind::ToolUpdated { title, .. }] => {
+            assert_eq!(title, "ticketd design save artifact-1");
+        }
+        other => panic!("one tool update, got {other:?}"),
+    }
+}
+
 /// Opens an unattended thread for `agent` with the ticketd CLI over a fixture that
 /// holds `$CONFIG`, `$SPEC` and `$INSTRUCTIONS` where ticketd fills in what it sends.
 async fn open_with_ticketd_tool(fixture: &str, agent: crate::Unattended) -> (Peer, OpenedRuntime) {
@@ -2736,7 +2910,10 @@ async fn open_with_ticketd_tool_at(
     let script = fixture
         .replace("\"/work/chat-1\"", &json!(working_directory).to_string())
         .replace("$CONFIG", &config.to_string())
-        .replace("$SPEC", &super::ticket_tool::spec().to_string())
+        .replace(
+            "$SPEC",
+            &super::ticket_tool::spec(super::ticket_tool::Scope::Everything).to_string(),
+        )
         .replace(
             "$INSTRUCTIONS",
             &json!(super::ticket_tool::INSTRUCTIONS).to_string(),
@@ -2754,8 +2931,10 @@ async fn open_with_ticketd_tool_at(
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     (peer, opened.expect("the thread opens"))
@@ -2786,7 +2965,7 @@ fn a_ticketd_tool_call_shows_as_the_command_with_its_output() {
     }
 }
 
-/// A person's Chat, taken over or not, declares no tool. It opts into the experimental API
+/// A person's Chat that is not given the Design tool, an adviser's say, declares no tool. It opts into the experimental API
 /// for one thing only: ending the commands of a sub-agent the person stops.
 #[tokio::test(start_paused = true)]
 async fn a_persons_chat_declares_no_tool_and_opts_into_the_experimental_api_for_stopping_sub_agents()
@@ -3091,8 +3270,10 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -3124,8 +3305,10 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         codex_account: None,
         taken_over: true,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let _opened = opened.expect("the thread resumes");
@@ -3205,8 +3388,10 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     };
     let listing = Options {
         list_settings: true,
@@ -4579,8 +4764,10 @@ mod background_tasks {
             codex_account: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
             recorded_settings: None,
             settings: StartSettings::default(),
+            design_tool: false,
         };
         let options = Options {
             reconcile_terminals: true,
@@ -4725,6 +4912,8 @@ async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_erro
         },
         unattended: None,
         isolate_memory: false,
+        scratchpad: None,
+        design_tool: false,
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
@@ -4860,6 +5049,8 @@ async fn open_target_rejects_system_and_profile_account_mismatches() {
         ticketd_cli: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
+        design_tool: false,
     };
     let sys_err = adapter
         .open_target(

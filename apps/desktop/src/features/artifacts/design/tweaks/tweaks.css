@@ -1,0 +1,84 @@
+.design-tweaks,
+.design-tweaks > section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.design-tweaks {
+  min-height: 0;
+  /* Room for the outline of a focused control. */
+  margin: -4px;
+  padding: 4px;
+  overflow: auto;
+  font-size: var(--text-ui);
+  line-height: 20px;
+}
+
+.design-tweaks .design-review-words {
+  line-height: 19px;
+}
+
+.design-tweaks label {
+  display: block;
+}
+
+.design-tweaks output {
+  float: right;
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+}
+
+.design-tweaks input[type="range"] {
+  width: 100%;
+  margin: 10px 0 0;
+  accent-color: var(--foreground);
+}
+
+.design-tweaks input[type="range"]:focus-visible,
+.design-swatches button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.design-tweak {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.design-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.design-swatches button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: white;
+}
+
+.design-swatches svg {
+  filter: drop-shadow(0 0 2px color-mix(in srgb, black 70%, transparent));
+}
+
+.design-tweak-missing {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+
+.design-tweak-missing span {
+  color: var(--muted-foreground);
+}
+
+/* The header's controls stand 2px apart. */
+[data-tweaks-button] {
+  margin-right: 2px;
+}

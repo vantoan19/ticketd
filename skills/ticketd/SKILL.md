@@ -31,6 +31,9 @@ arguments. If `skills` is unknown, the executable predates bundled guides: tell
 the user that updating ticketd restores them, and use `--version` and `--help`
 for discovery.
 
+Before you make or change a Design (HTML screens saved as an Artifact), run
+`ticketd skills get design`.
+
 ## Read instructions
 
 Run `ticketd instructions` before ticketd work in your own terminal. In a

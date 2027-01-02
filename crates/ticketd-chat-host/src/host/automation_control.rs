@@ -198,7 +198,7 @@ impl ChatHost {
                         }
                     })
                     .await;
-                if mode == SendMode::Auto
+                if mode != SendMode::Queue
                     && !unconfirmed
                     && let Ok(commands) = host.routed_sender(&chat_id, Some(generation), true).await
                 {

@@ -3,14 +3,18 @@ use std::{io::Write, path::PathBuf};
 use clap::{Args, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use ticketd_core::{
-    Artifact, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery, ArtifactLibraryView,
-    ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal, ArtifactReference,
-    ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus, ArtifactSource,
-    ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType, GroupStatus,
-    NewArtifact, NewArtifactMember, Workspace,
+    Artifact, ArtifactDesignStatus, ArtifactEdit, ArtifactGroupingPlan, ArtifactLibraryQuery,
+    ArtifactLibraryView, ArtifactLookup, ArtifactPlanLink, ArtifactProject, ArtifactProposal,
+    ArtifactReference, ArtifactReview, ArtifactRevision, ArtifactSave, ArtifactSaveStatus,
+    ArtifactSource, ArtifactStart, ArtifactSuggestionScope, ArtifactTicketLink, ArtifactType,
+    DesignMissing, GroupStatus, NewArtifact, NewArtifactMember, Workspace,
 };
 
 pub(crate) type Failure = Box<dyn std::error::Error>;
+
+/// Ends the help of the commands that make or change a Design.
+pub(crate) const DESIGN_GUIDE_HINT: &str =
+    "Before you make or change a Design, read `ticketd skills get design`.";
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum TypeArg {
@@ -191,6 +195,7 @@ pub enum ArtifactCommand {
         artifact_type: Option<TypeArg>,
     },
     /// Save a new Artifact: one complete, immutable first version of one or more Files
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Save {
         #[arg(long)]
         title: String,
@@ -227,6 +232,7 @@ pub enum ArtifactCommand {
     /// changes to the expected version with --add, --replace, --remove, --role or
     /// --primary. If another save became current first, yours is kept as a non-current
     /// version and the command exits with an error
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Revise {
         id: String,
         /// The version ID your change started from
@@ -294,6 +300,7 @@ pub enum ArtifactCommand {
     },
     /// Check again that every exact member of a version is available, naming the
     /// missing ones. It changes nothing, so use it to retry after restoring contents
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Check {
         id: String,
         /// A version ID
@@ -320,6 +327,7 @@ pub enum ArtifactCommand {
     #[command(flatten)]
     Cleanup(crate::artifact_cleanup::CleanupCommand),
     /// Hand a version over part by part, so people can follow it while it is written
+    #[command(after_help = DESIGN_GUIDE_HINT)]
     Attempt {
         #[command(subcommand)]
         command: crate::artifact_attempt::AttemptCommand,
@@ -405,6 +413,9 @@ struct Shown {
     review: ArtifactReview,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     references: Vec<ArtifactReference>,
+    /// What screens of an imported canvas ask for and do not get.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    design_missing: Option<Vec<DesignMissing>>,
 }
 
 /// The output of `suggest`, possibly edited.
@@ -574,17 +585,48 @@ fn changed_set(
     Ok(members)
 }
 
-/// A saved version's JSON. A Design whose list of destinations cannot be used says why.
+/// What the screens of a Design ask for and do not get, by their original names.
+fn missing_parts(
+    workspace: &Workspace,
+    id: &str,
+    version: Option<&str>,
+) -> Result<Option<Vec<DesignMissing>>, Failure> {
+    Ok(
+        match workspace.artifact_design_check(&workspace.artifact(id, version)?) {
+            ArtifactDesignStatus::Ready { design } => design.missing,
+            ArtifactDesignStatus::None | ArtifactDesignStatus::Invalid { .. } => None,
+        },
+    )
+}
+
+/// A version's JSON. A Design says why its list of destinations cannot be used, or
+/// what of it is not used.
 fn saved(
     workspace: &Workspace,
     artifact: &Artifact,
     value: &impl Serialize,
 ) -> Result<String, Failure> {
-    let Some(problem) = workspace.artifact_design_problem(artifact) else {
-        return Ok(serde_json::to_string(value)?);
+    let said = match workspace.artifact_design_check(artifact) {
+        ArtifactDesignStatus::Invalid { problem } => vec![("design_problem", problem.into())],
+        ArtifactDesignStatus::Ready { design } => {
+            let mut said = Vec::new();
+            if !design.omitted.is_empty() {
+                said.push(("design_left_out", serde_json::to_value(design.omitted)?));
+            }
+            if let Some(missing) = design.missing {
+                said.push(("design_missing", serde_json::to_value(missing)?));
+            }
+            said
+        }
+        ArtifactDesignStatus::None => Vec::new(),
     };
+    if said.is_empty() {
+        return Ok(serde_json::to_string(value)?);
+    }
     let mut value = serde_json::to_value(value)?;
-    value["design_problem"] = problem.into();
+    for (key, said) in said {
+        value[key] = said;
+    }
     Ok(value.to_string())
 }
 
@@ -747,7 +789,9 @@ pub fn run(
             agent.as_deref(),
         )?)?,
         ArtifactCommand::Check { id, version } => {
-            serde_json::to_string(&workspace.artifact_availability(&id, version.as_deref())?)?
+            let availability = workspace.artifact_availability(&id, version.as_deref())?;
+            let artifact = workspace.artifact(&id, version.as_deref())?;
+            saved(workspace, &artifact, &availability)?
         }
         ArtifactCommand::Edit {
             id,
@@ -775,6 +819,7 @@ pub fn run(
         ArtifactCommand::Show { id, version } => serde_json::to_string(&Shown {
             review: workspace.artifact_review(&id, version.as_deref())?,
             references: workspace.artifact_references(&id)?,
+            design_missing: missing_parts(workspace, &id, version.as_deref())?,
         })?,
         ArtifactCommand::List(args) => list(workspace, *args)?,
         ArtifactCommand::Archive { id } => {

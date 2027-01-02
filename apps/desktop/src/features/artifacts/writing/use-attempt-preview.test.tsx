@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { useAttemptPreview } from "./use-attempt-preview";
 
 afterEach(() => {
@@ -56,4 +56,30 @@ test("a screen that arrives waits for a preview that holds it", async () => {
     expect(result.current.session?.token).toBe(session("2").token),
   );
   expect(result.current.screens.has("payment")).toBe(true);
+});
+
+test("reopens an ended attempt preview even when the delivered files are unchanged", async () => {
+  let opened = 0;
+  mockIPC((command) => {
+    if (command === "open_artifact_attempt_preview")
+      return session(String(++opened));
+    if (command === "renew_html_preview") return false;
+    return null;
+  });
+  vi.useFakeTimers();
+  try {
+    const { result } = renderHook(() =>
+      useAttemptPreview("attempt", new Map([["bag", "one"]])),
+    );
+    await act(async () => {});
+    expect(result.current.session?.token).toBe(session("1").token);
+    const previous = result.current.keyOf("bag");
+
+    await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+
+    expect(result.current.session?.token).toBe(session("2").token);
+    expect(result.current.keyOf("bag")).not.toBe(previous);
+  } finally {
+    vi.useRealTimers();
+  }
 });

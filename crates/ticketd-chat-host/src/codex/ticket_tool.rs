@@ -1,12 +1,17 @@
-//! ticketd's own tool for an unattended Codex agent: it runs the bundled `ticketd`
-//! command line in ticketd's process space and returns what it printed. Codex's
-//! sandbox is not involved, so the agent can read and change tickets, Documents and
-//! Activities with its shell off and its files read-only (#387).
+//! ticketd's own tool for a Codex agent: it runs the bundled `ticketd` command line in
+//! ticketd's process space and returns what it printed. Codex's sandbox and its
+//! permission questions are not involved.
+//!
+//! It comes in two widths. An unattended run has every command (`ticketd`), so it can
+//! read and change tickets, Documents and Activities with its shell off and its files
+//! read-only (#387). A person's own Chat has the Design commands only (`ticketd_design`,
+//! ADR 0081): the request the person sent is the permission, and core still decides
+//! what may be saved.
 //!
 //! The agent chooses the arguments and nothing else: the program is the one ticketd
 //! found, the arguments go in as an array (no shell), the working directory is the
-//! step's folder, and the environment is what a Claude Code agent's shell gets (the
-//! run's and the Chat's IDs, so writes are credited to the run). The CLI has no
+//! Chat's folder, and the environment is what a Claude Code agent's shell gets (the
+//! run's and the Chat's IDs and the session proof, so the caller is the same one). The CLI has no
 //! argument that selects another Workspace except `restore-workspace`, which is
 //! refused here.
 
@@ -15,17 +20,48 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use ticketd_core::ManagedWorktreeUse;
+use ticketd_core::{DESIGN_TOOL, DesignCommand, ManagedWorktreeUse};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::timeout;
 
+use crate::OpenRequest;
 use crate::json_rpc::Response;
 use crate::stdio::{Process, Serving, command, opening_worktree_use};
 
 /// The request Codex sends to run a tool the client declared on `thread/start`.
 pub(super) const CALL_METHOD: &str = "item/tool/call";
 pub(super) const NAME: &str = "ticketd";
+
+/// Which commands the tool runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Scope {
+    /// Every command: an unattended run, and a Chat taken over from one.
+    Everything,
+    /// `ticketd design …`: a person's own Chat.
+    Design,
+}
+
+impl Scope {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Everything => NAME,
+            Self::Design => DESIGN_TOOL,
+        }
+    }
+}
+
+/// What the person's Chat tool is for, in the words its Agent reads. It is all the Agent
+/// is told about it: ticketd sends no instructions of its own into a person's Chat.
+pub(crate) fn design_description() -> String {
+    format!(
+        "Run one of ticketd's Design commands for this Chat, without a permission question. \
+         `arguments` are what would follow `ticketd design`, one string each, the command \
+         first, for example [\"open\", \"ARTIFACT_ID\"] or [\"save\", \"ARTIFACT_ID\"]. The \
+         commands are {}. Use this tool instead of running `ticketd design …` in a shell.",
+        DesignCommand::verbs().join(", ")
+    )
+}
 
 const MAX_ARGUMENTS: usize = 64;
 const MAX_ARGUMENT_BYTES: usize = 64 * 1024;
@@ -45,13 +81,18 @@ context or guide tells you to run a `ticketd` command, call the tool with those 
 instead. Never run `ticketd` in a shell command.";
 
 /// The dynamic tool declared on `thread/start`.
-pub(super) fn spec() -> Value {
+pub(super) fn spec(scope: Scope) -> Value {
+    let description = match scope {
+        Scope::Everything => "Run the ticketd command line against this run's ticketd Workspace \
+                              and return its output. Use it to read and change tickets, \
+                              Documents, Activities and Plans."
+            .to_owned(),
+        Scope::Design => design_description(),
+    };
     json!({
         "type": "function",
-        "name": NAME,
-        "description": "Run the ticketd command line against this run's ticketd Workspace and \
-                        return its output. Use it to read and change tickets, Documents, \
-                        Activities and Plans.",
+        "name": scope.name(),
+        "description": description,
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -73,17 +114,20 @@ pub(super) fn spec() -> Value {
     })
 }
 
-/// Everything the tool needs to run the CLI for one run.
+/// Everything the tool needs to run the CLI for one session.
 #[derive(Debug)]
 pub(super) struct TicketTool {
+    scope: Scope,
     cli: PathBuf,
-    /// The step's folder.
+    /// The Chat's folder.
     working_directory: PathBuf,
     worktree_use: Option<ManagedWorktreeUse>,
     chat_id: String,
     /// `None` for a Chat the person took over from a run.
     run_id: Option<String>,
     secret: Option<ticketd_core::app_channel::SessionSecret>,
+    /// Where `ticketd` puts the working files a command makes.
+    scratchpad: Option<PathBuf>,
     slots: Arc<Semaphore>,
     /// Orders closing the slots with creating a child process.
     spawning: Mutex<()>,
@@ -95,7 +139,7 @@ struct Call {
 }
 
 /// Checks the agent's tool input, which is untrusted.
-fn parse(input: &Value) -> Result<Call, String> {
+fn parse(scope: Scope, input: &Value) -> Result<Call, String> {
     let fields = input.as_object().ok_or("the input must be an object")?;
     if let Some(unknown) = fields
         .keys()
@@ -119,6 +163,9 @@ fn parse(input: &Value) -> Result<Call, String> {
             _ => Err("each argument must be a string without NUL under 64 KiB".to_owned()),
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if scope == Scope::Design {
+        design_only(&arguments)?;
+    }
     // The first argument is the subcommand: `ticketd` has no option that comes first
     // and changes what it acts on.
     match (arguments[0].as_str(), arguments.get(1).map(String::as_str)) {
@@ -143,6 +190,25 @@ fn parse(input: &Value) -> Result<Call, String> {
     Ok(Call { arguments, stdin })
 }
 
+/// The Design tool takes a verb of the family and nothing that could point the command
+/// somewhere else.
+fn design_only(arguments: &[String]) -> Result<(), String> {
+    let verbs = DesignCommand::verbs();
+    if !verbs.contains(&arguments[0].as_str()) {
+        return Err(format!(
+            "give a Design command first: {}. Run other commands in the shell.",
+            verbs.join(", ")
+        ));
+    }
+    if arguments.iter().any(|argument| {
+        let option = argument.split('=').next().unwrap_or_default();
+        DesignCommand::REFUSED_OPTIONS.contains(&option)
+    }) {
+        return Err("the Workspace cannot be chosen".into());
+    }
+    Ok(())
+}
+
 fn response(success: bool, text: String) -> Value {
     json!({"success": success, "contentItems": [{"type": "inputText", "text": text}]})
 }
@@ -160,23 +226,24 @@ fn bounded(text: &str) -> String {
 }
 
 impl TicketTool {
-    pub(super) fn new(
-        cli: PathBuf,
-        working_directory: PathBuf,
-        chat_id: String,
-        run_id: Option<String>,
-        secret: Option<ticketd_core::app_channel::SessionSecret>,
-    ) -> Self {
-        Self {
-            cli,
-            working_directory,
+    /// The tool of the session `request` opens; `None` without the ticketd CLI.
+    pub(super) fn of(scope: Scope, request: &OpenRequest) -> Option<Self> {
+        Some(Self {
+            scope,
+            cli: request.ticketd_cli.clone()?,
+            working_directory: request.working_directory.clone(),
             worktree_use: opening_worktree_use(),
-            chat_id,
-            run_id,
-            secret,
+            chat_id: request.chat_id.clone(),
+            run_id: request.unattended.as_ref().map(|run| run.run_id.clone()),
+            secret: request.secret,
+            scratchpad: request.scratchpad.clone(),
             slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
             spawning: Mutex::new(()),
-        }
+        })
+    }
+
+    pub(super) fn name(&self) -> &'static str {
+        self.scope.name()
     }
 
     /// Reserves capacity before the reader hands the answer to a task.
@@ -193,10 +260,10 @@ impl TicketTool {
                 let reason = match error {
                     TryAcquireError::Closed => CLOSED,
                     TryAcquireError::NoPermits => {
-                        "the ticketd tool is busy. Wait for a call to finish and try again."
+                        "the tool is busy. Wait for a call to finish and try again."
                     }
                 };
-                let result = response(false, format!("ticketd tool: {reason}"));
+                let result = response(false, self.problem(reason));
                 Response::Immediate(json!({"id": id, "result": result}))
             }
         }
@@ -211,23 +278,32 @@ impl TicketTool {
     /// Anything wrong with the input or the process is the agent's answer, not an
     /// error of the protocol.
     async fn run(&self, input: &Value) -> Value {
-        let call = match parse(input) {
+        let call = match parse(self.scope, input) {
             Ok(call) => call,
-            Err(reason) => return response(false, format!("ticketd tool: {reason}")),
+            Err(reason) => return response(false, self.problem(&reason)),
         };
         match self.execute(call).await {
             Ok(done) => done,
-            Err(reason) => response(false, format!("ticketd tool: {reason}")),
+            Err(reason) => response(false, self.problem(&reason)),
         }
     }
 
+    fn problem(&self, reason: &str) -> String {
+        format!("{} tool: {reason}", self.name())
+    }
+
     async fn execute(&self, call: Call) -> Result<Value, String> {
-        let arguments: Vec<&str> = call.arguments.iter().map(String::as_str).collect();
+        let family = (self.scope == Scope::Design).then_some("design");
+        let arguments: Vec<&str> = family
+            .into_iter()
+            .chain(call.arguments.iter().map(String::as_str))
+            .collect();
         let serving = Serving::Chat {
             chat_id: &self.chat_id,
             run_id: self.run_id.as_deref(),
             ticketd_cli: None,
             secret: self.secret,
+            scratchpad: self.scratchpad.as_deref(),
         };
         let mut process = command(&self.cli, &arguments, serving);
         process.current_dir(&self.working_directory);
@@ -275,7 +351,7 @@ impl TicketTool {
             text.push_str(&errors);
         }
         if !status.success() {
-            text.push_str(&format!("\n[exit {status}]"));
+            text.push_str(&format!("\n[{status}]"));
         }
         Ok(response(status.success(), bounded(&text)))
     }
@@ -286,7 +362,11 @@ mod tests {
     use super::*;
 
     fn refused(input: Value) -> String {
-        match parse(&input) {
+        refused_in(Scope::Everything, input)
+    }
+
+    fn refused_in(scope: Scope, input: Value) -> String {
+        match parse(scope, &input) {
             Ok(_) => panic!("{input} should be refused"),
             Err(reason) => reason,
         }
@@ -294,11 +374,15 @@ mod tests {
 
     #[test]
     fn the_agent_chooses_arguments_and_stdin_only() {
-        let call = parse(&json!({"arguments": ["show", "T-1"], "stdin": "body"})).unwrap();
+        let call = parse(
+            Scope::Everything,
+            &json!({"arguments": ["show", "T-1"], "stdin": "body"}),
+        )
+        .unwrap();
         assert_eq!(call.arguments, ["show", "T-1"]);
         assert_eq!(call.stdin.as_deref(), Some("body"));
         assert!(
-            parse(&json!({"arguments": ["list"]}))
+            parse(Scope::Everything, &json!({"arguments": ["list"]}))
                 .unwrap()
                 .stdin
                 .is_none()
@@ -324,7 +408,13 @@ mod tests {
         ] {
             assert!(refused(input).contains("not available to an agent"));
         }
-        assert!(parse(&json!({"arguments": ["skills", "get", "chat"]})).is_ok());
+        assert!(
+            parse(
+                Scope::Everything,
+                &json!({"arguments": ["skills", "get", "chat"]})
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -338,29 +428,78 @@ mod tests {
             vec!["chat", "unlink", "--plan", "plan-1"],
             vec!["chat", "links"],
         ] {
-            let call = parse(&json!({"arguments": arguments})).unwrap();
+            let call = parse(Scope::Everything, &json!({"arguments": arguments})).unwrap();
             assert_eq!(call.arguments, arguments);
         }
     }
 
     #[test]
     fn the_declared_tool_takes_the_same_input_it_checks() {
-        let spec = spec();
+        let spec = spec(Scope::Everything);
         assert_eq!(spec["name"], NAME);
         assert_eq!(spec["inputSchema"]["required"], json!(["arguments"]));
         assert_eq!(spec["inputSchema"]["additionalProperties"], json!(false));
     }
 
+    #[test]
+    fn the_persons_tool_takes_design_commands_only() {
+        for arguments in [
+            json!(["open", "artifact-1"]),
+            json!(["save", "artifact-1", "--note", "Bigger total"]),
+            json!([
+                "reply",
+                "artifact-1",
+                "--comment",
+                "c",
+                "--text",
+                "Done: --workspace stays"
+            ]),
+        ] {
+            assert!(parse(Scope::Design, &json!({ "arguments": arguments })).is_ok());
+        }
+        for arguments in [
+            json!(["show", "T-1"]),
+            json!(["design", "open", "artifact-1"]),
+            json!(["--help"]),
+            json!(["restore-workspace", "backup.db"]),
+        ] {
+            let why = refused_in(Scope::Design, json!({ "arguments": arguments }));
+            assert!(why.contains("give a Design command first"), "{why}");
+        }
+        for option in ["--workspace", "--workspace=/x", "--target"] {
+            let why = refused_in(
+                Scope::Design,
+                json!({"arguments": ["open", "artifact-1", option]}),
+            );
+            assert!(why.contains("cannot be chosen"), "{why}");
+        }
+        refused_in(Scope::Design, json!({"arguments": ["open"], "env": {}}));
+    }
+
+    #[test]
+    fn the_persons_tool_is_named_and_described_for_designs() {
+        let spec = spec(Scope::Design);
+        assert_eq!(spec["name"], "ticketd_design");
+        assert_eq!(spec["inputSchema"]["additionalProperties"], json!(false));
+        let description = spec["description"].as_str().unwrap();
+        assert!(description.contains("open, save"), "{description}");
+    }
+
     /// Runs this test program as the "CLI": its arguments are real, and so are its
     /// exit status and output streams.
     fn tool() -> TicketTool {
-        TicketTool::new(
-            std::env::current_exe().unwrap(),
-            std::env::temp_dir(),
-            "chat-1".into(),
-            Some("run-1".into()),
-            None,
-        )
+        TicketTool {
+            scope: Scope::Everything,
+            cli: std::env::current_exe().unwrap(),
+            working_directory: std::env::temp_dir(),
+            worktree_use: None,
+            chat_id: "chat-1".into(),
+            run_id: Some("run-1".into()),
+            secret: None,
+            scratchpad: None,
+            slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            spawning: Mutex::new(()),
+        }
     }
 
     #[tokio::test]
