@@ -18,9 +18,9 @@ use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{AgentHarness, Error, Workspace, automations::AUTOMATION_NAME_LIMIT};
 
 const HANDLE_LIMIT: usize = 32;
-const AVATAR_LIMIT: usize = 8;
-const DESCRIPTION_LIMIT: usize = 200;
-const MARKDOWN_LIMIT: usize = 20_000;
+pub(crate) const AVATAR_LIMIT: usize = 8;
+pub(crate) const DESCRIPTION_LIMIT: usize = 200;
+pub(crate) const MARKDOWN_LIMIT: usize = 20_000;
 
 /// Who an Agent may ask for advice. A column of its own, so a profile saved before it
 /// keeps its place in the ledger.
@@ -788,6 +788,16 @@ impl Workspace {
 
     /// A new Agent. It gets the default unattended limits, which allow reading only.
     pub fn create_agent(&mut self, changes: AgentChanges) -> Result<AgentSaved, Error> {
+        self.create_agent_as(&uuid::Uuid::new_v4().to_string(), changes)
+    }
+
+    /// As [`Workspace::create_agent`], with an ID chosen beforehand, so that what is
+    /// planned can already name the Agent.
+    pub(crate) fn create_agent_as(
+        &mut self,
+        id: &str,
+        changes: AgentChanges,
+    ) -> Result<AgentSaved, Error> {
         if changes
             .name
             .as_deref()
@@ -795,26 +805,25 @@ impl Workspace {
         {
             return Err(invalid("an Agent needs a name"));
         }
-        let id = uuid::Uuid::new_v4().to_string();
         let defaults = crate::AutomationAgentSettings::default();
         crate::write_scope::run(&self.connection, |tx| {
-            crate::automation_agents::insert(tx, &id, &defaults)?;
+            crate::automation_agents::insert(tx, id, &defaults)?;
             // Left empty by the insert, so it is taken from the name being set.
             let mut changes = changes;
             if changes.handle.is_none() {
                 let others: BTreeSet<String> = handles(tx)?
                     .into_iter()
-                    .filter(|(other, _)| *other != id)
+                    .filter(|(other, _)| other != id)
                     .map(|(_, handle)| handle)
                     .collect();
                 let base = slug(changes.name.as_deref().unwrap_or_default());
                 changes.handle = Some(if others.contains(&base) {
-                    suffixed(&base, &id, &others)
+                    suffixed(&base, id, &others)
                 } else {
                     base
                 });
             }
-            apply(tx, &id, changes)
+            apply(tx, id, changes)
         })
     }
 
