@@ -204,7 +204,7 @@ export function StepOutcomes({
                   {destination.name}
                 </span>
               </>
-            ) : specialName && auto ? (
+            ) : specialName ? (
               <>
                 <StatusIcon
                   status={key === "duplicate" ? "Duplicate" : "Todo"}
@@ -214,7 +214,7 @@ export function StepOutcomes({
                 <span className="wf-outcome-destination">{specialName}</span>
               </>
             ) : (
-              (specialName ?? (missing ? "Step removed" : undefined))
+              missing && "Step removed"
             )}
           </SelectValue>
         </SelectTrigger>

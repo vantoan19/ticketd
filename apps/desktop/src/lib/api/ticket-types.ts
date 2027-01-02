@@ -161,6 +161,14 @@ const undoneSchema = lazySchema(() =>
 const changedTicketsSchema = lazySchema(() =>
   g.object({ tickets: g.array(ticketSchema), change: g.string() }),
 );
+const moveNotesSchema = lazySchema(() =>
+  g.object({
+    stops: g.array(g.object({ agent: g.string(), ticket: g.string() })),
+    keeps: g.number().int().nonnegative(),
+    dropped_fields: g.array(g.string()),
+    added_fields: g.array(g.string()),
+  }),
+);
 const ticketMoveAnswerSchema = lazySchema(() =>
   g.discriminatedUnion("kind", [
     changedTicketsSchema.extend({ kind: g.literal("applied") }),
@@ -168,6 +176,7 @@ const ticketMoveAnswerSchema = lazySchema(() =>
       kind: g.literal("asks"),
       basis: g.string(),
       mappings: g.array(mappingGroupSchema),
+      notes: moveNotesSchema,
     }),
   ]),
 );

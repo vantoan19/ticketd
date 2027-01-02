@@ -119,6 +119,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::ChangedTickets,
         core::ReviewedTicketsRequest,
         core::ReviewedTicketsAnswer,
+        core::MoveNotes,
+        core::StoppedAgent,
         core::UndoneTickets,
         core::ContextGraph,
         core::ContextGraphPage,

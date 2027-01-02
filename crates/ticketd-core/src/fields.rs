@@ -2154,6 +2154,18 @@ fn valid_types(
     Ok(serde_json::to_string(&wanted)?)
 }
 
+/// The fields a Project's tickets, or the Workspace's, can be asked for, with the ticket
+/// types that ask. The Agent field is the assignee, not one of them.
+pub(crate) fn asked_by_types(
+    connection: &Connection,
+    project: Option<&str>,
+) -> Result<Vec<ProjectField>, Error> {
+    let mut fields = effective(connection, project)?;
+    fields.retain(|field| field.kind != FieldType::Agent);
+    project_type_placements(connection, fields.iter_mut().map(|field| &mut field.types))?;
+    Ok(fields)
+}
+
 pub(crate) fn workspace_type_placements(
     connection: &Connection,
 ) -> Result<BTreeMap<String, Vec<String>>, Error> {

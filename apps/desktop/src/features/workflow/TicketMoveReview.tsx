@@ -35,6 +35,39 @@ export function TicketMoveReview({
   ) : null;
 }
 
+/** What else the move does, as core answered it. */
+function MoveNotes({
+  notes,
+}: {
+  notes: NonNullable<
+    ReturnType<typeof useTicketMoveController>["review"]
+  >["answer"]["notes"];
+}) {
+  const list = new Intl.ListFormat("en");
+  const stopped = new Map<string, string[]>();
+  for (const { agent, ticket } of notes.stops)
+    stopped.set(agent, [...(stopped.get(agent) ?? []), ticket]);
+  const fields = (names: string[]) =>
+    `${list.format(names)} ${names.length === 1 ? "is" : "are"}`;
+  const lines = [
+    ...[...stopped].map(
+      ([agent, tickets]) =>
+        `${agent} stops working on ${list.format(tickets)}.`,
+    ),
+    notes.keeps === 1 && "1 ticket keeps its status.",
+    notes.keeps > 1 && `${notes.keeps} tickets keep their status.`,
+    !!notes.dropped_fields.length &&
+      `${fields(notes.dropped_fields)} no longer asked for. Values already there stay.`,
+    !!notes.added_fields.length &&
+      `${fields(notes.added_fields)} asked for now.`,
+  ].filter((line) => typeof line === "string");
+  return lines.map((line) => (
+    <p key={line} className="text-sm">
+      {line}
+    </p>
+  ));
+}
+
 function TicketMoveDialog({
   controller,
   review,
@@ -86,6 +119,7 @@ function TicketMoveDialog({
         workflowName={nameOf}
         sharedDestination={!!shared}
       />
+      <MoveNotes notes={review.answer.notes} />
     </DialogShell>
   );
 }

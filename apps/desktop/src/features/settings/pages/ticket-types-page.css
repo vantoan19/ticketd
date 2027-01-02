@@ -64,6 +64,11 @@
   line-height: var(--text-ui-line);
 }
 
+.type-label {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
 .type-follows {
   display: grid;
   max-block-size: 20rem;

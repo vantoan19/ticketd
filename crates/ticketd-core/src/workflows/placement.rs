@@ -718,6 +718,16 @@ pub(super) fn apply_choice(
     Ok(())
 }
 
+/// Whether the move gives the ticket a new status, and so a new visit.
+pub(super) fn changes_status(
+    previous: &Position,
+    kind: Status,
+    step: Option<&str>,
+    source_status: Option<&str>,
+) -> bool {
+    previous.kind != kind || (previous.step.as_deref() != step && source_status != step)
+}
+
 pub(super) fn write(
     connection: &Connection,
     before: &Assignment,
@@ -764,9 +774,12 @@ pub(super) fn write(
             agent,
         )?;
     }
-    if previous.kind != destination.kind
-        || (previous.step != destination.step && source_status != destination.step.as_deref())
-    {
+    if changes_status(
+        previous,
+        destination.kind,
+        destination.step.as_deref(),
+        source_status,
+    ) {
         let number = history::record_status_at(
             connection,
             &before.id,

@@ -747,6 +747,12 @@ test("moving to another Project says which status the ticket has now", async () 
         return {
           kind: "asks",
           basis,
+          notes: {
+            stops: [],
+            keeps: 0,
+            dropped_fields: [],
+            added_fields: [],
+          },
           mappings: [
             {
               key: mappingKey,

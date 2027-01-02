@@ -33,6 +33,12 @@ test("a ticket move reviews the core's grouped status choices against its curren
     return {
       kind: "asks",
       basis: "tickets-before",
+      notes: {
+        stops: [{ agent: "Tess", ticket: "T-UI1" }],
+        keeps: 1,
+        dropped_fields: ["Severity", "Environment"],
+        added_fields: ["Area"],
+      },
       mappings: [
         {
           key: "next-to-bugs",
@@ -79,6 +85,13 @@ test("a ticket move reviews the core's grouped status choices against its curren
     name: "Set type to Bug?",
   });
   expect(reported).not.toHaveBeenCalled();
+  for (const note of [
+    "Tess stops working on T-UI1.",
+    "1 ticket keeps its status.",
+    "Severity and Environment are no longer asked for. Values already there stay.",
+    "Area is asked for now.",
+  ])
+    expect(within(review).getByText(note)).toBeTruthy();
   await user.click(
     within(review).getByRole("combobox", { name: "New status for Next" }),
   );

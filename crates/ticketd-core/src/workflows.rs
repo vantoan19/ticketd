@@ -15,6 +15,7 @@ use crate::format::{
 };
 pub(crate) mod check_counts;
 pub(crate) mod definitions;
+mod move_notes;
 pub(crate) mod outcomes;
 mod placement;
 mod project;
@@ -408,6 +409,7 @@ pub enum ReviewedTicketsAnswer {
     Asks {
         basis: String,
         mappings: Vec<MappingGroup>,
+        notes: MoveNotes,
     },
 }
 
@@ -424,6 +426,8 @@ pub struct UndoneTickets {
     pub tickets: Vec<Ticket>,
     pub skipped_tickets: Vec<String>,
 }
+
+pub use move_notes::{MoveNotes, StoppedAgent};
 
 const TYPE_COLUMNS: &str = "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects, project_instructions";
 
@@ -2950,7 +2954,12 @@ fn reviewed_change_tickets(
     ))?;
     let basis = format!("{:x}", Sha256::digest(reviewed));
     if (!mappings.is_empty() || request.basis.is_some()) && request.basis.as_ref() != Some(&basis) {
-        return Ok(ReviewedTicketsAnswer::Asks { basis, mappings });
+        let notes = move_notes::read(connection, &planned, &mappings)?;
+        return Ok(ReviewedTicketsAnswer::Asks {
+            basis,
+            mappings,
+            notes,
+        });
     }
     let mut written = Vec::new();
     let mut tickets = Vec::new();

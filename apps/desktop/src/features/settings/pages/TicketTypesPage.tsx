@@ -231,6 +231,17 @@ export function TicketTypesPage({
     report(message, answer.change);
   }
 
+  // Only where every untyped ticket follows Everyday: a Project may have its own.
+  const untypedFollowEveryday = !!types.value?.follows.every(
+    ({ ticket_type_id, workflow_id }) =>
+      ticket_type_id !== null || workflow_id === EVERYDAY_WORKFLOW_ID,
+  );
+  const keptWorkflow =
+    review?.kind === "delete" &&
+    review.type.workflow_id !== EVERYDAY_WORKFLOW_ID
+      ? workflows.find(({ id }) => id === review.type.workflow_id)?.name
+      : undefined;
+
   const meta = sectionMeta("ticket-types");
   const removing = !!review && review.kind !== "create";
   const turningBack = review?.kind === "turn_back";
@@ -239,7 +250,7 @@ export function TicketTypesPage({
   const title = removing
     ? turningBack
       ? `Turn ${review.type.name} back into a tag?`
-      : `Delete ${review.type.name}?`
+      : `Delete the type ${review.type.name}?`
     : "New ticket type";
   const submit = () => {
     if (!review) return;
@@ -534,7 +545,11 @@ export function TicketTypesPage({
             if (!open) setReview(null);
           }}
           title={title}
-          size={removing ? "sm" : "md"}
+          size={removing && !review.preview?.mappings.length ? "sm" : "md"}
+          {...(removing &&
+            !!review.preview?.mappings.length && {
+              description: "Where each ticket goes",
+            })}
           primaryLabel={
             removing
               ? failure && !hasPreview
@@ -573,18 +588,10 @@ export function TicketTypesPage({
                   ? `${countLabel(review.preview.affected_tickets)} will use their original tags where available. Their other details stay.`
                   : "This type will be removed from the Workspace. Its original tags will be available on tickets again."}
             </p>
-          ) : removing ? (
-            <p className="text-sm">
-              {!review.preview
-                ? "Checking which tickets use this type…"
-                : review.preview.affected_tickets
-                  ? `${countLabel(review.preview.affected_tickets)} will have no type and keep their other details.`
-                  : "Tickets keep their other details. This type will be removed from the Workspace."}
-            </p>
-          ) : (
+          ) : removing ? null : (
             <div className="grid gap-4">
-              <label className="grid gap-2 text-sm font-medium">
-                Name
+              <label className="grid gap-2">
+                <span className="type-label">Name</span>
                 <Input
                   ref={nameInput}
                   value={name}
@@ -622,8 +629,8 @@ export function TicketTypesPage({
                 }}
               />
               {workflowChoice === "new" && (
-                <label className="grid gap-2 text-sm font-medium">
-                  Workflow name
+                <label className="grid gap-2">
+                  <span className="type-label">Workflow name</span>
                   <Input
                     value={workflowName}
                     readOnly={busy}
@@ -654,6 +661,22 @@ export function TicketTypesPage({
                   setMoves((previous) => ({ ...previous, [key]: value }))
                 }
               />
+            </>
+          )}
+          {removing && !turningBack && (
+            <>
+              <p className="text-sm">
+                {!review.preview
+                  ? "Checking which tickets use this type…"
+                  : review.preview.affected_tickets
+                    ? `${countLabel(review.preview.affected_tickets)} will have no type${untypedFollowEveryday ? " and follow Everyday" : ""}. Their text, fields and history stay.`
+                    : "Tickets keep their other details. This type will be removed from the Workspace."}
+              </p>
+              {keptWorkflow && (
+                <p className="text-sm">
+                  The workflow {keptWorkflow} stays, so another type can use it.
+                </p>
+              )}
             </>
           )}
           {removing && pausedAutomations > 0 && (

@@ -2391,15 +2391,16 @@ pub use templates::{
 
 mod workflows;
 pub use workflows::{
-    AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
-    ProjectTypeChoice, ProjectWorkflowEdit, ResolvedWorkflowOutcome, ReviewedTicketsAnswer,
-    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
-    StatusChoice, StepAccess, StepEntries, StepStarts, StepWho, TagConversionChoice,
-    TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
-    TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef,
-    TypeEntries, UndoneTickets, VisitChange, WaitedFor, Workflow, WorkflowCounts, WorkflowDecision,
-    WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
-    WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
+    AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, MoveNotes,
+    OutcomeWay, ProjectTypeChoice, ProjectWorkflowEdit, ResolvedWorkflowOutcome,
+    ReviewedTicketsAnswer, ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview,
+    SetupRequest, SetupUndone, StatusChoice, StepAccess, StepEntries, StepStarts, StepWho,
+    StoppedAgent, TagConversionChoice, TagConversionDecision, TagConversionOffer,
+    TagConversionPreview, TagConversionRow, TakeWorkflowOutcome, TicketDestination, TicketPlace,
+    TicketType, TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, VisitChange, WaitedFor,
+    Workflow, WorkflowCounts, WorkflowDecision, WorkflowDuplicateDecision, WorkflowFollow,
+    WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef, WorkflowResultOrigin, WorkflowSetup,
+    WorkflowStep, WorkflowVisit, WorkflowWay,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

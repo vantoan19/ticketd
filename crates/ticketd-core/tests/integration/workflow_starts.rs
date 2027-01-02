@@ -1275,3 +1275,52 @@ fn a_command_of_an_agent_holds_a_ticket_only_when_written_after_it_arrived() {
     assert_eq!(f.standing(&taken_up), behind(Behind::AgentAtWork));
     assert!(f.take().is_empty());
 }
+
+#[test]
+fn a_move_review_names_the_agent_the_move_stops() {
+    use ticketd_core::{ReviewedTicketsAnswer, ReviewedTicketsRequest, TicketDestination};
+
+    const BUGS: &str = "00000000-0000-4000-9000-000000000010";
+    let mut fixture = Fixture::new();
+    let ticket = fixture.arrived();
+    setup(
+        &mut fixture.workspace,
+        "bugs",
+        serde_json::json!([
+            {"kind": "save_type", "entries": {"name": "Bug"}},
+            {"kind": "save_workflow", "id": BUGS, "name": "Bug Fixing"},
+            {"kind": "save_step", "workflow": BUGS,
+             "entries": {"name": "Triage", "kind": "Todo", "start": true}},
+            {"kind": "save_step", "workflow": BUGS,
+             "entries": {"name": "Reproducing", "kind": "In progress"}},
+            {"kind": "save_step", "workflow": BUGS,
+             "entries": {"name": "Fixed", "kind": "Done"}},
+            {"kind": "follow", "ticket_type": "Bug", "workflow": BUGS}
+        ]),
+    );
+    let request = ReviewedTicketsRequest {
+        tickets: vec![ticket.clone()],
+        to: TicketDestination::Type(Some("Bug".into())),
+        basis: None,
+        moves: Default::default(),
+    };
+    let stops = |fixture: &mut Fixture, id: &str| {
+        let ReviewedTicketsAnswer::Asks { notes, .. } = fixture
+            .workspace
+            .reviewed_change_tickets(id, &request)
+            .unwrap()
+        else {
+            panic!("a status without a match is asked about");
+        };
+        notes.stops
+    };
+
+    // In line is not at work.
+    assert!(stops(&mut fixture, "in-line").is_empty());
+    let run = fixture.take().remove(0);
+    fixture.begin(&run);
+    let stopped = stops(&mut fixture, "at-work");
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0].agent, "Folio");
+    assert_eq!(stopped[0].ticket, ticket);
+}

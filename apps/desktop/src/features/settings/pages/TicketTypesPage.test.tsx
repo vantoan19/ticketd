@@ -195,7 +195,9 @@ test("deleting a type refreshes the review when usage changes and preserves a ne
   fireEvent.click(
     await screen.findByRole("menuitem", { name: "Delete type…" }),
   );
-  const dialog = await screen.findByRole("dialog", { name: "Delete Design?" });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Delete the type Design?",
+  });
   expect(
     await within(dialog).findByText(/3 tickets will have no type/),
   ).toBeTruthy();

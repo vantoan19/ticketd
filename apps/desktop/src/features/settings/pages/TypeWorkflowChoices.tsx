@@ -22,7 +22,7 @@ export function TypeWorkflowChoices({
   const id = useId();
   return (
     <div className="grid gap-2">
-      <span id={id} className="text-sm font-medium">
+      <span id={id} className="type-label">
         Follows
       </span>
       <RadioGroup.Root

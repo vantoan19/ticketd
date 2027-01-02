@@ -1056,7 +1056,9 @@ fn a_reviewed_type_move_asks_once_and_guarded_undo_keeps_a_later_status() {
         basis: None,
         moves: Default::default(),
     };
-    let ReviewedTicketsAnswer::Asks { basis, mappings } = workspace
+    let ReviewedTicketsAnswer::Asks {
+        basis, mappings, ..
+    } = workspace
         .reviewed_change_tickets("ask-type", &request)
         .unwrap()
     else {
@@ -3919,4 +3921,68 @@ fn a_handoff_between_two_statuses_of_one_kind_names_the_same_actor_on_another_co
             );
         }
     }
+}
+
+#[test]
+fn a_move_review_says_which_tickets_keep_their_status_and_which_fields_change() {
+    use ticketd_core::{ReviewedTicketsAnswer, ReviewedTicketsRequest, TicketDestination};
+
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    workspace.change_setup("create", &named("Chore")).unwrap();
+    let chore = workspace.ticket_type("Chore").unwrap().id;
+    let bug = workspace.ticket_type("Bug").unwrap().id;
+    for (name, kind) in [("Severity", &chore), ("Area", &bug)] {
+        workspace
+            .add_workspace_field(
+                name,
+                FieldType::Text,
+                false,
+                std::slice::from_ref(kind),
+                None,
+            )
+            .unwrap();
+    }
+    workspace
+        .add_workspace_status(
+            "Investigating",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    let asks = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Chore")))
+        .unwrap()
+        .reference;
+    workspace
+        .change_ticket(
+            &asks,
+            TicketPatch {
+                project_status: Some("Investigating".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let stays = workspace
+        .create_ticket_with_patch("Wrong date", None, None, patch(Some("Bug")))
+        .unwrap()
+        .reference;
+
+    let request = ReviewedTicketsRequest {
+        tickets: vec![asks, stays],
+        to: TicketDestination::Type(Some("Bug".into())),
+        basis: None,
+        moves: Default::default(),
+    };
+    let ReviewedTicketsAnswer::Asks { notes, .. } = workspace
+        .reviewed_change_tickets("ask-notes", &request)
+        .unwrap()
+    else {
+        panic!("a status without a match is asked about");
+    };
+    assert_eq!(notes.keeps, 1);
+    assert_eq!(notes.dropped_fields, ["Severity"]);
+    assert_eq!(notes.added_fields, ["Area"]);
+    assert!(notes.stops.is_empty());
 }
