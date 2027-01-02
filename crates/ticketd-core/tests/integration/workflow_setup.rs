@@ -3115,3 +3115,683 @@ fn a_project_copy_remaps_outcomes_and_preserves_a_waiting_visit() {
     assert_eq!(restored.visit, waiting_again.visit);
     assert_eq!(restored.returns_to.unwrap().id, BUG_FIX);
 }
+
+const REVIEW_ACCEPT: &str = "d8668b57-2922-45a8-a18e-1a971fccbb40";
+const REVIEW_BACK: &str = "2b8f3b0e-93a4-4d52-9b0a-6f1a3c1f7b11";
+
+#[allow(clippy::unwrap_used)]
+fn status_id(statuses: &ticketd_core::ProjectStatuses, name: &str) -> String {
+    statuses
+        .statuses
+        .iter()
+        .find(|status| status.name == name)
+        .unwrap()
+        .id
+        .clone()
+        .unwrap()
+}
+
+#[allow(clippy::unwrap_used)]
+fn a_chat(workspace: &mut Workspace, dir: &std::path::Path) -> String {
+    workspace
+        .create_chat(
+            None,
+            ticketd_core::NewChat {
+                title: None,
+                harness: "codex".into(),
+                execution_folder: dir.to_str().unwrap().into(),
+                folder_managed: false,
+                links: vec![],
+            },
+        )
+        .unwrap()
+        .id
+}
+
+#[allow(clippy::unwrap_used)]
+fn review_at(
+    workspace: &mut Workspace,
+    workflow: &str,
+    review: &str,
+    done: &str,
+    back: Option<&str>,
+) {
+    let mut outcomes = vec![serde_json::json!(
+        { "id": REVIEW_ACCEPT, "name": "Accept", "to": { "kind": "step", "id": done } }
+    )];
+    if let Some(back) = back {
+        outcomes.push(serde_json::json!(
+            { "id": REVIEW_BACK, "name": "Ask for a change", "to": { "kind": "step", "id": back } }
+        ));
+    }
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": workflow, "id": review,
+          "entries": { "outcomes": outcomes } }
+    ]));
+    applied(
+        workspace
+            .change_setup(&format!("review-{review}"), &request)
+            .unwrap(),
+    );
+}
+
+#[test]
+fn no_agent_or_chat_passes_a_review_by_changing_the_statuses() {
+    let (dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "Review");
+    let done = status_id(&statuses, "Done");
+    review_at(&mut workspace, &everyday, &review, &done, None);
+
+    let project = workspace
+        .create_project("Own statuses", dir.path().to_str().unwrap())
+        .unwrap();
+    let own = workspace
+        .add_project_status(
+            &project.id,
+            "Sign off",
+            Status::InReview,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap();
+    let sign_off = status_id(&own, "Sign off");
+    let own_done = status_id(&own, "Done");
+    review_at(&mut workspace, &project.id, &sign_off, &own_done, None);
+
+    let shared = workspace.create_ticket("Shared").unwrap().reference;
+    let private = workspace
+        .create_ticket_with_patch(
+            "Private",
+            None,
+            None,
+            TicketPatch {
+                project_id: Some(Some(project.id.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+    for (reference, step) in [(&shared, &review), (&private, &sign_off)] {
+        workspace
+            .change_ticket(
+                reference,
+                TicketPatch {
+                    project_status: Some(step.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let read = |workspace: &mut Workspace| {
+        (
+            workspace.show_ticket(&shared).unwrap(),
+            workspace.show_ticket(&private).unwrap(),
+            workspace.workspace_statuses().unwrap(),
+            workspace.project_statuses(&project.id).unwrap(),
+        )
+    };
+    let before = read(&mut workspace);
+    let to_done = ticketd_core::ProjectStatusEdit {
+        kind: Some(Status::Done),
+        ..Default::default()
+    };
+    let refused = |error: Error| {
+        let error = error.to_string();
+        assert!(error.contains("person's review"), "{error}");
+    };
+
+    refused(
+        workspace
+            .delete_workspace_status("Review", Some("Done"), Some("Codex"))
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .delete_project_status(&project.id, "Sign off", Some("Done"), Some("Codex"))
+            .unwrap_err(),
+    );
+    assert_eq!(read(&mut workspace), before);
+
+    let chat = a_chat(&mut workspace, dir.path());
+    workspace.act_for_chat(&chat).unwrap();
+    refused(
+        workspace
+            .edit_workspace_status("Review", to_done.clone())
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .edit_project_status(&project.id, "Sign off", to_done)
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .delete_workspace_status("Review", Some("Done"), None)
+            .unwrap_err(),
+    );
+    refused(
+        workspace
+            .delete_project_status(&project.id, "Sign off", Some("Done"), None)
+            .unwrap_err(),
+    );
+    let choice = workspace
+        .preview_project_status_source(&project.id, ticketd_core::ProjectStatusSource::Workspace)
+        .unwrap();
+    refused(
+        workspace
+            .change_project_status_source(
+                &project.id,
+                ticketd_core::ProjectStatusSource::Workspace,
+                &choice,
+            )
+            .unwrap_err(),
+    );
+    assert_eq!(read(&mut workspace), before);
+}
+
+#[test]
+fn no_chat_leaves_a_review_by_giving_a_project_its_own_copy() {
+    let (dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "Review");
+    let done = status_id(&statuses, "Done");
+    review_at(&mut workspace, &everyday, &review, &done, None);
+    let project = workspace
+        .create_project("Shared statuses", dir.path().to_str().unwrap())
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_with_patch(
+            "Waiting",
+            None,
+            None,
+            TicketPatch {
+                project_id: Some(Some(project.id.clone())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+    let waiting = workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                project_status: Some(review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let chat = a_chat(&mut workspace, dir.path());
+    workspace.act_for_chat(&chat).unwrap();
+    let error = workspace
+        .add_project_status(
+            &project.id,
+            "Extra",
+            Status::Todo,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person's review"), "{error}");
+    assert_eq!(workspace.show_ticket(&ticket).unwrap(), waiting);
+    assert!(!workspace.project_statuses(&project.id).unwrap().own);
+}
+
+#[test]
+fn no_agent_leaves_a_review_by_tagging_the_ticket_with_another_type() {
+    let (_dir, mut workspace) = work();
+    configure_bug_workflow(&mut workspace);
+    let review = "40ccc1e8-b16c-4f4e-b2f9-f7d5dd9fe6d1";
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": FIXING, "id": review,
+          "entries": { "name": "Your review", "kind": "In review",
+                       "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",
+                                      "to": { "kind": "step", "id": BUG_DONE } }] } }
+    ]));
+    applied(workspace.change_setup("configure", &request).unwrap());
+    let group = workspace
+        .create_ticket_tag_group("Type", &["chore".into()])
+        .unwrap();
+    let tagged = workspace.create_ticket("Already tagged").unwrap().reference;
+    workspace.add_tag(&tagged, "chore").unwrap();
+    let share = ticketd_core::TicketTagMove {
+        destination: ticketd_core::TicketTagMoveDestination::Scope {
+            id: group.id.clone(),
+            scope: [
+                ticketd_core::TagCollection::Tickets,
+                ticketd_core::TagCollection::Documents,
+                ticketd_core::TagCollection::Files,
+            ]
+            .into_iter()
+            .collect(),
+        },
+        tags: Vec::new(),
+    };
+    let basis = workspace.preview_ticket_tag_move(&share).unwrap().basis;
+    workspace
+        .write(
+            Some("share-scope"),
+            WriteRequest::ApplyTicketTagMove {
+                change: share,
+                basis,
+                choices: Vec::new(),
+            },
+        )
+        .unwrap();
+    let tag = workspace
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "chore")
+        .unwrap();
+    let mut convert: SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{ "kind": "take_tags", "choices": [{
+            "tag_id": tag.id, "decision": { "kind": "new_type", "name": "Chore" }
+        }]}]
+    }))
+    .unwrap();
+    convert.basis = Some(workspace.preview_setup(&convert).unwrap().basis);
+    applied(workspace.change_setup("convert", &convert).unwrap());
+    let ticket = workspace
+        .create_ticket_with_patch("Broken link", None, None, patch(Some("Bug")))
+        .unwrap()
+        .reference;
+    let waiting = workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                project_status: Some(review.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let error = workspace
+        .add_tag_as(&ticket, "chore", Some("Codex"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("person's review"), "{error}");
+    assert_eq!(workspace.show_ticket(&ticket).unwrap(), waiting);
+}
+
+#[test]
+fn outcomes_follow_a_deleted_status_to_the_chosen_one_and_come_back_with_undo() {
+    let (_dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    for name in ["Doing", "Redoing"] {
+        workspace
+            .add_workspace_status(name, Status::InProgress, TicketTagColor::Teal, None)
+            .unwrap();
+    }
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "Review");
+    let done = status_id(&statuses, "Done");
+    let doing = status_id(&statuses, "Doing");
+    let redoing = status_id(&statuses, "Redoing");
+    review_at(&mut workspace, &everyday, &review, &done, Some(&doing));
+    let back_of = |workspace: &mut Workspace| {
+        workspace.workflow_setup().unwrap().workflows[0]
+            .steps
+            .iter()
+            .find(|step| step.id == review)
+            .unwrap()
+            .outcomes
+            .iter()
+            .find(|outcome| outcome.id == REVIEW_BACK)
+            .unwrap()
+            .to
+            .clone()
+    };
+
+    let removed = workspace
+        .delete_workspace_status("Doing", Some("Redoing"), None)
+        .unwrap();
+    assert_eq!(
+        back_of(&mut workspace),
+        ticketd_core::WorkflowOutcomeTarget::Step {
+            id: redoing.clone()
+        }
+    );
+    let ticket = workspace.create_ticket("Needs a change").unwrap().reference;
+    workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                project_status: Some(review.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let moved = workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                outcome: Some(ticketd_core::TakeWorkflowOutcome {
+                    outcome: Some("Ask for a change".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(moved.project_status.unwrap().id, redoing);
+
+    workspace.undo_workspace_status_removal(&removed).unwrap();
+    assert_eq!(
+        back_of(&mut workspace),
+        ticketd_core::WorkflowOutcomeTarget::Step { id: doing }
+    );
+}
+
+#[test]
+fn a_step_you_gave_yourself_waits_in_the_inbox_when_somebody_else_brought_the_ticket() {
+    let (_dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    let statuses = workspace
+        .add_workspace_status("Publish", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let publish = status_id(&statuses, "Publish");
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": publish,
+          "entries": { "who": { "kind": "you" } } }
+    ]));
+    applied(workspace.change_setup("yours", &request).unwrap());
+    let mine = workspace.create_ticket("I move it").unwrap().reference;
+    let theirs = workspace
+        .create_ticket("An Agent brings it")
+        .unwrap()
+        .reference;
+    let move_to = |workspace: &mut Workspace, reference: &str, agent: Option<&str>| {
+        workspace
+            .change_ticket(
+                reference,
+                TicketPatch {
+                    project_status: Some(publish.clone()),
+                    editing_agent: agent.map(str::to_owned),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    };
+    move_to(&mut workspace, &mine, None);
+    move_to(&mut workspace, &theirs, Some("Codex"));
+
+    let waiting: Vec<_> = workspace
+        .inbox_attention()
+        .unwrap()
+        .entries
+        .into_iter()
+        .filter(|entry| entry.review_cycle.is_some())
+        .collect();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].reference, theirs);
+    assert_eq!(waiting[0].editing_agent.as_deref(), Some("Codex"));
+    assert_eq!(waiting[0].to_value, "In progress");
+    assert_eq!(waiting[0].to_project_status.as_ref().unwrap().id, publish);
+}
+
+#[test]
+fn a_handoff_from_a_check_to_your_review_names_who_handed_it_over() {
+    let (_dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    workspace
+        .add_workspace_status("Check", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let check = status_id(&statuses, "Check");
+    let review = status_id(&statuses, "Review");
+    let done = status_id(&statuses, "Done");
+    let checker = workspace
+        .create_agent(AgentChanges {
+            name: Some("Checker".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": check,
+          "entries": { "who": { "kind": "agent", "agent": checker.id,
+                                "starts": "by_hand", "access": "read" },
+                       "outcomes": [{ "id": REVIEW_BACK, "name": "Passed",
+                                      "to": { "kind": "step", "id": review } }] } },
+        { "kind": "save_step", "workflow": everyday, "id": review,
+          "entries": { "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",
+                                      "to": { "kind": "step", "id": done } }] } }
+    ]));
+    applied(
+        workspace
+            .change_setup("check-then-review", &request)
+            .unwrap(),
+    );
+    let ticket = workspace.create_ticket("Checked").unwrap().reference;
+    for (step, agent) in [(&check, "Builder"), (&review, "Checker")] {
+        workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    project_status: Some(step.clone()),
+                    editing_agent: Some(agent.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let waiting: Vec<_> = workspace
+        .inbox_attention()
+        .unwrap()
+        .entries
+        .into_iter()
+        .filter(|entry| entry.review_cycle.is_some())
+        .collect();
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_eq!(waiting[0].editing_agent.as_deref(), Some("Checker"));
+    assert_eq!(
+        waiting[0]
+            .from_project_status
+            .as_ref()
+            .map(|status| status.id.as_str()),
+        Some(check.as_str())
+    );
+}
+
+#[test]
+fn undoing_a_move_of_several_tickets_leaves_the_one_in_trash_alone() {
+    let (_dir, mut workspace) = work();
+    applied(workspace.change_setup("bug", &named("Bug")).unwrap());
+    let kept = workspace.create_ticket("Stays").unwrap().reference;
+    let binned = workspace.create_ticket("Goes to Trash").unwrap().reference;
+    let changed = workspace
+        .change_tickets(
+            "typed",
+            &ChangeTicketsRequest {
+                tickets: vec![kept.clone(), binned.clone()],
+                ticket_type: Some("Bug".into()),
+            },
+        )
+        .unwrap();
+    workspace.set_trashed(&binned, true, None).unwrap();
+    let in_trash = workspace.show_ticket(&binned).unwrap();
+
+    let undone = workspace
+        .undo_change_tickets("undo-typed", &changed.change)
+        .unwrap();
+    assert_eq!(undone.skipped_tickets, std::slice::from_ref(&binned));
+    assert_eq!(undone.tickets.len(), 1);
+    assert_eq!(undone.tickets[0].reference, kept);
+    assert!(undone.tickets[0].ticket_type.is_none());
+    assert_eq!(workspace.show_ticket(&binned).unwrap(), in_trash);
+}
+
+#[test]
+fn no_agent_removes_an_outcome_of_a_review_by_deleting_where_it_leads() {
+    let (dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    workspace
+        .add_workspace_status("Rework", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "Review");
+    let rework = status_id(&statuses, "Rework");
+    // Its only outcome: losing it would leave the review unprotected.
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": review, "entries": { "outcomes": [
+            { "id": REVIEW_BACK, "name": "Ask for a change",
+              "to": { "kind": "step", "id": rework } }
+        ] } }
+    ]));
+    applied(workspace.change_setup("only-way-back", &request).unwrap());
+    let ticket = workspace.create_ticket("Waiting").unwrap().reference;
+    let waiting = workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                project_status: Some(review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let read = |workspace: &mut Workspace| {
+        (
+            workspace.show_ticket(&ticket).unwrap(),
+            workspace.workspace_statuses().unwrap(),
+            workspace.workflow_setup().unwrap().workflows[0].clone(),
+        )
+    };
+    let before = read(&mut workspace);
+    let refused = |error: Error| {
+        let error = error.to_string();
+        assert!(error.contains("person's review"), "{error}");
+    };
+
+    refused(
+        workspace
+            .delete_workspace_status("Rework", Some("Review"), Some("Codex"))
+            .unwrap_err(),
+    );
+    let chat = a_chat(&mut workspace, dir.path());
+    workspace.act_for_chat(&chat).unwrap();
+    refused(
+        workspace
+            .delete_workspace_status("Rework", Some("Review"), None)
+            .unwrap_err(),
+    );
+    assert_eq!(read(&mut workspace), before);
+    let passed = workspace.change_ticket(
+        &ticket,
+        TicketPatch {
+            project_status: Some(status_id(&before.1, "Done")),
+            ..Default::default()
+        },
+    );
+    assert!(passed.is_err(), "{passed:?}");
+    assert_eq!(workspace.show_ticket(&ticket).unwrap(), waiting);
+}
+
+#[test]
+fn a_handoff_between_two_statuses_of_one_kind_names_the_same_actor_on_another_computer() {
+    use crate::support::sync_desks::Devices;
+
+    let mut peers = Devices::new(&["Studio", "Road"]);
+    let studio = &mut peers.workspaces[0];
+    let everyday = studio.workflow_setup().unwrap().workflows[0].id.clone();
+    for (name, kind) in [
+        ("Check", Status::InReview),
+        ("Review", Status::InReview),
+        ("Drafting", Status::InProgress),
+        ("Your turn", Status::InProgress),
+    ] {
+        studio
+            .add_workspace_status(name, kind, TicketTagColor::Teal, None)
+            .unwrap();
+    }
+    let statuses = studio.workspace_statuses().unwrap();
+    let [check, review, drafting, yours, done] =
+        ["Check", "Review", "Drafting", "Your turn", "Done"].map(|name| status_id(&statuses, name));
+    let checker = studio
+        .create_agent(AgentChanges {
+            name: Some("Checker".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    // A check and a review with outcomes, and one step of yours that has none.
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": check,
+          "entries": { "who": { "kind": "agent", "agent": checker.id,
+                                "starts": "by_hand", "access": "read" },
+                       "outcomes": [{ "id": REVIEW_BACK, "name": "Passed",
+                                      "to": { "kind": "step", "id": review } }] } },
+        { "kind": "save_step", "workflow": everyday, "id": review,
+          "entries": { "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",
+                                      "to": { "kind": "step", "id": done } }] } },
+        { "kind": "save_step", "workflow": everyday, "id": yours,
+          "entries": { "who": { "kind": "you" } } }
+    ]));
+    applied(studio.change_setup("handoffs", &request).unwrap());
+    let reviewed = studio.create_ticket("Reviewed").unwrap().reference;
+    let turned = studio.create_ticket("My turn").unwrap().reference;
+
+    let hand_over = |peers: &mut Devices, steps: [(&str, &String); 2], agent: &str| {
+        for (reference, step) in steps {
+            peers.workspaces[0]
+                .change_ticket(
+                    reference,
+                    TicketPatch {
+                        project_status: Some(step.clone()),
+                        editing_agent: Some(agent.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        for peer in [0, 1] {
+            assert_eq!(peers.sync(peer).conflicts, 0);
+        }
+    };
+    hand_over(
+        &mut peers,
+        [(&reviewed, &check), (&turned, &drafting)],
+        "Builder",
+    );
+    hand_over(
+        &mut peers,
+        [(&reviewed, &review), (&turned, &yours)],
+        "Checker",
+    );
+
+    for peer in [0, 1] {
+        let entries = peers.workspaces[peer].inbox_attention().unwrap().entries;
+        for (reference, from) in [(&reviewed, &check), (&turned, &drafting)] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.reference == *reference && entry.review_cycle.is_some())
+                .unwrap_or_else(|| panic!("computer {peer} misses {reference}: {entries:?}"));
+            assert_eq!(
+                entry.editing_agent.as_deref(),
+                Some("Checker"),
+                "computer {peer}, {reference}"
+            );
+            assert_eq!(
+                entry
+                    .from_project_status
+                    .as_ref()
+                    .map(|status| status.id.as_str()),
+                Some(from.as_str()),
+                "computer {peer}, {reference}"
+            );
+        }
+    }
+}

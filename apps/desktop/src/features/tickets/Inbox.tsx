@@ -698,7 +698,9 @@ const InboxEntryRow = memo(function InboxEntryRow({
 }) {
   const noun = entryNoun(entry);
   const reviewActions: InboxRowActions["reviewActions"] =
-    entry.review_cycle && reviewNumber !== undefined
+    entry.review_cycle &&
+    entry.to_value === "In review" &&
+    reviewNumber !== undefined
       ? {
           number: reviewNumber,
           pending,
@@ -724,7 +726,7 @@ const InboxEntryRow = memo(function InboxEntryRow({
         size="compact"
         onClick={() => onOpenEntry(entry)}
       >
-        Review
+        {entry.to_value === "In review" ? "Review" : "Open"}
       </Button>
     </span>
   ) : entry.run_needs_you && hasOpenRun ? (
@@ -1099,10 +1101,13 @@ function InboxContent({
         undo: crypto.randomUUID(),
       }),
     );
+    const stay = items.every((entry) => entry.to_value === "In review")
+      ? "In review"
+      : "where they are";
     void perform(
       ids.length === 1
-        ? "Dismissed. The ticket stays In review"
-        : `Dismissed ${ids.length} reviews. The tickets stay In review`,
+        ? `Dismissed. The ticket stays ${stay === "In review" ? stay : "where it is"}`
+        : `Dismissed ${ids.length} reviews. The tickets stay ${stay}`,
       async () => {
         for (const batch of batches)
           await inboxClient.dismissReviews(batch.ids, true, batch.request);
@@ -1708,7 +1713,7 @@ function InboxContent({
   );
   function reviewMenu(entry: Entry) {
     const number = selectedReviewNumber(entry, attention);
-    if (number === undefined) return;
+    if (number === undefined || entry.to_value !== "In review") return;
     return {
       number,
       pending,

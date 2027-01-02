@@ -251,6 +251,24 @@ function TodayReviewTicket({
     ticket.value.trashed ||
     reviewNumber === undefined;
 
+  // A status of your own that is no review has no answers here: open the ticket.
+  if (entry.to_value !== "In review")
+    return menuAsk ? null : (
+      <section
+        aria-label={entry.title}
+        className="rounded-md border border-border p-3"
+      >
+        <InboxReviewPreview
+          entry={entry}
+          reviewNumber={reviewNumber}
+          fallback={fallback}
+          onOpen={openTicket}
+          onDismiss={undefined}
+          blocked={disabled}
+        />
+      </section>
+    );
+
   if (menuAsk)
     return external ? (
       <ContextMenuItem
