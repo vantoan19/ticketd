@@ -191,8 +191,8 @@ pub fn chat_task(ticket: &Ticket) -> Option<(String, String)> {
         let _ = write!(task, "\n- {:?} goes to {:?}.", way.name, way.to.name);
     }
     task.push_str(
-        "\n\nList what you did not try in the brief, under a `## Open checks` heading, \
-         one `- [ ]` line each.\n\nDon't push, and leave other branches alone.",
+        "\n\nStart no line of the brief with `#`. For each thing you did not try, add \
+         `--open-check \"…\"` to the command.\n\nDon't push, and leave other branches alone.",
     );
     Some((visit, task))
 }
