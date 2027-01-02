@@ -419,7 +419,7 @@ export function StepWhoSettings({
             <Button
               variant="link"
               size="inline"
-              className="justify-self-start"
+              className="self-start"
               onClick={() => openAutomation(`step:${here.step_id}`)}
             >
               Open in Automations
