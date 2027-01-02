@@ -2646,6 +2646,9 @@ struct WorkTicket {
     /// Repeating this ID with the same input returns the first receipt
     #[arg(long)]
     request_id: Option<String>,
+    /// Accepted and ignored: the Chat says who works. Agents add it, as on other writes.
+    #[arg(long = "agent", hide = true)]
+    _agent: Option<String>,
 }
 
 #[derive(Subcommand)]
