@@ -3869,6 +3869,63 @@ test("the list says which Chats need the person, in words as well as the dot", a
   expect(working.hasAttribute("data-attention")).toBe(false);
 });
 
+test("working Chat rows show their specific action and keep the working status accessible", async () => {
+  await open([
+    {
+      chat: chatState({
+        id: "checking",
+        title: "Checkout",
+        activity: "working",
+      }),
+      items: [
+        {
+          id: "turn",
+          kind: "turn",
+          turn_id: "turn",
+          at,
+          started_at: at,
+          outcome: "active",
+        },
+        {
+          id: "steps",
+          kind: "steps",
+          turn_id: "turn",
+          at,
+          steps: [
+            {
+              kind: "run",
+              target: "npm test",
+              command: "npm test",
+              description: "Testing checkout",
+              state: "running",
+            },
+          ],
+        },
+      ],
+    },
+    {
+      chat: chatState({
+        id: "starting",
+        title: "Shipping",
+        activity: "working",
+      }),
+    },
+  ]);
+  const rows = within(screen.getByRole("list", { name: "Chats" }));
+  const checking = rows.getByRole("button", {
+    name: /^Checkout.*Working.*Testing checkout/,
+  });
+  expect(
+    within(checking).getByText("Testing checkout", { exact: true }),
+  ).toBeTruthy();
+  expect(
+    within(rows.getByRole("button", { name: /^Shipping.*Working/ })).getByText(
+      "Working",
+      { exact: true },
+    ),
+  ).toBeTruthy();
+});
+
 const demoTicket = {
   kind: "ticket" as const,
   id: "t12",

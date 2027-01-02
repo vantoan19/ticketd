@@ -401,7 +401,7 @@ const ChatRow = memo(function ChatRow({
                 <ChatStatus
                   status={displayStatus}
                   spinner
-                  preserveDetail={Boolean(
+                  showCurrentStep={Boolean(
                     currentWork && displayStatus.detail === currentWork,
                   )}
                 />

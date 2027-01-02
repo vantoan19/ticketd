@@ -94,6 +94,13 @@
   text-overflow: ellipsis;
 }
 
+@media (max-width: 480px) {
+  [data-chat-results] [data-chat-checks-summary] .chat-file-counts {
+    flex: 1 1 0;
+    text-align: end;
+  }
+}
+
 [data-chat-results] .chat-files .chat-file-list {
   margin: 0;
   padding: 0;

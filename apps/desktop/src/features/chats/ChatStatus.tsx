@@ -15,12 +15,12 @@ import { lead } from "@/lib/motion-tokens";
 export function ChatStatus({
   status,
   spinner = false,
-  preserveDetail = false,
+  showCurrentStep = false,
 }: {
   status: Status;
   /** Show the activity indicator beside Working. */
   spinner?: boolean;
-  preserveDetail?: boolean;
+  showCurrentStep?: boolean;
 }) {
   // The rank, not the Turn: a handoff on its way works while no Turn runs.
   const working =
@@ -40,6 +40,12 @@ export function ChatStatus({
     monitoring && status.detail
       ? status.detail.replace(/ background (tasks?)$/, " $1")
       : status.detail;
+  const stepReplacesWorking =
+    working &&
+    status.word === "Working" &&
+    showCurrentStep &&
+    detail &&
+    detail !== status.word;
   // A dot that was not there when the line was first drawn fades in.
   const [first] = useState(dot);
   const arrived = dot !== null && dot !== first;
@@ -51,16 +57,21 @@ export function ChatStatus({
     >
       {dot && <StatusDot key={dot} tone={dot} size={6} />}
       {spinner && working && <Spinner size={12} aria-hidden="true" />}
-      <span className="chat-status-word">
-        <CrossfadeText delay={arrived ? lead() : 0}>
-          {status.word}
-        </CrossfadeText>
-      </span>
+      {stepReplacesWorking ? (
+        <span className="sr-only">{status.word}, </span>
+      ) : (
+        <span className="chat-status-word">
+          <CrossfadeText delay={arrived ? lead() : 0}>
+            {status.word}
+          </CrossfadeText>
+        </span>
+      )}
       {detail && (
         <FittedDetail
           detail={detail}
           working={working && spinner}
-          preserveDetail={preserveDetail}
+          preserveDetail={showCurrentStep}
+          separator={!stepReplacesWorking}
         />
       )}
     </span>

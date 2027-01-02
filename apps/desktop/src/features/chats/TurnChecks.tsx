@@ -67,6 +67,7 @@ export function TurnChecks({
       <button
         type="button"
         className="chat-steps chat-report-row chat-files-summary"
+        data-chat-checks-summary=""
         data-step-failed={failed.length ? "" : undefined}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
