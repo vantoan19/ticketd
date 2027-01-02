@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
+import { Card as KitCard } from "@/components/ui/card";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -46,7 +47,8 @@ export function PlanReviewCard({
   ...places
 }: { planId: string } & Places) {
   const review = useRead(planReviewRead, planId).value;
-  if (!review) return null;
+  // Nothing to show, and so nothing more to read, for a Plan reviewed ticket by ticket.
+  if (!review || (!review.once && !review.accepted)) return null;
   return <ReviewState key={planId} review={review} {...places} />;
 }
 
@@ -96,8 +98,6 @@ function ReviewState({
       </Card>
     );
   }
-
-  if (!review.once) return null;
 
   if (request) {
     return (
@@ -152,7 +152,8 @@ function ReviewState({
   const byline = (
     <>
       {author && <AgentFace agent={author} size={18} />}
-      {report.agent ?? "Agent"} · <Time value={report.written_at} />
+      <strong>{report.agent ?? "Agent"}</strong> ·{" "}
+      <Time value={report.written_at} />
     </>
   );
 
@@ -475,21 +476,23 @@ function Card({
 }) {
   const titleId = useId();
   return (
-    <section
-      className="plan-review"
-      aria-labelledby={titleId}
-      onKeyDown={onKeyDown}
-    >
-      <div className="plan-review-body">
-        <header className="plan-review-head">
-          {meta && <p className="plan-review-byline">{meta}</p>}
-          <h2 className="plan-review-title" id={titleId}>
-            {title}
-          </h2>
-        </header>
-        {children}
-      </div>
-      {footer && <div className="plan-review-footer">{footer}</div>}
-    </section>
+    <KitCard asChild variant="summary">
+      <section
+        className="plan-review"
+        aria-labelledby={titleId}
+        onKeyDown={onKeyDown}
+      >
+        <div className="plan-review-body">
+          <header className="plan-review-head">
+            {meta && <p className="plan-review-byline">{meta}</p>}
+            <h2 className="plan-review-title" id={titleId}>
+              {title}
+            </h2>
+          </header>
+          {children}
+        </div>
+        {footer && <div className="plan-review-footer">{footer}</div>}
+      </section>
+    </KitCard>
   );
 }

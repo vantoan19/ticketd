@@ -1,7 +1,5 @@
 .plan-review {
-  margin-block: 16px;
-  border: 1px solid var(--group-hairline);
-  border-radius: var(--radius-lg);
+  margin-block: 16px 32px;
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
@@ -15,6 +13,7 @@
 }
 
 .plan-review-footer {
+  padding-block: 8px 16px;
   border-block-start: 1px solid var(--group-hairline);
 }
 
@@ -36,8 +35,13 @@
 }
 
 .plan-review-title {
-  font-size: var(--text-base);
-  font-weight: 600;
+  font-size: var(--text-ui);
+  font-weight: 400;
+}
+
+.plan-review-byline strong {
+  color: var(--foreground);
+  font-weight: 500;
 }
 
 .plan-review-report summary {
@@ -96,15 +100,15 @@
 }
 
 .plan-review-lead {
-  font-size: var(--text-base);
-  font-weight: 600;
+  font-size: var(--text-body);
+  font-weight: 500;
 }
 
 .plan-review-points li {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-block: 4px;
+  min-block-size: 32px;
   border-block-end: 1px solid var(--group-hairline);
 }
 

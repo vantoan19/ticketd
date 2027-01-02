@@ -68,12 +68,7 @@ impl Workspace {
         target: &PlanChangeTarget,
     ) -> Result<PlanChangeRoute, Error> {
         // Made and taken back, so the answer is the one the request itself gets.
-        self.connection
-            .execute_batch("SAVEPOINT plan_change_route")?;
-        let route = self.route_inside(plan, target);
-        self.connection
-            .execute_batch("ROLLBACK TO plan_change_route; RELEASE plan_change_route")?;
-        route
+        self.in_trial(|workspace| workspace.route_inside(plan, target))
     }
 
     fn route_inside(
