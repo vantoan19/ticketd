@@ -512,6 +512,7 @@ export type BridgeCommand =
   | "proposal_list"
   | "proposal_review"
   | "publish_ticket"
+  | "pull_request_changes"
   | "purge_attachment"
   | "quarantine_attachment"
   | "quick_capture_context"

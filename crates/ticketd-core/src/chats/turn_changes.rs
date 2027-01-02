@@ -43,6 +43,16 @@ pub struct TurnChangesView {
 }
 
 impl TurnChangesView {
+    pub(crate) fn with_comparisons(
+        mut self,
+        selected: String,
+        choices: Vec<ComparisonChoice>,
+    ) -> Self {
+        self.selected = selected;
+        self.choices = choices;
+        self
+    }
+
     pub(super) fn comment_patch(
         &self,
         scope: Option<&str>,
@@ -414,10 +424,8 @@ pub fn comparison(
             label: format!("Commit {id}"),
         });
     }
-    changes.choices = choices;
-    changes.selected = selected.to_owned();
     order_files(&mut changes.files);
-    Ok(changes)
+    Ok(changes.with_comparisons(selected.to_owned(), choices))
 }
 
 pub fn from_git(changes: GitChanges, folder: &str) -> TurnChangesView {
@@ -426,9 +434,15 @@ pub fn from_git(changes: GitChanges, folder: &str) -> TurnChangesView {
         .into_iter()
         .map(|file| {
             let path = file.path;
-            let mut paths = vec![path.clone(), absolute(&path, folder)];
+            let mut paths = vec![path.clone()];
+            if !folder.is_empty() {
+                paths.push(absolute(&path, folder));
+            }
             if let Some(from) = &file.from {
-                paths.extend([from.clone(), absolute(from, folder)]);
+                paths.push(from.clone());
+                if !folder.is_empty() {
+                    paths.push(absolute(from, folder));
+                }
             }
             TurnChangeFile {
                 paths,

@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   classifyGithubPullRequest,
+  githubPullRequestLink,
   type GithubPullRequestKey,
 } from "@/lib/api/github-pull-requests";
 import { workspaceClient } from "@/lib/api/workspace";
@@ -329,6 +330,14 @@ export function Evidence({
         link={link}
         trashed={trashed}
         onCopyLink={(value) => copyText("link", value)}
+        onOpenGithub={
+          tabs
+            ? () => {
+                const url = githubPullRequestLink(link.key);
+                if (url) void workspaceClient.openLink(url).catch(openFailed);
+              }
+            : undefined
+        }
         onEdit={(item) => startEditing(item, identity)}
         onDelete={(item) => void remove(item.id)}
       />
@@ -581,6 +590,22 @@ export function Evidence({
             openLink={(url) =>
               void workspaceClient.openLink(url).catch(openFailed)
             }
+            openChanges={
+              tabs
+                ? (link, title) => {
+                    const evidenceId = link.evidence[0]?.id;
+                    if (evidenceId)
+                      tabs.registry
+                        .forOwner({ kind: "ticket", id: reference })
+                        .open({
+                          kind: "pull-request",
+                          title,
+                          request: link.key,
+                          evidenceId,
+                        });
+                  }
+                : undefined
+            }
             actions={pullRequestActions}
             rowMenu={pullRequestMenuRows}
             rowIndicators={(link) => !trashed && link.evidence.length > 1}
@@ -670,12 +695,14 @@ function PullRequestEvidenceMenuRows({
   link,
   trashed,
   onCopyLink,
+  onOpenGithub,
   onEdit,
   onDelete,
 }: {
   link: LinkedPullRequest;
   trashed: boolean;
   onCopyLink: (value: string) => void;
+  onOpenGithub?: (() => void) | undefined;
   onEdit: (item: EvidenceRecord) => void;
   onDelete: (item: EvidenceRecord) => void;
 }) {
@@ -692,6 +719,12 @@ function PullRequestEvidenceMenuRows({
       </Item>
     );
   }
+  const open = onOpenGithub && (
+    <Item onSelect={onOpenGithub}>
+      <DesktopIcon name="ArrowUpRight" size="inherit" />
+      Open on GitHub
+    </Item>
+  );
   const itemActions = (item: EvidenceRecord) => (
     <>
       <Item onSelect={() => onEdit(item)}>
@@ -709,9 +742,16 @@ function PullRequestEvidenceMenuRows({
       </Item>
     </>
   );
-  if (!multiple) return itemActions(first);
+  if (!multiple)
+    return (
+      <>
+        {open}
+        {itemActions(first)}
+      </>
+    );
   return (
     <>
+      {open}
       {link.evidence.map((item) => {
         const origin = evidenceOriginParts(item);
         const originText = origin.filter(Boolean).join(" · ");

@@ -43,6 +43,7 @@ import { documents } from "@/features/documents/api";
 import { lookupDocumentTrashed } from "./trashed-document-cache";
 import {
   isHttpWebUrl,
+  OpenMarkdownWebLink,
   useWebLinkNavigation,
 } from "@/features/tabs/web-link-routing";
 import {
@@ -986,6 +987,7 @@ export function ExternalLink({
   // status line instead of being inserted after the link (detA MK, P8).
   const statusLine = useStatusLine();
   const webLink = useWebLinkNavigation();
+  const openWebLink = useContext(OpenMarkdownWebLink);
   const isWeb = isHttpWebUrl(href);
   const reportFailure = () => {
     statusLine.show({
@@ -1008,6 +1010,7 @@ export function ExternalLink({
         if (event.defaultPrevented) return;
         event.preventDefault();
         if (!isWeb) return;
+        if (openWebLink?.(href, event)) return;
         webLink.openWebLink(href, { event, onError: reportFailure });
       }}
     >

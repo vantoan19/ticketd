@@ -8,6 +8,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { FailureCaption } from "@/components/ui/failure-alert";
@@ -26,12 +27,16 @@ import {
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { WebLinkAgentContext } from "@/features/tabs/web-link-routing";
+import {
+  OpenMarkdownWebLink,
+  WebLinkAgentContext,
+} from "@/features/tabs/web-link-routing";
 import {
   useAvailability,
   type ThumbnailAvailability,
 } from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
+import { githubPullRequestFromLink } from "@/lib/api/github-pull-requests";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
@@ -662,6 +667,20 @@ export function ChatMarkdown({
       openFileLineTarget(path, line, onOpen, opener, event),
     [onOpen],
   );
+  const openWebLink = useCallback(
+    (href: string, event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+        return false;
+      const request = githubPullRequestFromLink(href);
+      if (!request) return false;
+      onOpen(
+        { kind: "pull-request", request, title: `PR #${request.number}` },
+        event.currentTarget,
+      );
+      return true;
+    },
+    [onOpen],
+  );
   const renderTicketCard = useCallback(
     (reference: string, label: string | undefined) => {
       const linked = links.find(
@@ -699,21 +718,23 @@ export function ChatMarkdown({
   return (
     <AttachmentOpenInPane value={openAttachment}>
       <LocalFileLinks.Provider value={fileLinks}>
-        <MarkdownDocument
-          source={source}
-          chunkStarts={chunkStarts}
-          renderArtifactCard={artifactCards ? artifactCard : undefined}
-          attachmentCards
-          entityCards
-          titledCallouts
-          richMedia
-          select={openTicket ?? undefined}
-          renderUnattachedImage={renderImage}
-          renderTicketCard={renderTicketCard}
-          renderProofGroup={renderProofGroup}
-          onSendToChat={sendToChat}
-          onOpenFileLine={openFileLine}
-        />
+        <OpenMarkdownWebLink value={openWebLink}>
+          <MarkdownDocument
+            source={source}
+            chunkStarts={chunkStarts}
+            renderArtifactCard={artifactCards ? artifactCard : undefined}
+            attachmentCards
+            entityCards
+            titledCallouts
+            richMedia
+            select={openTicket ?? undefined}
+            renderUnattachedImage={renderImage}
+            renderTicketCard={renderTicketCard}
+            renderProofGroup={renderProofGroup}
+            onSendToChat={sendToChat}
+            onOpenFileLine={openFileLine}
+          />
+        </OpenMarkdownWebLink>
       </LocalFileLinks.Provider>
     </AttachmentOpenInPane>
   );

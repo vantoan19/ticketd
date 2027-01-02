@@ -1,4 +1,8 @@
 import { g, type GuardLike } from "@/lib/wire-guard";
+import {
+  githubPullRequestSchema,
+  type GithubPullRequestKey,
+} from "@/lib/api/github-pull-requests";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
 import type { ChatAttachment, LocalFilePreview } from "@/features/chats/client";
 import { clearMainObjectViewMemory } from "./record-tab-navigation";
@@ -47,6 +51,7 @@ export type ChatOutput = { command: string; text: string; wrap: boolean };
 
 export type TabTarget = { title: string } & (
   | { kind: "attachment"; target: PreviewTarget }
+  | { kind: "pull-request"; request: GithubPullRequestKey; evidenceId?: string }
   | { kind: "sent"; file: ChatAttachment }
   | { kind: "image"; path: string; src?: string }
   | { kind: "pictures"; pictureId: string; jumpId?: number }
@@ -159,6 +164,12 @@ function targetIdentity(target: TabTarget): string {
       return JSON.stringify([target.kind, target.path, target.toolId]);
     case "turn-changes":
       return JSON.stringify([target.kind, target.scope]);
+    case "pull-request":
+      return JSON.stringify([
+        target.kind,
+        target.request.repository,
+        target.request.number,
+      ]);
     case "pictures":
       return JSON.stringify([target.kind]);
     case "output":
@@ -263,6 +274,12 @@ const fileTabSchema = g.object({
 
 const tabTargetSchema = g.discriminatedUnion("kind", [
   attachmentTabSchema,
+  g.object({
+    kind: g.literal("pull-request"),
+    title: g.string(),
+    request: githubPullRequestSchema,
+    evidenceId: g.string().min(1).optional(),
+  }),
   sentTabSchema,
   imageTabSchema,
   diffTabSchema,

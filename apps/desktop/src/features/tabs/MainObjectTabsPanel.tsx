@@ -33,6 +33,11 @@ const TicketCommitStage = lazy(() =>
     default: module.TicketCommitStage,
   })),
 );
+const PullRequestStage = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.PullRequestStage,
+  ),
+);
 const DocumentTabStage = lazy(() =>
   import("./DocumentTabStage").then((module) => ({
     default: module.DocumentTabStage,
@@ -111,6 +116,7 @@ function defaultTabIcon(tab: OwnerTab): ReactNode {
     case "file":
       return <DesktopIcon name="FileText" size={15} />;
     case "turn-changes":
+    case "pull-request":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "record":
       if (tab.recordKind === "artifact") return <ArtifactTabIcon id={tab.id} />;
@@ -187,6 +193,13 @@ function renderTabStage(
   }
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
+  }
+  if (
+    owner.kind === "ticket" &&
+    tab.kind === "pull-request" &&
+    tab.evidenceId
+  ) {
+    return <PullRequestStage owner={owner} tab={tab} />;
   }
   if (
     owner.kind === "ticket" &&

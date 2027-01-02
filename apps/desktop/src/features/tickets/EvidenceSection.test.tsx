@@ -14,6 +14,8 @@ import { SettingsNavigation } from "@/lib/settings-navigation";
 import type { GithubPullRequestWatch } from "@/lib/api/github-pull-requests";
 import { formatDateTime } from "@/lib/format";
 import { OpenEvidence } from "./evidence-test-support";
+import { createOwnerTabsRegistry } from "@/features/tabs/owner-tabs";
+import { MainObjectTabsContext } from "@/features/tabs/main-object-tabs-context";
 
 const bridge = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
 const opener = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
@@ -31,6 +33,67 @@ afterEach(() => {
   opener.openUrl.mockClear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+test("opens linked pull request evidence in the ticket’s Changes tab", async () => {
+  const owner = { kind: "ticket", id: "T-KQ5" } as const;
+  const registry = createOwnerTabsRegistry();
+  const key = { repository: "acme/widgets", number: 42 };
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "ticket_pull_requests") return [];
+    return {
+      total: 1,
+      ordinary_total: 0,
+      items: [],
+      pull_requests: [
+        {
+          key,
+          evidence: [
+            {
+              id: "pr-42",
+              kind: "pull_request",
+              name: "Audit changes",
+              value: "https://github.com/acme/widgets/pull/42",
+              editing_agent: null,
+              created_at: "2026-10-31T10:00:00Z",
+              updated_at: "2026-10-31T10:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+  });
+  render(
+    <MainObjectTabsContext value={{ registry, extensions: {} }}>
+      <OpenEvidence reference={owner.id} />
+    </MainObjectTabsContext>,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "View changes for Audit changes",
+    }),
+  );
+  expect(registry.forOwner(owner).snapshot().open).toEqual([
+    expect.objectContaining({
+      kind: "pull-request",
+      request: key,
+      evidenceId: "pr-42",
+      preview: true,
+    }),
+  ]);
+  expect(opener.openUrl).not.toHaveBeenCalled();
+  fireEvent.pointerDown(
+    screen.getByRole("button", {
+      name: "Evidence actions for acme/widgets #42",
+    }),
+    { button: 0, ctrlKey: false },
+  );
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: "Open on GitHub" }),
+  );
+  expect(opener.openUrl).toHaveBeenCalledWith(
+    "https://github.com/acme/widgets/pull/42",
+  );
 });
 
 test("says an unfolded empty evidence section is empty, with one Add evidence action", async () => {
