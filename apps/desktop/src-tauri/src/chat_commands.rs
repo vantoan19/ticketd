@@ -1321,6 +1321,18 @@ pub fn chat_close_file_preview(bridge: State<'_, ChatBridge>, chat_id: String, r
 }
 
 #[tauri::command]
+pub fn chat_preview_archive_entry(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    archive_id: String,
+    path: String,
+) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+    bridge
+        .chats
+        .preview_archive_entry(&chat_id, &archive_id, &path)
+}
+
+#[tauri::command]
 pub fn chat_open_recording(
     window: tauri::WebviewWindow,
     bridge: State<'_, ChatBridge>,
@@ -1349,10 +1361,12 @@ pub fn chat_open_file(
     path: String,
     reveal: Option<bool>,
     recording_id: Option<String>,
+    refresh_id: Option<String>,
 ) -> Outcome<()> {
-    let file = match recording_id {
-        Some(id) => bridge.chats.recording_original(&chat_id, &id)?,
-        None => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
+    let file = match (recording_id, refresh_id) {
+        (Some(id), _) => bridge.chats.recording_original(&chat_id, &id)?,
+        (_, Some(id)) => std::sync::Arc::new(bridge.chats.file_preview_original(&chat_id, &id)?),
+        (None, None) => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
     };
     let path = file.path();
     let reveal = reveal == Some(true)
@@ -2250,6 +2264,7 @@ command_family![
     chat_preview_clicked_file: blocking,
     chat_refresh_file: blocking,
     chat_close_file_preview,
+    chat_preview_archive_entry: blocking,
     chat_open_recording: blocking,
     chat_close_recording,
     chat_file_diff: blocking,

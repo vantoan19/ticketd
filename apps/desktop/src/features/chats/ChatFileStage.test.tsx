@@ -1960,3 +1960,97 @@ test("DiffStage re-fetches fileDiff immediately when a git commit is recorded", 
   });
   await screen.findByText("No textual changes to show.");
 });
+
+test("a ZIP opens a member in place and Tab focus returns to the member from the archive name", async () => {
+  const archiveId = "a".repeat(32);
+  const previewArchiveEntry = vi
+    .fn<ChatClient["previewArchiveEntry"]>()
+    .mockResolvedValue({
+      kind: "text",
+      text: "The archived report",
+    });
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "reports.zip",
+      path: "reports.zip",
+      preview: true,
+    },
+    {
+      previewLocalFile: async () => ({
+        kind: "archive",
+        archive_id: archiveId,
+        entries: [{ path: "folder/report.txt", size: 19 }],
+      }),
+      previewArchiveEntry,
+    },
+  );
+  const member = await screen.findByRole("button", {
+    name: /folder\/report.txt/,
+  });
+  await userEvent.click(member);
+  expect(await screen.findByText("The archived report")).toBeTruthy();
+  expect(previewArchiveEntry).toHaveBeenCalledExactlyOnceWith(
+    "current-chat",
+    archiveId,
+    "folder/report.txt",
+  );
+  const back = screen.getByRole("button", { name: "reports.zip" });
+  expect(document.activeElement).toBe(back);
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(
+    await screen.findByRole("button", { name: /folder\/report.txt/ }),
+  );
+});
+
+test("a Word document shows inert page content and its accessible picture", async () => {
+  show(
+    {
+      key: "file",
+      kind: "file",
+      title: "report.docx",
+      path: "report.docx",
+      preview: true,
+    },
+    {
+      previewLocalFile: async () => ({
+        kind: "word",
+        page: {
+          pictures: ["data:image/png;base64,AA=="],
+          blocks: [
+            {
+              kind: "paragraph",
+              heading: 1,
+              content: [{ kind: "text", text: "Summary" }],
+            },
+            {
+              kind: "list",
+              ordered: false,
+              items: [[{ kind: "text", text: "Verify the result" }]],
+            },
+            { kind: "table", rows: [[[{ kind: "text", text: "2" }]]] },
+            {
+              kind: "paragraph",
+              heading: 0,
+              content: [{ kind: "picture", index: 0, alt: "Diagram" }],
+            },
+            {
+              kind: "paragraph",
+              heading: 0,
+              content: [{ kind: "text", text: "<script>bad()</script>" }],
+            },
+          ],
+        },
+      }),
+    },
+  );
+  expect(await screen.findByRole("heading", { name: "Summary" })).toBeTruthy();
+  expect(screen.getByRole("listitem").textContent).toBe("Verify the result");
+  expect(screen.getByRole("cell", { name: "2" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Diagram" }).getAttribute("src")).toBe(
+    "data:image/png;base64,AA==",
+  );
+  expect(screen.getByText("<script>bad()</script>")).toBeTruthy();
+  expect(document.querySelector("script")).toBeNull();
+});

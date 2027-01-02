@@ -230,15 +230,16 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 pub(crate) mod addressing;
-mod files;
+pub(crate) mod files;
 mod receipt;
 pub mod turn_changes;
 pub use files::{
-    ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison, ChatLocalFilePreview,
-    ChatPatch, ChatRecording, CheckedChatFile, ClickedChatFileConsent, GitChanges,
-    GitComparisonScope, RefreshableChatFilePreview, checked_chat_file, preview_clicked_chat_file,
-    preview_clicked_chat_file_with_refresh, preview_local_chat_file_with_refresh, recorded_diffs,
+    ChatArchive, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind,
+    ChatFilePatch, ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison,
+    ChatLocalFilePreview, ChatPatch, ChatRecording, CheckedChatFile, ClickedChatFileConsent,
+    GitChanges, GitComparisonScope, RefreshableChatFilePreview, ZipPreviewEntry, checked_chat_file,
+    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh, preview_heic,
+    preview_local_chat_file_with_refresh, read_zip_entry, read_zip_listing, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 

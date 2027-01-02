@@ -1,11 +1,12 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use ticketd_core::{
-    Chat, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview, ChatRecording,
-    ClickedChatFileConsent, RefreshableChatFilePreview, preview_clicked_chat_file_with_refresh,
-    preview_local_chat_file_with_refresh,
+    Chat, ChatArchive, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview,
+    ChatRecording, ClickedChatFileConsent, RefreshableChatFilePreview,
+    preview_clicked_chat_file_with_refresh, preview_local_chat_file_with_refresh,
 };
 use uuid::Uuid;
 
@@ -16,6 +17,7 @@ use super::{
 };
 
 const MAX_FILE_PREVIEWS: usize = 128;
+const MAX_ARCHIVE_PREVIEWS: usize = 8;
 const MAX_RECORDINGS: usize = 32;
 const RECORDING_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -39,6 +41,13 @@ pub(super) struct FilePreviewReceipt {
     version: u64,
 }
 
+pub(super) struct ArchivePreview {
+    id: Uuid,
+    chat_id: String,
+    folder: String,
+    source: Arc<ChatArchive>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ChatFilePreview {
     #[serde(flatten)]
@@ -47,6 +56,8 @@ pub struct ChatFilePreview {
     refresh: Option<RefreshFields>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recording_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,7 +120,7 @@ impl Chats {
         &self,
         chat: &Chat,
         generation: u64,
-        (preview, source, recording): RefreshableChatFilePreview,
+        (preview, source, recording, archive): RefreshableChatFilePreview,
     ) -> Outcome<ChatFilePreview> {
         let mut restore = lock(&self.restore_state);
         if restore.replacing || restore.generation != generation {
@@ -156,11 +167,55 @@ impl Chats {
         } else {
             None
         };
+        let archive_id = archive.map(|source| {
+            let id = Uuid::new_v4();
+            if restore.archive_previews.len() == MAX_ARCHIVE_PREVIEWS {
+                restore.archive_previews.pop_front();
+            }
+            restore.archive_previews.push_back(ArchivePreview {
+                id,
+                chat_id: chat.id.clone(),
+                folder: chat.execution_folder.clone(),
+                source: Arc::new(source),
+            });
+            id.simple().to_string()
+        });
         Ok(ChatFilePreview {
             preview,
             refresh,
             recording_id,
+            archive_id,
         })
+    }
+
+    pub fn preview_archive_entry(
+        &self,
+        chat_id: &str,
+        archive_id: &str,
+        path: &str,
+    ) -> Outcome<ChatLocalFilePreview> {
+        let expired = || stale("The ZIP preview expired. Open the archive again.");
+        let id = Uuid::parse_str(archive_id).map_err(|_| expired())?;
+        let generation = lock(&self.restore_state).generation;
+        let chat = self.preview_chat(chat_id, generation)?;
+        let source = lock(&self.restore_state)
+            .archive_previews
+            .iter()
+            .find(|entry| {
+                entry.id == id && entry.chat_id == chat_id && entry.folder == chat.execution_folder
+            })
+            .map(|entry| Arc::clone(&entry.source))
+            .ok_or_else(expired)?;
+        let preview = source.entry(path);
+        self.validate_preview_chat(&chat, generation)?;
+        if !lock(&self.restore_state)
+            .archive_previews
+            .iter()
+            .any(|entry| entry.id == id)
+        {
+            return Err(expired());
+        }
+        Ok(preview)
     }
 
     pub fn open_recording(
@@ -278,10 +333,39 @@ impl Chats {
 
     pub fn close_file_preview(&self, chat_id: &str, refresh_id: &str) {
         if let Ok(id) = Uuid::parse_str(refresh_id) {
-            lock(&self.restore_state)
+            let mut restore = lock(&self.restore_state);
+            restore
                 .file_previews
                 .retain(|entry| entry.id != id || entry.chat_id != chat_id);
+            restore
+                .archive_previews
+                .retain(|entry| entry.id != id || entry.chat_id != chat_id);
         }
+    }
+
+    pub fn file_preview_original(
+        &self,
+        chat_id: &str,
+        refresh_id: &str,
+    ) -> Outcome<ticketd_core::CheckedChatFile> {
+        let expired = || stale("Open the original file again.");
+        let id = Uuid::parse_str(refresh_id).map_err(|_| expired())?;
+        let generation = lock(&self.restore_state).generation;
+        let chat = self.preview_chat(chat_id, generation)?;
+        let source = lock(&self.restore_state)
+            .file_previews
+            .iter()
+            .find(|entry| {
+                entry.id == id
+                    && entry.chat_id == chat_id
+                    && entry.generation == generation
+                    && entry.folder == chat.execution_folder
+            })
+            .map(|entry| entry.source.clone())
+            .ok_or_else(expired)?;
+        let original = source.checked_original().ok_or_else(expired)?;
+        self.validate_preview_chat(&chat, generation)?;
+        Ok(original)
     }
 
     pub fn reread_file(
@@ -374,6 +458,7 @@ impl Chats {
                     preview,
                     refresh,
                     recording_id: None,
+                    archive_id: None,
                 }))
             }
             Err(ChatFileRefreshError::Changed) if before.is_some() => Err(log_changed()),

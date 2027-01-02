@@ -55,8 +55,8 @@ pub use artifacts::{
 };
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
-    DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, read_presentation,
-    read_spreadsheet,
+    DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, WordPage,
+    read_presentation, read_spreadsheet, read_word,
 };
 mod assigned_agent;
 pub use assigned_agent::AssignedAgent;
@@ -415,7 +415,7 @@ pub use chats::{
     BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,
     CHAT_AGENT_CHANGES_LIMIT, CHAT_CHANGE_TAIL, CHAT_EFFECTIVE_SETTINGS_LIMIT, CHAT_ID_VARIABLE,
     CHAT_NOTICE_LIMIT, CHAT_RESET_TIME_MAX, CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAgentChange,
-    ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
+    ChatArchive, ChatAttachment, ChatAttachmentContent, ChatAttachmentPreview, ChatBackgroundTask,
     ChatBackgroundTaskRuns, ChatBranchTarget, ChatCatchUp, ChatChange, ChatContextRecord,
     ChatCreationReplay, ChatDelivery, ChatDeliveryDecision, ChatDiffHunk, ChatDiffLine,
     ChatDiffLineKind, ChatDispatch, ChatDispatchReceipt, ChatFileDiff, ChatFileDiffKind,
@@ -435,9 +435,10 @@ pub use chats::{
     NewBranchChat, NewChat, PreparedChatInput, RefreshableChatFilePreview, ReviewHandoff,
     ReviewHandoffUnavailable, RewrittenNote, SelectedChatFile, SubAgentLinkedTicket,
     TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
-    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, checked_chat_file,
-    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh,
-    preview_local_chat_file_with_refresh, recorded_diffs, sub_agent_title,
+    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, ZipPreviewEntry, checked_chat_file,
+    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh, preview_heic,
+    preview_local_chat_file_with_refresh, read_zip_entry, read_zip_listing, recorded_diffs,
+    sub_agent_title,
 };
 pub use chats::{ChatGitComparison, ChatRecording, GitChanges, GitComparisonScope};
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};

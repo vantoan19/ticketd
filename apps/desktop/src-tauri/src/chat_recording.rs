@@ -235,7 +235,7 @@ mod tests {
         output.write_all(b"last").unwrap();
         drop(output);
 
-        let (_, _, recording) =
+        let (_, _, recording, _) =
             ticketd_core::preview_local_chat_file_with_refresh(folder.path(), &file).unwrap();
         let origin = "http://tauri.localhost";
         let (url, listener) =
