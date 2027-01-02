@@ -2123,6 +2123,23 @@ test("a Project’s first shared step edit copies the workflow and edits it in o
   await user.click(
     await screen.findByRole("button", { name: "Open Bug Fixing" }),
   );
+  const giveCopy = screen.getByRole("button", {
+    name: "Give Studio its own copy",
+  });
+  await user.click(giveCopy);
+  const copyPreview = await screen.findByRole("dialog", {
+    name: "Give Studio its own copy?",
+  });
+  expect(
+    within(copyPreview).getByText(
+      /Later changes to the Workspace’s Bug Fixing/,
+    ),
+  ).toBeTruthy();
+  expect(
+    within(copyPreview).getByText("No Agent starts because of this change."),
+  ).toBeTruthy();
+  await user.keyboard("{Escape}");
+
   await user.click(screen.getByRole("button", { name: "Add step" }));
   const add = screen.getByRole("dialog", { name: "Add step" });
   await user.type(
@@ -2133,6 +2150,14 @@ test("a Project’s first shared step edit copies the workflow and edits it in o
   const scope = await screen.findByRole("dialog", {
     name: "Who should this change apply to?",
   });
+  expect(
+    within(scope).getByRole("radio", {
+      name: /Only Studio.*Later Workspace changes won’t reach it/,
+    }),
+  ).toBeTruthy();
+  expect(
+    within(scope).getByText("No Agent starts because of this change."),
+  ).toBeTruthy();
   expect(screen.queryByRole("dialog", { name: "Add step" })).toBeNull();
   expect(writes().filter(([command]) => command === "change_setup")).toEqual(
     [],
@@ -2169,6 +2194,132 @@ test("a Project’s first shared step edit copies the workflow and edits it in o
       },
     ],
   ]);
+});
+
+test("returning to the Workspace names the steps an unused Project copy will lose and Undo brings it back", async () => {
+  const user = userEvent.setup();
+  const studio = {
+    id: "studio",
+    name: "Studio",
+    path: "",
+    paths: [],
+    archived: false,
+    remote: null,
+    status_source: "workspace",
+  } satisfies Project;
+  const triage = { ...status("Needs triage", "Todo"), start: true };
+  const done = { ...status("Done", "Done"), start: false };
+  const bugs = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [triage, done],
+  };
+  const copy = {
+    ...bugs,
+    id: "studio-bugs",
+    name: "Studio quality checks",
+    project_id: studio.id,
+    copy_of: bugs.id,
+    steps: [
+      { ...triage, id: "studio-triage" },
+      { ...status("Studio sign-off", "In review"), start: false },
+      { ...done, id: "studio-done" },
+    ],
+  };
+  const original = {
+    ticket_types: [
+      {
+        id: "bug",
+        name: "Bug",
+        color: "red",
+        icon: "bug",
+        about: "",
+        description: "",
+        agent_id: null,
+        instructions: "",
+        workflow_id: bugs.id,
+      },
+    ],
+    workflows: [bugs],
+    follows: [
+      {
+        project_id: studio.id,
+        ticket_type_id: "bug",
+        workflow_id: bugs.id,
+        choice: null,
+      },
+    ],
+  };
+  const local = {
+    ...original,
+    workflows: [bugs, copy],
+    follows: [{ ...original.follows[0], workflow_id: copy.id }],
+  };
+  let current = local;
+  bridge.answer = (command, args) => {
+    if (command === "workflow_setup") return current;
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "change_setup") {
+      if (!(args.request as { basis?: string }).basis) {
+        return {
+          kind: "review",
+          basis: "restore-empty-copy",
+          affected_tickets: 0,
+          requires_review: true,
+          older_devices: [],
+          inactive_devices: [],
+          automations_paused: 0,
+          mappings: [],
+        };
+      }
+      current = original;
+      return {
+        kind: "applied",
+        change: "restored",
+        setup: current,
+        affected_tickets: 0,
+      };
+    }
+    if (command === "undo_setup") {
+      current = local;
+      return { setup: current, restored_tickets: 0, skipped_tickets: [] };
+    }
+    return undefined;
+  };
+
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow
+          projects={[studio]}
+          initialDestination={{ id: copy.id }}
+        />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  const label = "Use the Workspace’s Bug Fixing";
+  await user.click(await screen.findByRole("button", { name: label }));
+  const review = await screen.findByRole("dialog", {
+    name: "Use the Workspace’s Bug Fixing in Studio?",
+  });
+  expect(within(review).getByText(/Studio sign-off/)).toBeTruthy();
+  expect(
+    within(review).getByText(/Undo brings back Studio’s copy/),
+  ).toBeTruthy();
+  expect(
+    within(review).getByText("No Agent starts because of this change."),
+  ).toBeTruthy();
+  await user.click(within(review).getByRole("button", { name: label }));
+  expect(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  ).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(
+    await screen.findByRole("button", { name: "Open Studio quality checks" }),
+  ).toBeTruthy();
 });
 
 test("the graph and list edit the same outcome and Try follows the saved route without writing", async () => {

@@ -35,10 +35,13 @@ export function ProjectWorkflowScopeDialog({
       onSubmit={choice === "project" ? onProject : onEveryone}
     >
       {copying ? (
-        <p>
-          {project}’s tickets keep their steps. Changes to the Workspace’s{" "}
-          {workflow} stay in the Workspace workflow.
-        </p>
+        <>
+          <p>{project}’s tickets keep their steps.</p>
+          <p>
+            Later changes to the Workspace’s {workflow} won’t reach {project}.
+            You can go back to the Workspace’s {workflow} at any time.
+          </p>
+        </>
       ) : (
         <RadioGroup.Root
           aria-label="Who should this change apply to?"
@@ -51,7 +54,7 @@ export function ProjectWorkflowScopeDialog({
             {
               id: "project",
               label: `Only ${project}`,
-              description: `${project} gets its own copy to change. Its tickets keep their steps.`,
+              description: `${project} gets its own copy to change. Later Workspace changes won’t reach it.`,
             },
             {
               id: "everyone",
@@ -80,6 +83,7 @@ export function ProjectWorkflowScopeDialog({
           ))}
         </RadioGroup.Root>
       )}
+      <p>No Agent starts because of this change.</p>
     </DialogShell>
   );
 }
