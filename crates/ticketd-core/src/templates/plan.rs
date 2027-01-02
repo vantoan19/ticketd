@@ -212,6 +212,7 @@ impl Planner<'_> {
                         start: Some(step.start),
                         outcomes: Some(outcomes),
                         only_outcomes: Some(step.only_outcomes),
+                        always_asks: None,
                         who,
                         says: None,
                     },

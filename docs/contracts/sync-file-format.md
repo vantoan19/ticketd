@@ -31,6 +31,7 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, Wor
 | To-do                   | `today_todos/`            | `To-do` and its GUID                                  |
 | Tick                    | `today_ticks/`            | `To-do tick` and its GUID                             |
 | Review decision         | `inbox_review_decisions/` | `Review decision` and the GUID of the status change   |
+| Plan review fact        | `plan_reviews/`           | `Plan review` and its GUID                            |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -128,6 +129,8 @@ Format 25 applies to a paged Ticket's root as well as its record. The first form
 | Status        | `workflow` names the owning Workflow by GUID. `start` is an explicit Boolean. Its absence keeps the inherited start behavior.                                                                                                             |
 | Record origin | `outcome` keeps the ID and name together. `agent` is a saved Agent GUID, `revision` is text, `looked_at` records what the Agent reviewed, and `waited_for` lists blocking ticket GUIDs. An Activity origin can carry `work_action: stop`. |
 | Automation    | Definition schema 3 requires format 25. A reader checks the schema version before trying to interpret the definition.                                                                                                                     |
+
+A Plan review fact uses `kind: plan_review` and format 25 in `plan_reviews/`. It carries `plan` (the Plan GUID), `created_at` and `fact`, a JSON value whose `kind` is `choice`, `report`, `accepted` or `undone`. A fact is written once and never changed, so there is nothing to merge. A step's `always_asks: true` says that its review asks a person also in a Plan reviewed once.
 
 A Workflow definition uses `kind: workflow` in `workflows/`. It carries a required `name` and optional `about`, `project`, `copy_of`, `position` and `trashed`. The Project and original Workflow use GUIDs. Deleting a Workflow keeps its file with `trashed: true`. Each field merges independently. Everyday needs no Workflow file until its definition changes.
 

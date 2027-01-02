@@ -728,6 +728,17 @@ fn set_runs_with(
     }
 }
 
+/// A restore replaces the whole Workspace, who works at each step included, so an
+/// Agent does not run one.
+pub fn restore_access(chat_id: Option<&str>, automation_run_id: Option<&str>) -> Result<(), Error> {
+    if chat_id.is_some() || automation_run_id.is_some() {
+        return Err(Error::AutomationRun(
+            "an Agent can't restore a backup. Ask the person to restore it".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A profile says what an Agent is told, unattended Automations included, so only the
 /// person changes one. The Harness of a Chat or an Automation run proposes the change
 /// instead ([`Workspace::propose_change`]). Like [`crate::owner_memory_access`], a guard

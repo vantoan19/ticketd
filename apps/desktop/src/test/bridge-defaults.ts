@@ -72,6 +72,20 @@ export function bridgeDefault(
         step: null,
         resets_at: null,
       };
+    case "plan_review":
+      return {
+        plan_id: args?.id ?? "",
+        once: false,
+        agent: null,
+        can_choose: false,
+        open: [],
+        done: 0,
+        report: null,
+        accepted: null,
+        changed: null,
+      };
+    case "waiting_plan_reports":
+      return [];
     case "today_choices":
       return { items: [], has_more: false };
     case "today_list":

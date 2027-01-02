@@ -224,6 +224,7 @@ const RECORDS: &[Storage] = &[
     crate::managed_worktrees::STORAGE,
     crate::disk_storage::STORAGE,
     crate::plan_records::STORAGE,
+    crate::plan_reviews::STORAGE,
     crate::plans::STORAGE,
     crate::projects::STORAGE,
     crate::provenance::STORAGE,

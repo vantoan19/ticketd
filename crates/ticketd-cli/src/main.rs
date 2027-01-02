@@ -1918,6 +1918,8 @@ enum PlanCommand {
     },
     /// Show a Plan with its tickets
     Show { id: String },
+    /// Show how a Plan is reviewed, its report and what changed since (choosing is done in the app)
+    Review { id: String },
     /// Rename a Plan
     Rename { id: String, name: String },
     /// Set a Plan's purpose text
@@ -3216,6 +3218,7 @@ impl Command {
                 | Self::Plan {
                     command: PlanCommand::List { .. }
                         | PlanCommand::Show { .. }
+                        | PlanCommand::Review { .. }
                         | PlanCommand::Context { .. },
                 }
                 | Self::Document {
@@ -4215,6 +4218,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return Ok(());
     }
     if let Command::RestoreWorkspace { path, target } = &command {
+        ticketd_core::restore_access(
+            origin.chat_id.as_deref(),
+            origin.automation_run_id.as_deref(),
+        )?;
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
@@ -5521,6 +5528,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             PlanCommand::Create { name } => serde_json::to_string(&workspace.create_plan(&name)?)?,
             PlanCommand::List { all } => serde_json::to_string(&workspace.list_plans(all)?)?,
             PlanCommand::Show { id } => serde_json::to_string(&workspace.show_plan(&id)?)?,
+            PlanCommand::Review { id } => serde_json::to_string(&workspace.plan_review(&id)?)?,
             PlanCommand::Rename { id, name } => {
                 serde_json::to_string(&workspace.change_plan(&id, Some(&name), None)?)?
             }

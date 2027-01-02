@@ -27,7 +27,11 @@ import { moved } from "./drag";
 import { ColorIcon } from "./StepPanels";
 import type { Step } from "./steps";
 
-type Draft = { outcomes: Outcome[]; only_outcomes: boolean };
+type Draft = {
+  outcomes: Outcome[];
+  only_outcomes: boolean;
+  always_asks?: boolean;
+};
 
 const specialTargets = [
   { value: "needs_info", name: "Needs info", hint: "Waits for an answer" },
@@ -44,7 +48,10 @@ export function StepOutcomes({
   busy,
   save,
   focusOutcome,
+  reviewsOnce = false,
 }: {
+  /** A Plan can be reviewed once, so a review step can still ask you. */
+  reviewsOnce?: boolean | undefined;
   item: Step & OutcomeStepEntries;
   steps: readonly Step[];
   busy: boolean;
@@ -64,6 +71,9 @@ export function StepOutcomes({
   const focusName = useRef<string | null>(null);
   const outcomes = draft?.outcomes ?? item.outcomes ?? [];
   const only = draft?.only_outcomes ?? item.only_outcomes ?? false;
+  const asks = draft?.always_asks ?? item.always_asks ?? false;
+  const asksShown =
+    item.kind === "In review" && (reviewsOnce || Boolean(item.always_asks));
   const destinations = steps.filter((step) => step.id && step.id !== item.id);
   const names = outcomes.map(({ name }) => name.trim().toLowerCase());
   const valid =
@@ -73,10 +83,11 @@ export function StepOutcomes({
   const changed =
     draft !== undefined &&
     (only !== Boolean(item.only_outcomes) ||
+      asks !== Boolean(item.always_asks) ||
       JSON.stringify(outcomes) !== JSON.stringify(item.outcomes ?? []));
 
   function replace(next: Outcome[]) {
-    setDraft({ outcomes: next, only_outcomes: only });
+    setDraft({ ...draft, outcomes: next, only_outcomes: only });
   }
 
   function update(id: string, patch: Partial<Pick<Outcome, "name" | "to">>) {
@@ -268,11 +279,30 @@ export function StepOutcomes({
           aria-label="Only move where its outcomes lead"
           disabled={busy}
           onCheckedChange={(enabled) =>
-            setDraft({ outcomes, only_outcomes: enabled })
+            setDraft({ ...draft, outcomes, only_outcomes: enabled })
           }
         />
         <small>Canceled and Duplicate stay possible.</small>
       </label>
+      {asksShown && (
+        <label className="flow-panel-section wf-switch">
+          <span>Always ask me, also in a Plan</span>
+          <Switch
+            size="compact"
+            checked={asks}
+            aria-label="Always ask me, also in a Plan"
+            disabled={busy}
+            onCheckedChange={(enabled) =>
+              setDraft({
+                outcomes,
+                only_outcomes: only,
+                always_asks: enabled,
+              })
+            }
+          />
+          <small>A passed check does not skip this review.</small>
+        </label>
+      )}
       {changed && (
         <>
           {!valid && (
@@ -301,6 +331,9 @@ export function StepOutcomes({
                       name: outcome.name.trim(),
                     })),
                     only_outcomes: only,
+                    ...(asks !== Boolean(item.always_asks) && {
+                      always_asks: asks,
+                    }),
                   },
                   () => setDraft(undefined),
                 )

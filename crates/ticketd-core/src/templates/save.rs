@@ -151,7 +151,7 @@ fn workflow(
                 color: Some(step.color),
                 about: None,
                 who,
-                always_asks: None,
+                always_asks: step.always_asks.then_some(true),
                 only_outcomes: step.only_outcomes,
                 on: NamedValues(on),
                 back: NamedValues(back),

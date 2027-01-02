@@ -30,6 +30,7 @@ import type { TicketStatus } from "@/lib/statuses";
 import { StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, StepSettings } from "./StepPanels";
 import { StepWhoSettings } from "./StepWhoSettings";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowGraph } from "./WorkflowGraph";
 import { WorkflowFocus } from "./WorkflowFocus";
@@ -98,6 +99,7 @@ export function NamedWorkflowEditor({
   onAdding: (adding: boolean) => void;
   operation: ReturnType<typeof useWorkflowChange>;
 }) {
+  const reviewsOnce = useWorkflowSetup().value?.plans_review_once;
   const [selected, setSelected] = useState<string | null>(
     initiallyOpen ?? null,
   );
@@ -649,6 +651,7 @@ export function NamedWorkflowEditor({
                 }
                 outcomes={
                   <StepOutcomes
+                    reviewsOnce={reviewsOnce}
                     item={item}
                     steps={steps}
                     busy={operation.busy}
