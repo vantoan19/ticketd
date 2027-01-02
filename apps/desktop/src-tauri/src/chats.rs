@@ -2071,6 +2071,7 @@ struct RestoreState {
     replacing: bool,
     generation: u64,
     file_previews: VecDeque<file_previews::FilePreviewReceipt>,
+    archive_previews: VecDeque<file_previews::ArchivePreview>,
     recordings: Vec<file_previews::RecordingPreview>,
 }
 
@@ -2639,6 +2640,7 @@ impl Chats {
                 restore.generation += 1;
                 restore.file_previews.clear();
                 restore.recordings.clear();
+                restore.archive_previews.clear();
             }
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await

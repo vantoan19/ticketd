@@ -42,16 +42,18 @@ function history(
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     if (item.kind !== "steps") continue;
-    const read = item.steps.findLast(
-      (step) =>
+    for (let j = item.steps.length - 1; j >= 0; j--) {
+      const step = item.steps[j]!;
+      if (
         step.kind === "read" &&
         step.state === "done" &&
         step.targets?.some(
           ({ text }) =>
             samePath(text) || text === file?.path || text === file?.open_path,
-        ),
-    );
-    if (read) return { readAt: Date.parse(read.started_at ?? item.at), change };
+        )
+      )
+        return { readAt: Date.parse(step.started_at ?? item.at), change };
+    }
   }
   return { readAt: undefined, change };
 }

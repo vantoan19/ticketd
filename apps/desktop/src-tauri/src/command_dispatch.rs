@@ -171,6 +171,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
             | "pick_file_preview"
             | "chat_refresh_file"
             | "chat_close_file_preview"
+            | "chat_preview_archive_entry"
             | "chat_open_recording"
             | "chat_close_recording"
             | "chat_open_file"

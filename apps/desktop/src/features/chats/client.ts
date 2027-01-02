@@ -1,4 +1,5 @@
 import { connectorCallSummarySchema } from "@/lib/api/connector-call";
+import { wordPageSchema } from "@/features/attachments/word-page-data";
 import {
   presentationSchema,
   spreadsheetSchema,
@@ -975,6 +976,18 @@ export const localFilePreviewSchema = lazySchema(() =>
           ),
         })),
       z.object({ kind: z.literal("spreadsheet"), content: spreadsheetSchema }),
+      z.object({ kind: z.literal("word"), page: wordPageSchema }),
+      z.object({
+        kind: z.literal("archive"),
+        entries: z
+          .array(
+            z.object({
+              path: z.string(),
+              size: z.number().int().nonnegative(),
+            }),
+          )
+          .max(2000),
+      }),
       z.object({
         kind: z.literal("presentation"),
         content: presentationSchema,
@@ -985,6 +998,10 @@ export const localFilePreviewSchema = lazySchema(() =>
     .and(
       z.object({
         refresh_id: z.string().optional(),
+        archive_id: z
+          .string()
+          .regex(/^[a-f0-9]{32}$/)
+          .optional(),
         refresh_version: z.number().int().nonnegative().optional(),
         refresh_paused: z.boolean().optional(),
         size: z.number().int().nonnegative().optional(),
@@ -2157,6 +2174,7 @@ export interface ChatClient {
     path: string,
     reveal?: boolean,
     recordingId?: string,
+    refreshId?: string,
   ): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
@@ -2168,6 +2186,11 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  previewArchiveEntry(
+    id: string,
+    archiveId: string,
+    path: string,
+  ): Promise<LocalFilePreview>;
   openRecording(id: string, recordingId: string): Promise<string>;
   closeRecording(recordingId: string): Promise<void>;
   closeFilePreview(id: string, refreshId: string): Promise<void>;

@@ -706,11 +706,12 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       settingChangeSchema.parse(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
-    openFile: (id, path, reveal, recordingId) =>
+    openFile: (id, path, reveal, recordingId, refreshId) =>
       run("chat_open_file", {
         chatId: id,
         path,
         ...(recordingId && { recordingId }),
+        ...(refreshId && { refreshId }),
         ...(reveal && { reveal }),
       }),
     listStepPictures: async (chatId) =>
@@ -738,6 +739,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     previewLocalFile: async (id, path) =>
       localFilePreviewSchema.parse(
         await call("chat_preview_local_file", { chatId: id, path }),
+      ),
+    previewArchiveEntry: async (chatId, archiveId, path) =>
+      localFilePreviewSchema.parse(
+        await call("chat_preview_archive_entry", { chatId, archiveId, path }),
       ),
     openRecording: async (chatId, recordingId) =>
       z

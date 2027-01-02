@@ -1419,6 +1419,7 @@ pub enum InteractionKind {
         description: String,
         reason: Option<String>,
         options: Vec<ApprovalOption>,
+        proposed_edits: Option<Vec<ChatFileDiff>>,
     },
     Question {
         questions: Vec<Question>,

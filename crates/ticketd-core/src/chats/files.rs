@@ -12,8 +12,12 @@ use crate::{Error, Workspace, attachment_previews, managed_worktrees::FileIdenti
 
 use super::invalid;
 
+mod archive;
+pub use archive::{ChatArchive, ZipPreviewEntry, read_zip_entry, read_zip_listing};
 mod comparison;
+mod heic;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+pub use heic::preview_heic;
 mod log_page;
 mod recording;
 mod refresh;
@@ -751,6 +755,12 @@ pub enum ChatLocalFilePreview {
     Presentation {
         content: office::PresentationContent,
     },
+    Word {
+        page: office::WordPage,
+    },
+    Archive {
+        entries: Vec<ZipPreviewEntry>,
+    },
     Unreadable {
         reason: String,
     },
@@ -876,6 +886,19 @@ impl Workspace {
 }
 
 fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
+    if local_preview_extension(path) == "zip" {
+        return Ok(
+            match attachment_previews::zip_bundle::ZipBundle::inspect_working(
+                std::io::BufReader::new(&file.file),
+                file.file.metadata()?.len(),
+            ) {
+                Ok(directory) => ChatLocalFilePreview::Archive {
+                    entries: archive::listing(&directory),
+                },
+                Err(failure) => local_unreadable(&failure.message),
+            },
+        );
+    }
     if ChatRecording::recognizes(path) {
         return Ok(ChatRecording::probe(file)?.map_or_else(
             || local_unreadable("This recording format could not be recognized."),
@@ -903,7 +926,7 @@ pub(crate) fn local_preview_limit(path: &Path) -> u64 {
         "pdf" => attachment_previews::PDF_PREVIEW_BYTES,
         "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
         "csv" | "tsv" => DIFF_FILE_BYTES,
-        "xlsx" | "xlsm" | "pptx" | "pptm" => office::FILE_BYTES,
+        "xlsx" | "xlsm" | "pptx" | "pptm" | "docx" => office::FILE_BYTES,
         _ => LOCAL_IMAGE_BYTES,
     }
 }
@@ -924,6 +947,14 @@ pub(crate) fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> ChatLocalFileP
     use ChatLocalFilePreview as Preview;
 
     match extension {
+        "docx" => {
+            return match office::read_word(bytes) {
+                Ok(page) => Preview::Word { page },
+                Err(reason) => local_unreadable(reason),
+            };
+        }
+        "doc" => return local_unreadable("This is a legacy Word document. ticketd reads DOCX."),
+        "heic" | "heif" => return preview_heic(&bytes),
         "xlsx" | "xlsm" => {
             return Preview::Spreadsheet {
                 content: office::read_spreadsheet(name, bytes),
@@ -991,7 +1022,7 @@ pub fn preview_clicked_chat_file(
 ) -> Result<Option<ChatLocalFilePreview>, Error> {
     Ok(
         preview_clicked_chat_file_with_refresh(folder, path, consent)?
-            .map(|(preview, _, _)| preview),
+            .map(|(preview, _, _, _)| preview),
     )
 }
 

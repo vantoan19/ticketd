@@ -58,6 +58,7 @@ import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
 import { Media, PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
+import { WordPage } from "@/features/attachments/WordPage";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import {
   TextStage,
@@ -567,6 +568,10 @@ function SnapshotStage({
         ) : (
           unusable(preview.content.reason)
         );
+      case "word":
+        return <WordPage title={title} page={preview.page} />;
+      case "archive":
+        return unusable("Open the ZIP to view its entries.");
       case "unreadable":
         return unusable(preview.reason);
       case "csv":
@@ -1031,8 +1036,9 @@ function WorkingFileStage({
   }, [client, chatId, path, current]);
   const release = useCallback(
     (opened: LocalFilePreview) => {
-      if (opened.refresh_id)
-        void client.closeFilePreview(chatId, opened.refresh_id).catch(() => {});
+      const receipt = opened.refresh_id ?? opened.archive_id;
+      if (receipt)
+        void client.closeFilePreview(chatId, receipt).catch(() => {});
     },
     [chatId, client],
   );
@@ -1160,14 +1166,21 @@ function WorkingFileStage({
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
   const playback = current?.playback;
+  const outsideReceipt = current && !scoped ? file?.refresh_id : undefined;
   const canOpenExternally =
-    file !== undefined && (!current || scoped || playback !== undefined);
+    file !== undefined &&
+    (!current ||
+      scoped ||
+      playback !== undefined ||
+      outsideReceipt !== undefined);
   const openExternally = () => {
     setOpenFailure(undefined);
     const result =
       playback && file?.kind === "recording"
         ? client.openFile(chatId, path, false, file.recording_id)
-        : client.openFile(chatId, path);
+        : outsideReceipt
+          ? client.openFile(chatId, path, false, undefined, outsideReceipt)
+          : client.openFile(chatId, path);
     void result.catch((error: unknown) =>
       setOpenFailure(describeFailure(error, `open “${title}”`)),
     );
@@ -1348,8 +1361,27 @@ function WorkingFileStage({
         <FileUnavailable>This file opens in another app.</FileUnavailable>
       ) : result.value.kind === "unreadable" ? (
         <FileUnavailable>
-          {result.value.reason} Open it in its app.
+          {result.value.reason}{" "}
+          {canOpenExternally && (
+            <Button
+              type="button"
+              variant="link"
+              size="compact"
+              onClick={openExternally}
+            >
+              Open externally
+            </Button>
+          )}
         </FileUnavailable>
+      ) : result.value.kind === "word" ? (
+        <WordPage title={title} page={result.value.page} />
+      ) : result.value.kind === "archive" ? (
+        <WorkingArchiveStage
+          key={result.value.archive_id}
+          chatId={chatId}
+          title={title}
+          archive={result.value}
+        />
       ) : result.value.kind === "spreadsheet" ? (
         result.value.content.kind === "workbook" &&
         result.value.content.sheets.length > 0 ? (
@@ -1442,6 +1474,154 @@ function WorkingFileStage({
       )}
     </InsetStage>
   );
+}
+
+function WorkingArchiveStage({
+  chatId,
+  title,
+  archive,
+}: {
+  chatId: string;
+  title: string;
+  archive: Extract<LocalFilePreview, { kind: "archive" }>;
+}) {
+  const [entry, setEntry] = useState<string>();
+  const select = useRef<string>(undefined);
+  const back = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  useLayoutEffect(() => {
+    if (entry) back.current?.focus();
+    else if (select.current) {
+      const buttons = list.current?.querySelectorAll("button");
+      Array.from(buttons ?? [])
+        .find((button) => button.value === select.current)
+        ?.focus();
+    }
+  }, [entry]);
+  if (entry && archive.archive_id) {
+    return (
+      <>
+        <div className="file-stage-toolbar">
+          <Button
+            ref={back}
+            type="button"
+            size="compact"
+            variant="ghost"
+            onClick={() => setEntry(undefined)}
+          >
+            {title}
+          </Button>
+          <FilePathLabel path={entry} />
+        </div>
+        <ArchiveEntryStage
+          chatId={chatId}
+          archiveId={archive.archive_id}
+          path={entry}
+        />
+      </>
+    );
+  }
+  if (archive.entries.length === 0) {
+    return <FileUnavailable>This ZIP archive has no files.</FileUnavailable>;
+  }
+  return (
+    <div
+      className="attachment-preview-stage overflow-auto p-4"
+      role="region"
+      aria-label={title}
+    >
+      <ul ref={list} className="m-0 list-none p-0">
+        {archive.entries.map(({ path, size }) => (
+          <li key={path}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              value={path}
+              className="w-full justify-between"
+              disabled={!archive.archive_id}
+              onClick={() => {
+                select.current = path;
+                setEntry(path);
+              }}
+            >
+              <Tooltip content={path}>
+                <bdo dir="ltr" className="min-w-0 truncate">
+                  {path}
+                </bdo>
+              </Tooltip>
+              <span className="shrink-0 text-muted-foreground">
+                {formatSize(size)}
+              </span>
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ArchiveEntryStage({
+  chatId,
+  archiveId,
+  path,
+}: {
+  chatId: string;
+  archiveId: string;
+  path: string;
+}) {
+  const client = useChatClient();
+  const read = useCallback(
+    () => client.previewArchiveEntry(chatId, archiveId, path),
+    [client, chatId, archiveId, path],
+  );
+  const { result, retry, attempt } = useStageRead(read, "show the ZIP entry");
+  if (!result) return <PreviewLoading />;
+  if ("failure" in result)
+    return <FailureState failure={result.failure} onRetry={retry} />;
+  const file = result.value;
+  switch (file.kind) {
+    case "word":
+      return <WordPage title={path} page={file.page} />;
+    case "spreadsheet":
+      return file.content.kind === "workbook" &&
+        file.content.sheets.length > 0 ? (
+        <Sheets name={path} sheets={file.content.sheets} />
+      ) : (
+        <FileUnavailable>
+          {file.content.kind === "unreadable"
+            ? file.content.reason
+            : "This workbook has no visible sheets."}
+        </FileUnavailable>
+      );
+    case "presentation":
+      return file.content.kind === "deck" ? (
+        <Slides name={path} deck={file.content.deck} />
+      ) : (
+        <FileUnavailable>{file.content.reason}</FileUnavailable>
+      );
+    case "unreadable":
+      return <FileUnavailable>{file.reason}</FileUnavailable>;
+    case "archive":
+    case "recording":
+    case "unsupported":
+      return (
+        <FileUnavailable>
+          This file cannot be previewed inside the ZIP archive.
+        </FileUnavailable>
+      );
+    default:
+      return (
+        <SnapshotStage
+          title={path}
+          preview={file}
+          attempt={attempt}
+          retry={retry}
+          language={languageOf(path)}
+          workingFile
+        />
+      );
+  }
 }
 
 function WorkingRecordingStage({
