@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ticketd_core::chat_line_comments::{self, LineComment, LineCommentContent, LineCommentRead};
 use ticketd_core::{
     Chat, ChatArchive, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview,
@@ -15,8 +15,80 @@ use uuid::Uuid;
 use crate::chat_recording::RecordingListener;
 
 use super::{
-    ChatFailure, Chats, Outcome, RESTORING_WORKSPACE, failed, local_file_failure, lock, stale,
+    ChatFailure, Chats, Outcome, RESTORING_WORKSPACE, comment_changed, failed, local_file_failure,
+    lock, stale,
 };
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CommentSendAction {
+    Send,
+    Queue,
+    Continue,
+    SubAgent,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CommentSendGuard {
+    action: CommentSendAction,
+    recipient: Option<String>,
+    lines: Vec<LineComment>,
+    selections: Vec<SelectionCommentCheck>,
+    pictures: Vec<PictureCommentCheck>,
+}
+
+#[derive(Deserialize)]
+struct SelectionCommentCheck {
+    source: SelectionCommentSource,
+    recipient: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum SelectionCommentSource {
+    File {
+        path: String,
+        revision: String,
+    },
+    Sent {
+        id: String,
+    },
+    Managed {
+        workspace: String,
+        id: String,
+        revision: String,
+    },
+}
+
+#[derive(Deserialize)]
+struct PictureCommentCheck {
+    source: PictureCommentSource,
+    recipient: Option<String>,
+    digest: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum PictureCommentSource {
+    Step {
+        id: String,
+    },
+    Local {
+        path: String,
+    },
+    Working {
+        path: String,
+        revision: Option<String>,
+    },
+    Sent {
+        id: String,
+    },
+    Managed {
+        workspace: String,
+        id: String,
+        locator: String,
+    },
+}
 
 const MAX_FILE_PREVIEWS: usize = 128;
 const MAX_ARCHIVE_PREVIEWS: usize = 8;
@@ -390,6 +462,123 @@ impl Chats {
             ));
         }
         Ok(addressed)
+    }
+
+    pub(super) fn validate_comment_send(
+        &self,
+        chat_id: &str,
+        action: CommentSendAction,
+        recipient: Option<&str>,
+        guard: &CommentSendGuard,
+    ) -> Outcome<()> {
+        if action != guard.action {
+            return Err(comment_changed(
+                "The send action changed. Check the draft and try again.",
+            ));
+        }
+        if matches!(
+            action,
+            CommentSendAction::Queue | CommentSendAction::SubAgent
+        ) && !guard.pictures.is_empty()
+        {
+            return Err(comment_changed(
+                "Send the draft in the main Chat to share its picture comments.",
+            ));
+        }
+        let check_error = |error: ChatFailure| match error.code {
+            "failed" | "stale" | "gone" => comment_changed(error.message),
+            _ => error,
+        };
+        let generation = lock(&self.restore_state).generation;
+        let require_recipient = |expected: Option<&str>| {
+            if expected == guard.recipient.as_deref() {
+                Ok(())
+            } else {
+                Err(comment_changed(
+                    "The recipient changed. Remove the comment or address the original recipient.",
+                ))
+            }
+        };
+        if recipient.is_some() {
+            require_recipient(recipient)?;
+        }
+        for selection in &guard.selections {
+            require_recipient(selection.recipient.as_deref())?;
+            match &selection.source {
+                SelectionCommentSource::File { path, revision } => {
+                    self.check_file_comment_revision(chat_id, path, revision)
+                        .map_err(check_error)?;
+                }
+                SelectionCommentSource::Sent { id } => {
+                    self.attachment_preview(chat_id, id).map_err(check_error)?;
+                }
+                SelectionCommentSource::Managed {
+                    workspace,
+                    id,
+                    revision,
+                } => {
+                    self.check_managed_comment_source(workspace, id, revision)?;
+                }
+            }
+        }
+        for picture in &guard.pictures {
+            require_recipient(picture.recipient.as_deref())?;
+            let current = match &picture.source {
+                PictureCommentSource::Step { id } => {
+                    !self.read_step_picture(chat_id, id, true)?.is_empty()
+                }
+                PictureCommentSource::Local { path } => self
+                    .workspace()?
+                    .chat_local_image_has_digest(chat_id, Path::new(path), &picture.digest)
+                    .unwrap_or(false),
+                PictureCommentSource::Working {
+                    path,
+                    revision: Some(revision),
+                } => self
+                    .check_file_comment_revision(chat_id, path, revision)
+                    .is_ok(),
+                PictureCommentSource::Working { revision: None, .. } => false,
+                PictureCommentSource::Sent { id } => self.attachment_preview(chat_id, id).is_ok(),
+                PictureCommentSource::Managed {
+                    workspace,
+                    id,
+                    locator,
+                } => self
+                    .check_managed_comment_source(workspace, id, locator)
+                    .is_ok(),
+            };
+            if !current {
+                return Err(comment_changed(
+                    "A picture comment is unavailable or changed. Replace or remove its picture, then send again.",
+                ));
+            }
+        }
+        let addressed = self
+            .validate_line_comments(chat_id, &guard.lines, recipient.map(str::to_owned))
+            .map_err(check_error)?;
+        require_recipient(addressed.as_deref())?;
+        self.check_restore_generation(generation)?;
+        Ok(())
+    }
+
+    fn check_managed_comment_source(
+        &self,
+        workspace: &str,
+        id: &str,
+        locator: &str,
+    ) -> Outcome<()> {
+        let preview = self.workspace()?.attachment_viewer_preview(workspace, id);
+        if !preview.is_ok_and(|preview| {
+            matches!(
+                preview.status,
+                ticketd_core::PreviewStatus::Available | ticketd_core::PreviewStatus::Unsupported
+            ) && preview.attachment.locator == locator
+        }) {
+            return Err(comment_changed(
+                "The original File changed or is unavailable. Open it and add the comment again, or remove the comment.",
+            ));
+        }
+        Ok(())
     }
 
     fn comment_file_receipt(

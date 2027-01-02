@@ -24,9 +24,9 @@ use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
     Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
-    Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
-    Opened, Overview, OverviewCheck, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction,
-    Restored, Retention, UncertainDecision, close_action, quit_action,
+    CommentSendGuard, Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection,
+    LinkRef, NewChatInput, Opened, Overview, OverviewCheck, QueueEditSave, QueueEditStatus,
+    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
@@ -989,6 +989,7 @@ pub async fn chat_send(
     recipient: Option<String>,
     excluded: Option<Vec<String>>,
     notes: Option<Vec<String>>,
+    comment_guard: Option<CommentSendGuard>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -1008,6 +1009,7 @@ pub async fn chat_send(
             recipient.as_deref(),
             &excluded.unwrap_or_default(),
             &notes.unwrap_or_default(),
+            comment_guard,
         )
         .await
 }
@@ -1583,10 +1585,11 @@ pub async fn chat_send_sub_agent(
     chat_id: String,
     sub_agent: String,
     text: String,
+    comment_guard: Option<CommentSendGuard>,
 ) -> Outcome<()> {
     bridge
         .chats
-        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .send_sub_agent(&chat_id, &sub_agent, &text, comment_guard)
         .await
 }
 

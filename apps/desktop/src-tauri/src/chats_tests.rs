@@ -9678,6 +9678,60 @@ async fn chat_comment_verification_does_not_allocate_a_preview_or_renew_outside_
 }
 
 #[tokio::test]
+async fn chat_comment_changed_after_preflight_refuses_send_and_queue() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let name = "notes.txt";
+    let path = f.dir.path().join(name);
+    std::fs::write(&path, "first\nsecond\n").unwrap();
+    let preview = serde_json::to_value(f.chats.preview_local_file(&chat, name).unwrap()).unwrap();
+    let anchor = json!({
+        "lineText": "second",
+        "recipient": null,
+        "location": {
+            "source": { "kind": "file", "path": name },
+            "path": name,
+            "revision": preview["revision"],
+            "line": 2,
+            "side": "new"
+        }
+    });
+    let comments = [serde_json::from_value(anchor.clone()).unwrap()];
+    f.chats
+        .validate_line_comments(&chat, &comments, None)
+        .unwrap();
+    std::fs::write(&path, "first\nchanged\n").unwrap();
+
+    for (mode, action) in [(SendMode::Auto, "send"), (SendMode::Queue, "queue")] {
+        let guard = serde_json::from_value(json!({
+            "action": action, "recipient": null, "lines": [anchor.clone()],
+            "selections": [], "pictures": []
+        }))
+        .unwrap();
+        let error = f
+            .chats
+            .send_sharing(
+                &chat,
+                "Please check line 2.",
+                mode,
+                &[],
+                Vec::new(),
+                None,
+                None,
+                &[],
+                &[],
+                Some(guard),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "comment_changed");
+        assert!(error.message.contains("changed"));
+    }
+    let workspace = f.chats.workspace().unwrap();
+    assert!(workspace.chat_queue(&chat).unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt() {
     let f = Fixture::new().await;
     let id = f.chat().await;
@@ -11928,9 +11982,9 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         notes: Vec::new(),
     };
 
-    let created = f.chats.continue_with(send.clone()).await.unwrap();
+    let created = f.chats.continue_with(send.clone(), None).await.unwrap();
     settle().await;
-    let again = f.chats.continue_with(send).await.unwrap();
+    let again = f.chats.continue_with(send, None).await.unwrap();
     settle().await;
 
     assert_eq!(created.send_error, None);

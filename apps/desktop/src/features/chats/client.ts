@@ -14,6 +14,7 @@ import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
 import type { LineCommentAnchor } from "./comment-anchors";
+import type { CommentSendGuard } from "./prepare-comment-send";
 import type { ContextSection } from "@/lib/api/agent-requests";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
 import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
@@ -2025,7 +2026,10 @@ export interface ChatClient {
    * Asks an Agent on another Chat app, in a new Chat that continues `chat_id`.
    * `command_id` works as it does for {@link ChatClient.createChat}.
    */
-  continueChat?(input: ContinueChatInput): Promise<CreatedChat>;
+  continueChat?(
+    input: ContinueChatInput,
+    commentGuard?: CommentSendGuard,
+  ): Promise<CreatedChat>;
   /**
    * Starts the Agent assigned to a ticket, in a Chat of its own with the ticket
    * linked. One start is one Chat, so a repeat answers with it.
@@ -2062,6 +2066,7 @@ export interface ChatClient {
     excluded?: string[],
     /** Whiteboard notes that go with it, as they are now. */
     notes?: string[],
+    commentGuard?: CommentSendGuard,
   ): Promise<void>;
   /** Reuse the exact saved input and its attachments for the failed turn. */
   retryMessage?(
@@ -2098,6 +2103,7 @@ export interface ChatClient {
     recipient?: string,
     excluded?: string[],
     notes?: string[],
+    commentGuard?: CommentSendGuard,
   ): Promise<void>;
   /** The Chats outside the trash linked to one record. Refetch on `revision`. */
   linkedTo(link: LinkRef): Promise<ChatSummary[]>;
@@ -2146,7 +2152,12 @@ export interface ChatClient {
     offset?: number,
   ): Promise<BackgroundTaskOutput>;
   /** Sends directly to a loaded sub-agent whose capability confirms support. */
-  sendSubAgent(id: string, subAgent: string, text: string): Promise<void>;
+  sendSubAgent(
+    id: string,
+    subAgent: string,
+    text: string,
+    commentGuard?: CommentSendGuard,
+  ): Promise<void>;
   /** Rejects with a `stale` ChatError unless the request is the live one. */
   answer(id: string, requestId: string, answer: RequestAnswer): Promise<void>;
   /** The person's decision about a submission that may or may not have arrived. */

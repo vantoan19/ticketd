@@ -44,6 +44,7 @@ mod advice;
 pub(crate) use advice::tend_advice;
 mod file_previews;
 pub(crate) use file_previews::{ChatFilePreview, PickedFilePreview};
+pub(crate) use file_previews::{CommentSendAction, CommentSendGuard};
 mod design_answerers;
 pub use design_answerers::DesignAnswerersView;
 mod participation;
@@ -156,6 +157,14 @@ pub(super) fn failed(message: impl Into<String>) -> ChatFailure {
 fn stale(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "stale",
+        message: message.into(),
+        prepared_worktree: None,
+    }
+}
+
+fn comment_changed(message: impl Into<String>) -> ChatFailure {
+    ChatFailure {
+        code: "comment_changed",
         message: message.into(),
         prepared_worktree: None,
     }
@@ -4479,6 +4488,7 @@ impl Chats {
                 chat_id: earlier_chat_id,
                 agent_id,
                 excluded,
+                ..
             }) => workspace.begin_chat_follow_up(
                 first,
                 chat_id,
@@ -4833,6 +4843,20 @@ impl Chats {
         let first_for_create = first.clone();
         let today_for_create = today.clone();
         let (chat, attachments, message, folder_error) = blocking(move || -> Outcome<_> {
+            if let Some(participation::Follows::Chat {
+                chat_id,
+                agent_id,
+                comment_guard: Some(guard),
+                ..
+            }) = &follows
+            {
+                chats.validate_comment_send(
+                    chat_id,
+                    CommentSendAction::Continue,
+                    Some(agent_id),
+                    guard,
+                )?;
+            }
             let bindings = PostCreateBindings {
                 first: &first_for_create,
                 home,
@@ -6486,6 +6510,7 @@ impl Chats {
             recipient,
             excluded,
             &[],
+            None,
         )
         .await
     }
@@ -6504,7 +6529,12 @@ impl Chats {
         recipient: Option<&str>,
         excluded: &[String],
         notes: &[String],
+        comment_guard: Option<CommentSendGuard>,
     ) -> Outcome<()> {
+        let action = match mode {
+            SendMode::Auto => CommentSendAction::Send,
+            SendMode::Queue | SendMode::AfterTurn => CommentSendAction::Queue,
+        };
         let prepared = recipient.is_some() || !excluded.is_empty() || !notes.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
@@ -6529,6 +6559,18 @@ impl Chats {
                 // Core checks that limit in the transaction for a new edit.
                 let attachments =
                     Self::decode_message_attachments(&text_owned, files, MAX_BACKUP_FILE_BYTES)?;
+                if let Some(guard) = &comment_guard
+                    && !chats
+                        .workspace()?
+                        .chat_queue_edit_saved(&chat_id_owned, &command_id_for_task)?
+                {
+                    chats.validate_comment_send(
+                        &chat_id_owned,
+                        action,
+                        recipient_owned.as_deref(),
+                        guard,
+                    )?;
+                }
                 let mut workspace = chats.workspace()?;
                 if prepared {
                     workspace.prepare_chat_input(
@@ -6580,7 +6622,7 @@ impl Chats {
             return Ok(());
         }
 
-        if files.is_empty() && !prepared && links.is_empty() {
+        if files.is_empty() && !prepared && links.is_empty() && comment_guard.is_none() {
             return self.send(chat_id, text, mode).await;
         }
         let chats = Arc::clone(self);
@@ -6591,18 +6633,26 @@ impl Chats {
         let notes_owned = notes.to_vec();
         let (host, attachments, command_id) = blocking(move || -> Outcome<_> {
             let host = chats.host()?;
-            if files.is_empty() && !prepared {
+            if files.is_empty() && !prepared && comment_guard.is_none() {
                 let attachments = Self::decode_message_attachments(&text_owned, files, 0)?;
                 return Ok((host, attachments, None));
             }
-            let mut workspace = chats.workspace()?;
             let limit = if files.is_empty() {
                 0
             } else {
-                workspace.attachment_upload_limit()?
+                chats.workspace()?.attachment_upload_limit()?
             };
             let attachments = Self::decode_message_attachments(&text_owned, files, limit)?;
+            if let Some(guard) = &comment_guard {
+                chats.validate_comment_send(
+                    &chat_id_owned,
+                    action,
+                    recipient_owned.as_deref(),
+                    guard,
+                )?;
+            }
             let command_id = if prepared {
+                let mut workspace = chats.workspace()?;
                 let command_id = uuid::Uuid::new_v4().to_string();
                 workspace.prepare_chat_input(
                     &command_id,
@@ -6963,13 +7013,26 @@ impl Chats {
         chat_id: &str,
         sub_agent: &str,
         text: &str,
+        comment_guard: Option<CommentSendGuard>,
     ) -> Outcome<()> {
         text_argument(text, "The message")?;
-        Ok(self
-            .host_async()
-            .await?
-            .send_sub_agent(chat_id, sub_agent, text)
-            .await?)
+        let host = self.host_async().await?;
+        if let Some(guard) = comment_guard {
+            let chats = Arc::clone(self);
+            let chat_id = chat_id.to_owned();
+            let sub_agent = sub_agent.to_owned();
+            blocking(move || {
+                chats.validate_comment_send(
+                    &chat_id,
+                    CommentSendAction::SubAgent,
+                    Some(&sub_agent),
+                    &guard,
+                )
+            })
+            .await
+            .map_err(|error| failed(error.to_string()))??;
+        }
+        Ok(host.send_sub_agent(chat_id, sub_agent, text).await?)
     }
 
     /// The Chat's task `task_id` (`BackgroundTaskView::id`) and its harness.

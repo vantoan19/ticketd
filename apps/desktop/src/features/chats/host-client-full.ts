@@ -463,6 +463,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       recipient,
       excluded,
       notes,
+      commentGuard,
     ) =>
       run("chat_send", {
         chatId: id,
@@ -474,11 +475,14 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
+        ...(commentGuard && { commentGuard }),
       }),
     agents: async (chatId) =>
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
-    continueChat: async (input) =>
-      createdChatSchema.parse(await call("chat_continue", { input })),
+    continueChat: async (input, commentGuard) =>
+      createdChatSchema.parse(
+        await call("chat_continue", { input, ...(commentGuard && { commentGuard }) }),
+      ),
     startTicketAgent: async (input) =>
       createdChatSchema.parse(await call("chat_start_on_ticket", { input })),
     previewContext: async ({
@@ -565,6 +569,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       recipient,
       excluded,
       notes,
+      commentGuard,
     ) =>
       run("chat_send", {
         chatId: id,
@@ -576,6 +581,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         ...(recipient && { recipient }),
         ...(excluded?.length && { excluded }),
         ...(notes?.length && { notes }),
+        ...(commentGuard && { commentGuard }),
       }),
     sharedNotes: async (chatId) =>
       z
@@ -655,8 +661,13 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
           offset: offset ?? null,
         }),
       ),
-    sendSubAgent: (id, subAgent, text) =>
-      run("chat_send_sub_agent", { chatId: id, subAgent, text }),
+    sendSubAgent: (id, subAgent, text, commentGuard) =>
+      run("chat_send_sub_agent", {
+        chatId: id,
+        subAgent,
+        text,
+        ...(commentGuard && { commentGuard }),
+      }),
     answer: (id, requestId, answer) =>
       run("chat_answer", { chatId: id, requestId, answer }),
     resolveUncertain: (id, messageId, decision) =>

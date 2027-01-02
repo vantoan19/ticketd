@@ -879,6 +879,19 @@ impl Workspace {
         local_image(&bytes).ok_or_else(|| invalid("This file is not a supported image."))
     }
 
+    /// Recheck the same scoped image representation used for the comment preview.
+    pub fn chat_local_image_has_digest(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        digest: &str,
+    ) -> Result<bool, Error> {
+        use sha2::{Digest, Sha256};
+
+        let url = self.chat_read_local_image(chat_id, path)?;
+        Ok(format!("{:x}", Sha256::digest(url.as_bytes())) == digest)
+    }
+
     pub fn chat_has_local_file(&self, chat_id: &str, path: &Path) -> Result<bool, Error> {
         Ok(self.chat_local_file_presence(chat_id, path)? == Some(true))
     }

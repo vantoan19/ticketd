@@ -111,6 +111,7 @@ export type ReportedFailureCode = FailureCode | "unrecognized";
 
 export const chatFailureCodes = [
   "stale",
+  "comment_changed",
   "gone",
   "not_regular_file",
   "log_changed",

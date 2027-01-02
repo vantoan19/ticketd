@@ -1907,7 +1907,9 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
 test("maximized FloatingComposerPill renders quotes, focuses floating input instead of inert main composer, and removes or sends quotes", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
-  const sendSpy = vi.spyOn(client, "send");
+  const sendSpy = vi.spyOn(client, "send").mockRejectedValueOnce(
+    new ChatError("comment_changed", "The file changed while preparing to send. Open it and add the comment again."),
+  );
   await openChat("Inspector conversation", 1600);
 
   const mainPane = document.querySelector(
@@ -1948,16 +1950,33 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
   expect(within(pill).queryByRole("list", { name: "Quotes" })).toBeNull();
 
   await user.click(gutter2);
+  await user.type(
+    within(inspector).getByRole("textbox", {
+      name: "Review comment for line 2",
+    }),
+    "Handle pragma errors.",
+  );
   await user.click(
-    within(inspector).getByRole("button", { name: "Quote in composer" }),
+    within(inspector).getByRole("button", { name: "Add to chat" }),
   );
   expect(document.activeElement).toBe(pillBox);
   await user.keyboard("Look at line 2");
   await user.click(within(pill).getByRole("button", { name: "Send" }));
 
-  await waitFor(() => {
-    expect(sendSpy).toHaveBeenCalledTimes(1);
+  await screen.findAllByText(/The file changed while preparing to send/);
+  expect(within(pill).getByText("Handle pragma errors.")).toBeTruthy();
+  expect(pillBox.value).toBe("Look at line 2");
+  expect(sendSpy.mock.calls[0]?.[8]).toMatchObject({
+    action: "send",
+    recipient: null,
+    lines: [
+      expect.objectContaining({
+        location: expect.objectContaining({ path: "src/storage.rs", line: 2 }),
+      }),
+    ],
   });
+  await user.click(within(pill).getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(2));
   expect(sendSpy.mock.calls[0]?.[1]).toContain("src/storage.rs:2");
   expect(sendSpy.mock.calls[0]?.[1]).toContain("Look at line 2");
 });

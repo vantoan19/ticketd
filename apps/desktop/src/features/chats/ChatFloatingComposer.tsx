@@ -18,6 +18,7 @@ import { ComposerControls } from "@/features/chats/ComposerControls";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { liveTasks } from "@/features/chats/background-tasks";
 import {
+  ChatError,
   useChatClient,
   type ChatSnapshot,
   type LinkRef,
@@ -197,7 +198,9 @@ export function FloatingComposerPill({
       } catch (reason: unknown) {
         setLocalFailure(
           chatFailure(reason, name, retry, {
-            readable: reason instanceof LineCommentSendError,
+            readable:
+              reason instanceof LineCommentSendError ||
+              (reason instanceof ChatError && reason.code === "comment_changed"),
           }),
         );
         throw reason;
@@ -215,7 +218,7 @@ export function FloatingComposerPill({
       recipient?: string,
     ): Promise<SaveResult> => {
       const submittedRecipient = draft.snapshot().recipient?.id;
-      const { attachments, verifiedRecipient } = await prepareCommentSend(
+      const { attachments, verifiedRecipient, commentGuard } = await prepareCommentSend(
         client,
         chat.id,
         quotes,
@@ -231,7 +234,19 @@ export function FloatingComposerPill({
       );
       const outgoingText = quotedMessage(quotes, text);
       const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
-      if (verifiedRecipient) {
+      if (commentGuard) {
+        await client[action](
+          chat.id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          undefined,
+          verifiedRecipient,
+          undefined,
+          undefined,
+          commentGuard,
+        );
+      } else if (verifiedRecipient) {
         await client[action](
           chat.id,
           outgoingText,
