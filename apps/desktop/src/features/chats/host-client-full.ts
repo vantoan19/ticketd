@@ -746,6 +746,8 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       localFilePreviewSchema.parse(
         await call("chat_preview_local_file", { chatId: id, path }),
       ),
+    checkFileCommentRevision: (chatId, path, revision) =>
+      run("chat_check_file_comment_revision", { chatId, path, revision }),
     validateLineComments: async (chatId, comments, recipient) =>
       z
         .string()

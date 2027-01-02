@@ -35,6 +35,20 @@ const NOT_TEXT = new Set(["STYLE", "SCRIPT", "NOSCRIPT", "TEMPLATE", "TITLE"]);
 const CSS_REMOTE = /@import|url\(\s*(?!["']?\s*(?:data:|#))/i;
 const LOCAL_URL = /^\s*(?:data:|#|about:blank\s*$)/i;
 
+export function reportWords(source: string) {
+  const { root } = parseMarkup(source, true);
+  for (const node of root.querySelectorAll(
+    "head, script, style, noscript, template, title, [hidden], [aria-hidden='true']",
+  ))
+    node.remove();
+  for (const node of root.querySelectorAll(
+    "br, p, h1, h2, h3, h4, h5, h6, li, tr, div",
+  ))
+    node.after("\n");
+  for (const node of root.querySelectorAll("td, th")) node.after(" ");
+  return root.textContent ?? "";
+}
+
 function external(value: string | null): boolean {
   return value !== null && value.trim() !== "" && !LOCAL_URL.test(value);
 }

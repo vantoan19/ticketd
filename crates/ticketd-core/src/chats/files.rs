@@ -25,6 +25,16 @@ mod refresh;
 pub use log_page::ChatLogPage;
 pub use recording::ChatRecording;
 pub(super) use refresh::read_line_comment_file;
+
+/// Read the revision of a scoped file, or recheck an already authorized receipt.
+pub fn chat_file_comment_revision(
+    folder: &Path,
+    path: &Path,
+    receipt: Option<&ChatFilePreviewReceipt>,
+) -> Result<Option<String>, Error> {
+    refresh::read_comment_file(folder, path, receipt)
+        .map(|read| read.map(|(source, _)| source.comment_revision()))
+}
 pub use refresh::{
     ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
     preview_local_chat_file_with_refresh,

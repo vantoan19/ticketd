@@ -1,14 +1,21 @@
 import { Fragment } from "react";
-import type { WordInline, WordPageData } from "./word-page-data";
+import {
+  wordPageText,
+  type WordInline,
+  type WordPageData,
+} from "./word-page-data";
+import { WordsReview, type WordSelection } from "./WordsReview";
 
 const paragraphTags = ["p", "h1", "h2", "h3", "h4", "h5", "h6"] as const;
 
 export function WordPage({
   title,
   page,
+  onWordComment,
 }: {
   title: string;
   page: WordPageData;
+  onWordComment?: ((words: WordSelection) => void) | undefined;
 }) {
   function render(content: WordInline[]) {
     return content.map((part, index) => (
@@ -33,6 +40,13 @@ export function WordPage({
       aria-label={title}
       tabIndex={0}
     >
+      {onWordComment && (
+        <WordsReview
+          label={`Words in ${title}`}
+          read={() => wordPageText(page)}
+          onComment={onWordComment}
+        />
+      )}
       <div className="markdown-document whitespace-pre-wrap">
         {page.blocks.map((block, index) => {
           switch (block.kind) {

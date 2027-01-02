@@ -35,3 +35,20 @@ export const wordPageSchema = z.object({
 export type WordPageData = z.infer<typeof wordPageSchema>;
 
 export type WordInline = z.infer<typeof wordInlineSchema>;
+
+export function wordPageText({ blocks }: WordPageData) {
+  const inline = (parts: WordInline[]) =>
+    parts.map((part) => (part.kind === "text" ? part.text : "")).join("");
+  return blocks
+    .map((block) => {
+      switch (block.kind) {
+        case "paragraph":
+          return inline(block.content);
+        case "list":
+          return block.items.map(inline).join("\n");
+        case "table":
+          return block.rows.map((row) => row.map(inline).join("\t")).join("\n");
+      }
+    })
+    .join("\n");
+}

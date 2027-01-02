@@ -2224,6 +2224,11 @@ export interface ChatClient {
   ): Promise<PictureComparison>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  checkFileCommentRevision(
+    chatId: string,
+    path: string,
+    revision: string,
+  ): Promise<void>;
   validateLineComments(
     chatId: string,
     comments: LineCommentAnchor[],

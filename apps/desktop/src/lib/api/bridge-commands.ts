@@ -173,6 +173,7 @@ export type BridgeCommand =
   | "chat_capture_dropped_file"
   | "chat_change_setting"
   | "chat_check_again"
+  | "chat_check_file_comment_revision"
   | "chat_check_queue_edits"
   | "chat_close"
   | "chat_close_file_preview"

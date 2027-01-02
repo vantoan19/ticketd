@@ -59,12 +59,21 @@ import { useHistoricalPreview } from "@/features/attachments/use-historical-prev
 import { Media, PreviewStage } from "@/features/attachments/PreviewStage";
 import { StaticHtmlStage } from "@/features/attachments/StaticHtmlStage";
 import { WordPage } from "@/features/attachments/WordPage";
+import {
+  WordsReview,
+  type WordSelection,
+} from "@/features/attachments/WordsReview";
+import { reportWords } from "@/features/attachments/html-report";
 import { SvgStage } from "@/features/attachments/SvgStage";
 import {
   TextStage,
   type TextLineActions,
 } from "@/features/attachments/TextStage";
 import { useLineCommentRows } from "./line-comment-rows";
+import {
+  useSelectionComments,
+  type OnSelectionComment,
+} from "./SelectionComments";
 import { formatSize } from "@/features/attachments/format-size";
 import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import {
@@ -473,6 +482,7 @@ function SnapshotStage({
   workingFile,
   editedLines,
   lineActions,
+  onSelectionComment,
   showEarlier,
   newerLines,
 }: {
@@ -490,6 +500,7 @@ function SnapshotStage({
   workingFile?: boolean | undefined;
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
+  onSelectionComment?: OnSelectionComment | undefined;
   showEarlier?: ReactNode;
   newerLines?: boolean | undefined;
 }) {
@@ -541,7 +552,16 @@ function SnapshotStage({
       case "svg":
         return <SvgStage {...input} content={preview.text} onError={onError} />;
       case "pdf":
-        return <PdfStage {...input} content={preview.bytes} />;
+        return (
+          <PdfStage
+            {...input}
+            content={preview.bytes}
+            onWordComment={
+              onSelectionComment &&
+              ((page, words) => commentOnWords(onSelectionComment, words, page))
+            }
+          />
+        );
       case "html":
         return (
           <StaticHtmlStage
@@ -556,7 +576,11 @@ function SnapshotStage({
       case "spreadsheet":
         return preview.content.kind === "workbook" &&
           preview.content.sheets.length ? (
-          <Sheets name={title} sheets={preview.content.sheets} />
+          <Sheets
+            name={title}
+            sheets={preview.content.sheets}
+            onComment={sheetComment(onSelectionComment)}
+          />
         ) : (
           unusable(
             preview.content.kind === "unreadable"
@@ -571,7 +595,13 @@ function SnapshotStage({
           unusable(preview.content.reason)
         );
       case "word":
-        return <WordPage title={title} page={preview.page} />;
+        return (
+          <WordPage
+            title={title}
+            page={preview.page}
+            onWordComment={wordsComment(onSelectionComment)}
+          />
+        );
       case "archive":
         return unusable("Open the ZIP to view its entries.");
       case "unreadable":
@@ -601,6 +631,7 @@ function SnapshotStage({
             views={views}
             editedLines={editedLines}
             lineActions={lineActions}
+            onCellComment={sheetComment(onSelectionComment)}
             showEarlier={showEarlier}
             newerLines={newerLines}
           />
@@ -631,11 +662,44 @@ function SnapshotStage({
           : undefined
       }
     >
+      {onSelectionComment && preview.kind === "html" && !quickLook && (
+        <WordsReview
+          label={`Words in ${title}`}
+          read={() => reportWords(preview.text)}
+          onComment={(words) => commentOnWords(onSelectionComment, words)}
+        />
+      )}
       <div className="attachment-preview-canvas">{body()}</div>
       {preview.kind === "html" && views && (
         <ViewBar label="View">{views}</ViewBar>
       )}
     </div>
+  );
+}
+
+function sheetComment(onComment: OnSelectionComment | undefined) {
+  return (
+    onComment &&
+    ((sheet: string, range: string) =>
+      onComment({ kind: "cells", sheet, range }, `Comment on ${range}`))
+  );
+}
+
+function commentOnWords(
+  onComment: OnSelectionComment,
+  { start, end, excerpt }: WordSelection,
+  page: number | null = null,
+) {
+  onComment(
+    { kind: "words", page, start, end },
+    "Comment on selected words",
+    excerpt,
+  );
+}
+
+function wordsComment(onComment: OnSelectionComment | undefined) {
+  return (
+    onComment && ((words: WordSelection) => commentOnWords(onComment, words))
   );
 }
 
@@ -674,15 +738,28 @@ function SaveChatFile({
 function SentStage({
   chatId,
   tab,
+  canReview,
+  onShowDraft,
   quickLook,
   readingPosition,
 }: {
   chatId: string;
   tab: Extract<OwnerTab, { kind: "sent" }>;
+  canReview: boolean;
+  onShowDraft?: (() => void) | undefined;
   quickLook?: boolean | undefined;
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   const client = useChatClient();
+  const selections = useSelectionComments(
+    canReview ? chatId : undefined,
+    {
+      kind: "sent",
+      id: tab.file.id,
+      name: tab.file.name || tab.title,
+    },
+    onShowDraft,
+  );
   const read = useCallback(
     () => client.attachmentPreview(chatId, tab.file.id),
     [client, chatId, tab.file.id],
@@ -703,6 +780,7 @@ function SentStage({
         </>
       }
     >
+      {selections.form}
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (
@@ -724,6 +802,7 @@ function SentStage({
           }
           attempt={attempt}
           retry={retry}
+          onSelectionComment={selections.select}
           quickLook={quickLook}
           readingPosition={readingPosition}
         />
@@ -1200,6 +1279,7 @@ function WorkingFilePreview({
   active,
   items,
   onShowDraft,
+  canReview,
   comments,
 }: WorkingFileStageProps & {
   comments: ReturnType<typeof useLineCommentRows>;
@@ -1230,6 +1310,11 @@ function WorkingFilePreview({
   );
   const file = result && "value" in result ? result.value : undefined;
   const revision = file?.revision;
+  const selections = useSelectionComments(
+    canReview ? chatId : undefined,
+    revision ? { kind: "file", path, revision } : undefined,
+    onShowDraft,
+  );
   const lineActions =
     comments && revision
       ? {
@@ -1478,6 +1563,7 @@ function WorkingFilePreview({
         </>
       }
     >
+      {selections.form}
       {openFailure && <FailureState size="inline" failure={openFailure} />}
       {comments?.detached((source) =>
         source.kind === "file" && source.path === path ? revision : undefined,
@@ -1554,7 +1640,12 @@ function WorkingFilePreview({
           )}
         </FileUnavailable>
       ) : result.value.kind === "word" ? (
-        <WordPage title={title} page={result.value.page} />
+        <WordPage
+          key={revision}
+          title={title}
+          page={result.value.page}
+          onWordComment={wordsComment(selections.select)}
+        />
       ) : result.value.kind === "archive" ? (
         <WorkingArchiveStage
           key={result.value.archive_id}
@@ -1565,7 +1656,12 @@ function WorkingFilePreview({
       ) : result.value.kind === "spreadsheet" ? (
         result.value.content.kind === "workbook" &&
         result.value.content.sheets.length > 0 ? (
-          <Sheets name={title} sheets={result.value.content.sheets} />
+          <Sheets
+            key={revision}
+            name={title}
+            sheets={result.value.content.sheets}
+            onComment={sheetComment(selections.select)}
+          />
         ) : (
           <FileUnavailable>
             {result.value.content.kind === "unreadable"
@@ -1635,6 +1731,11 @@ function WorkingFilePreview({
         </div>
       ) : (
         <SnapshotStage
+          key={
+            result.value.kind === "html" || result.value.kind === "pdf"
+              ? revision
+              : undefined
+          }
           title={title}
           preview={
             result.value.kind === "csv" ||
@@ -1646,6 +1747,7 @@ function WorkingFilePreview({
           retry={retry}
           lineJump={lineJump}
           lineActions={lineActions}
+          onSelectionComment={selections.select}
           language={languageOf(path)}
           views={views}
           workingFile
@@ -2138,6 +2240,8 @@ export const ChatFileStage = memo(function ChatFileStage({
         <SentStage
           key={tab.key}
           chatId={chatId}
+          canReview={canReview}
+          onShowDraft={onShowDraft}
           tab={tab}
           quickLook={quickLook}
           readingPosition={readingPosition}

@@ -465,9 +465,10 @@ pub use chats::{
     ReviewHandoff, ReviewHandoffUnavailable, RewrittenNote, SCRATCHPAD_VARIABLE, SelectedChatFile,
     SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
     TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
-    UnusedStartPicks, ZipPreviewEntry, checked_chat_file, preview_clicked_chat_file,
-    preview_clicked_chat_file_with_refresh, preview_heic, preview_local_chat_file_with_refresh,
-    preview_picked_file, read_zip_entry, read_zip_listing, recorded_diffs, sub_agent_title,
+    UnusedStartPicks, ZipPreviewEntry, chat_file_comment_revision, checked_chat_file,
+    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh, preview_heic,
+    preview_local_chat_file_with_refresh, preview_picked_file, read_zip_entry, read_zip_listing,
+    recorded_diffs, sub_agent_title,
 };
 pub use chats::{ChatGitComparison, ChatRecording, GitChanges, GitComparisonScope};
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};

@@ -1229,6 +1229,18 @@ pub fn chat_validate_line_comments(
 }
 
 #[tauri::command]
+pub fn chat_check_file_comment_revision(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    revision: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .check_file_comment_revision(&chat_id, &path, &revision)
+}
+
+#[tauri::command]
 pub fn chat_list_step_pictures(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2345,6 +2357,7 @@ command_family![
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,
     chat_validate_line_comments: blocking,
+    chat_check_file_comment_revision: blocking,
     chat_preview_clicked_file: blocking,
     pick_file_preview: blocking,
     chat_refresh_file: blocking,
