@@ -55,8 +55,11 @@ export function StepSettings({
   who,
   disclosure,
   deleteLabel = "Delete status",
+  about,
 }: {
   deleteLabel?: string;
+  /** What happens here, for a step that can say it. */
+  about?: { value: string; onSave: (about: string) => void };
   starts: ReactNode;
   outcomes?: ReactNode;
   who?: ReactNode;
@@ -113,6 +116,25 @@ export function StepSettings({
           </span>
         )}
       </label>
+      {about && (
+        <label className="flow-panel-section">
+          <span>Description</span>
+          <Input
+            key={about.value}
+            defaultValue={about.value}
+            placeholder="What happens here?"
+            maxLength={80}
+            onBlur={(event) => {
+              const next = event.currentTarget.value.trim();
+              if (next !== about.value) about.onSave(next);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                event.currentTarget.blur();
+            }}
+          />
+        </label>
+      )}
       <div className="flow-panel-section">
         <span id={`${id}-kind`}>Kind</span>
         <RadioGroup.Root
@@ -194,6 +216,7 @@ export function StepSettings({
   );
   return (
     <>
+      {about?.value && <p className="flow-panel-note">{about.value}</p>}
       {disclosure ? (
         <Disclosure
           iconSize={12}

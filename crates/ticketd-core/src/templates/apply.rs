@@ -11,7 +11,8 @@ use crate::{
 };
 
 use super::{
-    Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal, topics,
+    Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, agents, plan, refusal,
+    topics,
 };
 
 const APPLY: &str = "use_template";
@@ -33,6 +34,7 @@ struct Undo {
     guide: Option<String>,
     #[serde(default)]
     topics: Vec<topics::Filled>,
+    agents: Vec<agents::Brought>,
 }
 
 /// The types this template added to the places of a field that was already here.
@@ -88,6 +90,10 @@ pub(super) fn use_template(
             message: undo
                 .is_none()
                 .then(|| "All available parts are already there.".into()),
+            workflows: undo
+                .as_ref()
+                .map(|undo| undo.workflows.iter().map(|(id, _)| id.clone()).collect())
+                .unwrap_or_default(),
             preview,
         });
         let receipt = Receipt { result, undo };
@@ -108,6 +114,11 @@ fn apply_plan(
         ..Undo::default()
     };
     let project = undo.project.as_deref();
+    let mut added_agents = Vec::new();
+    for agent in plan.new_agents {
+        added_agents.push(agent.id.clone());
+        agents::create(workspace, agent)?;
+    }
     if let Some(setup) = plan.setup {
         let applied = workflows::write_template_setup(&workspace.connection, setup, &plan.moves)?;
         undo.setup = Some(applied.change);
@@ -198,6 +209,9 @@ fn apply_plan(
     }
     for fill in plan.topics {
         undo.topics.push(topics::fill(workspace, project, fill)?);
+    }
+    for id in added_agents {
+        undo.agents.push(agents::brought(workspace, &id)?);
     }
     undo.history_head = workspace.connection.query_row(
         "SELECT COALESCE(MAX(number), 0) FROM ticket_history",
@@ -367,7 +381,7 @@ pub(super) fn undo_template(
     })
 }
 
-fn in_use(name: &str) -> Error {
+pub(super) fn in_use(name: &str) -> Error {
     refusal(format!(
         "{name:?} was used or changed since the template was added. Nothing was undone."
     ))
@@ -416,7 +430,17 @@ fn verify_undo(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
     verify_workflows(workspace, undo, &automations)?;
     verify_fields(workspace, undo)?;
     verify_tags(workspace, undo, &automations)?;
-    verify_instructions(workspace, undo)
+    verify_instructions(workspace, undo)?;
+    let own = |parts: &'_ [(String, String)]| -> BTreeSet<String> {
+        parts.iter().map(|(id, _)| id.clone()).collect()
+    };
+    let (types, workflows) = (own(&undo.types), own(&undo.workflows));
+    agents::verify_undo(
+        workspace,
+        &undo.agents,
+        &types.iter().map(String::as_str).collect(),
+        &workflows.iter().map(String::as_str).collect(),
+    )
 }
 
 fn verify_workflows(
@@ -604,5 +628,7 @@ fn remove_parts(workspace: &mut Workspace, undo: Undo) -> Result<(), Error> {
     if let Some(setup) = undo.setup {
         workspace.undo_template_setup(&setup)?;
     }
+    // Last: until here the template's own types and steps still name them.
+    agents::remove(workspace, &undo.agents)?;
     Ok(())
 }

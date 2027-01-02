@@ -98,6 +98,8 @@ function plainCause(
     case "disk_nearly_full":
     case "chat_handover_pending":
       return sentence(message);
+    // The core words a template's refusals for people.
+    case "template":
     case "project_source_host_mismatch":
     case "project_checkout_required":
     case "worktree_selection_required":

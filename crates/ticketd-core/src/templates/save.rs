@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    Template,
+    Template, agents,
     file::{
         NamedValues, TemplateAccess, TemplateAgent, TemplateField, TemplateInstruction,
         TemplatePerson, TemplateStart, TemplateStep, TemplateStepAgent, TemplateTag, TemplateType,
@@ -151,7 +151,7 @@ fn workflow(
                 start: start == Some(index),
                 default: step.default,
                 color: Some(step.color),
-                about: None,
+                about: some(&step.about),
                 who,
                 always_asks: step.always_asks.then_some(true),
                 only_outcomes: step.only_outcomes,
@@ -413,6 +413,22 @@ impl Workspace {
             })
             .collect();
 
+        let template_agents: Vec<TemplateAgent> = template_agents;
+        // The services the Agents and their steps are told about.
+        let works_with = agents::named_services(
+            template_agents
+                .iter()
+                .map(|agent| agent.instructions.as_str())
+                .chain(
+                    workflows
+                        .iter()
+                        .flat_map(|workflow| &workflow.steps)
+                        .filter_map(|step| match &step.who {
+                            Some(TemplateWho::Agent(who)) => who.says.as_deref(),
+                            _ => None,
+                        }),
+                ),
+        );
         let template = Template {
             ticketd: "template".into(),
             format: 1,
@@ -441,7 +457,7 @@ impl Workspace {
                 })
                 .collect(),
             tags,
-            works_with: Vec::new(),
+            works_with,
             instructions,
             agents: template_agents,
             examples: Vec::new(),

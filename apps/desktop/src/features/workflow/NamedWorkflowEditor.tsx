@@ -665,6 +665,10 @@ export function NamedWorkflowEditor({
                 }
                 onChange={(entries) => patch(item, entries)}
                 onDelete={() => remove(item)}
+                about={{
+                  value: item.about ?? "",
+                  onSave: (about) => patch(item, { about }),
+                }}
                 who={
                   <StepWhoSettings
                     key={item.key}
