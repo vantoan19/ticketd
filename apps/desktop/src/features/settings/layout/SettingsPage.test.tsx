@@ -9,7 +9,7 @@ import {
 import { Settings } from "lucide-react";
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { Button } from "@/components/ui/button";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { SettingsSection } from "@/features/settings/layout/SettingsSection";
@@ -171,4 +171,30 @@ test("a dialog from elsewhere leaves the focus it drops alone", async () => {
   outside.remove();
   await new Promise((resolve) => setTimeout(resolve, 120));
   expect(document.activeElement).toBe(document.body);
+});
+
+test("pending focus repair skips a Settings page detached during teardown", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+
+  const { container } = render(<Flow marked={false} />);
+  const heading = screen.getByRole("heading", { level: 1, name: "Flow" });
+  const focus = vi.spyOn(heading, "focus");
+  onTestFinished(() => focus.mockRestore());
+  screen.getByRole("button", { name: "Continue" }).focus();
+
+  // Deliver the portal-removal notification while the page is still present.
+  const portal = document.createElement("div");
+  document.body.append(portal);
+  portal.remove();
+  await Promise.resolve();
+
+  container.remove();
+  await vi.runAllTimersAsync();
+
+  expect(focus).not.toHaveBeenCalled();
 });
