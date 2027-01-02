@@ -240,6 +240,7 @@ export function bridgeDefault(
     case "workflow_setup":
       return { ticket_types: [] };
     case "template_library":
+    case "saved_templates":
       return [];
     case "send_back_destination":
       return "In progress";

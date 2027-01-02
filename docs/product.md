@@ -62,6 +62,10 @@ keep them; the search can miss some, so the file can be read first. Saved and
 kept templates stay on their computer and are part of a backup. Agents can save
 a draft, never add a template.
 
+On the Templates page a person saves their setup, opens or drops a file somebody
+sent, and finds their own templates under Yours, to share as a file or delete.
+Opening a file adds nothing.
+
 ### Reviewing a Plan once
 
 Every Plan starts ticket by ticket. In a Plan reviewed once at the end, an Agent's passed check takes a ticket past your review, unless newer work was linked since the check began or the review says "Always ask me, also in a Plan". One report covers the whole Plan and counts for the tickets it saw. Accepting it records your decision for that version and changes no ticket. The Plan says "Changed after you accepted" when a ticket opens or newer work is linked. Only a person chooses, accepts, or puts an existing ticket into such a Plan. The report's Agent cannot start yet, so the app does not offer the choice.
