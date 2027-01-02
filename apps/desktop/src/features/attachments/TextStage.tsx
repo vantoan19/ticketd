@@ -19,6 +19,7 @@ import {
 } from "react";
 import { TextWrap } from "@/lib/icons";
 import { CsvSheet } from "./CsvSheet";
+import { Sheets } from "@/features/artifacts/sheet/Sheets";
 import { parseCsv } from "./csv-table";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
@@ -37,6 +38,10 @@ import { setPreference, usePreferences } from "@/lib/preferences";
 import { formatSize } from "./format-size";
 import type { StageKeys } from "./PdfStage";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import {
+  highlightedCode,
+  useSyntaxHighlighting,
+} from "@/features/markdown/use-syntax-highlighting";
 import {
   BLOCK_LINES,
   HANG,
@@ -57,10 +62,26 @@ import {
   type SearchIndex,
 } from "./text-lines";
 
-type Scope = { total_bytes: number; shown_bytes: number; partial: boolean };
+type Scope = {
+  total_bytes: number;
+  shown_bytes: number;
+  partial: boolean;
+  logStart?: number;
+};
 type Loaded =
-  | { key: string; index: SearchIndex; dropped: number; firstLine: number }
+  | {
+      key: string;
+      index: SearchIndex;
+      dropped: number;
+      firstLine: number;
+      scope: Scope;
+    }
   | { key: string; failure: FailureDescription };
+
+export type TextLineActions = {
+  action: (line: number, text: string) => ReactNode;
+  editor: (line: number, text: string) => ReactNode;
+};
 
 /** The line number column, the right padding, and the line above a partial log. */
 const GUTTER = 64;
@@ -90,6 +111,14 @@ export function TextStage({
   keysRef,
   reachable,
   dismissFind,
+  lineJump,
+  language,
+  views,
+  editedLines,
+  lineActions,
+  onCellComment,
+  showEarlier,
+  newerLines,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -101,15 +130,24 @@ export function TextStage({
   /** The text takes a Tab stop itself (where the stage is not already one). */
   reachable: boolean;
   dismissFind?: Ref<() => boolean> | undefined;
+  lineJump?: { line: number; id: number | undefined } | undefined;
+  language?: string | undefined;
+  views?: ReactNode;
+  editedLines?: ReadonlySet<number> | undefined;
+  lineActions?: TextLineActions | undefined;
+  onCellComment?: ComponentProps<typeof Sheets>["onComment"];
+  showEarlier?: ReactNode;
+  newerLines?: boolean | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
+  const { total_bytes, shown_bytes, partial, logStart } = scope;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
     // A log's end keeps the file's own numbers: core says how many lines it cut.
     Promise.all([
       content === undefined ? attachments.text(workspace, file.id) : content,
-      scope.partial && workspace !== undefined
+      partial && workspace !== undefined
         ? attachments.textFirstLine(workspace, file.id)
         : 1,
     ]).then(
@@ -121,6 +159,12 @@ export function TextStage({
           index: searchIndex(shown, parseLines(shown)),
           dropped,
           firstLine,
+          scope: {
+            total_bytes,
+            shown_bytes,
+            partial,
+            ...(logStart !== undefined && { logStart }),
+          },
         });
       },
       (reason: unknown) => {
@@ -131,7 +175,16 @@ export function TextStage({
     return () => {
       active = false;
     };
-  }, [key, workspace, content, file.id, scope.partial]);
+  }, [
+    key,
+    workspace,
+    content,
+    file.id,
+    total_bytes,
+    shown_bytes,
+    partial,
+    logStart,
+  ]);
   const current = loaded?.key === key ? loaded : null;
   if (!current)
     return (
@@ -152,11 +205,19 @@ export function TextStage({
       index={current.index}
       dropped={current.dropped}
       firstLine={current.firstLine}
-      scope={scope}
+      scope={current.scope}
       scrollerRef={scrollerRef}
       keysRef={keysRef}
       reachable={reachable}
       dismissFind={dismissFind}
+      lineJump={lineJump}
+      language={language}
+      views={views}
+      editedLines={editedLines}
+      lineActions={lineActions}
+      onCellComment={onCellComment}
+      showEarlier={showEarlier}
+      newerLines={newerLines}
     />
   );
 }
@@ -165,9 +226,12 @@ export function TextStage({
  * A CSV file read whole opens as a table, with its text one click (or Find) away;
  * every other file is its lines.
  */
-function TextViews(
-  props: Omit<ComponentProps<typeof TextLines>, "views" | "startFinding">,
-) {
+function TextViews({
+  onCellComment,
+  ...props
+}: Omit<ComponentProps<typeof TextLines>, "startFinding"> & {
+  onCellComment?: ComponentProps<typeof Sheets>["onComment"];
+}) {
   const { name, index, scope, keysRef } = props;
   const table = useMemo(
     () =>
@@ -175,6 +239,18 @@ function TextViews(
         ? parseCsv(index.text)
         : null,
     [name, index, scope.partial],
+  );
+  const sheets = useMemo(
+    () =>
+      table && [
+        {
+          name: name.replace(/\.[^.]+$/, ""),
+          rows: [table.head, ...table.rows],
+          truncated: false,
+          drawings: false,
+        },
+      ],
+    [name, table],
   );
   const [view, setView] = useState<"table" | "text" | "find">("table");
   const sheet = table !== null && view === "table";
@@ -209,7 +285,12 @@ function TextViews(
       </span>
     </ViewBarGroup>
   );
-  return sheet ? (
+  return sheet && sheets && onCellComment ? (
+    <>
+      <Sheets name={name} sheets={sheets} onComment={onCellComment} />
+      <ViewBar label="Table">{views}</ViewBar>
+    </>
+  ) : sheet ? (
     <CsvSheet name={name} table={table} views={views} />
   ) : (
     <TextLines {...props} views={views} startFinding={view === "find"} />
@@ -218,6 +299,8 @@ function TextViews(
 
 function TextLines({
   views,
+  editedLines,
+  lineActions,
   startFinding = false,
   name,
   index,
@@ -228,6 +311,10 @@ function TextLines({
   keysRef,
   reachable,
   dismissFind,
+  lineJump,
+  language,
+  showEarlier,
+  newerLines,
 }: {
   name: string;
   index: SearchIndex;
@@ -240,14 +327,21 @@ function TextLines({
   keysRef: StageKeys;
   reachable: boolean;
   dismissFind?: Ref<() => boolean> | undefined;
-  /** The Table and Text choice of a CSV file. */
+  lineJump?: { line: number; id: number | undefined } | undefined;
+  language?: string | undefined;
+  /** Alternate views of this file, such as a table or rendered page. */
   views?: ReactNode;
+  editedLines?: ReadonlySet<number> | undefined;
+  lineActions?: TextLineActions | undefined;
+  showEarlier?: ReactNode;
+  newerLines?: boolean | undefined;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;
 }) {
   const { lines } = index.parsed;
   const wrap = usePreferences().attachmentWrap;
   const listRef = useRef<HTMLDivElement>(null);
+  const layoutAnchor = useRef<{ line: number; offset: number } | null>(null);
   const probeRef = useRef<HTMLSpanElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -259,7 +353,9 @@ function TextLines({
     Math.ceil(String(firstLine + dropped + lines.length).length * charWidth) +
       GUTTER_PADDING,
   );
-  const note = scopeNote(scope, lines.length, dropped);
+  const note = newerLines
+    ? "More lines are available."
+    : scopeNote(scope, lines.length, dropped);
   const origin = note ? SCOPE_LINE : 0;
 
   // The stage's size, its scroll position, and the width of one character.
@@ -267,6 +363,7 @@ function TextLines({
     const stage = scrollerRef.current;
     if (!stage) return;
     const measure = () => {
+      layoutAnchor.current = viewAnchor(stage, listRef.current);
       setSize({ width: stage.clientWidth, height: stage.clientHeight });
       const probe = probeRef.current?.getBoundingClientRect().width ?? 0;
       if (probe > 0) setCharWidth(probe / PROBE_CHARS);
@@ -277,6 +374,7 @@ function TextLines({
       if (!frame)
         frame = requestAnimationFrame(() => {
           frame = 0;
+          layoutAnchor.current = viewAnchor(stage, listRef.current);
           setScrollTop(stage.scrollTop);
         });
     };
@@ -300,29 +398,28 @@ function TextLines({
     20,
     Math.floor((size.width - gutter - RIGHT_PADDING) / charWidth),
   );
-  const layoutKey = `${wrap}/${columns}`;
+  const layoutKey = `${wrap}/${columns}/${scope.logStart ?? ""}`;
   const estimates = useMemo(
     () => estimateBlocks(lines, columns, wrap),
     [lines, columns, wrap],
   );
-  const measured = useRef({ key: "", heights: new Map<number, number>() });
-  const [version, remeasured] = useReducer((count: number) => count + 1, 0);
-  // The line at the top of the view, taken from the page as it is now, before a new layout
-  // (Wrap lines, a resize) draws it again: the view returns to that line afterwards.
-  const layoutAnchor = useRef<{ line: number; offset: number } | null>(null);
+  const [measured, setMeasured] = useState<{
+    key: string;
+    heights: Map<number, number>;
+  }>();
+  const [measurementRequest, remeasured] = useReducer(
+    (count: number) => count + 1,
+    0,
+  );
+  const appliedLayout = useRef(layoutKey);
+  const appliedLog = useRef({ start: scope.logStart, lines: lines.length });
+  const openAtEnd = useRef(scope.logStart !== undefined && scope.partial);
   const heights = useMemo(() => {
-    if (measured.current.key !== layoutKey) {
-      if (measured.current.key !== "")
-        layoutAnchor.current = viewAnchor(scrollerRef.current, listRef.current);
-      measured.current = { key: layoutKey, heights: new Map() };
-    }
+    if (measured?.key !== layoutKey) return estimates;
     const result = Float64Array.from(estimates);
-    for (const [block, height] of measured.current.heights)
-      result[block] = height;
+    for (const [block, height] of measured.heights) result[block] = height;
     return result;
-    // `version` is what says the measured heights changed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [estimates, layoutKey, version]);
+  }, [estimates, layoutKey, measured]);
   const tops = useMemo(() => blockTops(heights), [heights]);
 
   // Find: the query is kept when the field closes; matches show while it is open.
@@ -349,6 +446,7 @@ function TextLines({
     : -1;
   const reveal = useRef<Match | null>(null);
   const keep = useRef<Match | null>(null);
+  const searchedLogStart = useRef(scope.logStart);
 
   function step(direction: 1 | -1) {
     if (!matches.length) return;
@@ -357,13 +455,18 @@ function TextLines({
     showMatch(matches[next]!);
   }
   /** Where a line starts in the stage's scrolling content, by estimate until it is drawn. */
-  function offsetOfLine(target: number) {
-    const block = Math.floor(target / BLOCK_LINES);
-    let offset = origin + tops[block]!;
-    for (let line = block * BLOCK_LINES; line < target; line++)
-      offset += rowsOf(lines[line]!.length, columns, wrap) * LINE_HEIGHT;
-    return offset;
-  }
+  const offsetOfLine = useCallback(
+    (target: number) => {
+      const block = Math.floor(target / BLOCK_LINES);
+      let offset = origin + tops[block]!;
+      for (let line = block * BLOCK_LINES; line < target; line++)
+        offset += rowsOf(lines[line]!.length, columns, wrap) * LINE_HEIGHT;
+      return offset;
+    },
+    [origin, tops, lines, columns, wrap],
+  );
+  const selectedLine = lineJump && lineJump.line - firstLine - dropped;
+  const lastJump = useRef<typeof lineJump>(undefined);
   /** Scroll so the match is in view: by estimate now, then exactly once it is drawn. */
   function showMatch(match: Match) {
     reveal.current = match;
@@ -389,11 +492,13 @@ function TextLines({
   }
   // A new query scrolls to its first match.
   useEffect(() => {
+    const prepended = searchedLogStart.current !== scope.logStart;
+    searchedLogStart.current = scope.logStart;
     const first = found.matches[0];
-    if (first) showMatch(first);
+    if (first && !prepended) showMatch(first);
     // Only a new set of matches moves the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [found]);
+  }, [found, scope.logStart]);
 
   function openFind() {
     if (finding) {
@@ -436,10 +541,10 @@ function TextLines({
     selection?.addRange(range);
   }, [finding]);
 
-  const toggleWrap = useCallback(
-    () => setPreference("attachmentWrap", !wrap),
-    [wrap],
-  );
+  const toggleWrap = useCallback(() => {
+    layoutAnchor.current = viewAnchor(scrollerRef.current, listRef.current);
+    setPreference("attachmentWrap", !wrap);
+  }, [wrap, scrollerRef]);
   useEffect(() => {
     // The stage hands every key it hears to the format showing in it.
     keysRef.current = (event: KeyboardEvent) => {
@@ -487,15 +592,55 @@ function TextLines({
   // A new layout (Wrap lines, a resize) changes every line's height: the view keeps the line
   // it was on. A scroll to a match that is under way finds its own place instead.
   useLayoutEffect(() => {
-    const anchor = layoutAnchor.current;
-    layoutAnchor.current = null;
     const stage = scrollerRef.current;
-    if (!anchor || !stage || reveal.current) return;
-    stage.scrollTop = Math.max(0, offsetOfLine(anchor.line) - anchor.offset);
+    if (!stage) return;
+    const resized = appliedLayout.current !== layoutKey;
+    appliedLayout.current = layoutKey;
+    const previous = appliedLog.current;
+    appliedLog.current = { start: scope.logStart, lines: lines.length };
+    const prepended =
+      scope.logStart !== undefined && previous.start !== scope.logStart;
+    if (prepended) reveal.current = null;
+    // The first width measurement replaces the initial wrap estimate. A link
+    // takes precedence over restoring the top line of that provisional layout.
+    if (openAtEnd.current && !lineJump) {
+      if (!size.width || !size.height) return;
+      openAtEnd.current = false;
+      stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    } else if (
+      lineJump &&
+      lastJump.current !== lineJump &&
+      selectedLine !== undefined &&
+      selectedLine >= 0 &&
+      selectedLine < lines.length
+    ) {
+      if (!size.width) return;
+      lastJump.current = lineJump;
+      stage.scrollTop = Math.max(
+        0,
+        offsetOfLine(selectedLine) - stage.clientHeight / 2,
+      );
+    } else {
+      const anchor = layoutAnchor.current;
+      if (!resized || !anchor || reveal.current) return;
+      const added = prepended ? lines.length - previous.lines : 0;
+      stage.scrollTop = Math.max(
+        0,
+        offsetOfLine(anchor.line + added) - anchor.offset,
+      );
+    }
     setScrollTop(stage.scrollTop);
-    // The anchor is taken when the layout changes, so the layout is what runs this.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layoutKey]);
+  }, [
+    layoutKey,
+    offsetOfLine,
+    scrollerRef,
+    lineJump,
+    selectedLine,
+    lines.length,
+    scope.logStart,
+    size.height,
+    size.width,
+  ]);
 
   // After drawing: take the real height of each block, keeping the view still, and
   // finish a scroll to a match.
@@ -505,19 +650,24 @@ function TextLines({
     if (!list || !stage) return;
     const anchor = blockAt(tops, relative);
     let shift = 0;
-    let changed = false;
+    let updatedHeights: Map<number, number> | undefined;
     for (const element of list.querySelectorAll<HTMLElement>("[data-block]")) {
       const block = Number(element.dataset["block"]);
       const height = element.offsetHeight;
       if (height === 0 || Math.abs(height - heights[block]!) < 1) continue;
-      measured.current.heights.set(block, height);
+      updatedHeights ??= new Map(
+        measured?.key === layoutKey ? measured.heights : undefined,
+      );
+      updatedHeights.set(block, height);
       if (block < anchor) shift += height - heights[block]!;
-      changed = true;
     }
-    if (changed) {
-      if (shift) stage.scrollTop += shift;
-      remeasured();
-      return;
+    if (updatedHeights) {
+      const heights = updatedHeights;
+      const frame = requestAnimationFrame(() => {
+        if (shift) stage.scrollTop += shift;
+        setMeasured({ key: layoutKey, heights });
+      });
+      return () => cancelAnimationFrame(frame);
     }
     const target = reveal.current
       ? list.querySelector<HTMLElement>("[data-current]")
@@ -538,7 +688,18 @@ function TextLines({
           stage.scrollLeft += (left + right - stageBox.width) / 2;
       }
     }
-  });
+    layoutAnchor.current = viewAnchor(stage, list);
+  }, [
+    heights,
+    layoutKey,
+    measured,
+    measurementRequest,
+    relative,
+    scrollerRef,
+    size,
+    tops,
+    wrap,
+  ]);
 
   // Dragging a long way draws other lines and drops the rows the drag began on. The
   // browser then moves that edge of the selection onto the list itself, so the last
@@ -630,6 +791,10 @@ function TextLines({
         offset={firstLine + dropped - 1}
         matches={matches}
         current={block === currentBlock ? active : -1}
+        selectedLine={selectedLine}
+        editedLines={editedLines}
+        lineActions={lineActions}
+        language={language}
       />,
     );
   const above = blocks ? tops[first]! : 0;
@@ -640,7 +805,7 @@ function TextLines({
   return (
     <>
       {note && (
-        <p
+        <div
           className="attachment-text-scope"
           style={
             size.width
@@ -650,7 +815,8 @@ function TextLines({
         >
           <DesktopIcon name="Info" />
           {note}
-        </p>
+          {showEarlier}
+        </div>
       )}
       <div
         ref={listRef}
@@ -703,6 +869,8 @@ function scopeNote(scope: Scope, shown: number, dropped: number) {
   const rest = "Open it in its app for the rest.";
   if (dropped > 0)
     return `Showing the last ${shown.toLocaleString()} lines of ${formatSize(scope.total_bytes)}. ${rest}`;
+  if (scope.partial && scope.logStart !== undefined)
+    return `Showing the last ${formatSize(scope.shown_bytes)} of ${formatSize(scope.total_bytes)}. Line numbers start at the first loaded line.`;
   if (scope.partial)
     return `Showing the last ${formatSize(scope.shown_bytes)} of ${formatSize(scope.total_bytes)}. ${rest}`;
   return null;
@@ -834,6 +1002,10 @@ const Block = memo(function Block({
   offset,
   matches,
   current,
+  selectedLine,
+  editedLines,
+  lineActions,
+  language,
 }: {
   block: number;
   lines: readonly string[];
@@ -842,26 +1014,43 @@ const Block = memo(function Block({
   matches: readonly Match[];
   /** The index of the current match when it is in this block, else -1. */
   current: number;
+  selectedLine: number | undefined;
+  editedLines: ReadonlySet<number> | undefined;
+  lineActions: TextLineActions | undefined;
+  language: string | undefined;
 }) {
   const from = block * BLOCK_LINES;
   const to = Math.min(from + BLOCK_LINES, lines.length);
   const rows: ReactNode[] = [];
+  // shortcut: tokens are colored per line, revisit when multiline tokens need exact colors.
+  const highlighter = useSyntaxHighlighting(Boolean(language));
   let next = matches.length ? firstMatchFrom(matches, from) : 0;
   for (let line = from; line < to; line++) {
+    const number = offset + line + 1;
+    const text = lines[line]!;
+    const editor = lineActions?.editor(number, text);
     const start = next;
     while (next < matches.length && matches[next]!.line === line) next++;
     rows.push(
       <div
         key={line}
-        className="attachment-text-line"
+        className={
+          selectedLine === line
+            ? "attachment-text-line bg-accent"
+            : "attachment-text-line"
+        }
+        aria-current={selectedLine === line ? "location" : undefined}
         data-line={line}
-        data-n={offset + line + 1}
+        data-n={number}
+        data-chat-edit={editedLines?.has(number) || undefined}
       >
+        {lineActions?.action(number, text)}
         <span className="attachment-text-content">
           {start === next
-            ? lines[line]
+            ? highlightedCode(highlighter, language ?? "", lines[line]!)
             : marked(lines[line]!, matches, start, next, current)}
         </span>
+        {editor && <div className="attachment-text-line-editor">{editor}</div>}
       </div>,
     );
   }

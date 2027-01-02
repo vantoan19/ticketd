@@ -22,6 +22,36 @@ import { ComposerDraft } from "@/features/chats/drafts";
 
 afterEach(cleanup);
 
+test("picture comments wait for a turn that can accept an explicit Send", () => {
+  const onSend = vi.fn(async () => {});
+  const onQueue = vi.fn(async () => {});
+  const composer = (steers: boolean) => (
+    <Composer
+      placeholder="Message"
+      hasLineComments
+      pictureComments
+      controls={(_text, enabled) => ({
+        send: "queue",
+        enabled,
+        queues: true,
+        steers,
+      })}
+      onSend={onSend}
+      onQueue={onQueue}
+    />
+  );
+  const view = render(composer(false));
+  expect(screen.getByRole("button", { name: "Send" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  expect(screen.queryByRole("button", { name: "Queue" })).toBeNull();
+  view.rerender(composer(true));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(onSend).toHaveBeenCalledWith("", []);
+  expect(onQueue).not.toHaveBeenCalled();
+});
+
 test("picks several files and retries just the failed capture", async () => {
   const original = new File(["one"], "first.txt", { type: "text/plain" });
   const missing = new File(["two"], "second.txt", { type: "text/plain" });

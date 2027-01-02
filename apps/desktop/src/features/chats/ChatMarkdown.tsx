@@ -6,7 +6,9 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { FailureCaption } from "@/components/ui/failure-alert";
@@ -18,18 +20,23 @@ import { FileIcon } from "@/features/attachments/AttachmentThumbnail";
 import { extensionLabel, fileType } from "@/features/attachments/file-words";
 import { AttachmentCardLink } from "@/features/markdown/AttachmentCardLink";
 import { AttachmentImage as InlineAttachmentImage } from "@/features/markdown/InlineImage";
+import { LocalFileLinks } from "@/features/markdown/local-file-links";
 import {
   MarkdownDocument,
   type FileLineOpenHandler,
   type MarkdownProofItem,
 } from "@/features/markdown/MarkdownDocument";
 import { TicketNavigation } from "@/features/tickets/navigation";
-import { WebLinkAgentContext } from "@/features/tabs/web-link-routing";
+import {
+  OpenMarkdownWebLink,
+  WebLinkAgentContext,
+} from "@/features/tabs/web-link-routing";
 import {
   useAvailability,
   type ThumbnailAvailability,
 } from "@/features/sync-review/availability";
 import { attachments, type Attachment } from "@/lib/api/attachments";
+import { githubPullRequestFromLink } from "@/lib/api/github-pull-requests";
 import { chatImageSource, useChatClient, type LinkedRecord } from "./client";
 import {
   ChatFilesContext,
@@ -573,6 +580,19 @@ const artifactCard = (uri: string, link: ReactNode) => (
   <LinkedArtifactCard uri={uri}>{link}</LinkedArtifactCard>
 );
 
+function pathFromLink(href: string) {
+  if (href.startsWith("#")) return null;
+  if (/^file:\/\/\//i.test(href)) {
+    const path = localChatImagePath(href.slice(7));
+    return path?.match(/^\/[a-z]:[/\\]/i) ? path.slice(1) : path;
+  }
+  if (/^file:\/\/[^/]/i.test(href)) {
+    const share = localChatImagePath(href.slice(7));
+    return share ? `//${share}` : null;
+  }
+  return localChatImagePath(href);
+}
+
 export function ChatMarkdown({
   chatId,
   folder,
@@ -588,6 +608,25 @@ export function ChatMarkdown({
   artifactCards?: boolean | undefined;
   onOpen: OpenChatFile;
 }) {
+  const client = useChatClient();
+  const fileLinks = useMemo(() => {
+    const checks = new Map<string, Promise<boolean | "ask">>();
+    return {
+      pathFromLink,
+      check(path: string) {
+        if (path.startsWith("//") || path.startsWith("\\\\"))
+          return Promise.resolve("ask" as const);
+        if (!folder) return Promise.resolve(false);
+        const cached = checks.get(path);
+        if (cached) return cached;
+        // Keep passive lookups bounded even for an answer listing thousands of paths.
+        if (checks.size >= 64) return Promise.resolve(false);
+        const check = client.hasLocalFile(chatId, path).catch(() => false);
+        checks.set(path, check);
+        return check;
+      },
+    };
+  }, [client, chatId, folder]);
   const openTicket = useContext(TicketNavigation);
   const sendToChat = useContext(ChatSendToChatContext);
   const { links, trashed } = useContext(SentLinksContext);
@@ -624,7 +663,22 @@ export function ChatMarkdown({
     [chatId, folder, openMessageFile],
   );
   const openFileLine = useCallback<FileLineOpenHandler>(
-    (path, line, opener) => openFileLineTarget(path, line, onOpen, opener),
+    (path, line, opener, event) =>
+      openFileLineTarget(path, line, onOpen, opener, event),
+    [onOpen],
+  );
+  const openWebLink = useCallback(
+    (href: string, event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+        return false;
+      const request = githubPullRequestFromLink(href);
+      if (!request) return false;
+      onOpen(
+        { kind: "pull-request", request, title: `PR #${request.number}` },
+        event.currentTarget,
+      );
+      return true;
+    },
     [onOpen],
   );
   const renderTicketCard = useCallback(
@@ -663,21 +717,25 @@ export function ChatMarkdown({
 
   return (
     <AttachmentOpenInPane value={openAttachment}>
-      <MarkdownDocument
-        source={source}
-        chunkStarts={chunkStarts}
-        renderArtifactCard={artifactCards ? artifactCard : undefined}
-        attachmentCards
-        entityCards
-        titledCallouts
-        richMedia
-        select={openTicket ?? undefined}
-        renderUnattachedImage={renderImage}
-        renderTicketCard={renderTicketCard}
-        renderProofGroup={renderProofGroup}
-        onSendToChat={sendToChat}
-        onOpenFileLine={openFileLine}
-      />
+      <LocalFileLinks.Provider value={fileLinks}>
+        <OpenMarkdownWebLink value={openWebLink}>
+          <MarkdownDocument
+            source={source}
+            chunkStarts={chunkStarts}
+            renderArtifactCard={artifactCards ? artifactCard : undefined}
+            attachmentCards
+            entityCards
+            titledCallouts
+            richMedia
+            select={openTicket ?? undefined}
+            renderUnattachedImage={renderImage}
+            renderTicketCard={renderTicketCard}
+            renderProofGroup={renderProofGroup}
+            onSendToChat={sendToChat}
+            onOpenFileLine={openFileLine}
+          />
+        </OpenMarkdownWebLink>
+      </LocalFileLinks.Provider>
     </AttachmentOpenInPane>
   );
 }

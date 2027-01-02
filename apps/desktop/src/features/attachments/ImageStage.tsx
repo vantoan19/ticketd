@@ -35,6 +35,7 @@ const DOCKED_FIT_MAX = 1.55;
 export function ImageStage({
   controls,
   narrow = false,
+  fitWidth = false,
   file,
   url,
   size,
@@ -46,6 +47,8 @@ export function ImageStage({
 }: {
   controls?: React.ReactNode;
   narrow?: boolean;
+  /** Reading-width fit for tall captures that scroll vertically. */
+  fitWidth?: boolean;
   file: StageFile;
   url: string;
   /** The size the file's header states, so the picture has its place before it loads. */
@@ -122,7 +125,13 @@ export function ImageStage({
   }, [scrollerRef, sideInset, inset, passed]);
 
   const fit =
-    room && natural ? fitScale(natural, room, docked ? DOCKED_FIT_MAX : 1) : 1;
+    room && natural
+      ? fitScale(
+          natural,
+          fitWidth ? { ...room, height: Infinity } : room,
+          docked ? DOCKED_FIT_MAX : 1,
+        )
+      : 1;
   const scale = zoom === "fit" ? fit : zoom;
 
   function changeZoom(next: number | "fit") {

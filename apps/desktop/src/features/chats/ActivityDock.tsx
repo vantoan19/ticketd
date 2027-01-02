@@ -97,6 +97,7 @@ import {
   type RecordName,
 } from "@/features/chats/model";
 import { useRequestAnswer } from "@/features/chats/use-request-answer";
+import { ProposedEditPreview } from "./ProposedEdits";
 
 type Queued = ChatState["queue"][number];
 
@@ -254,6 +255,7 @@ function isConnectorDenyOption(option: IndexedOption["option"]): boolean {
 function Request({
   chatId,
   request,
+  showEditLineNumbers,
   position,
   count,
   onStep,
@@ -272,6 +274,7 @@ function Request({
 }: {
   chatId: string;
   request: PendingRequest;
+  showEditLineNumbers: boolean;
   /** Names the Chat's linked records by their titles. */
   name: RecordName;
   asker?: RequestAsker;
@@ -671,6 +674,13 @@ function Request({
               request.title,
               request.connector_approval.service,
             )}
+          />
+        )}
+        {request.proposed_edits && (
+          <ProposedEditPreview
+            requestId={request.id}
+            edits={request.proposed_edits}
+            showLineNumbers={showEditLineNumbers}
           />
         )}
         {command && (
@@ -1230,6 +1240,7 @@ export function ActivityDock({
               chatId={chat.id}
               key={request.id}
               request={request}
+              showEditLineNumbers={chat.harness.id === "codex"}
               position={activeIndex + 1}
               count={requests.length}
               onStep={stepRequest}

@@ -84,11 +84,21 @@
 }
 
 [data-chat-results] .chat-files-summary .chat-step-words {
-  flex: none;
+  flex: 0 1 auto;
 }
 
 [data-chat-results] .chat-files-summary .chat-file-counts {
   margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 480px) {
+  [data-chat-results] [data-chat-checks-summary] .chat-file-counts {
+    flex: 1 1 0;
+    text-align: end;
+  }
 }
 
 [data-chat-results] .chat-files .chat-file-list {

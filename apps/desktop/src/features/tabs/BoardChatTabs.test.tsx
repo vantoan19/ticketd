@@ -117,6 +117,49 @@ async function newChat(user: ReturnType<typeof userEvent.setup>) {
 }
 
 describe("Chat tabs beside a board", () => {
+  test("a working file opens at its line from the Chat beside a Whiteboard", async () => {
+    const client = createMockChatClient({
+      chats: [
+        {
+          chat: chatState({ id: "c1", title: "Launch order" }),
+          items: [
+            {
+              id: "answer",
+              at: "2026-11-10T10:03:00Z",
+              kind: "response",
+              text: "See src/launch.ts:2 for the order.",
+              state: "complete",
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(client, "hasLocalFile").mockResolvedValue(true);
+    vi.spyOn(client, "previewLocalFile").mockResolvedValue({
+      kind: "text",
+      text: "// First\n// Cover photos",
+    });
+    const { store } = setup(client);
+    store.open({ kind: "chat", chatId: "c1", title: "Launch order" });
+    const link = await screen.findByRole("button", { name: "src/launch.ts:2" });
+    const user = userEvent.setup();
+    await user.click(link);
+    await waitFor(() =>
+      expect(
+        document.querySelector('[aria-current="location"]')?.textContent,
+      ).toBe("// Cover photos"),
+    );
+    expect(client.previewLocalFile).toHaveBeenCalledWith("c1", "src/launch.ts");
+    const back = screen.getByRole("button", { name: "Back to Launch order" });
+    await user.click(back);
+    expect(store.snapshot().panelOpen).toBe(true);
+    await user.click(link);
+    await screen.findByRole("button", { name: "Back to Launch order" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("tab", { name: "launch.ts" })).toBeNull();
+    expect(screen.getByRole("tab", { name: "Launch order" })).toBeTruthy();
+  });
+
   test.each([board, { kind: "ticket" as const, id: "T-1", label: "T-1" }])(
     "a Chat beside a $kind stays on screen when its own Tabs were left open",
     async (owner) => {

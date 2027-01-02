@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,6 @@ import { storageName } from "@/features/sync/storage-name";
 import { useSyncStatus } from "@/features/sync/sync-status";
 import {
   attachments,
-  type Attachment,
   type HtmlPreviewArchiveFallback,
 } from "@/lib/api/attachments";
 import { syncApi } from "@/lib/sync-api";
@@ -45,22 +45,34 @@ import { formatProgress, formatSize } from "./format-size";
 import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 import type { MediaPlacing } from "@/features/discussions/media-player";
+import type { OnSelectionComment } from "@/features/chats/SelectionComments";
+import { WordsReview, type WordSelection } from "./WordsReview";
+
+const ManagedFileView = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.ManagedFileView,
+  ),
+);
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
 
-function Media({
-  file,
+export function Media({
+  name,
   mime,
   url,
   onError,
   placing,
+  active = true,
+  crossOrigin,
 }: {
   placing?: MediaPlacing | undefined;
-  file: Attachment;
+  name: string;
   mime: string;
   url: string;
   onError: () => void;
+  active?: boolean;
+  crossOrigin?: "anonymous";
 }) {
   const media = useRef<HTMLMediaElement>(null);
   const onPlayer = placing?.onPlayer;
@@ -77,8 +89,8 @@ function Media({
   // A film's size comes with its first data; until then the browser draws a small box.
   const [sized, setSized] = useState(false);
   useEffect(() => {
-    if (!visible) media.current?.pause();
-  }, [visible]);
+    if (!visible || !active) media.current?.pause();
+  }, [visible, active]);
   useEffect(() => {
     const element = media.current;
     // Strict Mode rehearses cleanup/setup; restore the source it removed. Setting a
@@ -94,10 +106,11 @@ function Media({
   }, [url]);
   const props = {
     src: url,
+    crossOrigin,
     controls: !placing?.frame,
     preload: "metadata",
     onError,
-    "aria-label": file.display_name,
+    "aria-label": name,
   } as const;
   const audio = mime.startsWith("audio/");
   const element = audio ? (
@@ -134,6 +147,7 @@ export function PreviewStage({
   imageControls,
   narrowPicture = false,
   pictureOverlay,
+  selectionReview,
   pdfPlacing,
   htmlPlacing,
   htmlInset,
@@ -161,6 +175,14 @@ export function PreviewStage({
   imageControls?: ReactNode;
   /** Pins drawn over a picture. */
   pictureOverlay?: ReactNode;
+  selectionReview?:
+    | {
+        locator: string;
+        onComment: OnSelectionComment;
+        onWordComment: (page: number | null, words: WordSelection) => void;
+        readHtmlWords: () => Promise<string>;
+      }
+    | undefined;
   /** A discussion's places on PDF pages and in HTML reports. */
   pdfPlacing?: PdfPlacing | undefined;
   htmlPlacing?: HtmlPlacing | undefined;
@@ -172,6 +194,7 @@ export function PreviewStage({
 }) {
   const { file, info: facts, busy, error, external, awaited, failed } = preview;
   const previewKey = `${preview.workspace}/${file?.id}/${file?.locator}/${preview.attempt}`;
+  const [listingKey, setListingKey] = useState<string>();
   const [archiveFallback, setArchiveFallback] = useState<{
     previewKey: string;
     result: HtmlPreviewArchiveFallback;
@@ -187,6 +210,11 @@ export function PreviewStage({
           html_bundle_pending: false,
         }
       : facts;
+  const reportArchive =
+    file &&
+    /\.zip$/i.test(file.original_filename) &&
+    (info?.html_bundle || info?.html_bundle_pending);
+  const showListing = listingKey === previewKey;
   const drawable = info ? info.status === "available" && info : preview.known;
   const { apply, status: syncStatus } = useSyncStatus();
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -253,12 +281,22 @@ export function PreviewStage({
   if (external && file)
     body = (
       <DriveAccessRecovery
+        key={`${preview.workspace}/${file.id}`}
         id={file.id}
         onRefresh={preview.refreshDrive}
         uploadedCopy={preview.uploadedCopy}
         copy={preview.copy}
         family={type.family}
         label={`${label === "FILE" ? "DRIVE" : label} ↗`}
+        renderContent={(name, revision) => (
+          <ManagedFileView
+            key={`${previewKey}/${revision}`}
+            workspace={preview.workspace}
+            id={file.id}
+            title={name}
+            drive
+          />
+        )}
       />
     );
   else if (file?.purge_state === "purged")
@@ -473,7 +511,7 @@ export function PreviewStage({
       body = (
         <Media
           key={mediaKey}
-          file={file}
+          name={file.display_name}
           mime={drawable.media_type}
           url={mediaUrl}
           onError={preview.mediaFailed}
@@ -493,7 +531,28 @@ export function PreviewStage({
         }
       />
     );
-  else if (info?.status === "invalid_html")
+  else if (
+    file &&
+    info &&
+    (info.status === "unsupported" || info.status === "available") &&
+    ((reportArchive && showListing) ||
+      /\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm|docx?|heic|heif)$/i.test(
+        file.original_filename,
+      ) ||
+      (info.status === "unsupported" &&
+        archiveFallback?.previewKey === previewKey))
+  ) {
+    body = (
+      <ManagedFileView
+        key={previewKey}
+        workspace={preview.workspace}
+        id={file.id}
+        title={file.original_filename}
+        expectedLocator={selectionReview?.locator}
+        onSelectionComment={selectionReview?.onComment}
+      />
+    );
+  } else if (info?.status === "invalid_html")
     body = noPreview(info.message ?? "This HTML report couldn’t be previewed.");
   else if (info?.status === "invalid_archive")
     body = noPreview(info.message ?? "This ZIP archive couldn’t be previewed.");
@@ -512,6 +571,8 @@ export function PreviewStage({
         capturePosition={capturePdfPosition}
         readingPosition={pdfReadingPosition}
         placing={pdfPlacing}
+        expectedLocator={selectionReview?.locator}
+        onWordComment={selectionReview?.onWordComment}
       />
     );
   } else if (
@@ -520,20 +581,30 @@ export function PreviewStage({
   ) {
     reportShown = htmlPreviewActive;
     body = htmlPreviewActive && (
-      <HtmlStage
-        workspace={preview.workspace}
-        file={file}
-        attempt={preview.attempt}
-        onRetry={preview.retry}
-        onEscape={onHtmlEscape}
-        onBundlePages={preview.recordBundle}
-        onArchiveFallback={(result) =>
-          setArchiveFallback({ previewKey, result })
-        }
-        commands={htmlStageCommands}
-        placing={htmlPlacing}
-        inset={htmlInset}
-      />
+      <>
+        {info.html && selectionReview && (
+          <WordsReview
+            key={selectionReview.locator}
+            label={`Words in ${file.display_name}`}
+            read={selectionReview.readHtmlWords}
+            onComment={(words) => selectionReview.onWordComment(null, words)}
+          />
+        )}
+        <HtmlStage
+          workspace={preview.workspace}
+          file={file}
+          attempt={preview.attempt}
+          onRetry={preview.retry}
+          onEscape={onHtmlEscape}
+          onBundlePages={preview.recordBundle}
+          onArchiveFallback={(result) =>
+            setArchiveFallback({ previewKey, result })
+          }
+          commands={htmlStageCommands}
+          placing={htmlPlacing}
+          inset={htmlInset}
+        />
+      </>
     );
   } else if (file && drawnFromSvg(preview)) {
     // An SVG is a picture, drawn as an image (never as a document).
@@ -547,6 +618,7 @@ export function PreviewStage({
         onRetry={preview.retry}
         onError={preview.mediaFailed}
         overlay={pictureOverlay}
+        controls={imageControls}
         onNaturalSize={preview.setPictureSize}
         scrollerRef={scroller}
         keysRef={stageKeys}
@@ -639,6 +711,17 @@ export function PreviewStage({
           failure={preview.availabilityFailure}
           onRetry={preview.availability.retry}
         />
+      )}
+      {reportArchive && (
+        <div className="flex justify-end p-2">
+          <Button
+            size="compact"
+            variant="ghost"
+            onClick={() => setListingKey(showListing ? undefined : previewKey)}
+          >
+            {showListing ? "View report" : "View archive"}
+          </Button>
+        </div>
       )}
       <div
         // Another file is another canvas: it fades in rather than swapping.

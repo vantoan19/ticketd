@@ -176,6 +176,14 @@ export class ComposerDraft {
     );
   }
 
+  appendText(message: string) {
+    const before = this.state.text.trimEnd();
+    return this.setText(
+      before ? `${before}\n\n${message}` : message,
+      before ? this.state.tokens : [],
+    );
+  }
+
   setText(text: string, tokens: Token[], prefilled = false) {
     if (this.locked()) return false;
     if (prefilled) this.prefilled = text;

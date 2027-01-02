@@ -7,6 +7,7 @@ use std::{
 };
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -19,12 +20,62 @@ pub(crate) mod authorization;
 mod design_pictures;
 mod snapshot_stamp;
 mod standalone;
-mod zip_bundle;
+pub(crate) mod zip_bundle;
 pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
 pub use design_pictures::DesignPictureKey;
 pub(crate) use design_pictures::forget_versions;
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
+
+#[derive(Debug, Serialize)]
+pub struct AttachmentFileView {
+    pub view: crate::ChatLocalFilePreview,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_revision: Option<String>,
+}
+
+impl AttachmentFileView {
+    pub(crate) fn unavailable(reason: &str) -> Self {
+        Self {
+            view: crate::ChatLocalFilePreview::Unreadable {
+                reason: reason.into(),
+            },
+            archive_revision: None,
+        }
+    }
+
+    pub(crate) fn from_bytes(
+        name: &Path,
+        bytes: Vec<u8>,
+        entry: Option<(&str, &str)>,
+    ) -> Result<Self, Error> {
+        let archive = name.to_str().is_some_and(is_zip_name);
+        if let Some((path, expected_revision)) = entry {
+            if !archive || format!("{:x}", Sha256::digest(&bytes)) != expected_revision {
+                return Err(Error::Attachment(
+                    "The ZIP archive changed. Open it again.".into(),
+                ));
+            }
+            return Ok(Self {
+                view: crate::read_zip_entry(&bytes, path),
+                archive_revision: None,
+            });
+        }
+        if archive {
+            return Ok(match crate::read_zip_listing(&bytes) {
+                Ok(entries) => Self {
+                    view: crate::ChatLocalFilePreview::Archive { entries },
+                    archive_revision: Some(format!("{:x}", Sha256::digest(&bytes))),
+                },
+                Err(reason) => Self::unavailable(&reason),
+            });
+        }
+        Ok(Self {
+            view: crate::chats::preview_local_bytes(name, bytes),
+            archive_revision: None,
+        })
+    }
+}
 
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
@@ -33,7 +84,7 @@ pub const TEXT_EXCERPT_BYTES: usize = 64 * 1024;
 /// The most of one HTML report the live viewer reads whole.
 pub const HTML_PREVIEW_BYTES: u64 = 50 * 1024 * 1024;
 /// Static card markup still crosses the desktop bridge as one string.
-const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
+pub(crate) const HTML_STILL_BYTES: u64 = 8 * 1024 * 1024;
 /// The entry URL for a single-file report, independent of its display or original name.
 pub const HTML_PREVIEW_ENTRY: &str = "index.html";
 const HTML_MEDIA_TYPE: &str = "text/html; charset=utf-8";
@@ -439,6 +490,35 @@ impl Workspace {
         self.attachment_content(id)
     }
 
+    fn preview_attachment_at(
+        &self,
+        workspace: &str,
+        id: &str,
+        expected_locator: Option<&str>,
+    ) -> Result<Attachment, Error> {
+        let attachment = self.preview_attachment(workspace, id)?;
+        if expected_locator.is_some_and(|expected| attachment.locator != expected) {
+            return Err(Error::Attachment(
+                "The file changed. Open it and add the comment again, or remove the comment."
+                    .into(),
+            ));
+        }
+        Ok(attachment)
+    }
+
+    /// A saved selection refers to the current, still accessible local File revision.
+    pub fn check_attachment_selection_revision(
+        &self,
+        workspace: &str,
+        id: &str,
+        revision: &str,
+    ) -> Result<(), Error> {
+        let attachment = self.preview_attachment_at(workspace, id, Some(revision))?;
+        open_snapshot(&self.connection, &attachment)
+            .map(|_| ())
+            .map_err(|failure| Error::Attachment(failure.message))
+    }
+
     pub fn attachment_preview(
         &self,
         workspace: &str,
@@ -784,11 +864,48 @@ impl Workspace {
         )))
     }
 
+    /// Read the selected File revision using the same viewers as working files.
+    pub fn attachment_file_view(
+        &self,
+        workspace: &str,
+        id: &str,
+        entry: Option<(&str, &str)>,
+        expected_locator: Option<&str>,
+    ) -> Result<AttachmentFileView, Error> {
+        let attachment = self.preview_attachment_at(workspace, id, expected_locator)?;
+        let (_, file) = open_snapshot(&self.connection, &attachment)
+            .map_err(|failure| Error::Attachment(failure.message))?;
+        let name = Path::new(&attachment.original_filename);
+        let limit = crate::chats::local_preview_limit(name);
+        if file.metadata()?.len() > limit {
+            return Ok(AttachmentFileView::unavailable(
+                "This file is too large to preview.",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > limit {
+            return Ok(AttachmentFileView::unavailable(
+                "This file is too large to preview.",
+            ));
+        }
+        AttachmentFileView::from_bytes(name, bytes, entry)
+    }
+
     /// The bytes of a stored PDF, for the viewer to render page by page. It reads through
     /// the checked snapshot (never a path), only a file that starts like a PDF, and only up
     /// to `PDF_PREVIEW_BYTES`.
     pub fn attachment_pdf(&self, workspace: &str, id: &str) -> Result<Vec<u8>, Error> {
-        let attachment = self.preview_attachment(workspace, id)?;
+        self.attachment_pdf_at(workspace, id, None)
+    }
+
+    pub fn attachment_pdf_at(
+        &self,
+        workspace: &str,
+        id: &str,
+        expected_locator: Option<&str>,
+    ) -> Result<Vec<u8>, Error> {
+        let attachment = self.preview_attachment_at(workspace, id, expected_locator)?;
         let (_, file) = open_snapshot(&self.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         if file.metadata()?.len() > PDF_PREVIEW_BYTES {
@@ -1040,13 +1157,7 @@ fn classify_media_head(
     let picture = media_type
         .starts_with("image/")
         .then(|| {
-            image_dimensions(header, media_type)
-                .filter(|&(width, height)| {
-                    (1..=16_384).contains(&width)
-                        && (1..=16_384).contains(&height)
-                        && u64::from(width) * u64::from(height) <= 40_000_000
-                })
-                .map(|(width, height)| PictureSize { width, height })
+            bounded_picture_size(header, media_type)
                 .ok_or_else(|| SnapshotFailure::new(
                     PreviewStatus::TooLarge,
                     "Image dimensions exceed preview limits or could not be checked safely. Export it or open it explicitly.",
@@ -1577,6 +1688,14 @@ pub(crate) fn classify(header: &[u8]) -> Option<&'static str> {
         return Some("audio/mpeg");
     }
     None
+}
+
+pub(crate) fn bounded_picture_size(header: &[u8], mime: &str) -> Option<PictureSize> {
+    let (width, height) = image_dimensions(header, mime)?;
+    ((1..=16_384).contains(&width)
+        && (1..=16_384).contains(&height)
+        && u64::from(width) * u64::from(height) <= 40_000_000)
+        .then_some(PictureSize { width, height })
 }
 
 fn image_dimensions(header: &[u8], mime: &str) -> Option<(u32, u32)> {

@@ -1,10 +1,11 @@
-//! Reading the Office files a version holds: XLSX and CSV workbooks, PPTX decks.
+//! Reading Office files: DOCX pages, XLSX and CSV workbooks, and PPTX decks.
 //!
 //! The files are untrusted. Only the zip entries a viewer draws are read, each under a byte
 //! limit; XML is bounded in size, node count and depth; a document type declaration is
 //! refused; external relationships are never followed; and macros are never read. A file
 //! outside those limits is `Unreadable`, and the person is offered the original.
 
+mod docx;
 mod format;
 mod package;
 mod pptx;
@@ -14,6 +15,7 @@ use serde::Serialize;
 
 use crate::{ArtifactMember, Error, Workspace};
 
+pub use docx::WordPage;
 pub use pptx::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
     DeckStop, DeckText,
@@ -21,7 +23,7 @@ pub use pptx::{
 pub use xlsx::Sheet;
 
 /// The largest file a viewer reads.
-const FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub(crate) const FILE_BYTES: u64 = 50 * 1024 * 1024;
 
 /// A file a viewer cannot read, and why in words a person can act on.
 #[derive(Debug)]
@@ -51,6 +53,11 @@ pub enum SpreadsheetContent {
 pub enum PresentationContent {
     Deck { deck: Deck },
     Unreadable { reason: String },
+}
+
+/// Read a DOCX as passive page content. No document markup or links reach the viewer.
+pub fn read_word(bytes: Vec<u8>) -> Result<WordPage, &'static str> {
+    docx::read(bytes).map_err(|Unreadable(reason)| reason)
 }
 
 /// Read a spreadsheet from its bytes; the filename says whether it is text or XLSX.

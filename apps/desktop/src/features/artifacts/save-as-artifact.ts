@@ -28,14 +28,17 @@ export function useSaveAsArtifact() {
 /** Opens "Save as Artifact" for a private File of a Chat; the app provides it. */
 export const SaveChatFileContext = createContext<
   | ((
-      source: ChatFileSource,
+      source: ChatSource,
       /** Where the saved Artifact shows instead of the Artifacts page. */
       onSaved: (view: ArtifactView) => void,
     ) => void)
   | null
 >(null);
 
-type ChatFileSource = Extract<ArtifactSource, { kind: "chat_file" }>;
+type ChatSource = Extract<
+  ArtifactSource,
+  { kind: "chat_file" | "step_picture" }
+>;
 
 /**
  * "Save as Artifact…" for a private File of a Chat: one sent in it, or one in

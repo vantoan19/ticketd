@@ -120,6 +120,14 @@ impl ChatSubAgent {
         self.runs.iter().rfind(|run| !run.terminal_only)
     }
 
+    /// The live-followed run covering this record, or the first run for earlier Steps.
+    pub fn run_at(&self, position: i64) -> Option<&ChatSubAgentRun> {
+        let mut runs = self.runs.iter().filter(|run| !run.terminal_only);
+        runs.clone()
+            .rfind(|run| run.position <= position)
+            .or_else(|| runs.next())
+    }
+
     /// A string the harness reported about it, from the payload.
     pub fn said(&self, key: &str) -> Option<String> {
         let payload: Value = serde_json::from_str(&self.payload).ok()?;

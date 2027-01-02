@@ -32,7 +32,12 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { useCopy } from "@/components/ui/use-copy";
 import { TranscriptMarkdown } from "./ChatMarkdown";
-import { fileTabTitle, type OpenChatFile } from "./chat-file-tabs";
+import {
+  fileTabTitle,
+  turnChangesScope,
+  turnChangesTarget,
+  type OpenChatFile,
+} from "./chat-file-tabs";
 import type { ChangedFile, PlanStep, ItemOf } from "@/features/chats/client";
 import { duration } from "@/features/chats/model";
 import { useTranscriptDetail } from "@/features/chats/transcript-detail";
@@ -329,12 +334,14 @@ export function PlanPill({ item }: { item: ItemOf<"plan"> }) {
 export function FileRow({
   file,
   reportId,
+  scope,
   onOpen,
   onPreview,
   summary = false,
 }: {
   file: ChangedFile;
   reportId: string;
+  scope?: string;
   onOpen: (path: string) => Promise<void>;
   onPreview?: OpenChatFile | undefined;
   summary?: boolean;
@@ -343,6 +350,15 @@ export function FileRow({
   const { copied, copy } = useCopy();
   const menu = useChatMenuActions();
   const kind = file.confirmed ? fileKind(file) : null;
+  const target =
+    scope === undefined
+      ? {
+          kind: "diff" as const,
+          path: file.open_path,
+          title: fileTabTitle(file.path),
+          toolId: reportId,
+        }
+      : turnChangesTarget(reportId, scope, file.open_path);
   const words = (
     <>
       {summary ? (
@@ -378,17 +394,7 @@ export function FileRow({
             relativePath={file.path}
             openPath={file.open_path}
             actions={menu}
-            onOpenInTab={
-              onPreview
-                ? () =>
-                    onPreview({
-                      kind: "diff",
-                      path: file.open_path,
-                      title: fileTabTitle(file.path),
-                      toolId: reportId,
-                    })
-                : undefined
-            }
+            onOpenInTab={onPreview ? () => onPreview(target) : undefined}
           />
         )}
       >
@@ -406,15 +412,7 @@ export function FileRow({
                 aria-label={fileLabel(file, !!onPreview)}
                 onClick={(event) => {
                   if (onPreview) {
-                    onPreview(
-                      {
-                        kind: "diff",
-                        path: file.open_path,
-                        title: fileTabTitle(file.path),
-                        toolId: reportId,
-                      },
-                      event.currentTarget,
-                    );
+                    onPreview(target, event.currentTarget);
                     return;
                   }
                   void onOpen(file.open_path).then(
@@ -463,22 +461,7 @@ export function FilesSummary({
   const id = useId();
   const reading = useReading();
   if (item.state === "running" || item.files.length === 0) return null;
-  const [onlyFile] = item.files;
-  if (item.files.length === 1 && onlyFile && onPreview && !commandEdits) {
-    return (
-      <div className="chat-files" data-single="">
-        <ul className="chat-file-list" aria-label="Changed files">
-          <FileRow
-            file={onlyFile}
-            summary
-            reportId={item.id}
-            onOpen={onOpen}
-            onPreview={onPreview}
-          />
-        </ul>
-      </div>
-    );
-  }
+  const scope = turnChangesScope(item.turn_id, item.owner, item.id);
   const summary = filesSummary(item.files);
   const shown = all ? item.files : item.files.slice(0, FIRST_FILES);
   const more = item.files.length - shown.length;
@@ -487,9 +470,14 @@ export function FilesSummary({
       <button
         type="button"
         className="chat-steps chat-report-row chat-files-summary"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
+        aria-expanded={onPreview ? undefined : open}
+        aria-describedby={onPreview ? id : undefined}
+        aria-controls={!onPreview && open ? id : undefined}
         onClick={(event) => {
+          if (onPreview) {
+            onPreview(turnChangesTarget(item.id, scope), event.currentTarget);
+            return;
+          }
           reading.keep(event.currentTarget, open ? undefined : id);
           setOpen(!open);
         }}
@@ -502,6 +490,19 @@ export function FilesSummary({
           {summary.unconfirmed && <> · {summary.unconfirmed}</>}
         </span>
         <Chevron open={open} />
+        {onPreview && (
+          <span
+            id={id}
+            className="chat-result-title text-muted-foreground"
+            aria-hidden="true"
+          >
+            {item.files
+              .slice(0, 3)
+              .map((file) => fileTabTitle(file.path))
+              .join(", ")}
+            {item.files.length > 3 && "…"}
+          </span>
+        )}
         {summary.counts && (
           <>
             {" "}
@@ -517,6 +518,7 @@ export function FilesSummary({
                 key={file.open_path}
                 file={file}
                 reportId={item.id}
+                scope={scope}
                 onOpen={onOpen}
                 onPreview={onPreview}
               />

@@ -304,6 +304,39 @@ fn an_unresolved_current_gives_candidates_and_no_starting_version() {
 }
 
 #[test]
+fn an_untitled_document_labels_direct_and_related_artifacts_by_id() {
+    let mut desk = Desk::new();
+    let card = desk.save("Card checkout", ArtifactType::Design);
+    let document = desk
+        .workspace
+        .create_document(None, "Handoff notes")
+        .unwrap()
+        .id;
+    desk.link(&card, &ArtifactOwner::Document(document.clone()));
+    desk.workspace
+        .set_plan_spec(&desk.plan, Some(&document))
+        .unwrap();
+
+    let direct = desk.find(&ArtifactLookup {
+        document: Some(document.clone()),
+        ..Default::default()
+    });
+    let related = desk.find(&ArtifactLookup {
+        plan: Some(desk.plan.clone()),
+        ..Default::default()
+    });
+    assert_eq!(direct.outcome, Outcome::Continue);
+    for found in [direct, related] {
+        assert_eq!(ids(&found), [card.id.as_str()]);
+        assert!(
+            found.candidates[0]
+                .reason
+                .contains(&format!("Document {document}"))
+        );
+    }
+}
+
+#[test]
 fn a_named_document_is_searched_like_any_record() {
     let mut desk = Desk::new();
     let card = desk.save("Card checkout", ArtifactType::Design);
@@ -320,5 +353,7 @@ fn a_named_document_is_searched_like_any_record() {
         document: Some(document),
         ..Default::default()
     };
-    assert_eq!(desk.find(&lookup).outcome, Outcome::Continue);
+    let found = desk.find(&lookup);
+    assert_eq!(found.outcome, Outcome::Continue);
+    assert!(found.candidates[0].reason.contains("Document Brief"));
 }
