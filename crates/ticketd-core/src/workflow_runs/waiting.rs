@@ -56,7 +56,12 @@ pub(super) fn from_sync(scope: &WriteScope<'_>, cursor: i64) -> Result<(), Error
         let Some(last) = events.last() else { break };
         after = last.id;
         for event in events {
+            // The entry for a changed list of blockers, which changes no status.
             if event.actor == WorkspaceActor::WorkspaceSync
+                && event.kind == WorkspaceEventType::TicketUpdated
+            {
+                tickets.insert(event.ticket_id);
+            } else if event.actor == WorkspaceActor::WorkspaceSync
                 && matches!(
                     event.kind,
                     WorkspaceEventType::TicketCreated | WorkspaceEventType::TicketStatusChanged
@@ -71,6 +76,10 @@ pub(super) fn from_sync(scope: &WriteScope<'_>, cursor: i64) -> Result<(), Error
         return Ok(());
     };
     for ticket in tickets {
+        // Nothing moves a ticket while the person still has to choose where it is.
+        if super::computers::contested(scope, &ticket)? {
+            continue;
+        }
         if let Some(waited) = waited(scope, &ticket)? {
             for blocker in &waited.tickets {
                 let open = status_of(scope, blocker)?.is_some_and(|status| status != Status::Done);

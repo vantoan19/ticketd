@@ -1,6 +1,7 @@
 //! Person-driven workflow work stays bound to the visit that its Chat started on.
 
 mod check;
+mod computers;
 mod folder;
 mod start;
 mod step;
@@ -10,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub use check::{CheckRecord, PlaceCheck};
 pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
+pub(crate) use computers::{first_move_wins, move_into};
 pub(crate) use start::{STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, retain};
 pub use start::{StepAutomation, StepOtherAutomation};
 pub(crate) use step::is_step_run;

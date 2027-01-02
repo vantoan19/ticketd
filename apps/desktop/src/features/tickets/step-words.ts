@@ -3,6 +3,7 @@
  * goes on there. The core decides; this only has the words.
  */
 import type { StepState } from "@/lib/api/steps";
+import { formatDateTime, formatTime } from "@/lib/format";
 
 export type StepAction =
   | { kind: "start"; label: string }
@@ -33,6 +34,14 @@ export type StepNames = {
   /** The step starts its Agent by itself. */
   automatic?: boolean;
 };
+
+/** The time of day for today, with the date before that. */
+function lastHeard(timestamp: string) {
+  const then = new Date(timestamp);
+  return then.toDateString() === new Date().toDateString()
+    ? formatTime(then)
+    : formatDateTime(timestamp);
+}
 
 const both = (references: readonly string[]) =>
   new Intl.ListFormat("en", { type: "conjunction" }).format(references);
@@ -115,6 +124,13 @@ function blocked(
         state,
         line: `${agent} is switched off for this step on this computer.`,
         actions: [start],
+      };
+    case "moved_twice":
+      // The ticket's Needs review notice, above the card, holds the choice.
+      return {
+        state,
+        line: `This ticket was moved on two computers. Choose which move counts before ${agent} starts.`,
+        actions: [],
       };
     case "too_often":
       return {
@@ -250,6 +266,12 @@ function standingWords(
               ],
       };
     case "working_elsewhere":
+      if (standing.no_news)
+        return {
+          state: "No news",
+          line: `No news from ${standing.computer} since ${lastHeard(standing.since)}.`,
+          actions: [{ kind: "start", label: `Start ${agent}` }],
+        };
       return {
         state: "Working",
         line: `${agent} is working on this ticket on ${standing.computer}.`,

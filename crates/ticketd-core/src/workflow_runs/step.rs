@@ -23,6 +23,7 @@ use crate::{
 use crate::{Project, TicketWorkAction};
 
 use super::check;
+use super::computers;
 use super::folder::{Preparation, Prepared, project_folder};
 use super::start::{self, UNDO_SECONDS};
 use super::waiting;
@@ -79,7 +80,12 @@ pub enum Standing {
     // Another computer says that its Agent works on it.
     WorkingElsewhere {
         computer: String,
+        // When it last said so.
         since: String,
+        // Nothing since for longer than the Agent may work: the person may start it here.
+        #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<bool>"))]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        no_news: bool,
     },
     // It won't start by itself. What helps is the app's to offer.
     Waits {
@@ -138,6 +144,8 @@ pub enum Reason {
     },
     // It starts by itself, but not on this computer.
     OffHere,
+    // Moved on two computers: the person chooses which move counts.
+    MovedTwice,
     // Three starts at this step without the person in between.
     TooOften,
     // An Agent made the ticket, and what that Agent made waits.
@@ -254,19 +262,19 @@ impl Seen<'_> {
 }
 
 /// A run that belongs to a step, as its row says.
-struct StepRun {
-    id: String,
-    ticket: String,
+pub(super) struct StepRun {
+    pub(super) id: String,
+    pub(super) ticket: String,
     step: String,
-    status: String,
-    visit: String,
+    pub(super) status: String,
+    pub(super) visit: String,
     reason: Option<String>,
     attention_cleared: bool,
     outcome: Option<String>,
     asked: bool,
-    started_at: Option<String>,
+    pub(super) started_at: Option<String>,
     not_before: Option<String>,
-    by_hand: bool,
+    pub(super) by_hand: bool,
     agent: String,
     agent_name: String,
     access: StepAccess,
@@ -618,7 +626,9 @@ fn moved(connection: &Connection, run: &StepRun, now: Option<&str>) -> Result<Mo
         None => ticket_visit(connection, &ticket)?,
     };
     if visit.id == run.visit {
-        return Ok(Moved::Keep);
+        let gives_way =
+            run.status == "running" && computers::gives_way(connection, run, &visit.since)?;
+        return Ok(if gives_way { Moved::End } else { Moved::Keep });
     }
     if let Some(place) = place {
         // Undo: back at the step before the five seconds were over.
@@ -651,7 +661,9 @@ fn back_in_time(connection: &Connection, run: &StepRun, since: &str) -> Result<b
                       <= ?4 / 86400.0
                FROM ticket_history h
                LEFT JOIN record_origins o ON o.id = h.origin_id
-              WHERE h.ticket_id = ?1 AND h.kind = 'status' AND h.number > COALESCE((
+              WHERE h.ticket_id = ?1 AND h.kind = 'status'
+                -- A move that sync brought is another computer's, never this one's Undo.
+                AND COALESCE(h.sync_snapshot, 0) = 0 AND h.number > COALESCE((
                     SELECT MAX(a.number) FROM ticket_history a
                       LEFT JOIN workflow_visit_details v ON v.number = a.number
                      WHERE a.ticket_id = ?1 AND a.kind = 'status'
@@ -805,12 +817,37 @@ impl Workspace {
                 .iter()
                 .any(|project| &project.id == id && project.archived)
         });
+        let contested = computers::contested(&self.connection, &ticket.id)?;
+        let away = computers::elsewhere(&self.connection, &ticket.id, &visit.since)?;
+        // A run that is still to be taken up, or at work here, speaks for itself.
+        let here = run
+            .as_ref()
+            .is_some_and(|run| matches!(run.status.as_str(), "running" | "taken_over"));
+        let queued = run.as_ref().is_some_and(|run| run.status == "queued");
         let standing = match &run {
             _ if agent.is_some() && ticket.trashed => Standing::Waits {
                 reason: Reason::Trashed,
             },
             _ if agent.is_some() && archived => Standing::Waits {
                 reason: Reason::ProjectArchived,
+            },
+            _ if agent.is_some() && !here && contested => Standing::Waits {
+                reason: Reason::MovedTwice,
+            },
+            _ if agent.is_some() && !here && !queued && away.is_some() => match (away, &agent) {
+                (Some((computer, since)), Some(agent)) => {
+                    let minutes = self.time_limit(agent, agent_of(place))?;
+                    let no_news = match minutes {
+                        Some(minutes) => computers::silent(&self.connection, &since, minutes)?,
+                        None => false,
+                    };
+                    Standing::WorkingElsewhere {
+                        computer,
+                        since,
+                        no_news,
+                    }
+                }
+                _ => Standing::Open,
             },
             Some(run) => match run.status.as_str() {
                 "queued" => self.in_line(run)?,
@@ -854,14 +891,9 @@ impl Workspace {
                 Some(_) if outdated => Standing::Waits {
                     reason: Reason::Outdated,
                 },
-                Some(agent) => {
-                    match start::elsewhere(&self.connection, &ticket.id, &visit.since)? {
-                        Some((computer, since)) => Standing::WorkingElsewhere { computer, since },
-                        None => Standing::Waits {
-                            reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
-                        },
-                    }
-                }
+                Some(agent) => Standing::Waits {
+                    reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                },
                 None => match waiting::why_held(&ticket) {
                     Some(reason) => Standing::Waits { reason },
                     None => Standing::Open,
@@ -911,6 +943,21 @@ impl Workspace {
             }
         };
         Ok(Standing::InLine { behind, holders })
+    }
+
+    /// How long the Agent may work at this step, in minutes. `None` for a deleted one.
+    fn time_limit(
+        &self,
+        agent: &str,
+        step: Option<(&str, StepAccess)>,
+    ) -> Result<Option<u32>, Error> {
+        let agent = match step_agent(&self.connection, agent) {
+            Ok(agent) => agent,
+            Err(Error::AutomationAgentNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let access = step.map_or(StepAccess::Read, |(_, access)| access);
+        Ok(Some(for_step(agent, access).settings.time_limit_minutes))
     }
 
     fn app_missing(&self, agent: &str, seen: &Seen<'_>) -> Result<Option<Reason>, Error> {
@@ -1028,6 +1075,12 @@ impl Workspace {
             }
             if let Some(words) = &missing {
                 return Err(Error::AutomationRun(words.clone()));
+            }
+            if computers::contested(scope, &ticket.id)? {
+                return Err(Error::AutomationRun(format!(
+                    "{} was moved on two computers. Choose which move counts first, in Needs review",
+                    ticket.reference
+                )));
             }
             // One the person starts never waits: it takes over from the one in line.
             start::leave_line(scope, &ticket.id, &visit.id)?;
@@ -1606,7 +1659,16 @@ impl Workspace {
             &ticket.id,
             &agent.settings.name,
             TicketWorkAction::Start,
-            &format!("Started work · {}", place.step.name),
+            &computers::start_words(
+                &self.connection,
+                &ticket.id,
+                place
+                    .visit
+                    .as_ref()
+                    .map_or("", |visit| visit.since.as_str()),
+                &place.step.name,
+                run.by_hand,
+            )?,
         )?;
         crate::dispatch::before_authority_change(&self.connection)?;
         Ok(RunAction::RunAgent(AgentStart {
@@ -1624,6 +1686,15 @@ impl Workspace {
         let Some(place) = ticket.place.clone() else {
             return Ok(true);
         };
+        // The news of a start on another computer can arrive while this one waits.
+        if let Some(visit) = &place.visit
+            && computers::started_elsewhere(&self.connection, &ticket.id, &visit.since)?
+        {
+            write_scope::run(&self.connection, |scope| {
+                end(scope, &run.id, Cause::MovedOn)
+            })?;
+            return Ok(false);
+        }
         // Work that came back to whoever has the ticket keeps what began it.
         if matches!(place.step.who, Some(StepWho::Holder)) {
             return Ok(true);
