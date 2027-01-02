@@ -143,9 +143,7 @@ test("a completed Turn shows its sub-agents' latest screenshots below the answer
   );
   const gallery = await screen.findByRole("region", { name: "Screenshots" });
   expect(within(gallery).getByText("Review screenshot 2")).toBeTruthy();
-  fireEvent.click(
-    within(gallery).getByRole("button", { name: "Next", exact: true }),
-  );
+  fireEvent.click(within(gallery).getByRole("button", { name: "Next" }));
   expect(within(gallery).getByText("Review screenshot 3")).toBeTruthy();
   fireEvent.click(
     within(gallery).getByRole("button", { name: "Show in Chat" }),
