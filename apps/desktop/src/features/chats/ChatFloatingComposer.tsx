@@ -18,6 +18,7 @@ import { ComposerControls } from "@/features/chats/ComposerControls";
 import { ComposerQuotes } from "@/features/chats/ComposerQuote";
 import { liveTasks } from "@/features/chats/background-tasks";
 import {
+  ChatError,
   useChatClient,
   type ChatSnapshot,
   type LinkRef,
@@ -39,10 +40,14 @@ import {
 } from "@/features/chats/model";
 import {
   clearQuotes,
+  isComment,
   quoteLinks,
   quotedMessage,
+  requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
+import { LineCommentSendError } from "./comment-anchors";
+import { prepareCommentSend } from "./prepare-comment-send";
 import { lastAsk, lastUserMessageText } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
@@ -133,7 +138,13 @@ export function FloatingComposerPill({
   );
 
   const draft = draftOf(client, chat.id);
-  const { quotes, remove: removeQuote } = useQuotes(chat.id);
+  const {
+    quotes,
+    remove: removeQuote,
+    editComment,
+    removePicture,
+  } = useQuotes(chat.id, true);
+  const hasPictureComments = quotes.some((quote) => quote.picture);
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
     if (quotes.length > quoteCount.current) inputRef.current?.focus();
@@ -143,10 +154,13 @@ export function FloatingComposerPill({
     draft.subscribe,
     draft.snapshot,
   );
-  const hasImages = draftFiles.some(
-    (file) =>
-      file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
-  );
+  const hasImages =
+    hasPictureComments ||
+    draftFiles.some(
+      (file) =>
+        file.state === "ready" &&
+        file.content.dataUrl.startsWith("data:image/"),
+    );
   const codex = chat.harness.id === "codex";
   const permission = chat.settings?.permission;
   const { commands, openers } = useCodexCommands(
@@ -197,7 +211,14 @@ export function FloatingComposerPill({
         setLocalFailure(null);
         return result;
       } catch (reason: unknown) {
-        setLocalFailure(chatFailure(reason, name, retry));
+        setLocalFailure(
+          chatFailure(reason, name, retry, {
+            readable:
+              reason instanceof LineCommentSendError ||
+              (reason instanceof ChatError &&
+                reason.code === "comment_changed"),
+          }),
+        );
         throw reason;
       }
     },
@@ -210,23 +231,63 @@ export function FloatingComposerPill({
       text: string,
       linksToSend: LinkRef[],
       attachmentsToSend?: ChatAttachmentInput[],
+      recipient?: string,
     ): Promise<SaveResult> => {
+      const submittedRecipient = draft.snapshot().recipient?.id;
+      const { attachments, verifiedRecipient, commentGuard } = quotes.some(
+        isComment,
+      )
+        ? await prepareCommentSend(
+            client,
+            chat.id,
+            quotes,
+            action,
+            recipient,
+            attachmentsToSend,
+          )
+        : {
+            attachments: attachmentsToSend,
+            verifiedRecipient: recipient,
+            commentGuard: undefined,
+          };
+      if (!draft.belongsToWorkspace()) return "keep_draft";
+      requireCurrentCommentDraft(
+        chat.id,
+        quotes,
+        draft.snapshot().recipient?.id === submittedRecipient,
+      );
       const outgoingText = quotedMessage(quotes, text);
       const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
-      if (attachmentsToSend) {
+      if (commentGuard) {
         await client[action](
           chat.id,
           outgoingText,
           outgoingLinks,
-          attachmentsToSend,
+          attachments,
+          undefined,
+          verifiedRecipient,
+          undefined,
+          undefined,
+          commentGuard,
         );
+      } else if (verifiedRecipient) {
+        await client[action](
+          chat.id,
+          outgoingText,
+          outgoingLinks,
+          attachments,
+          undefined,
+          verifiedRecipient,
+        );
+      } else if (attachments) {
+        await client[action](chat.id, outgoingText, outgoingLinks, attachments);
       } else {
         await client[action](chat.id, outgoingText, outgoingLinks);
       }
-      clearQuotes(chat.id, quotes);
+      if (draft.belongsToWorkspace()) clearQuotes(chat.id, quotes);
       return undefined;
     },
-    [chat.id, client, quotes],
+    [chat.id, client, draft, quotes],
   );
 
   const answering = bridge?.answering ?? false;
@@ -288,11 +349,20 @@ export function FloatingComposerPill({
           composerPlaceholder(chat, answering, denied, hasImages)
         }
         draft={draft}
+        hasLineComments={quotes.some(isComment)}
+        hasQuotes={quotes.length > 0}
+        pictureComments={hasPictureComments}
         {...((quotes.length > 0 || handoff?.line || handoff?.waitingStatus) && {
           above: (
             <>
               {quotes.length > 0 && (
-                <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+                <ComposerQuotes
+                  quotes={quotes}
+                  chatId={chat.id}
+                  onRemove={removeQuote}
+                  onEditComment={editComment}
+                  onRemovePicture={removePicture}
+                />
               )}
               {handoff?.line}
               {handoff?.waitingStatus && (
@@ -334,7 +404,13 @@ export function FloatingComposerPill({
                     attachmentsToSend,
                     ...addressed,
                   )
-                : submitDirect("send", text, linksToSend, attachmentsToSend),
+                : submitDirect(
+                    "send",
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    addressed[0],
+                  ),
             () => retryRef.current?.(),
           )
         }
@@ -349,7 +425,13 @@ export function FloatingComposerPill({
                     attachmentsToSend,
                     ...addressed,
                   )
-                : submitDirect("queue", text, linksToSend, attachmentsToSend),
+                : submitDirect(
+                    "queue",
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    addressed[0],
+                  ),
             () => retryRef.current?.(),
           )
         }

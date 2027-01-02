@@ -412,4 +412,15 @@ test("excludes internal context-injection and plan steps from visible tool count
       density: "verbose",
     }),
   ).toHaveLength(1);
+  expect(
+    findChatMatches(
+      turns(items, chat),
+      "Injected workspace context",
+      [],
+      "Codex",
+      {
+        density: "verbose",
+      },
+    ),
+  ).toHaveLength(1);
 });

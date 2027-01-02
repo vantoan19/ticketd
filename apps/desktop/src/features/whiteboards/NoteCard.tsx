@@ -1,9 +1,11 @@
-import { memo, type SyntheticEvent } from "react";
+import { memo, useContext, type SyntheticEvent } from "react";
 import ReactMarkdown, {
   defaultUrlTransform,
   type Components,
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { Button } from "@/components/ui/button";
+import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { AttachmentLink } from "@/features/attachments/AttachmentLink";
 import { boldOnly } from "@/features/markdown/bold-only";
 import { htmlAsText } from "@/features/markdown/html-as-text";
@@ -99,13 +101,41 @@ const remarkPlugins = [
 const urlTransform = (url: string) =>
   url.startsWith("ticketd:") ? url : defaultUrlTransform(url);
 
-function NotePicture({ uri, alt }: { uri: string; alt: string }) {
+function NotePicture({
+  uri,
+  alt,
+  opens = false,
+}: {
+  uri: string;
+  alt: string;
+  opens?: boolean;
+}) {
+  const open = useContext(AttachmentOpenInPane);
   const { url } = useInlineImage(uri);
-  return url ? (
+  const image = url ? (
     <img className="wb-shot" src={url} alt={alt} />
   ) : (
     // The picture's place while it loads or when this device does not hold it.
     <span className="wb-shot">{alt}</span>
+  );
+  if (!opens || !open || !uri.startsWith("ticketd://attachment/")) return image;
+  return (
+    <span className="nodrag nopan block">
+      <Button
+        type="button"
+        variant="card"
+        size="card"
+        className="w-full"
+        aria-label={alt ? "Open " + alt : "Open picture"}
+        onDoubleClick={stop}
+        onClick={(event) => {
+          stop(event);
+          open(uri, alt, event.currentTarget);
+        }}
+      >
+        {image}
+      </Button>
+    </span>
   );
 }
 
@@ -126,6 +156,9 @@ const stop = (event: SyntheticEvent) => event.stopPropagation();
 /** On an open board a file's link does open it: a recording is only a link. */
 const openComponents: Components = {
   ...components,
+  img: ({ src, alt }) => (
+    <NotePicture uri={String(src ?? "")} alt={alt ?? ""} opens />
+  ),
   a: ({ href, children }) =>
     href?.startsWith("ticketd://attachment/") ? (
       // The card's own click selects the note.

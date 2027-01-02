@@ -3,4 +3,4 @@
 /**
  * One report in a person's Inbox.
  */
-export type WaitingPlanReport = { plan_id: string, plan_name: string, report: string, brief: string, written_at: string, };
+export type WaitingPlanReport = { plan_id: string, plan_name: string, report: string, brief: string, written_at: string, agent: string | null, };

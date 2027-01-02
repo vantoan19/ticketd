@@ -47,19 +47,21 @@ function useFocusStaysOutside(
   }, [active, frame]);
 }
 
-/** A sent Chat file is a bounded snapshot owned by that Chat. */
+/** A passive HTML page, from sent or working bytes. */
 export function StaticHtmlStage({
   title,
   content,
   renderUnusable,
   quickLook = false,
   capturePaneSize,
+  workingFile = false,
 }: {
   title: string;
   content: string;
   renderUnusable: (reason: string) => ReactNode;
   quickLook?: boolean | undefined;
   capturePaneSize?: Ref<() => void> | undefined;
+  workingFile?: boolean | undefined;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const popupFrame = useRef<HTMLIFrameElement>(null);
@@ -78,7 +80,10 @@ export function StaticHtmlStage({
   );
   useFocusStaysOutside(frame, !quickLook);
   useFocusStaysOutside(popupFrame, quickLook);
-  const report = useMemo(() => prepareReport(content), [content]);
+  const report = useMemo(
+    () => prepareReport(content, workingFile),
+    [content, workingFile],
+  );
   if (report.unusable)
     return renderUnusable(
       report.scripts || report.external

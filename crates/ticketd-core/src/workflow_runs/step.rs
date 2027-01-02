@@ -20,7 +20,7 @@ use crate::{
     ChangeBaseline, DecisionKind, Error, EvidenceInput, StepAccess, StepWho, Ticket, TicketPatch,
     Workspace, read_ticket, write_scope,
 };
-use crate::{Project, TicketWorkAction};
+use crate::{LatestUpdate, Project, TicketWithUpdate, TicketWorkAction};
 
 use super::check;
 use super::computers;
@@ -752,7 +752,56 @@ pub(crate) struct Checked {
     pub(crate) evidence: Vec<EvidenceInput>,
 }
 
+/// One ticket as its page opens it. What goes on at its step comes in the same read, so
+/// the step's card is there when the page first shows.
+pub struct OpenedTicket {
+    pub ticket: Ticket,
+    pub latest_update: Option<LatestUpdate>,
+    /// Only for a step that an Agent works or that only waits.
+    pub step_state: Option<StepState>,
+}
+
 impl Workspace {
+    pub fn open_ticket(
+        &self,
+        reference: &str,
+        app_ready: &dyn Fn(&str) -> bool,
+    ) -> Result<OpenedTicket, Error> {
+        self.read(|_| {
+            let TicketWithUpdate {
+                ticket,
+                latest_update,
+            } = self.show_ticket_with_update(reference)?;
+            // A ticket without a step reads nothing more.
+            let speaks = !ticket.trashed
+                && ticket.place.as_ref().is_some_and(|place| {
+                    place.visit.is_some()
+                        && matches!(
+                            place.step.who,
+                            Some(StepWho::Agent { .. } | StepWho::Holder | StepWho::Nobody)
+                        )
+                });
+            let step_state = if speaks {
+                self.step_state(&ticket, &self.seen(app_ready)?)?
+            } else {
+                None
+            };
+            Ok(OpenedTicket {
+                ticket,
+                latest_update,
+                step_state,
+            })
+        })
+    }
+
+    fn seen<'a>(&self, app_ready: &'a dyn Fn(&str) -> bool) -> Result<Seen<'a>, Error> {
+        Ok(Seen {
+            projects: self.list_projects()?,
+            checkouts: Default::default(),
+            app_ready,
+        })
+    }
+
     /// What goes on at the step of each of these tickets, here.
     pub fn step_states(&self, references: &[String]) -> Result<Vec<StepState>, Error> {
         self.step_states_with(references, &|_| true)
@@ -767,14 +816,11 @@ impl Workspace {
         app_ready: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<StepState>, Error> {
         self.read(|_| {
-            let seen = Seen {
-                projects: self.list_projects()?,
-                checkouts: Default::default(),
-                app_ready,
-            };
+            let seen = self.seen(app_ready)?;
             let mut states = Vec::with_capacity(references.len());
             for reference in references {
-                if let Some(state) = self.step_state(reference, &seen)? {
+                let ticket = read_ticket(&self.connection, reference)?;
+                if let Some(state) = self.step_state(&ticket, &seen)? {
                     states.push(state);
                 }
             }
@@ -782,8 +828,7 @@ impl Workspace {
         })
     }
 
-    fn step_state(&self, reference: &str, seen: &Seen<'_>) -> Result<Option<StepState>, Error> {
-        let ticket = read_ticket(&self.connection, reference)?;
+    fn step_state(&self, ticket: &Ticket, seen: &Seen<'_>) -> Result<Option<StepState>, Error> {
         let Some((place, visit)) = ticket
             .place
             .as_ref()
@@ -794,7 +839,7 @@ impl Workspace {
         let configured = agent_of(place).map(|(agent, _)| agent.to_owned());
         let is_check = check::is_check(
             &self.connection,
-            &ticket,
+            ticket,
             &place.step.id,
             place.step.who.as_ref(),
         )?;
@@ -872,7 +917,7 @@ impl Workspace {
                 // The person stopped it: there is nothing to report.
                 "needs_attention" if run.attention_cleared && run.blocked.is_none() => {
                     let reason = match &agent {
-                        Some(agent) => self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                        Some(agent) => self.why(ticket, &place.step.id, agent, &own_work, seen)?,
                         None => Reason::YouStart,
                     };
                     let stopped_at_work = run.started_at.is_some()
@@ -906,9 +951,9 @@ impl Workspace {
                     Standing::Open
                 }
                 Some(agent) => Standing::Waits {
-                    reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                    reason: self.why(ticket, &place.step.id, agent, &own_work, seen)?,
                 },
-                None => match waiting::why_held(&ticket) {
+                None => match waiting::why_held(ticket) {
                     Some(reason) => Standing::Waits { reason },
                     None => Standing::Open,
                 },
@@ -916,7 +961,7 @@ impl Workspace {
         };
         let run = run.map(|run| run.id);
         let checks = agent_of(place).is_some_and(|(_, access)| access == StepAccess::Check);
-        let unchecked = checks && seen.without_git(&ticket);
+        let unchecked = checks && seen.without_git(ticket);
         Ok(Some(StepState {
             reference: ticket.reference.clone(),
             visit: visit.id.clone(),

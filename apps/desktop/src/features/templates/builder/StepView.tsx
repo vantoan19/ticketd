@@ -153,6 +153,16 @@ export function StepView({
             onRevert={typed === null ? undefined : () => setTyped(null)}
             onChange={patch}
             onDelete={remove}
+            about={{
+              value: stored.about ?? "",
+              onSave: (about) =>
+                change((into) => {
+                  const step = into.steps.find(({ id }) => id === stepId);
+                  if (!step) return;
+                  if (about) step.about = about;
+                  else delete step.about;
+                }),
+            }}
             starts={null}
           />
           <div className="flow-panel-section">

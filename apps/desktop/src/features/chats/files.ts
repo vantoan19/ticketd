@@ -11,7 +11,7 @@ import {
 } from "@/features/markdown/attachment-order";
 import type { Attachment } from "@/lib/api/attachments";
 import { createContext } from "react";
-import type { OpenChatFile } from "./chat-file-tabs";
+import { turnChangesScope, type OpenChatFile } from "./chat-file-tabs";
 import type { TabTarget } from "@/features/tabs/owner-tabs";
 
 /**
@@ -141,7 +141,10 @@ export function conversationFiles(
   items: readonly TranscriptItem[],
   includeMarkdown = true,
 ) {
-  const files = new Map<string, { file: ChangedFile; reportId: string }>();
+  const files = new Map<
+    string,
+    { file: ChangedFile; reportId: string; scope: string }
+  >();
   const attachments = new Map<string, ChatAttachment>();
   const images = new Map<string, Attachment>();
   const links = new Map<string, TabTarget>();
@@ -149,7 +152,11 @@ export function conversationFiles(
   for (const item of items) {
     if (item.kind === "files")
       for (const file of item.files)
-        files.set(file.open_path, { file, reportId: item.id });
+        files.set(file.open_path, {
+          file,
+          reportId: item.id,
+          scope: turnChangesScope(item.turn_id, item.owner, item.id),
+        });
     if (item.kind === "user") {
       for (const file of item.attachments ?? []) attachments.set(file.id, file);
       for (const image of item.images ?? []) images.set(image.id, image);

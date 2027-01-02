@@ -299,6 +299,7 @@ impl Fixture {
             owner: None,
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "Run cargo test".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -2702,6 +2703,7 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
         kind: InteractionKind::NativeApproval {
             description: "Read the fixtures".to_owned(),
             reason: None,
+            proposed_edits: None,
             options: vec![ApprovalOption {
                 id: "permission-option-7".to_owned(),
                 label: "Allow".to_owned(),
@@ -8570,6 +8572,7 @@ async fn a_permission_restart_without_a_native_session_retires_the_old_runtime()
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Approve the old runtime's request".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow],
@@ -8771,6 +8774,7 @@ async fn an_unconfirmed_permission_restart_rechecks_the_old_runtime_before_recov
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Approve the previous runtime's request".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow],
@@ -9206,6 +9210,7 @@ async fn turning_chat_off_and_on_keeps_waiting_for_the_previous_permission_runti
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Approve the previous runtime's request".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow],

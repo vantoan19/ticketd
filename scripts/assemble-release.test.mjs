@@ -78,8 +78,16 @@ function fixture(t, omit) {
   return { out, assemble };
 }
 
-const listing = (command, args) =>
-  spawnSync(command, args, { encoding: "utf8" }).stdout;
+const windows = process.platform === "win32";
+const tar = windows
+  ? join(process.env.SystemRoot, "System32", "tar.exe")
+  : "tar";
+
+function listing(command, args) {
+  const result = spawnSync(command, args, { encoding: "utf8" });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+  return result.stdout.replaceAll("\r\n", "\n");
+}
 
 test("assembles the release files the v0.1.0 draft had, with matching checksums", (t) => {
   const { out, assemble } = fixture(t);
@@ -127,10 +135,30 @@ test("assembles the release files the v0.1.0 draft had, with matching checksums"
     .join("");
   assert.equal(readFileSync(join(out, "SHA256SUMS"), "utf8"), sums);
   // The command the install guide gives users.
-  const check = spawnSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], {
-    cwd: out,
-    encoding: "utf8",
-  });
+  const check = windows
+    ? spawnSync(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `$ErrorActionPreference = 'Stop'
+         Get-Content SHA256SUMS | ForEach-Object {
+           $hash, $file = $_ -split '  ', 2
+           if ((Get-FileHash -LiteralPath $file).Hash -ne $hash) { throw $file }
+         }`,
+        ],
+        {
+          cwd: out,
+          encoding: "utf8",
+          // Let Windows PowerShell discover its own modules under Git Bash.
+          env: { ...process.env, PSModulePath: undefined },
+        },
+      )
+    : spawnSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], {
+        cwd: out,
+        encoding: "utf8",
+      });
   assert.equal(check.status, 0, check.stdout + check.stderr);
 
   const manifest = JSON.parse(readFileSync(join(out, "latest.json"), "utf8"));
@@ -140,21 +168,27 @@ test("assembles the release files the v0.1.0 draft had, with matching checksums"
     `https://github.com/vantoan19/ticketd/releases/download/v${version}/ticketd_${version}_aarch64.app.tar.gz`,
   );
 
-  for (const platform of ["macos-arm64", "linux-x86_64"]) {
-    const entries = listing("tar", [
-      "-tvzf",
-      join(out, `ticketd-cli-${version}-${platform}.tar.gz`),
-    ])
-      .trim()
-      .split("\n");
+  for (const [platform, binary] of [
+    ["macos-arm64", "mac cli"],
+    ["linux-x86_64", "linux cli"],
+  ]) {
+    const archive = join(out, `ticketd-cli-${version}-${platform}.tar.gz`);
+    const entries = listing(tar, ["-tvzf", archive]).trim().split("\n");
     assert.equal(entries.length, 1);
     assert.match(entries[0], /^-rwxr-xr-x .* ticketd$/);
+    assert.equal(listing(tar, ["-xOf", archive, "ticketd"]), binary);
   }
-  const zip = listing("unzip", [
-    "-Z1",
-    join(out, `ticketd-cli-${version}-windows-x86_64.zip`),
-  ]);
-  assert.equal(zip, "ticketd.exe\n");
+  const zip = join(out, `ticketd-cli-${version}-windows-x86_64.zip`);
+  assert.equal(
+    windows ? listing(tar, ["-tf", zip]) : listing("unzip", ["-Z1", zip]),
+    "ticketd.exe\n",
+  );
+  assert.equal(
+    windows
+      ? listing(tar, ["-xOf", zip, "ticketd.exe"])
+      : listing("unzip", ["-p", zip, "ticketd.exe"]),
+    "windows cli",
+  );
 });
 
 test("refuses a build without an updater signature", (t) => {

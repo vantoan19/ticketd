@@ -127,7 +127,7 @@
 .plan-review-proof .ui-button {
   gap: 4px;
   padding-inline: 8px 6px;
-  color: var(--secondary-foreground);
+  color: var(--icon-foreground);
 }
 
 .plan-review-proof .ui-button {
@@ -204,4 +204,28 @@
 
 .plan-review-points h3 .ui-button {
   color: var(--foreground);
+}
+
+.plan-review-points ul[data-stacked] li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  justify-items: start;
+  row-gap: 4px;
+}
+
+.plan-review-points ul[data-stacked] li > :last-child:not(.plan-review-point) {
+  grid-column: 2;
+  max-inline-size: 100%;
+  margin-inline: 0;
+}
+
+/* The button's words line up with the words above it. */
+.plan-review-points ul[data-stacked] li > .plan-review-proof:last-child {
+  margin-block: 0;
+  margin-inline-start: -8px;
+  max-inline-size: calc(100% + 8px);
+}
+
+.plan-review-points .plan-review-note:empty {
+  display: none;
 }

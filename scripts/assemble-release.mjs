@@ -140,8 +140,21 @@ function archiveCli(binary, name, out) {
   try {
     const file = binary.endsWith(".exe") ? "ticketd.exe" : "ticketd";
     copyRequired(binary, join(stage, file));
-    chmodSync(join(stage, file), 0o755);
     const archive = resolve(out, name);
+    if (process.platform === "win32") {
+      // Windows chmod cannot set Unix execute bits. The bundled bsdtar
+      // reads the mode from an mtree entry and the bytes from the staged CLI.
+      const tar = join(process.env.SystemRoot, "System32", "tar.exe");
+      if (name.endsWith(".zip"))
+        run(tar, ["-acf", archive, file], { cwd: stage });
+      else
+        run(tar, ["-czf", archive, "@-"], {
+          cwd: stage,
+          input: "#mtree\nticketd type=file mode=0755 content=ticketd\n",
+        });
+      return;
+    }
+    chmodSync(join(stage, file), 0o755);
     if (name.endsWith(".zip"))
       run("zip", ["-q", "-X", archive, file], { cwd: stage });
     else run("tar", ["-czf", archive, "-C", stage, file]);

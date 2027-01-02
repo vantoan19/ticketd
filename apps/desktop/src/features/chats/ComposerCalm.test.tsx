@@ -1134,3 +1134,67 @@ test.each([
     });
   },
 );
+
+test("a waiting edit approval shows the first changed lines and opens the full proposal", async () => {
+  const proposed: TranscriptItem = {
+    ...approval,
+    title: "Codex wants to edit",
+    subject: "Revise notes.txt",
+    proposed_edits: [
+      {
+        path: "notes.txt",
+        binary: false,
+        change: "added",
+        hunks: [
+          {
+            old_start: 0,
+            old_count: 0,
+            new_start: 1,
+            new_count: 10,
+            lines: Array.from({ length: 10 }, (_, i) => ({
+              kind: "add",
+              text: `Proposed line ${i + 1}`,
+            })),
+          },
+        ],
+      },
+    ],
+  };
+  await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [proposed],
+  });
+  const preview = screen.getByRole("region", { name: "Proposed edit preview" });
+  expect(within(preview).getByText(/Proposed line 1$/)).toBeTruthy();
+  expect(within(preview).getByText("1", { exact: true })).toBeTruthy();
+  expect(screen.getByText("10 lines to add, 0 to remove")).toBeTruthy();
+  expect(screen.queryByText(/Proposed line 10$/)).toBeNull();
+  expect(screen.getByText("2 more changed lines")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Open in tab" }));
+  expect(await screen.findByText(/Proposed line 10/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  expect(
+    await screen.findByText("This approval is no longer waiting."),
+  ).toBeTruthy();
+  expect(screen.queryByText(/Proposed line 10/)).toBeNull();
+});
+
+test("a waiting edit with no proposed text explains why there is no preview and can still be denied", async () => {
+  const proposed = {
+    ...approval,
+    title: "Codex wants to edit",
+    proposed_edits: [],
+  };
+  await open({
+    chat: chatState({ id: "c1", title: "Demo Chat", activity: "waiting" }),
+    items: [proposed],
+  });
+  expect(
+    screen.getByText("The agent app did not provide a complete edit preview."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open in tab" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Deny" })).toBeNull(),
+  );
+});

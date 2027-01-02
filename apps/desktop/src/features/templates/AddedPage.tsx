@@ -12,6 +12,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useChatRequests } from "@/features/chats/chat-contexts";
+import {
+  unavailableChatClient,
+  useChatClient,
+} from "@/features/chats/client-core";
+import { draftOf } from "@/features/chats/drafts";
+import { NEW_CHAT } from "@/features/chats/quotes";
 import {
   SettingsList,
   SettingsRow,
@@ -59,6 +66,7 @@ export function AddedPage({
 }) {
   const settings = useContext(SettingsNavigation);
   const view = useContext(ViewNavigation);
+  const fineTune = useFineTune(template, added);
   const open: Partial<Record<TemplatePart, () => void>> = {
     ...(settings && {
       types: () => settings("ticket-types"),
@@ -121,17 +129,26 @@ export function AddedPage({
         title="Make it fit"
         started={
           withAgents > 0 && (
-            <SettingsList>
-              <SettingsRow
-                leading={<DesktopIcon name="Zap" />}
-                title="The Agents start by themselves"
-                description="On this computer, when a ticket arrives at their step."
-                {...(view && {
-                  openText: "Open Automations",
-                  onOpen: () => view("automations"),
-                })}
-              />
-            </SettingsList>
+            <SettingsRow
+              leading={<DesktopIcon name="Zap" />}
+              title="The Agents start by themselves"
+              description="On this computer, when a ticket arrives at their step."
+              {...(view && {
+                openText: "Open Automations",
+                onOpen: () => view("automations"),
+              })}
+            />
+          )
+        }
+        more={
+          fineTune && (
+            <SettingsRow
+              leading={<DesktopIcon name="Sparkles" />}
+              title="Fine-tune it in a Chat"
+              description="Say what is different for you, and an Agent helps you change it."
+              openText="Open Chat"
+              onOpen={() => void fineTune()}
+            />
           )
         }
       />
@@ -156,6 +173,39 @@ export function AddedPage({
       </SettingsSection>
     </div>
   );
+}
+
+/**
+ * Opens the app's ordinary New Chat, in the Project the template went to, with
+ * a first message written and not sent. Null where this build has no Chat.
+ */
+function useFineTune(template: Template, added: Added) {
+  const client = useChatClient();
+  const { requestChat } = useChatRequests();
+  if (client === unavailableChatClient) return null;
+  const { project, where } = added;
+  return async () => {
+    const folder = project
+      ? await client.projectFolder(project).catch(() => null)
+      : null;
+    // Words the person typed there are theirs and stay.
+    const draft = draftOf(client, NEW_CHAT);
+    if (draft.canPrefill())
+      draft.setText(
+        `I just added the ${template.data.name} template to ${project ? where : "my Workspace"}. Ask me what is different here, then update its instructions to match. For ticket types and workflows, tell me what to change in Settings.`,
+        [],
+        true,
+      );
+    requestChat({
+      kind: "new",
+      ...(project && {
+        start: {
+          project: { kind: "project", id: project, title: where },
+          folder,
+        },
+      }),
+    });
+  };
 }
 
 /** The first ticket, written on the way it will take. */

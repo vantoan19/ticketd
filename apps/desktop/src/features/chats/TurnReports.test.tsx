@@ -9,6 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
@@ -71,8 +72,10 @@ const plan = (state: "running" | "ended"): TranscriptItem => ({
   steps,
 });
 
-async function open(chat: MockChat) {
-  const client = createMockChatClient({ chats: [chat] });
+async function open(
+  chat: MockChat,
+  client = createMockChatClient({ chats: [chat] }),
+) {
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -90,6 +93,280 @@ async function open(chat: MockChat) {
   await screen.findByRole("heading", { name: chat.chat.title });
   return client;
 }
+
+test("a finished Turn groups only its generated images and opens each original", async () => {
+  const generated = [
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+  ].map((id) => ({
+    id,
+    kind: "generated_image" as const,
+    width: 180,
+    height: 255,
+  }));
+  await open({
+    chat: chatState({ id: "covers", title: "Draw four covers" }),
+    items: [
+      you,
+      {
+        id: "read-reference",
+        kind: "steps",
+        at,
+        steps: [
+          {
+            kind: "read",
+            target: "old-cover.png",
+            state: "done",
+            pictures: [
+              {
+                id: "00000000-0000-4000-8000-000000000003",
+                kind: "opened_image",
+                width: 180,
+                height: 255,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        id: "draw-covers",
+        kind: "steps",
+        at,
+        steps: [
+          {
+            kind: "other",
+            target: "Drew two covers",
+            state: "done",
+            pictures: generated,
+          },
+          {
+            kind: "other",
+            target: "Reported the covers",
+            state: "done",
+            pictures: generated,
+          },
+        ],
+      },
+      reply,
+    ],
+  });
+
+  const result = within(
+    screen.getByRole("region", { name: "Generated images" }),
+  );
+  expect(
+    result.getAllByRole("button", { name: /^Open generated image/ }),
+  ).toHaveLength(2);
+  expect(result.queryByRole("button", { name: /opened image/ })).toBeNull();
+  fireEvent.click(
+    result.getByRole("button", { name: "Open generated image 2" }),
+  );
+  const viewer = within(await screen.findByRole("dialog"));
+  expect(
+    viewer.getByRole("heading", { name: "Generated image 2 of 2" }),
+  ).toBeTruthy();
+  fireEvent.click(viewer.getByRole("button", { name: "Previous picture" }));
+  expect(
+    viewer.getByRole("heading", { name: "Generated image 1 of 2" }),
+  ).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(result.getByRole("button", { name: "2 images" }));
+  expect(
+    await screen.findByRole("heading", { name: "Generated image 1 of 2" }),
+  ).toBeTruthy();
+});
+
+test("a finished Turn groups screenshots with its checks", async () => {
+  const pictures = [1, 2].map((id) => ({
+    id: `00000000-0000-4000-8000-00000000000${id}`,
+    kind: "screenshot" as const,
+    width: 640,
+    height: 360,
+  }));
+  const chat: MockChat = {
+    chat: chatState({ id: "compare", title: "Compare the print panel" }),
+    items: [
+      you,
+      {
+        id: "check",
+        at,
+        kind: "steps",
+        steps: [
+          { kind: "other", target: "Print panel", state: "done", pictures },
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      reply,
+    ],
+  };
+  const client = createMockChatClient({ chats: [chat] });
+  client.turnScreenshots = async () => ({
+    pictures,
+    before: pictures[0]!,
+    after: pictures[1]!,
+    changed_since: 0,
+  });
+  client.compareStepPictures = async () => ({ same: false, region: null });
+  client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
+  await open(chat, client);
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  expect(
+    await results.findByRole("button", { name: "Open after" }),
+  ).toBeTruthy();
+  expect(results.getByText("Print panel")).toBeTruthy();
+  expect(results.getByText("Check passed")).toBeTruthy();
+});
+
+test("Turn results keep the latest outcome of each check and open its output", async () => {
+  await open({
+    chat: chatState({ id: "latest-checks", title: "Check the dates" }),
+    items: [
+      you,
+      {
+        id: "first-test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      {
+        id: "last-test",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "failed",
+            output: "The dates test still fails.",
+          },
+        ],
+      },
+      {
+        id: "types",
+        at,
+        kind: "steps",
+        steps: [
+          {
+            kind: "run",
+            target: "npm run typecheck",
+            command: "npm run typecheck",
+            state: "done",
+          },
+        ],
+      },
+      reply,
+    ],
+  });
+  const results = screen.getByRole("group", { name: "Turn results" });
+  fireEvent.click(
+    within(results).getByRole("button", { name: /1 of 2 checks failed/ }),
+  );
+  expect(within(results).getByText("The dates test still fails.")).toBeTruthy();
+  expect(
+    within(results).getByRole("button", { name: /npm run typecheck, Passed/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "after Stop the Turn results show which changes went unchecked (check ran: %s)",
+  async (ranCheck) => {
+    await open({
+      chat: chatState({
+        id: "stop-checks",
+        title: "Stop the changes",
+        activity: "working",
+      }),
+      items: [
+        { ...you, turn_id: "turn-1" },
+        {
+          id: "work",
+          at,
+          kind: "steps",
+          turn_id: "turn-1",
+          steps: [
+            ...(ranCheck
+              ? [
+                  {
+                    kind: "run" as const,
+                    target: "npm test",
+                    command: "npm test",
+                    state: "done" as const,
+                  },
+                ]
+              : []),
+            {
+              kind: "edit",
+              target: "dates.ts",
+              targets: [{ text: "dates.ts" }],
+              state: "done",
+            },
+            {
+              kind: "edit",
+              target: "dates.ts",
+              targets: [{ text: "dates.ts" }],
+              state: "done",
+            },
+          ],
+        },
+      ],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await screen.findByText(
+      "You stopped this turn. Edits already made are kept.",
+    );
+    const results = within(
+      await screen.findByRole("group", { name: "Turn results" }),
+    );
+    if (ranCheck) {
+      expect(
+        await results.findByRole("button", {
+          name: /Check passed.*1 file changed since/,
+        }),
+      ).toBeTruthy();
+    } else {
+      expect(await results.findByText("No checks ran")).toBeTruthy();
+    }
+  },
+);
+
+test("an unclassified command leaves the checks outcome uncertain", async () => {
+  await open({
+    chat: chatState({ id: "unclassified-check", title: "Check the output" }),
+    items: [
+      you,
+      {
+        id: "unclassified-work",
+        at,
+        kind: "steps",
+        steps: [
+          { kind: "edit", target: "dates.ts", targets: [{ text: "dates.ts" }] },
+          {
+            kind: "run",
+            target: "./verify.sh",
+            command: "./verify.sh",
+            state: "failed",
+          },
+        ],
+      },
+    ],
+  });
+  const results = within(screen.getByRole("group", { name: "Turn results" }));
+  expect(results.getByText("No check results recorded")).toBeTruthy();
+  expect(results.queryByText("No checks ran")).toBeNull();
+});
 
 test("reasoning reads how long it took and opens its text; one without text leaves", async () => {
   await open({
@@ -212,7 +489,52 @@ test("a finished plan is one row in its turn", async () => {
   expect(screen.queryByRole("region", { name: /^Plan/ })).toBeNull();
 });
 
-test("changed files below the response open their report's diff and can open externally", async () => {
+test("the files changed button opens a single Turn Changes tab", async () => {
+  await open({
+    chat: chatState({ id: "c1", title: "Limiter" }),
+    items: [
+      you,
+      {
+        id: "check",
+        at,
+        kind: "steps",
+        turn_id: "turn-1",
+        steps: [
+          {
+            kind: "run",
+            target: "npm test",
+            command: "npm test",
+            state: "done",
+          },
+        ],
+      },
+      {
+        id: "files-1",
+        at,
+        kind: "files",
+        turn_id: "turn-1",
+        state: "ended",
+        files: ["src/limiter.ts", "src/handler.ts"].map((path) => ({
+          path,
+          open_path: `/work/${path}`,
+          kind: "modified",
+          confirmed: true,
+        })),
+      },
+      reply,
+    ],
+  });
+  const row = screen.getByRole("button", { name: /2 files changed/ });
+  expect(within(row).getByText("limiter.ts, handler.ts")).toBeTruthy();
+  const check = screen.getByRole("button", { name: /Check passed/ });
+  expect(
+    row.compareDocumentPosition(check) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(row);
+  expect(await screen.findByRole("tab", { name: "Turn Changes" })).toBeTruthy();
+});
+
+test("changed files below the response open every recorded file in one tab", async () => {
   const files: TranscriptItem = {
     id: "files-1",
     at,
@@ -253,18 +575,24 @@ test("changed files below the response open their report's diff and can open ext
     // Recorded at the first edit, before the response.
     items: [you, files, reply],
   });
-  const readDiff = vi.spyOn(client, "fileDiff").mockResolvedValue({
-    path: "src/limiter.ts",
-    binary: false,
-    baseline_missing: true,
-    hunks: [],
+  const readChanges = vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: files.files.map((file) => ({
+      path: file.path,
+      paths: [file.path, file.open_path],
+      from: null,
+      diffs: [],
+      incomplete: !file.confirmed,
+    })),
+    commands: ["npm test", "node update.js"],
+    incomplete: false,
   });
   const results = within(screen.getByRole("group", { name: "Turn results" }));
   const row = results.getByRole("button", {
     name: "3 files changed · 1 not confirmed +53 −7",
-    expanded: false,
   });
-  expect(row.textContent).toBe("3 files changed · 1 not confirmed +53 −7");
+  expect(row.getAttribute("aria-describedby")).toBe(
+    within(row).getByText("limiter.ts, handler.ts, README.md").id,
+  );
   expect(results.queryByRole("list", { name: "Changed files" })).toBeNull();
   // Below the response.
   const response = within(screen.getByLabelText("Conversation")).getByText(
@@ -275,45 +603,43 @@ test("changed files below the response open their report's diff and can open ext
   ).toBeTruthy();
 
   fireEvent.click(row);
-  expect(row.getAttribute("aria-expanded")).toBe("true");
-  const changed = within(results.getByRole("list", { name: "Changed files" }));
-  expect(changed.getAllByRole("listitem")).toHaveLength(3);
-  const limiter = changed.getByRole("button", {
-    name: "Open src/limiter.ts diff, new file, 48 lines added",
-  });
-  const handler = changed.getByRole("button", {
-    name: "Open src/handler.ts diff, 5 lines added, 7 lines removed",
-  });
-  const readme = changed.getByRole("button", {
-    name: "Open README.md diff, not confirmed",
-  });
-  expect(within(limiter).getByText("+48")).toBeTruthy();
-  expect(within(handler).getByText("+5 −7")).toBeTruthy();
-  expect(within(readme).getByText("—")).toBeTruthy();
-  expect(within(readme).getByText("Not confirmed")).toBeTruthy();
-  const folder = within(limiter).getByText("src/");
-  expect(folder.parentElement?.textContent).toBe("src/limiter.ts");
-
-  fireEvent.click(limiter);
-  const tabs = within(
+  const panel = within(
     await screen.findByRole("complementary", { name: "Tabs" }),
   );
   expect(
-    tabs.getByRole("tab", { name: "limiter.ts", selected: true }),
+    panel.getByRole("tab", { name: "Turn Changes", selected: true }),
+  ).toBeTruthy();
+  const changes = within(
+    await panel.findByRole("region", { name: "Recorded file changes" }),
+  );
+  expect(
+    changes.getAllByRole("heading").map((heading) => heading.textContent),
+  ).toEqual(["src/limiter.ts", "src/handler.ts", "README.md"]);
+  expect(
+    changes.getByText("A command may have changed more files."),
   ).toBeTruthy();
   expect(
-    await tabs.findByText("No previous version is available for this diff."),
+    changes.getByText("The edit contents were not recorded."),
   ).toBeTruthy();
-  expect(readDiff).toHaveBeenCalledExactlyOnceWith(
+  expect(readChanges).toHaveBeenCalledExactlyOnceWith(
     "c1",
-    "/work/src/limiter.ts",
     "files-1",
+    undefined,
   );
   expect(client.openedFiles).toEqual([]);
-  fireEvent.click(tabs.getByRole("button", { name: "Open externally" }));
-  await waitFor(() =>
-    expect(client.openedFiles).toEqual(["/work/src/limiter.ts"]),
+  const clicked = vi.spyOn(client, "previewClickedFile");
+  const read = vi
+    .spyOn(client, "previewLocalFile")
+    .mockResolvedValue({ kind: "text", text: "Latest limiter" });
+  fireEvent.click(
+    changes.getByRole("button", { name: "Open current file src/limiter.ts" }),
   );
+  const preview = await panel.findByRole("document", {
+    name: "Text of limiter.ts",
+  });
+  expect(preview.textContent).toContain("Latest limiter");
+  expect(read).toHaveBeenCalledWith("c1", "src/limiter.ts");
+  expect(clicked).not.toHaveBeenCalled();
 });
 
 test("during a live turn, the changed files row waits until the turn ends", async () => {
@@ -693,6 +1019,7 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
 });
 
 test("expands edit inline diff sub-cards with typographic minus and single-row web citation pills", async () => {
+  const user = userEvent.setup();
   const client = createMockChatClient({
     chats: [
       {
@@ -746,6 +1073,17 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
       },
     ],
   });
+  vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: ["src/handler.rs", "src/storage.rs"].map((path) => ({
+      path,
+      paths: [path],
+      from: null,
+      diffs: [],
+      incomplete: false,
+    })),
+    commands: [],
+    incomplete: false,
+  });
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -774,24 +1112,35 @@ test("expands edit inline diff sub-cards with typographic minus and single-row w
   });
   expect(within(inlineDiff).getAllByText("40")).toHaveLength(2);
   expect(within(inlineDiff).getByText("41")).toBeTruthy();
-  const detailRegion =
-    document.querySelector(".step-detail-box")!.parentElement!;
-  expect(
-    within(detailRegion).queryByRole("button", { name: "Open src/storage.rs" }),
-  ).toBeNull();
+  const editDetails = within(
+    document.getElementById(previewEditStep.getAttribute("aria-controls")!)!,
+  );
+  const file = editDetails.getByRole("button", { name: "Open src/storage.rs" });
 
-  const webStep = screen.getByRole("button", { name: /Searched/ });
+  const webStep = screen.getByRole("button", { name: /^Searched the web/ });
   fireEvent.click(webStep);
   const pills = document.querySelectorAll(".web-source-pill");
   expect(pills).toHaveLength(2);
   expect(pills[0]?.textContent).toContain("sqlite.org");
   expect(pills[1]?.textContent).toContain("docs.rs");
 
-  const fullDiffBtn = screen.getByRole("button", { name: /Open full diff/ });
-  fireEvent.click(fullDiffBtn);
+  previewEditStep.focus();
+  await user.tab();
+  expect(document.activeElement).toBe(file);
+  await user.keyboard("{Enter}");
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
+  expect(
+    within(panel).getByRole("tab", { name: "Turn Changes", selected: true }),
+  ).toBeTruthy();
+  const storage = await within(panel).findByRole("heading", {
+    name: "src/storage.rs",
+  });
+  expect(document.activeElement).toBe(storage);
+  expect(client.openedFiles).toEqual([]);
+
+  fireEvent.click(editDetails.getByRole("button", { name: /Open full diff/ }));
   expect(
     within(panel).getByRole("tab", { name: "storage.rs", selected: true }),
   ).toBeTruthy();
@@ -858,7 +1207,7 @@ test("turn actions bar offers Copy, Save as Document, and Quote alongside the ti
   }
 });
 
-test("context-injection-only turn omits empty Worked fold in standard density and reveals it in verbose", async () => {
+test("a lone context Step is hidden in standard density and shown directly in verbose", async () => {
   setTranscriptDetail("standard");
   try {
     await open({
@@ -882,10 +1231,13 @@ test("context-injection-only turn omits empty Worked fold in standard density an
         { ...reply, turn_id: "turn-1" },
       ],
     });
+    const context = { name: "Injected workspace context" };
+    expect(screen.queryByRole("button", context)).toBeNull();
     expect(screen.queryByRole("button", { name: /Worked/ })).toBeNull();
 
     act(() => setTranscriptDetail("verbose"));
-    expect(screen.getByRole("button", { name: /Worked/ })).toBeTruthy();
+    expect(screen.getByRole("button", context)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Worked/ })).toBeNull();
   } finally {
     setTranscriptDetail("standard");
   }
@@ -1335,10 +1687,18 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
       },
     },
   });
-  vi.spyOn(client, "fileDiff").mockResolvedValue({
-    path: "/repo/ticketd/src/storage.rs",
-    binary: false,
-    hunks: [],
+  const readCommit = vi.spyOn(client, "turnChanges").mockResolvedValue({
+    files: [
+      {
+        path: "src/storage.rs",
+        paths: ["src/storage.rs"],
+        from: null,
+        incomplete: false,
+        diffs: [],
+      },
+    ],
+    commands: [],
+    incomplete: false,
   });
   const openPrSpy = vi.spyOn(client, "gitOpenPr");
 
@@ -1375,7 +1735,17 @@ test("T-AX238: assistant turn with git commit step renders Commit Receipt Card, 
   const panel = await screen.findByRole("complementary", {
     name: "Tabs",
   });
-  expect(within(panel).getByRole("tab", { name: "storage.rs" })).toBeTruthy();
+  expect(
+    within(panel).getByRole("tab", { name: "Commit a4f2c91", selected: true }),
+  ).toBeTruthy();
+  expect(
+    await within(panel).findByRole("heading", { name: /storage\.rs/ }),
+  ).toBeTruthy();
+  expect(readCommit).toHaveBeenCalledWith(
+    "c-git-turn",
+    null,
+    expect.stringMatching(/^commit:a4f2c91/),
+  );
 });
 
 test("finished turn summary line uses harness name, counts failed sub-agents in red, folds finished work, keeps live/receipt/note rows, and preserves turn order (T-UB956)", async () => {
@@ -1753,9 +2123,8 @@ test("finished turn summary line uses harness name, counts failed sub-agents in 
     // Exact turn order: summary line -> answer -> changed files -> record changes -> actions.
     const results = within(screen.getByRole("group", { name: "Turn results" }));
     const filesEl = results.getByRole("button", {
-      name: "Open src/retry.ts diff, 7 lines added, 2 lines removed",
+      name: /1 file changed/,
     });
-    expect(within(filesEl).getByText("retry.ts")).toBeTruthy();
     expect(within(filesEl).getByText("+7 −2")).toBeTruthy();
     const recordsEl = results.getByRole("button", { name: "Open T-UB956" });
     expect(within(recordsEl).getByText("In progress → In review")).toBeTruthy();

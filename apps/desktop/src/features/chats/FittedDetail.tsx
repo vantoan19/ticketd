@@ -11,9 +11,13 @@ const AGENTS = /^(\d+) (?:sub-)?agents?$/;
 export function FittedDetail({
   detail,
   working,
+  preserveDetail = false,
+  separator = true,
 }: {
   detail: string;
   working: boolean;
+  preserveDetail?: boolean;
+  separator?: boolean;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
@@ -21,7 +25,7 @@ export function FittedDetail({
   const [fonts, setFonts] = useState(false);
   const key = `${detail}|${width}|${fonts}`;
   const [fit, setFit] = useState({ key, level: 0 });
-  const level = fit.key === key ? fit.level : 0;
+  const level = !preserveDetail && fit.key === key ? fit.level : 0;
   const first = detail.split(" · ")[0] ?? detail;
   const agents = AGENTS.exec(first)?.[1];
   useLayoutEffect(() => {
@@ -38,14 +42,19 @@ export function FittedDetail({
   }, []);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (!element || element.scrollWidth <= element.clientWidth + 1) return;
+    if (
+      preserveDetail ||
+      !element ||
+      element.scrollWidth <= element.clientWidth + 1
+    )
+      return;
     let next: number | null = null;
     if (agents) next = level < 2 ? level + 1 : null;
     else if (level === 0 && (working || element.clientWidth < 48)) next = 3;
     if (next === null) return;
     const frame = requestAnimationFrame(() => setFit({ key, level: next }));
     return () => cancelAnimationFrame(frame);
-  }, [agents, key, level, working]);
+  }, [agents, key, level, preserveDetail, working]);
   return (
     <span
       ref={ref}
@@ -53,7 +62,7 @@ export function FittedDetail({
       data-fit=""
       hidden={level === 3}
     >
-      {"\u00a0· "}
+      {separator && "\u00a0· "}
       {level === 0 || level === 3 ? (
         detail
       ) : level === 1 ? (

@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde::Serialize;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use ticketd_core::Workspace;
 use ticketd_core::{
     s3::{AwsCli, AwsCliError, ProfileCredentials, S3Target, checked_prefix, too_old_message},
@@ -79,7 +79,7 @@ fn locate_chosen_program(path: &Path) -> Outcome<String> {
     Ok(cli.program().display().to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn choose_cli(workspace: &mut Workspace, path: &Path) -> Outcome<()> {
     let program = locate_chosen_program(path)?;
     workspace.set_sync_aws_cli_path(Some(&program))?;

@@ -298,14 +298,20 @@ beforeEach(() => {
         state: "downloaded",
         progress: null,
       }));
-    if (command === "attachment_preview") {
-      const id = String(record.id ?? "att-ticket-1");
-      const attachment =
-        id === planAttachmentOne.id
-          ? planAttachmentOne
-          : id === ticketAttachmentTwo.id
-            ? ticketAttachmentTwo
-            : ticketAttachmentOne;
+    if (
+      command === "attachment_preview" ||
+      command === "attachment_file_view"
+    ) {
+      const attachment = [
+        ticketAttachmentOne,
+        ticketAttachmentTwo,
+        planAttachmentOne,
+      ].find((file) => file.id === record.id);
+      if (!attachment)
+        throw new Error(`Unexpected preview file ${String(record.id)}`);
+      const text = `Preview body of ${attachment.display_name}`;
+      if (command === "attachment_file_view")
+        return { view: { kind: "text", text } };
       return {
         attachment,
         status: "available",
@@ -313,7 +319,7 @@ beforeEach(() => {
         message: null,
         can_open: true,
         text_excerpt: {
-          text: `Preview body of ${attachment.display_name}`,
+          text,
           truncated: false,
         },
         usage: { total: 1, legacy_drafts_pending: false, entries: [] },

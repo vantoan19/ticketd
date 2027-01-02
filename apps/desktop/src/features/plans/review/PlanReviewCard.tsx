@@ -336,6 +336,26 @@ const MET = {
   not_tried: { icon: "CircleDashed", word: "Not tried" },
 } as const;
 
+/** Puts every proof under its words once one of them no longer fits beside. */
+function stackProofs(list: HTMLUListElement | null) {
+  if (!list || typeof ResizeObserver === "undefined") return;
+  let width = -1;
+  const observer = new ResizeObserver(() => {
+    if (list.clientWidth === width) return;
+    width = list.clientWidth;
+    delete list.dataset.stacked;
+    const wrapped = [...list.children].some((row) => {
+      const words = row.querySelector<HTMLElement>(".plan-review-point");
+      const proof = row.lastElementChild as HTMLElement | null;
+      if (!words || !proof || proof === words) return false;
+      return proof.offsetTop > words.offsetTop + words.offsetHeight - 6;
+    });
+    if (wrapped) list.dataset.stacked = "";
+  });
+  observer.observe(list);
+  return () => observer.disconnect();
+}
+
 function ReportBody({
   planId,
   report,
@@ -411,7 +431,7 @@ function ReportBody({
               "the Plan’s purpose"
             )}
           </h3>
-          <ul>
+          <ul ref={stackProofs}>
             {report.points.map((point, place) => (
               <li key={`${place} ${point.asked}`} data-met={point.met}>
                 <DesktopIcon name={MET[point.met].icon} size={14} />

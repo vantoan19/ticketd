@@ -541,6 +541,7 @@ pub(super) fn needs_info() -> WorkflowStep {
         outcomes: Vec::new(),
         only_outcomes: false,
         always_asks: false,
+        about: String::new(),
         who: None,
         says: String::new(),
     }

@@ -1306,9 +1306,23 @@
   pointer-events: none;
 }
 .attachment-text-line {
+  position: relative;
   display: grid;
   grid-template-columns: var(--text-gutter) minmax(0, 1fr);
   min-height: 20px;
+}
+.attachment-text-line > .line-comment-button {
+  position: absolute;
+  inset-inline-start: 0;
+}
+.attachment-text-line-editor {
+  grid-column: 2;
+  min-width: 0;
+}
+@media (pointer: coarse) {
+  .attachment-text-line:has(> .line-comment-button) {
+    min-height: 44px;
+  }
 }
 /* The line number is generated, so it is never selected or copied. */
 .attachment-text-line::before {
@@ -1419,6 +1433,15 @@
   .attachment-preview-canvas:has(> .attachment-sheet) {
   display: flex;
   flex: 1 1 0;
+  align-items: stretch;
+  width: auto;
+  min-height: 0;
+}
+.attachment-preview-stage[data-text]
+  .attachment-preview-canvas:has(> .sheet-viewer) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
   align-items: stretch;
   width: auto;
   min-height: 0;

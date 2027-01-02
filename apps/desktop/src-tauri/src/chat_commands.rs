@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
 use ticketd_chat_host::{
     ContextSource, HostResources, REGISTRATIONS, SendMode, SettingKey, cli, context,
@@ -23,9 +24,9 @@ use crate::chat_reports::SettingChangeView;
 use crate::chat_view::{LinkedRecord, Summary};
 use crate::chats::{
     Answer, AttachmentInput, AttentionChats, BranchChatInput, ChatFailure, Chats, CloseAction,
-    Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection, LinkRef, NewChatInput,
-    Opened, Overview, OverviewCheck, QueueEditSave, QueueEditStatus, QueuedDraft, QuitAction,
-    Restored, Retention, UncertainDecision, close_action, quit_action,
+    CommentSendGuard, Created, DocumentSelection, FolderFile, HarnessStatus, HistorySelection,
+    LinkRef, NewChatInput, Opened, Overview, OverviewCheck, QueueEditSave, QueueEditStatus,
+    QueuedDraft, QuitAction, Restored, Retention, UncertainDecision, close_action, quit_action,
 };
 use crate::quick_capture_prefs::QuickCaptureSettings;
 use crate::ticket_agents::TicketAgentView;
@@ -53,6 +54,12 @@ pub struct ChatBridge {
     /// The notification id each Chat's notifications use, so a newer one replaces the
     /// older and a click finds its Chat.
     notifications: Mutex<HashMap<String, i32>>,
+}
+
+impl ChatBridge {
+    pub(crate) fn step_picture_original(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
+        self.chats.read_step_picture(chat_id, id, true)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -982,6 +989,7 @@ pub async fn chat_send(
     recipient: Option<String>,
     excluded: Option<Vec<String>>,
     notes: Option<Vec<String>>,
+    comment_guard: Option<CommentSendGuard>,
 ) -> Outcome<()> {
     let mode = if queue {
         SendMode::Queue
@@ -1001,6 +1009,7 @@ pub async fn chat_send(
             recipient.as_deref(),
             &excluded.unwrap_or_default(),
             &notes.unwrap_or_default(),
+            comment_guard,
         )
         .await
 }
@@ -1034,6 +1043,18 @@ pub fn chat_attachment_preview(
     attachment_id: String,
 ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
     bridge.chats.attachment_preview(&chat_id, &attachment_id)
+}
+
+#[tauri::command]
+pub fn chat_attachment_zip_entry(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+    path: String,
+) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+    bridge
+        .chats
+        .attachment_zip_entry(&chat_id, &attachment_id, &path)
 }
 
 #[tauri::command]
@@ -1199,6 +1220,94 @@ pub fn chat_file_diff(
 }
 
 #[tauri::command]
+pub fn chat_validate_line_comments(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    comments: Vec<ticketd_core::chat_line_comments::LineComment>,
+    recipient: Option<String>,
+) -> Outcome<Option<String>> {
+    bridge
+        .chats
+        .validate_line_comments(&chat_id, &comments, recipient)
+}
+
+#[tauri::command]
+pub fn chat_check_file_comment_revision(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+    revision: String,
+) -> Outcome<()> {
+    bridge
+        .chats
+        .check_file_comment_revision(&chat_id, &path, &revision)
+}
+
+#[tauri::command]
+pub fn chat_list_step_pictures(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+) -> Outcome<Vec<ticketd_chat_host::StepPictureAvailability>> {
+    bridge.chats.list_step_pictures(&chat_id)
+}
+
+#[tauri::command]
+pub fn chat_read_step_picture(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    id: String,
+    original: bool,
+) -> Outcome<tauri::ipc::Response> {
+    bridge
+        .chats
+        .read_step_picture(&chat_id, &id, original)
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub fn chat_turn_screenshots(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    step_id: String,
+) -> Outcome<Option<ticketd_chat_host::TurnScreenshotView>> {
+    bridge.chats.turn_screenshots(&chat_id, &step_id)
+}
+
+#[tauri::command]
+pub fn chat_compare_step_pictures(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    step_id: String,
+    before: String,
+    after: String,
+) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
+    bridge
+        .chats
+        .compare_step_pictures(&chat_id, &step_id, &before, &after)
+}
+
+#[tauri::command]
+pub fn chat_turn_changes(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    tool_id: Option<String>,
+    scope: Option<String>,
+) -> Outcome<crate::chat_reports::TurnChangesView> {
+    bridge
+        .chats
+        .turn_changes(&chat_id, tool_id.as_deref(), scope.as_deref())
+}
+
+#[tauri::command]
+pub fn ticket_commit_changes(
+    bridge: State<'_, ChatBridge>,
+    ticket_id: String,
+    evidence_id: String,
+) -> Outcome<crate::chat_reports::TurnChangesView> {
+    bridge.chats.ticket_commit_changes(&ticket_id, &evidence_id)
+}
+
+#[tauri::command]
 pub fn chat_read_local_image(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1207,27 +1316,182 @@ pub fn chat_read_local_image(
     bridge.chats.read_local_image(&chat_id, &path)
 }
 
+#[tauri::command]
+pub fn chat_has_local_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<Value> {
+    bridge.chats.has_local_file(&chat_id, &path)
+}
+
+#[tauri::command]
+pub fn chat_preview_local_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<crate::chats::ChatFilePreview> {
+    bridge.chats.preview_local_file(&chat_id, &path)
+}
+
+#[tauri::command]
+pub fn chat_preview_clicked_file(
+    window: tauri::WebviewWindow,
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    path: String,
+) -> Outcome<Option<crate::chats::ChatFilePreview>> {
+    bridge
+        .chats
+        .preview_clicked_file(&chat_id, &path, |request| confirm_preview(&window, request))
+}
+
+#[tauri::command]
+pub fn pick_file_preview(
+    window: tauri::WebviewWindow,
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Option<crate::chats::PickedFilePreview>> {
+    let origin = crate::html_preview::parent_origin(&window)
+        .map_err(|_| crate::chats::failed("Could not locate the file preview."))?;
+    bridge.chats.pick_file_preview(
+        window.label(),
+        origin,
+        || {
+            window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .blocking_pick_file()
+                .and_then(|path| path.into_path().ok())
+        },
+        |request| confirm_preview(&window, request),
+    )
+}
+
+fn confirm_preview(
+    window: &tauri::WebviewWindow,
+    request: ticketd_core::ClickedChatFileConsent<'_>,
+) -> bool {
+    use ticketd_core::ClickedChatFileConsent;
+    let (title, message, allow) = match request {
+        ClickedChatFileConsent::Network(path) => (
+            "Open a network file?",
+            format!(
+                "Opening this file contacts another computer and may sign in with your system account.\n\n{}",
+                path.display()
+            ),
+            "Connect",
+        ),
+        ClickedChatFileConsent::Download(path) => (
+            "Download this file?",
+            format!(
+                "This file is only online. Download it to preview its contents.\n\n{}",
+                path.display()
+            ),
+            "Download",
+        ),
+    };
+    window
+        .dialog()
+        .message(message)
+        .title(title)
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            allow.into(),
+            "Cancel".into(),
+        ))
+        .blocking_show()
+}
+
+#[tauri::command]
+pub fn chat_refresh_file(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    refresh_id: String,
+    before: Option<u64>,
+    viewed_version: Option<u64>,
+) -> Outcome<Option<crate::chats::ChatFilePreview>> {
+    bridge
+        .chats
+        .reread_file(&chat_id, &refresh_id, before, viewed_version)
+}
+
+#[tauri::command]
+pub fn chat_close_file_preview(bridge: State<'_, ChatBridge>, chat_id: String, refresh_id: String) {
+    bridge.chats.close_file_preview(&chat_id, &refresh_id);
+}
+
+#[tauri::command]
+pub fn chat_preview_archive_entry(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    archive_id: String,
+    path: String,
+) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+    bridge
+        .chats
+        .preview_archive_entry(&chat_id, &archive_id, &path)
+}
+
+#[tauri::command]
+pub fn chat_open_recording(
+    window: tauri::WebviewWindow,
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    recording_id: String,
+) -> Outcome<String> {
+    let origin = crate::html_preview::parent_origin(&window)
+        .map_err(|_| crate::chats::failed("Could not locate the recording player."))?;
+    bridge.chats.open_recording(&chat_id, &recording_id, origin)
+}
+
+#[tauri::command]
+pub fn chat_close_recording(bridge: State<'_, ChatBridge>, recording_id: String) {
+    bridge.chats.close_recording(&recording_id);
+}
+
 /// Opens a file in the Chat's folder (a step's file, or one a turn changed) in the
 /// system's default app for its type, as attachments open. A program or script is
 /// shown in the file manager instead of being run. Fails as `gone` when the
 /// file is no longer there.
 #[tauri::command]
 pub fn chat_open_file(
-    app: AppHandle,
+    window: tauri::WebviewWindow,
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     path: String,
+    reveal: Option<bool>,
+    recording_id: Option<String>,
+    refresh_id: Option<String>,
 ) -> Outcome<()> {
-    let path = bridge.chats.file_in_folder(&chat_id, &path)?;
-    if crate::chats::runs_when_opened(&path) {
+    let file = match (recording_id, refresh_id) {
+        (Some(id), _) => bridge.chats.recording_original(&chat_id, &id)?,
+        (_, Some(id)) if chat_id.is_empty() => {
+            std::sync::Arc::new(bridge.chats.picked_file_original(
+                window.label(),
+                &id,
+                |request| confirm_preview(&window, request),
+            )?)
+        }
+        (_, Some(id)) => std::sync::Arc::new(bridge.chats.file_preview_original(&chat_id, &id)?),
+        (None, None) => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
+    };
+    let path = file.path();
+    let reveal = reveal == Some(true)
+        || crate::chats::runs_when_opened(&file)
+            .map_err(|error| open_failure(path, &error.to_string()))?;
+    file.revalidate()?;
+    let app = window.app_handle();
+    if reveal {
         return app
             .opener()
-            .reveal_item_in_dir(&path)
-            .map_err(|error| open_failure(&path, &error.to_string()));
+            .reveal_item_in_dir(path)
+            .map_err(|error| open_failure(path, &error.to_string()));
     }
     app.opener()
         .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(|error| open_failure(&path, &error.to_string()))
+        .map_err(|error| open_failure(path, &error.to_string()))
 }
 
 /// Opens the Chat's own folder in the file manager (Finder, File Explorer, Files).
@@ -1334,10 +1598,11 @@ pub async fn chat_send_sub_agent(
     chat_id: String,
     sub_agent: String,
     text: String,
+    comment_guard: Option<CommentSendGuard>,
 ) -> Outcome<()> {
     bridge
         .chats
-        .send_sub_agent(&chat_id, &sub_agent, &text)
+        .send_sub_agent(&chat_id, &sub_agent, &text, comment_guard)
         .await
 }
 
@@ -2074,6 +2339,7 @@ command_family![
     chat_capture_attachment: blocking,
     chat_export_attachment: blocking,
     chat_attachment_preview: blocking,
+    chat_attachment_zip_entry: blocking,
     chat_attachment_pdf,
     chat_linked_to: blocking,
     chat_ticket_agents: blocking,
@@ -2108,7 +2374,24 @@ command_family![
     chat_suggestions: blocking,
     chat_open_file: blocking,
     chat_read_local_image: blocking,
+    chat_read_step_picture: blocking,
+    chat_turn_screenshots: blocking,
+    chat_compare_step_pictures: blocking,
+    chat_list_step_pictures: blocking,
+    chat_has_local_file: blocking,
+    chat_preview_local_file: blocking,
+    chat_validate_line_comments: blocking,
+    chat_check_file_comment_revision: blocking,
+    chat_preview_clicked_file: blocking,
+    pick_file_preview: blocking,
+    chat_refresh_file: blocking,
+    chat_close_file_preview,
+    chat_preview_archive_entry: blocking,
+    chat_open_recording: blocking,
+    chat_close_recording,
     chat_file_diff: blocking,
+    chat_turn_changes: blocking,
+    ticket_commit_changes: blocking,
     chat_open_folder: blocking,
     chat_git_status: blocking,
     chat_git_commit: blocking,

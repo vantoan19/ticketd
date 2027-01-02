@@ -248,6 +248,7 @@ async fn an_approval_still_open_at_stop_is_never_answered() {
         kind: InteractionKind::Approval {
             description: "Run the tests".into(),
             reason: None,
+            proposed_edits: None,
             decisions: vec![ApprovalDecision::Allow],
         },
         detail: None,

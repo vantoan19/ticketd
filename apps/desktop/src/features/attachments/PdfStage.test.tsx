@@ -14,6 +14,7 @@ import { openPdf, PdfUnreadable } from "./pdf-document";
 import { PdfStage, type PdfPlacing, type PdfReader } from "./PdfStage";
 import { fakePdf } from "@/test/fake-pdf";
 import type { Attachment } from "@/lib/api/attachments";
+import userEvent from "@testing-library/user-event";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -43,9 +44,11 @@ const file: Attachment = {
 function Stage({
   onRetry = () => {},
   placing,
+  onWordComment,
 }: {
   onRetry?: () => void;
   placing?: PdfPlacing;
+  onWordComment?: React.ComponentProps<typeof PdfStage>["onWordComment"];
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
@@ -64,6 +67,7 @@ function Stage({
         scrollerRef={scroller}
         keysRef={keys}
         placing={placing}
+        onWordComment={onWordComment}
       />
     </div>
   );
@@ -90,6 +94,32 @@ function serve(pages: number) {
   vi.mocked(openPdf).mockResolvedValue(pdf.document);
   return pdf;
 }
+
+test("the PDF selects and reports words on the current page", async () => {
+  serve(2);
+  const onWordComment = vi.fn();
+  const user = userEvent.setup();
+  render(<Stage onWordComment={onWordComment} />);
+  await screen.findByRole("img", { name: "Page 2" });
+  const { stage } = scrollable();
+  await user.click(screen.getByRole("button", { name: "Next page" }));
+  fireEvent.scroll(stage);
+  await user.click(screen.getByRole("button", { name: "Select words" }));
+  const words = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Words on page 2",
+  });
+  expect(words.value).toBe("Words on page 2");
+  words.setSelectionRange(9, 15);
+  fireEvent.select(words);
+  await user.click(
+    screen.getByRole("button", { name: "Comment on selected words" }),
+  );
+  expect(onWordComment).toHaveBeenCalledExactlyOnceWith(2, {
+    start: 9,
+    end: 15,
+    excerpt: "page 2",
+  });
+});
 
 test("a multi-page PDF shows its pages, a page number and a zoom, and reads through the checked read", async () => {
   const pdf = serve(12);

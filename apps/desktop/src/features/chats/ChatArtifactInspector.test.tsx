@@ -17,6 +17,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  ChatError,
+  type ChatFileDiff,
   ChatClientContext,
   type TranscriptItem,
 } from "@/features/chats/client";
@@ -24,7 +26,6 @@ import { ChatProvider } from "@/features/chats/ChatProvider";
 import { ChatsView } from "@/features/chats/ChatsView";
 import { ChatArtifactInspector } from "@/features/chats/ChatArtifactInspector";
 import { type TabTarget } from "@/features/tabs/owner-tabs";
-import { clearReviewComments } from "@/features/chats/diff-review-drafts";
 import { claudeTasks } from "@/features/chats/background-task-fixtures";
 import {
   chatState,
@@ -83,11 +84,11 @@ function Asker({ chatId }: { chatId: string }) {
   );
 }
 
-function setup(chat: MockChat, options?: { defaultBeside?: string | null }) {
-  const client = createMockChatClient({ chats: [chat] });
-  vi.spyOn(client, "fileDiff").mockImplementation(async (_chatId, path) => ({
+function inspectorDiff(path: string): ChatFileDiff {
+  return {
     path,
     binary: false,
+    revision: `recorded ${path}`,
     hunks: [
       {
         old_start: 1,
@@ -100,7 +101,31 @@ function setup(chat: MockChat, options?: { defaultBeside?: string | null }) {
         ],
       },
     ],
-  }));
+  };
+}
+
+function setup(chat: MockChat, options?: { defaultBeside?: string | null }) {
+  const client = createMockChatClient({ chats: [chat] });
+  vi.spyOn(client, "fileDiff").mockImplementation(async (_chatId, path) =>
+    inspectorDiff(path),
+  );
+  const recorded = chat.items?.find((item) => item.id === "files-1");
+  if (recorded?.kind === "files") {
+    vi.spyOn(client, "turnChanges").mockImplementation(async (_chatId, id) => ({
+      files:
+        id === recorded.id
+          ? recorded.files.map(({ path }) => ({
+              path,
+              paths: [path],
+              from: null,
+              diffs: [inspectorDiff(path)],
+              incomplete: false,
+            }))
+          : [],
+      commands: [],
+      incomplete: false,
+    }));
+  }
   vi.spyOn(client, "attachmentPreview").mockImplementation(async () => ({
     kind: "text",
     text: "Side-by-side attachment preview",
@@ -158,6 +183,31 @@ async function openChat(title: string, width = 1500) {
   return { workspace, layout };
 }
 
+async function openStepDiff(
+  user: ReturnType<typeof userEvent.setup>,
+  file: string,
+) {
+  const transcript = within(
+    screen.getByRole("region", { name: "Inspector conversation" }),
+  );
+  const work = transcript.queryByRole("button", {
+    name: "Edited 2 files and read 1 file",
+    expanded: false,
+  });
+  if (work) await user.click(work);
+  const preview = transcript.getByRole("button", {
+    name: `Preview Edited src/${file}`,
+    expanded: false,
+  });
+  await user.click(preview);
+  const details = document.getElementById(
+    preview.getAttribute("aria-controls")!,
+  )!;
+  await user.click(
+    await within(details).findByRole("button", { name: "Open full diff →" }),
+  );
+}
+
 beforeEach(() => {
   localStorage.clear();
   const demoTicket = ticketFor("T-KQ29", { title: "Rate limit API" });
@@ -168,7 +218,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  clearReviewComments("chat-insp");
   clearQuoteDrafts();
   cleanup();
   resizeListeners.clear();
@@ -208,6 +257,24 @@ function inspectorChat(): MockChat {
           { id: "notes", name: "notes.txt", media_type: "text/plain" },
           { id: "appendix", name: "appendix.txt", media_type: "text/plain" },
         ],
+      },
+      {
+        id: "edit-steps",
+        kind: "steps",
+        turn_id: "t1",
+        at,
+        steps: (
+          [
+            { kind: "edit", path: "src/storage.rs" },
+            { kind: "read", path: "src/workspace.rs" },
+            { kind: "edit", path: "src/workspace.rs" },
+          ] as const
+        ).map(({ kind, path }) => ({
+          kind,
+          state: "done",
+          target: path,
+          targets: [{ text: path }],
+        })),
       },
       {
         id: "files-1",
@@ -649,24 +716,35 @@ test("Tabs panel keeps center stream and inline Chat details live at >=480px rem
   ).toBeTruthy();
 
   // Center chat stream and composer remain visible side-by-side.
-  expect(
-    screen.getByRole("region", { name: "Inspector conversation" }),
-  ).toBeTruthy();
+  const transcript = screen.getByRole("region", {
+    name: "Inspector conversation",
+  });
   expect(screen.getByRole("textbox")).toBeTruthy();
 
-  const storageTab = within(panel).getByRole("tab", {
-    name: "storage.rs",
+  const turnTab = within(panel).getByRole("tab", {
+    name: "Turn Changes",
     selected: true,
   });
-  await user.dblClick(storageTab);
+  const storageHeading = await within(panel).findByRole("heading", {
+    name: "src/storage.rs",
+  });
+  expect(document.activeElement).toBe(storageHeading);
+  await user.dblClick(turnTab);
+  await user.click(
+    within(transcript).getByRole("button", { name: "notes.txt" }),
+  );
+  expect(
+    within(panel).getByRole("tab", { name: "notes.txt", selected: true }),
+  ).toBeTruthy();
   await user.click(
     within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
   );
   expect(
-    within(panel).getByRole("region", {
-      name: "Unified diff for src/workspace.rs",
-    }),
-  ).toBeTruthy();
+    within(panel).getByRole("tab", { name: "Turn Changes", selected: true }),
+  ).toBe(turnTab);
+  expect(document.activeElement).toBe(
+    within(panel).getByRole("heading", { name: "src/workspace.rs" }),
+  );
   expect(
     within(rail)
       .getByRole("radio", { name: "Live" })
@@ -1447,7 +1525,7 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
   const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
   expect(dock).toBeTruthy();
   const changesStage = within(inspector).getByRole("region", {
-    name: /Unified diff for src\/storage\.rs/i,
+    name: "Recorded file changes",
   });
   expect(within(changesStage).queryByRole("textbox")).toBeNull();
   const pill = within(dock)
@@ -1510,10 +1588,10 @@ test("floating composer pill sits in non-overlapping dock, reflects answering st
   const subInspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
-  const storageTabInSub = within(subInspector).queryByRole("tab", {
-    name: "storage.rs",
+  const turnTabInSub = within(subInspector).getByRole("tab", {
+    name: "Turn Changes",
   });
-  if (storageTabInSub) await user.click(storageTabInSub);
+  await user.click(turnTabInSub);
   await user.click(
     within(subInspector).getByRole("button", { name: "Expand Tabs" }),
   );
@@ -1542,7 +1620,7 @@ test("desktop Escape steps cleanly through maximize and exempts editable inputs 
   );
   const editable = document.createElement("input");
   within(inspector)
-    .getByRole("region", { name: /Unified diff for src\/storage\.rs/i })
+    .getByRole("region", { name: "Recorded file changes" })
     .appendChild(editable);
   editable.focus();
   fireEvent.keyDown(editable, { key: "Escape" });
@@ -1554,11 +1632,11 @@ test("desktop Escape steps cleanly through maximize and exempts editable inputs 
   editable.remove();
 
   // Press Escape from inside Tabs: restores expand while keeping Tabs open and inline Chat details mounted.
-  const storageTab = within(inspector).getByRole("tab", {
-    name: "storage.rs",
+  const turnTab = within(inspector).getByRole("tab", {
+    name: "Turn Changes",
   });
-  storageTab.focus();
-  fireEvent.keyDown(storageTab, { key: "Escape" });
+  turnTab.focus();
+  fireEvent.keyDown(turnTab, { key: "Escape" });
   expect(
     document
       .querySelector(".chat-layout")
@@ -1625,12 +1703,7 @@ test.each(["notes.txt", "T-KQ29"])(
       "Inspector conversation",
       1600,
     );
-    const rail = await screen.findByRole("complementary", {
-      name: "Chat details",
-    });
-    await user.click(
-      within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-    );
+    await openStepDiff(user, "storage.rs");
     const panel = await screen.findByRole("complementary", { name: "Tabs" });
     await user.dblClick(within(panel).getByRole("tab", { name: "storage.rs" }));
 
@@ -1678,126 +1751,158 @@ test.each(["notes.txt", "T-KQ29"])(
   },
 );
 
-test("batched diff review comments persist across file/tab switches and Send review appends to main composer without auto-sending", async () => {
-  const user = userEvent.setup();
-  const { client } = setup(inspectorChat());
-  const sendSpy = vi.spyOn(client, "send");
-  const queueSpy = vi.spyOn(client, "queue");
-  await openChat("Inspector conversation", 1600);
+test.each([
+  { id: "codex", name: "Codex" },
+  { id: "claude", name: "Claude Code" },
+  { id: "antigravity", name: "Antigravity" },
+])(
+  "two line comments wait across tabs and reach the $name Chat with their original lines",
+  async (harness) => {
+    const user = userEvent.setup();
+    const chat = inspectorChat();
+    const { client } = setup({ ...chat, chat: { ...chat.chat, harness } });
+    const sendSpy = vi.spyOn(client, "send");
+    const queueSpy = vi.spyOn(client, "queue");
+    await openChat("Inspector conversation", 1600);
 
-  const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
-  composer.focus();
-  await user.keyboard("Keep existing note");
-  expect(composer.value).toBe("Keep existing note");
+    const composer = screen.getByRole("textbox") as HTMLTextAreaElement;
+    composer.focus();
+    await user.keyboard("Keep existing note");
+    expect(composer.value).toBe("Keep existing note");
 
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
-  const inspector = await screen.findByRole("complementary", {
-    name: "Tabs",
-  });
-  await user.dblClick(
-    within(inspector).getByRole("tab", { name: "storage.rs" }),
-  );
-  expect(inspector.querySelector(".inspect-footer")).toBeNull();
+    await openStepDiff(user, "storage.rs");
+    const inspector = await screen.findByRole("complementary", {
+      name: "Tabs",
+    });
+    await user.dblClick(
+      within(inspector).getByRole("tab", { name: "storage.rs" }),
+    );
+    expect(inspector.querySelector(".inspect-footer")).toBeNull();
 
-  // Add comment on line 2 of src/storage.rs.
-  const storageGutter = await within(inspector).findByRole("button", {
-    name: "Add review comment on line 2",
-  });
-  await user.click(storageGutter);
-  const storageInput = within(inspector).getByRole("textbox", {
-    name: "Review comment for line 2",
-  }) as HTMLTextAreaElement;
-  expect(document.activeElement).toBe(storageInput);
-  await user.keyboard("Check WAL pragma error handling.");
-  expect(storageInput.value).toBe("Check WAL pragma error handling.");
-  const addBtn = within(inspector).getByRole("button", {
-    name: "Add comment",
-  }) as HTMLButtonElement;
-  expect(addBtn.disabled).toBe(false);
-  fireEvent.click(addBtn);
-  expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
-  expect(inspector.querySelector(".diff-review-thread")).toBeTruthy();
+    // Add comment on line 2 of src/storage.rs.
+    const storageGutter = await within(inspector).findByRole("button", {
+      name: "Add review comment on line 2",
+    });
+    await user.click(storageGutter);
+    const storageInput = within(inspector).getByRole("textbox", {
+      name: "Review comment for line 2",
+    }) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(storageInput);
+    await user.keyboard("Check WAL pragma error handling.");
+    expect(storageInput.value).toBe("Check WAL pragma error handling.");
+    const addBtn = within(inspector).getByRole("button", {
+      name: "Add to chat",
+    }) as HTMLButtonElement;
+    expect(addBtn.disabled).toBe(false);
+    fireEvent.click(addBtn);
+    expect(inspector.querySelector(".diff-comment-draft")).toBeNull();
+    expect(screen.getByText("Check WAL pragma error handling.")).toBeTruthy();
 
-  // Batch bar renders in .inspect-footer with singular count.
-  const footer = inspector.querySelector(".inspect-footer") as HTMLElement;
-  expect(footer).toBeTruthy();
-  const batchBar = footer.querySelector(".review-batch-bar") as HTMLElement;
-  expect(batchBar).toBeTruthy();
-  expect(within(batchBar).getByText("1 review comment")).toBeTruthy();
+    // Open the workspace Step's full diff as a second kept tab and add a comment.
+    await openStepDiff(user, "workspace.rs");
+    await user.dblClick(
+      within(inspector).getByRole("tab", { name: "workspace.rs" }),
+    );
+    const workspaceGutter = await within(inspector).findByRole("button", {
+      name: "Add review comment on line 1",
+    });
+    await user.click(workspaceGutter);
+    const workspaceInput = within(inspector).getByRole("textbox", {
+      name: "Review comment for line 1",
+    }) as HTMLTextAreaElement;
+    workspaceInput.focus();
+    await user.keyboard("Document workspace invariant.");
+    fireEvent.click(
+      within(inspector).getByRole("button", { name: "Add to chat" }),
+    );
+    // The two comments stay in the Composer when the preview changes.
+    await user.click(
+      within(
+        screen.getByRole("region", { name: "Inspector conversation" }),
+      ).getByRole("button", { name: "notes.txt" }),
+    );
+    await user.click(
+      within(inspector).getByRole("tab", { name: "storage.rs" }),
+    );
+    expect(screen.getByText("Check WAL pragma error handling.")).toBeTruthy();
+    expect(screen.getByText("Document workspace invariant.")).toBeTruthy();
+    expect(composer.value).toBe("Keep existing note");
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(queueSpy).not.toHaveBeenCalled();
 
-  // Open src/workspace.rs from Details as a second kept tab and add a comment.
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/workspace\.rs/i }),
-  );
-  await user.dblClick(
-    within(inspector).getByRole("tab", { name: "workspace.rs" }),
-  );
-  const workspaceGutter = await within(inspector).findByRole("button", {
-    name: "Add review comment on line 1",
-  });
-  await user.click(workspaceGutter);
-  const workspaceInput = within(inspector).getByRole("textbox", {
-    name: "Review comment for line 1",
-  }) as HTMLTextAreaElement;
-  workspaceInput.focus();
-  await user.keyboard("Document workspace invariant.");
-  fireEvent.click(
-    within(inspector).getByRole("button", { name: "Add comment" }),
-  );
-  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", { name: "Edit comment for src/storage.rs:2" }),
+    );
+    const edit = screen.getByRole("textbox", {
+      name: "Edit comment for src/storage.rs:2",
+    });
+    await user.clear(edit);
+    await user.type(edit, "Handle pragma errors.");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.clear(composer);
+    const verify = vi
+      .spyOn(client, "validateLineComments")
+      .mockRejectedValueOnce(
+        new ChatError(
+          "failed",
+          "The source for the comment on src/storage.rs:2 changed. Reopen it and add the comment again, or remove the comment.",
+        ),
+      );
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText(
+      /source for the comment on src\/storage\.rs:2 changed/i,
+    );
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("Handle pragma errors.")).toBeTruthy();
+    expect(screen.getByText("Document workspace invariant.")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+    expect(verify).toHaveBeenLastCalledWith(
+      chat.chat.id,
+      [
+        expect.objectContaining({
+          location: expect.objectContaining({
+            path: "src/storage.rs",
+            line: 2,
+          }),
+          lineText: "  // updated src/storage.rs",
+        }),
+        expect.objectContaining({
+          location: expect.objectContaining({
+            path: "src/workspace.rs",
+            line: 1,
+          }),
+          lineText: "fn main() {",
+        }),
+      ],
+      undefined,
+    );
+    expect(sendSpy.mock.calls[0]?.[1]).toBe(
+      [
+        "> From src/storage.rs:2:",
+        "> Line text:   // updated src/storage.rs",
+        ">",
+        "> Comment:",
+        "> Handle pragma errors.",
+        "",
+        "> From src/workspace.rs:1:",
+        "> Line text: fn main() {",
+        ">",
+        "> Comment:",
+        "> Document workspace invariant.",
+      ].join("\n"),
+    );
+    expect(screen.queryByText("Handle pragma errors.")).toBeNull();
+  },
+);
 
-  // Switch to notes.txt preview and back to storage.rs: both comments & footer survive.
-  await user.click(
-    within(
-      screen.getByRole("region", { name: "Inspector conversation" }),
-    ).getByRole("button", { name: "notes.txt" }),
-  );
-  expect(within(batchBar).getByText("2 review comments")).toBeTruthy();
-  await user.click(within(inspector).getByRole("tab", { name: "storage.rs" }));
-  expect(
-    await within(inspector).findByText("Check WAL pragma error handling."),
-  ).toBeTruthy();
-
-  // Send review populates main composer after blank-line separator, clears batch, focuses composer, and never auto-sends.
-  await user.click(
-    within(batchBar).getByRole("button", { name: "Send review" }),
-  );
-  expect(sendSpy).not.toHaveBeenCalled();
-  expect(queueSpy).not.toHaveBeenCalled();
-  expect(inspector.querySelector(".inspect-footer")).toBeNull();
-  expect(document.activeElement).toBe(composer);
-  expect(composer.value).toBe(
-    [
-      "Keep existing note",
-      "",
-      "Review comments:",
-      "",
-      "`src/storage.rs`",
-      "- `src/storage.rs:2`: Check WAL pragma error handling.",
-      "",
-      "`src/workspace.rs`",
-      "- `src/workspace.rs:1`: Document workspace invariant.",
-    ].join("\n"),
-  );
-});
-
-test("Clear empties batched comments, maximized Send review focuses floating pill, and Escape closes only the open draft across modes", async () => {
+test("Remove clears a pending comment, adding in maximized Tabs focuses the floating pill, and Escape closes only the open draft across modes", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
   const sendSpy = vi.spyOn(client, "send");
   const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  await openStepDiff(user, "storage.rs");
   const inspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -1814,21 +1919,23 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   expect(document.activeElement).toBe(gutter1);
   expect(screen.getByRole("complementary", { name: "Tabs" })).toBeTruthy();
 
-  // Add a comment, then test Clear.
+  // Removing one comment clears it from the Composer.
   await user.click(gutter1);
-  within(inspector)
-    .getByRole("textbox", { name: "Review comment for line 1" })
-    .focus();
-  await user.keyboard("Temporary note");
-  fireEvent.click(
-    within(inspector).getByRole("button", { name: "Add comment" }),
+  await user.type(
+    within(inspector).getByRole("textbox", {
+      name: "Review comment for line 1",
+    }),
+    "Temporary note",
   );
-  expect(within(inspector).getByText("1 review comment")).toBeTruthy();
-  await user.click(within(inspector).getByRole("button", { name: "Clear" }));
-  expect(inspector.querySelector(".inspect-footer")).toBeNull();
-  expect(inspector.querySelector(".diff-review-thread")).toBeNull();
+  await user.click(
+    within(inspector).getByRole("button", { name: "Add to chat" }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Remove comment for src/storage.rs:1" }),
+  );
+  expect(screen.queryByText("Temporary note")).toBeNull();
 
-  // Expand Tabs, open a draft, press Escape -> keeps expanded; then add comment and Send review -> focuses floating pill.
+  // Escape returns to its trigger in expanded Tabs.
   await user.click(
     within(inspector).getByRole("button", { name: "Expand Tabs" }),
   );
@@ -1850,23 +1957,14 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
     .focus();
   await user.keyboard("Maximized review note");
   fireEvent.click(
-    within(inspector).getByRole("button", { name: "Add comment" }),
+    within(inspector).getByRole("button", { name: "Add to chat" }),
   );
 
-  // Verify dock sits cleanly before footer in maximized flow.
   const dock = inspector.querySelector(".inspect-floating-dock") as HTMLElement;
-  const footer = inspector.querySelector(".inspect-footer") as HTMLElement;
-  expect(dock).toBeTruthy();
-  expect(footer).toBeTruthy();
-  expect(
-    dock.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-
-  await user.click(within(footer).getByRole("button", { name: "Send review" }));
+  const pillBox = within(dock).getByRole("textbox");
   expect(sendSpy).not.toHaveBeenCalled();
-  const pillBox = within(dock).getByRole("textbox") as HTMLTextAreaElement;
   expect(document.activeElement).toBe(pillBox);
-  expect(pillBox.value).toContain("Maximized review note");
+  expect(within(dock).getByText("Maximized review note")).toBeTruthy();
 
   // Restore expand and resize to narrow width (784px): Escape on open draft keeps Tabs open!
   await user.click(
@@ -1890,7 +1988,7 @@ test("Clear empties batched comments, maximized Send review focuses floating pil
   expect(document.activeElement).toBe(drawerGutter);
 });
 
-test("diff-review CSS and surface-role CSS enforce visual-only separation, 44px coarse hit targets, outline focus, and >= 12px dock clearance", () => {
+test("diff-review CSS and surface-role CSS enforce visual-only separation, 44px coarse hit targets, outline focus", () => {
   const diffCss = readFileSync(
     join(__dirname, "diff-review.css"),
     "utf8",
@@ -1911,12 +2009,9 @@ test("diff-review CSS and surface-role CSS enforce visual-only separation, 44px 
   expect(roleCss).toContain("box-shadow: var(--shadow-border-base);");
   expect(roleCss).toContain("font-variant-numeric: tabular-nums;");
 
-  // Layout CSS enforces outline-offset: 2px, >= 12px dock clearance, scroll clearance, and 44px coarse targets.
+  // Layout CSS enforces outline-offset: 2px, scroll clearance, and 44px coarse targets.
   expect(diffCss).toMatch(
     /\.diff-line-add:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--ring\);[^}]*outline-offset:\s*2px;/,
-  );
-  expect(diffCss).toMatch(
-    /\.chat-inspector:has\(\.review-batch-bar\)\s*\.inspect-floating-dock\s*\{[^}]*padding-bottom:\s*12px;/,
   );
   expect(diffCss).toMatch(
     /\.diff-review-scroller\[data-reviewable\]\s*\{[^}]*scroll-padding-bottom:\s*24px;/,
@@ -2011,7 +2106,14 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
 test("maximized FloatingComposerPill renders quotes, focuses floating input instead of inert main composer, and removes or sends quotes", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
-  const sendSpy = vi.spyOn(client, "send");
+  const sendSpy = vi
+    .spyOn(client, "send")
+    .mockRejectedValueOnce(
+      new ChatError(
+        "comment_changed",
+        "The file changed while preparing to send. Open it and add the comment again.",
+      ),
+    );
   await openChat("Inspector conversation", 1600);
 
   const mainPane = document.querySelector(
@@ -2019,12 +2121,7 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
   ) as HTMLElement;
   const mainBox = within(mainPane).getByRole("textbox") as HTMLTextAreaElement;
 
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  await openStepDiff(user, "storage.rs");
   const inspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -2057,16 +2154,33 @@ test("maximized FloatingComposerPill renders quotes, focuses floating input inst
   expect(within(pill).queryByRole("list", { name: "Quotes" })).toBeNull();
 
   await user.click(gutter2);
+  await user.type(
+    within(inspector).getByRole("textbox", {
+      name: "Review comment for line 2",
+    }),
+    "Handle pragma errors.",
+  );
   await user.click(
-    within(inspector).getByRole("button", { name: "Quote in composer" }),
+    within(inspector).getByRole("button", { name: "Add to chat" }),
   );
   expect(document.activeElement).toBe(pillBox);
   await user.keyboard("Look at line 2");
   await user.click(within(pill).getByRole("button", { name: "Send" }));
 
-  await waitFor(() => {
-    expect(sendSpy).toHaveBeenCalledTimes(1);
+  await screen.findAllByText(/The file changed while preparing to send/);
+  expect(within(pill).getByText("Handle pragma errors.")).toBeTruthy();
+  expect(pillBox.value).toBe("Look at line 2");
+  expect(sendSpy.mock.calls[0]?.[8]).toMatchObject({
+    action: "send",
+    recipient: null,
+    lines: [
+      expect.objectContaining({
+        location: expect.objectContaining({ path: "src/storage.rs", line: 2 }),
+      }),
+    ],
   });
+  await user.click(within(pill).getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(2));
   expect(sendSpy.mock.calls[0]?.[1]).toContain("src/storage.rs:2");
   expect(sendSpy.mock.calls[0]?.[1]).toContain("Look at line 2");
 });
@@ -2099,12 +2213,7 @@ test("Escape anywhere inside inspector dismisses diff draft first, then commit d
   });
 
   const { workspace, layout } = await openChat("Inspector conversation", 1600);
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  await openStepDiff(user, "storage.rs");
   const inspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -2275,12 +2384,7 @@ test("committing via ChatGitInspectorBar refreshes open DiffStage and file-line 
   const fileDiffSpy = vi.spyOn(client, "fileDiff");
 
   await openChat("Inspector conversation", 1600);
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  await openStepDiff(user, "storage.rs");
   const inspector = await screen.findByRole("complementary", {
     name: "Tabs",
   });
@@ -2412,17 +2516,12 @@ test("useBackLayer steps back while linked ticket is open in Tabs and Escape clo
   ).toBeTruthy();
 });
 
-test("narrow Tabs panel Send review restores the main composer and keeps the diff tab available", async () => {
+test("narrow Tabs panel Add to chat restores the main composer and keeps the diff tab available", async () => {
   const user = userEvent.setup();
   setup(inspectorChat());
   const { workspace, layout } = await openChat("Inspector conversation", 1600);
 
-  const rail = await screen.findByRole("complementary", {
-    name: "Chat details",
-  });
-  await user.click(
-    within(rail).getByRole("button", { name: /Open src\/storage\.rs/i }),
-  );
+  await openStepDiff(user, "storage.rs");
   await screen.findByRole("complementary", { name: "Tabs" });
 
   resize(workspace, 784);
@@ -2441,16 +2540,14 @@ test("narrow Tabs panel Send review restores the main composer and keeps the dif
   draftInput.focus();
   await user.keyboard("Extract helper");
   await user.click(
-    within(narrowPanel).getByRole("button", { name: "Add comment" }),
+    within(narrowPanel).getByRole("button", { name: "Add to chat" }),
   );
 
-  await user.click(
-    within(narrowPanel).getByRole("button", { name: "Send review" }),
-  );
   expect(screen.queryByRole("complementary", { name: "Tabs" })).toBeNull();
   const mainComposer = screen.getByRole("textbox") as HTMLTextAreaElement;
   await waitFor(() => expect(document.activeElement).toBe(mainComposer));
-  expect(mainComposer.value).toContain("Extract helper");
+  expect(screen.getByText("Extract helper")).toBeTruthy();
+  expect(mainComposer.value).toBe("");
   expect(mainComposer.selectionStart).toBe(mainComposer.value.length);
   expect(mainComposer.closest("[inert]")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Tabs" }));
@@ -2461,9 +2558,6 @@ test("narrow Tabs panel Send review restores the main composer and keeps the dif
       selected: true,
     }),
   ).toBeTruthy();
-  expect(
-    within(restoredPanel).queryByRole("button", { name: "Send review" }),
-  ).toBeNull();
 });
 
 test("unfocused Escape on document.body or outer shell landmark cascades from maximized inspector to docked inspector to Chat details without stealing outside inputs", async () => {

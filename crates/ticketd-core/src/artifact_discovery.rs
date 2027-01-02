@@ -370,7 +370,10 @@ fn label(tx: &Connection, record: &Record) -> Result<String, Error> {
     let (sql, prefix) = match record.kind {
         "ticket" => ("SELECT reference FROM tickets WHERE id=?1", "ticket"),
         "plan" => ("SELECT name FROM plans WHERE id=?1", "Plan"),
-        _ => ("SELECT title FROM documents WHERE id=?1", "Document"),
+        _ => (
+            "SELECT COALESCE(title, id) FROM documents WHERE id=?1",
+            "Document",
+        ),
     };
     let name: Option<String> = tx
         .prepare_cached(sql)?
@@ -417,7 +420,7 @@ fn preload_labels(
         (
             "document",
             "Document",
-            "SELECT id, title FROM documents WHERE id IN (SELECT value FROM json_each(?1))",
+            "SELECT id, COALESCE(title, id) FROM documents WHERE id IN (SELECT value FROM json_each(?1))",
             documents,
         ),
     ] {

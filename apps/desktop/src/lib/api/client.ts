@@ -2,6 +2,7 @@ import { ticketPlaceSchema } from "./workflow-contract";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
 import { projectStatusRefSchema } from "./project-status-ref";
 import { latestUpdateSchema } from "./progress";
+import { stepStateSchema } from "./steps";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { invoke, structured } from "@/lib/api/bridge-failure";
 import { publicationAttemptSchema } from "@/lib/api/publication";
@@ -185,6 +186,8 @@ export const ticketSchema = lazySchema(() =>
     assigned_agent: assignedAgentSchema.optional(),
     ticket_type: ticketTypeRefSchema.optional(),
     place: ticketPlaceSchema.nullish(),
+    /** What goes on at the step, sent with the one ticket a page opens. */
+    step_state: stepStateSchema.optional(),
     type_instructions: g.string().optional(),
     fields: g.array(fieldValueSchema).optional(),
     id: g.string(),

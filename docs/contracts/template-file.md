@@ -16,6 +16,15 @@ Workflow has at most 50 steps, one start step and a Done step; a step has at mos
 20 outcomes in `on`, `back`, `pause` and `end`. Text holds no link to a private
 `ticketd://` record.
 
+## Instructions
+
+An instruction has a `name`, a `body` and, as `read_for`, a ticket type or
+`every ticket`. One read for every ticket that is named for a topic, by its title
+("Instructions for evidence") or short name ("Evidence"), fills that topic's
+instructions in the chosen scope. A topic that holds text there keeps it. Undo
+empties a filled topic unless a person has written in it since. The first other
+instruction read for every ticket becomes the Agent guide if the scope has none.
+
 ## Examples
 
 An example stays in the preview. Nothing from it gets into a Workspace.

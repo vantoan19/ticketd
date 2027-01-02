@@ -1256,6 +1256,7 @@ async fn bounded_file_previews_preserve_the_whole_edit_through_completion() {
 
 #[tokio::test]
 async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit() {
+    use crate::contract::MAX_APPLIED_EDIT_BYTES;
     use ticketd_core::{ChatToolState, harnesses::ANTIGRAVITY};
 
     use crate::{
@@ -1280,6 +1281,7 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
     let diff = "/workspace/diff.rs".to_owned();
     for (id, paths, native_location, expected, added) in [
         ("input", long_paths.as_slice(), None, input, 64),
+        ("oversized", long_paths.as_slice(), None, input, 64),
         (
             "location",
             long_paths.as_slice(),
@@ -1295,10 +1297,14 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
             2,
         ),
     ] {
-        let content: Vec<_> = paths
+        let mut content: Vec<_> = paths
             .iter()
             .map(|path| json!({"type": "diff", "path": path, "newText": "first\nsecond\n"}))
             .collect();
+        if id == "oversized" {
+            content[0]["newText"] =
+                json!(format!("{}\nsecond\n", "x".repeat(MAX_APPLIED_EDIT_BYTES)));
+        }
         let locations: Vec<_> = native_location
             .into_iter()
             .map(|path| json!({"path": path}))
@@ -1335,7 +1341,21 @@ async fn create_keeps_targets_and_line_counts_when_the_diff_preview_cannot_fit()
         })
         .await
         .expect("saved tool detail");
-        assert!(detail.payload().len() <= MAX_PROVIDER_DETAIL_BYTES);
+        assert!(detail.payload().len() <= MAX_APPLIED_EDIT_BYTES);
+        let mut preview: Value = serde_json::from_str(detail.payload()).unwrap();
+        let patches = super::read_patches(detail.payload());
+        if id == "oversized" {
+            assert!(patches.is_empty());
+            assert!(detail.payload().len() <= MAX_PROVIDER_DETAIL_BYTES);
+        } else {
+            assert_eq!(patches.len(), paths.len());
+            assert_eq!(patches[0].path, paths[0]);
+        }
+        preview
+            .as_object_mut()
+            .unwrap()
+            .remove("ticketd_applied_diffs");
+        assert!(preview.to_string().len() <= MAX_PROVIDER_DETAIL_BYTES);
         assert_eq!(detail.truncated(), paths.len() > 1);
         let steps = read_tool_steps(
             ANTIGRAVITY.key.as_str(),
@@ -1445,6 +1465,292 @@ fn recorded_permission() -> Value {
             (frame["method"] == "session/request_permission").then(|| frame.clone())
         })
         .unwrap()
+}
+
+#[tokio::test]
+async fn edit_approval_keeps_proposals_separate_from_completed_evidence() {
+    use ticketd_core::{ChatDiffLineKind, ChatFilePatch, ChatPatch};
+
+    let (mut peer, mut opened) = open(PROMPT, SessionStart::New, settings::OWN).await;
+    assert_eq!(
+        opened.runtime.submit(start_turn("edit-approval")).await,
+        DispatchOutcome::Written
+    );
+    let _ = peer.written().await;
+    for (call, proposal, choice, completion, applied) in [
+        ("allow", true, "allow", true, true),
+        ("deny", true, "deny", true, false),
+        ("no-completed-diff", true, "allow", false, false),
+        ("no-proposal", false, "allow", true, true),
+    ] {
+        let mut request = recorded_permission();
+        request["id"] = json!(call);
+        request["params"]["toolCall"] = json!({
+            "toolCallId": call, "name": "edit_file", "kind": "edit",
+            "title": "Edit sample.txt", "status": "pending", "locations": [
+                {"path": r"\\?\C:\workspace\sample.txt"}
+            ]
+        });
+        if proposal {
+            request["params"]["toolCall"]["content"] = json!([{
+                "type": "diff", "path": r"\\?\C:\workspace\sample.txt",
+                "oldText": "before", "newText": "after"
+            }]);
+        }
+        send(&mut peer, &request).await;
+        let events = drain(&mut opened.events).await;
+        let approval = events
+            .iter()
+            .find_map(|event| match event {
+                EventKind::InteractionRequested(approval) => Some(approval),
+                _ => None,
+            })
+            .expect("native edit approval");
+        let InteractionKind::NativeApproval {
+            proposed_edits: Some(edits),
+            ..
+        } = &approval.kind
+        else {
+            panic!("edit approval should have a preview or an unavailable state");
+        };
+        assert_eq!(approval.item.as_ref().unwrap().0, call);
+        assert_eq!(edits.len(), usize::from(proposal));
+        if let Some(edit) = edits.first() {
+            assert_eq!(edit.path, r"C:\workspace\sample.txt");
+            let lines = &edit.hunks[0].lines;
+            assert_eq!(
+                (lines[0].kind, lines[0].text.as_str()),
+                (ChatDiffLineKind::Remove, "before")
+            );
+            assert_eq!(
+                (lines[1].kind, lines[1].text.as_str()),
+                (ChatDiffLineKind::Add, "after")
+            );
+            assert!(lines.iter().all(|line| line.no_newline));
+        }
+        assert!(events.iter().all(|event| match event {
+            EventKind::ToolUpdated {
+                detail: Some(detail),
+                ..
+            } => super::read_patches(detail.payload()).is_empty(),
+            EventKind::FilesChanged { .. } => false,
+            _ => true,
+        }));
+        assert_eq!(
+            opened
+                .runtime
+                .respond(InteractionResponse {
+                    generation: GENERATION,
+                    request: approval.request.clone(),
+                    answer: InteractionAnswer::NativeApproval(choice.into()),
+                })
+                .await,
+            RespondOutcome::Sent
+        );
+        assert_eq!(
+            peer.written().await["result"]["outcome"]["optionId"],
+            choice
+        );
+        let mut update = json!({"sessionUpdate": "tool_call_update", "toolCallId": call,
+            "status": if choice == "deny" { "failed" } else { "completed" }});
+        if completion {
+            update["content"] = json!([{
+                "type": "diff", "path": "/C:/workspace/sample.txt",
+                "oldText": "before\r\n", "newText": "after\r\n"
+            }]);
+        }
+        send(
+            &mut peer,
+            &json!({
+                "jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": "session-1", "update": update}
+            }),
+        )
+        .await;
+        let events = drain(&mut opened.events).await;
+        let patches = events
+            .iter()
+            .find_map(|event| match event {
+                EventKind::ToolUpdated {
+                    item,
+                    detail: Some(detail),
+                    ..
+                } if item.0 == call => Some(super::read_patches(detail.payload())),
+                _ => None,
+            })
+            .unwrap();
+        if applied {
+            assert_eq!(
+                patches,
+                vec![ChatFilePatch {
+                    path: r"C:\workspace\sample.txt".to_owned(),
+                    change: ChatPatch::Snapshot {
+                        before: "before\r\n".to_owned(),
+                        after: "after\r\n".to_owned()
+                    },
+                }]
+            );
+        } else {
+            assert!(patches.is_empty());
+        }
+        assert!(events.iter().all(|event| {
+            match event {
+                EventKind::FilesChanged { files, .. } => {
+                    choice != "deny"
+                        && files
+                            .iter()
+                            .all(|file| file.confirmed && file.path == r"C:\workspace\sample.txt")
+                }
+                _ => true,
+            }
+        }));
+    }
+    close(opened, peer).await;
+}
+
+#[tokio::test]
+async fn step_pictures_use_completed_inline_evidence_and_keep_offloads_unavailable() {
+    use crate::step_pictures::{Pictures, StepPictureKind, StepPictureSource, read_step_pictures};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    let (mut peer, io) = pipes();
+    let request = request(SessionStart::New);
+    let chat_id = request.chat_id.clone();
+    let pictures = Pictures::default();
+    let session = pictures.session(chat_id.clone());
+    let opening = tokio::spawn(runtime::open_with_pictures(
+        io,
+        request,
+        settings::OWN.to_owned(),
+        session,
+    ));
+    startup(&mut peer, PROMPT).await;
+    let mut opened = opening.await.unwrap().unwrap();
+    assert_eq!(
+        opened.runtime.submit(start_turn("pictures")).await,
+        DispatchOutcome::Written
+    );
+    let _ = peer.written().await;
+    let data = include_str!("../../tests/fixtures/codex/step_picture.jsonl")
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|frame| {
+            frame["server"]["params"]["item"]["result"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .expect("valid PNG fixture");
+    let folder = tempfile::tempdir().unwrap();
+    let generated = folder.path().join(".system_generated/steps/2");
+    std::fs::create_dir_all(&generated).unwrap();
+    let image = generated.join("media_0.png");
+    let png = STANDARD.decode(&data).unwrap();
+    std::fs::write(&image, &png).unwrap();
+    let offload = format!(
+        "[Resource offloaded to file:///{}]",
+        image
+            .to_string_lossy()
+            .replace('\\', "/")
+            .trim_start_matches('/')
+    );
+    for (call, status, content, expected_source, reports_offload) in [
+        (
+            "pending",
+            "in_progress",
+            json!({"type": "image", "mimeType": "image/png", "data": data}),
+            None,
+            false,
+        ),
+        (
+            "typed",
+            "completed",
+            json!({"type": "image", "mimeType": "image/png", "data": data}),
+            Some(StepPictureSource::Inline),
+            false,
+        ),
+        (
+            "offload",
+            "completed",
+            json!({"type": "text", "text": offload}),
+            Some(StepPictureSource::UnverifiedFile),
+            true,
+        ),
+        (
+            "offload",
+            "completed",
+            json!({"type": "image", "mimeType": "image/jpeg", "data": data}),
+            Some(StepPictureSource::UnverifiedFile),
+            false,
+        ),
+        (
+            "offload",
+            "",
+            json!({"type": "image", "mimeType": "image/png", "data": data}),
+            Some(StepPictureSource::Inline),
+            false,
+        ),
+    ] {
+        send(
+            &mut peer,
+            &json!({
+                "jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": "session-1", "update": {
+                        "sessionUpdate": "tool_call_update", "toolCallId": call,
+                        "name": (!status.is_empty()).then_some("mcp__browser__take_screenshot"),
+                        "title": (!status.is_empty()).then_some("Take screenshot"),
+                        "status": (!status.is_empty()).then_some(status),
+                        "rawOutput": reports_offload.then_some(&offload),
+                        "content": [{"type": "content", "content": content}]
+                    }
+                }
+            }),
+        )
+        .await;
+        let (detail, output) = drain(&mut opened.events)
+            .await
+            .into_iter()
+            .find_map(|event| match event {
+                EventKind::ToolUpdated {
+                    item,
+                    detail: Some(detail),
+                    output,
+                    ..
+                } if item.0 == call => Some((detail, output)),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!detail.payload().contains("media_0.png"));
+        assert!(!detail.payload().contains(&data));
+        let observed = read_step_pictures(detail.payload());
+        assert_eq!(observed.len(), usize::from(expected_source.is_some()));
+        if let Some(source) = expected_source {
+            let picture = &observed[0];
+            assert_eq!(picture.kind, StepPictureKind::Screenshot);
+            assert_eq!(picture.source, source);
+            assert_eq!(
+                pictures.read(&chat_id, &picture.id, true).as_deref(),
+                (source == StepPictureSource::Inline).then_some(png.as_slice()),
+            );
+            assert_eq!(pictures.read("unrelated chat", &picture.id, true), None);
+        }
+        if expected_source == Some(StepPictureSource::UnverifiedFile) {
+            assert_eq!(
+                output.as_deref(),
+                Some("Antigravity did not provide a verified image preview.")
+            );
+        } else if expected_source == Some(StepPictureSource::Inline) {
+            assert!(output.as_deref().is_none_or(str::is_empty));
+        }
+    }
+    assert!(read_step_pictures(r#"{"name":"take_screenshot","status":"completed"}"#).is_empty());
+    assert!(
+        super::read_patches(
+            r#"{"content":[{"type":"diff","path":"sample.txt","oldText":"","newText":""}]}"#
+        )
+        .is_empty()
+    );
+    assert!(super::read_patches(r#"["command",null,0]"#).is_empty());
+    close(opened, peer).await;
 }
 
 async fn next_approval(events: &mut EventStream) -> NativeRequestId {

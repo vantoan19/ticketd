@@ -151,7 +151,7 @@ fn workflow(
                 start: start == Some(index),
                 default: step.default,
                 color: Some(step.color),
-                about: None,
+                about: some(&step.about),
                 who,
                 always_asks: step.always_asks.then_some(true),
                 only_outcomes: step.only_outcomes,
@@ -358,7 +358,12 @@ impl Workspace {
         };
         if one_type.is_none() {
             if let Some(guide) = self.effective_workflow_guide(project)?.guide {
-                let name = guide.title.as_deref().unwrap_or("Agent guide");
+                // A topic's name would be read back as that topic.
+                let name = guide
+                    .title
+                    .as_deref()
+                    .filter(|title| super::topics::named(title).is_none())
+                    .unwrap_or("Agent guide");
                 instruct(name, "every ticket", &guide.body);
             }
             for topic in InstructionTopic::ALL {
