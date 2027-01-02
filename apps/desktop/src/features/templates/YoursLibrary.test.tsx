@@ -310,3 +310,34 @@ test.each([
   ).toBe(button !== null);
   expect(screen.queryByText(/Nothing was added yet/)).toBeNull();
 });
+
+test("keeping an opened file that was added keeps its Undo", async () => {
+  bridge();
+  open.mockResolvedValue("/tmp/again.ticketd.json");
+  page();
+  const openFile = async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open a file…" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+  };
+  await openFile();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Use this template" }),
+  );
+  const dialog = screen.getByRole("dialog");
+  await within(dialog).findByRole("button", { name: "What it adds" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Use in Workspace" }),
+  );
+  await screen.findByRole("heading", { name: "Your setup is ready" });
+  fireEvent.click(screen.getByRole("button", { name: "Templates" }));
+
+  await openFile();
+  expect(await screen.findByText("Added to Workspace")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Keep this template" }));
+  await screen.findByText("Kept under Yours");
+
+  expect(screen.getByText("Added to Workspace")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+});

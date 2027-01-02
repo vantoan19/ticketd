@@ -210,3 +210,29 @@ test("a Duplicate outcome keeps the displayed visit through the canonical review
     },
   });
 });
+
+test("the picker offers a source's ticket only the statuses its source takes", async () => {
+  stored = {
+    ...ticket("Todo"),
+    source: {
+      ownership: "external",
+      provider_name: "GitHub",
+      status_choices: ["Todo", "In progress"],
+    } as NonNullable<Ticket["source"]>,
+  };
+  const { hook } = mount(stored);
+  await act(async () => {});
+  const option = (value: string) =>
+    hook.result.current.options.find((entry) => entry.value === value);
+
+  expect(option("In progress")?.disabled).toBeUndefined();
+  expect(option("Done")).toMatchObject({
+    disabled: true,
+    reason: "Status choices follow GitHub.",
+  });
+  await act(() => hook.result.current.apply("Done"));
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "change_ticket",
+    expect.anything(),
+  );
+});
