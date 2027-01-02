@@ -75,9 +75,9 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<WordPage, Unreadable> {
         match node.name.as_str() {
             "p" => {
                 let content = reader.inlines(node)?;
-                let list = paragraph_list(node, &styles);
+                let list = paragraph_list(node, &styles).filter(|&key| lists.format(key) != "none");
                 if let Some(list) = list {
-                    let ordered = lists.ordered(list);
+                    let ordered = lists.format(list) != "bullet";
                     if previous_list == Some(list)
                         && let Some(Block::List { items, .. }) = blocks.last_mut()
                     {
@@ -167,13 +167,13 @@ fn paragraph_list(node: &Node, styles: &HashMap<&str, &Node>) -> Option<(u32, u3
 }
 
 #[derive(Default)]
-struct ListFormats {
+struct ListFormats<'a> {
     templates: HashMap<u32, u32>,
-    ordered_levels: HashMap<(u32, u32), bool>,
+    levels: HashMap<(u32, u32), &'a str>,
 }
 
-impl ListFormats {
-    fn read(numbering: &Node) -> Self {
+impl<'a> ListFormats<'a> {
+    fn read(numbering: &'a Node) -> Self {
         let templates = numbering
             .all("num")
             .filter_map(|node| {
@@ -183,28 +183,27 @@ impl ListFormats {
                 ))
             })
             .collect();
-        let ordered_levels = numbering
+        let levels = numbering
             .all("abstractNum")
             .filter_map(|node| Some((value(node, "abstractNumId")?, node)))
             .flat_map(|(id, template)| {
                 template.all("lvl").filter_map(move |level| {
-                    let ordered = !matches!(level.child("numFmt")?.rel("val")?, "bullet" | "none");
-                    Some(((id, value(level, "ilvl")?), ordered))
+                    Some((
+                        (id, value(level, "ilvl")?),
+                        level.child("numFmt")?.rel("val")?,
+                    ))
                 })
             })
             .collect();
-        Self {
-            templates,
-            ordered_levels,
-        }
+        Self { templates, levels }
     }
 
-    fn ordered(&self, (id, level): (u32, u32)) -> bool {
+    fn format(&self, (id, level): (u32, u32)) -> &str {
         self.templates
             .get(&id)
-            .and_then(|template| self.ordered_levels.get(&(*template, level)))
+            .and_then(|template| self.levels.get(&(*template, level)))
             .copied()
-            .unwrap_or(false)
+            .unwrap_or("bullet")
     }
 }
 
@@ -315,6 +314,14 @@ mod tests {
                 <w:p><w:r><w:drawing><inline><docPr descr="Synthetic photo"/><graphic><graphicData><pic><blipFill><blip r:embed="local"/></blipFill></pic></graphicData></graphic></inline></w:drawing></w:r></w:p>
                 <w:p><w:r><w:drawing><inline><graphic><graphicData><pic><blipFill><blip r:embed="remote"/></blipFill></pic></graphicData></graphic></inline></w:drawing></w:r><w:hyperlink r:id="external"><w:r><w:t>Visible words</w:t></w:r></w:hyperlink></w:p>
                 <w:altChunk r:id="external"/></w:body></w:document>"#,
+            ),
+            (
+                "word/styles.xml",
+                r#"<w:styles xmlns:w="word"><w:style w:styleId="Heading1"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr><w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>"#,
+            ),
+            (
+                "word/numbering.xml",
+                r#"<w:numbering xmlns:w="word"><w:abstractNum w:abstractNumId="3"><w:lvl w:ilvl="0"><w:numFmt w:val="none"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="3"/></w:num></w:numbering>"#,
             ),
             (
                 "word/_rels/document.xml.rels",
