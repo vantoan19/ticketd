@@ -2460,6 +2460,7 @@ fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
     let waiting = paused.ticket.place.unwrap();
     assert_eq!(waiting.step.id, "3e080ae5-dc6d-57cf-af73-01430aa6bbdb");
     assert_eq!(waiting.returns_to.unwrap().id, BUG_FIX);
+    assert!(!waiting.returns_instead);
     assert!(
         workspace
             .write(Some("late"), guarded.clone())
@@ -2474,7 +2475,7 @@ fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
             visit: waiting.visit.as_ref().map(|visit| visit.id.clone()),
             outcome: None,
             words: Some("The settings link.".into()),
-            basis: waiting.decision_basis,
+            basis: waiting.decision_basis.clone(),
         },
     };
     let WriteResult::WorkflowDecision(answered) = workspace.write(Some("answer"), answer).unwrap()
@@ -2504,6 +2505,40 @@ fn needs_info_waits_for_one_answer_and_undo_restores_the_original_visit() {
         panic!("expected the restored waiting ticket");
     };
     assert_eq!(undone.place.unwrap().visit, waiting.visit);
+
+    let mut delete = setup_request(serde_json::json!([
+        { "kind": "delete_step", "id": BUG_FIX }
+    ]));
+    delete.basis = Some(workspace.preview_setup(&delete).unwrap().basis);
+    applied(
+        workspace
+            .change_setup("delete-previous-step", &delete)
+            .unwrap(),
+    );
+    let after = workspace.show_ticket(reference).unwrap().place.unwrap();
+    assert_eq!(after.visit, waiting.visit);
+    assert_eq!(after.returns_to.unwrap().id, BUG_QUEUE);
+    assert!(after.returns_instead);
+    assert_ne!(after.decision_basis, waiting.decision_basis);
+    let WriteResult::WorkflowDecision(answered) = workspace
+        .write(
+            Some("answer-to-start"),
+            WriteRequest::DecideStep {
+                reference: reference.clone(),
+                duplicate: None,
+                decision: ticketd_core::TakeWorkflowOutcome {
+                    visit: after.visit.map(|visit| visit.id),
+                    outcome: None,
+                    words: Some("The settings link.".into()),
+                    basis: after.decision_basis,
+                },
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected Answer to take the updated return");
+    };
+    assert_eq!(answered.ticket.place.unwrap().step.id, BUG_QUEUE);
 }
 
 #[test]
@@ -2637,7 +2672,9 @@ fn a_waiting_visit_and_its_question_survive_workspace_sync() {
     desks.sync(1);
     let after = desks.workspaces[1].show_ticket(&reference).unwrap();
     assert_eq!(after.status, Status::Todo);
-    assert!(after.place.unwrap().returns_to.is_none());
+    let unresolved = after.place.unwrap();
+    assert!(unresolved.returns_to.is_none());
+    assert!(!unresolved.returns_instead);
 }
 
 #[test]

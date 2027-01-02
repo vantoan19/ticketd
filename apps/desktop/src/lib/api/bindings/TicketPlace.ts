@@ -7,4 +7,4 @@ import type { WorkflowStep } from "./WorkflowStep";
 import type { WorkflowVisit } from "./WorkflowVisit";
 import type { WorkflowWay } from "./WorkflowWay";
 
-export type TicketPlace = { workflow: WorkflowRef, step: WorkflowStep, ticket_type: TicketTypeRef | null, visit?: WorkflowVisit, ways?: Array<WorkflowWay>, returns_to?: StatusChoice, decision_basis?: string, last_decision?: WorkflowResultOrigin, };
+export type TicketPlace = { workflow: WorkflowRef, step: WorkflowStep, ticket_type: TicketTypeRef | null, visit?: WorkflowVisit, ways?: Array<WorkflowWay>, returns_to?: StatusChoice, returns_instead?: boolean, decision_basis?: string, last_decision?: WorkflowResultOrigin, };

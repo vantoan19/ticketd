@@ -179,7 +179,7 @@ function statusCriteria(status: string, source = builtInBoardColumns) {
       : undefined;
   return {
     status: kind ?? null,
-    ...(ids?.length && { project_statuses: ids }),
+    ...(ids?.length && { project_statuses: [...ids] }),
   };
 }
 
