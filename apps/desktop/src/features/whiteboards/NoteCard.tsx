@@ -120,20 +120,22 @@ function NotePicture({
   );
   if (!opens || !open || !uri.startsWith("ticketd://attachment/")) return image;
   return (
-    <Button
-      type="button"
-      variant="card"
-      size="card"
-      className="nodrag nopan w-full"
-      aria-label={alt ? "Open " + alt : "Open picture"}
-      onDoubleClick={stop}
-      onClick={(event) => {
-        stop(event);
-        open(uri, alt, event.currentTarget);
-      }}
-    >
-      {image}
-    </Button>
+    <span className="nodrag nopan block">
+      <Button
+        type="button"
+        variant="card"
+        size="card"
+        className="w-full"
+        aria-label={alt ? "Open " + alt : "Open picture"}
+        onDoubleClick={stop}
+        onClick={(event) => {
+          stop(event);
+          open(uri, alt, event.currentTarget);
+        }}
+      >
+        {image}
+      </Button>
+    </span>
   );
 }
 
