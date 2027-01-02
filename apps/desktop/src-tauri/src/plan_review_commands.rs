@@ -1,7 +1,9 @@
 //! A Plan's review: ticket by ticket or once. Only the app chooses and answers.
 
 use super::{BridgeFailure, open_workspace};
-use ticketd_core::{PlanReview, PlanReviewChange, WaitingPlanReport};
+use ticketd_core::{
+    PlanChangeRoute, PlanChangeTarget, PlanReview, PlanReviewChange, WaitingPlanReport,
+};
 
 #[tauri::command]
 fn plan_review(plan_id: String) -> Result<PlanReview, BridgeFailure> {
@@ -28,8 +30,28 @@ fn waiting_plan_reports() -> Result<Vec<WaitingPlanReport>, BridgeFailure> {
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn plan_change_route(
+    plan_id: String,
+    target: PlanChangeTarget,
+) -> Result<PlanChangeRoute, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.plan_change_route(&plan_id, &target))
+        .map_err(BridgeFailure::from)
+}
+
+/// The person starts the Agent that writes the report.
+#[tauri::command]
+fn start_plan_report(request_id: String, plan_id: String) -> Result<String, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.start_plan_report(&request_id, &plan_id))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     plan_review: blocking,
     change_plan_review: blocking,
     waiting_plan_reports: blocking,
+    plan_change_route: blocking,
+    start_plan_report: blocking,
 ];

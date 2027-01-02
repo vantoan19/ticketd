@@ -3,6 +3,7 @@
 mod check;
 mod computers;
 mod folder;
+mod report;
 mod start;
 mod step;
 mod waiting;
@@ -10,9 +11,20 @@ mod waiting;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub use check::{CheckRecord, PlaceCheck};
-pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
+pub(crate) use check::{
+    is_newer, items as linked_items, of_visit as check_of_visit, stands as check_stands,
+    weigh as weigh_check,
+};
 pub(crate) use computers::{first_move_wins, move_into};
-pub(crate) use start::{STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, retain};
+pub use report::ReportWriting;
+pub(crate) use report::{
+    MIGRATION as REPORT_RUNS, follow_review_choice, retain as retain_reports,
+    starts_here as report_starts_here, writing as report_writing,
+};
+pub(crate) use start::{
+    STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, on_here as step_starts_here,
+    retain,
+};
 pub use start::{StepAutomation, StepOtherAutomation};
 pub(crate) use step::is_step_run;
 pub use step::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};

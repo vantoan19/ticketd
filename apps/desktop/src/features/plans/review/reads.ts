@@ -1,4 +1,7 @@
-import { planReviewsClient } from "@/lib/api/plan-reviews";
+import {
+  planReviewsClient,
+  type PlanChangeTarget,
+} from "@/lib/api/plan-reviews";
 import { read } from "@/lib/workspace-reads";
 
 /** How one Plan is reviewed, its report and your answer. */
@@ -13,4 +16,12 @@ export const waitingPlanReportsRead = read({
   key: "waiting-plan-reports",
   call: () => planReviewsClient.waiting(),
   failure: "list the reports waiting for you",
+});
+
+/** Where a request for a change goes. */
+export const planChangeRouteRead = read({
+  key: "plan-change-route",
+  call: ({ planId, target }: { planId: string; target: PlanChangeTarget }) =>
+    planReviewsClient.route(planId, target),
+  failure: "see who gets your request",
 });

@@ -212,7 +212,7 @@ fn release_step_chats(connection: &Connection, run_ids: &[&str]) -> Result<(), E
             "SELECT DISTINCT r.id, c.id FROM automation_runs r
              JOIN automation_run_steps s ON s.run_id = r.id
              JOIN chats c ON c.id = s.chat_id AND c.automation_run_id = r.id
-             WHERE r.step_id IS NOT NULL AND r.id IN (SELECT value FROM json_each(?1))",
+             WHERE (r.step_id IS NOT NULL OR r.plan_id IS NOT NULL) AND r.id IN (SELECT value FROM json_each(?1))",
         )?
         .query_map([run_ids], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))

@@ -508,6 +508,18 @@ impl Workspace {
         finish_savepoint(&self.connection, frame, result)
     }
 
+    /// Runs `operation` to learn what it answers, and takes back everything it wrote.
+    pub(crate) fn in_trial<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.execute_batch(OPEN)?;
+        let frame = push_savepoint_frame(&self.connection);
+        let result = operation(self);
+        roll_back(&self.connection, frame);
+        result
+    }
+
     /// Keeps domain writes and their replay receipt in one atomic transaction.
     /// Nested write scopes still fold events at their own boundaries.
     pub(crate) fn in_immediate_write<T>(

@@ -166,7 +166,7 @@ fn switched_on(
 }
 
 /// Whether the step starts its Agent by itself on this computer, as it is now.
-pub(super) fn on_here(connection: &Connection, step: &str) -> Result<bool, Error> {
+pub(crate) fn on_here(connection: &Connection, step: &str) -> Result<bool, Error> {
     Ok(match by_itself(step_who(connection, step)?.as_ref()) {
         Some((agent, access)) => switched_on(connection, step, agent, access)?.is_some(),
         None => false,
@@ -343,6 +343,12 @@ impl Workspace {
             let mut made = 0;
             for event in &moves {
                 if arrive(scope, event)? {
+                    made += 1;
+                }
+                // Another computer's closing reaches here by Workspace sync, and starts there.
+                if matches!(event.actor, WorkspaceActor::Person | WorkspaceActor::Sync)
+                    && super::report::arrive(scope, event)?
+                {
                     made += 1;
                 }
             }

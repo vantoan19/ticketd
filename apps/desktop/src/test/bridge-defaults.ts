@@ -83,6 +83,9 @@ export function bridgeDefault(
         report: null,
         accepted: null,
         changed: null,
+        request: null,
+        writing: null,
+        starts_here: false,
       };
     case "waiting_plan_reports":
       return [];
