@@ -16,11 +16,12 @@ pub(crate) use check::{
     weigh as weigh_check,
 };
 pub(crate) use computers::{first_move_wins, move_into};
-pub use report::ReportWriting;
+pub(crate) use report::ReportRun;
 pub(crate) use report::{
-    MIGRATION as REPORT_RUNS, follow_review_choice, retain as retain_reports,
-    starts_here as report_starts_here, writing as report_writing,
+    MIGRATION as REPORT_RUNS, SAW as REPORT_SAW, follow_review_choice, needs_driving,
+    retain as retain_reports, starts_here as report_starts_here, writing as report_writing,
 };
+pub use report::{ReportSwitch, ReportWriting};
 pub(crate) use start::{
     STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, on_here as step_starts_here,
     retain,

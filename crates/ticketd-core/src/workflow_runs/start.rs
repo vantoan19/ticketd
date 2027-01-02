@@ -352,6 +352,7 @@ impl Workspace {
                     made += 1;
                 }
             }
+            super::report::stop_stale(scope)?;
             scope.execute("UPDATE step_arrivals SET cursor = ?1", [cursor])?;
             Ok(made)
         })

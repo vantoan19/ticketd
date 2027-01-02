@@ -622,6 +622,7 @@ fn a_failed_check_never_stands_in_a_report_as_passed() {
             asked: "The cache holds".into(),
             proof: "The check".into(),
             ticket: Some(f.ticket.clone()),
+            file: None,
         }],
         not_tried: Vec::new(),
     };
