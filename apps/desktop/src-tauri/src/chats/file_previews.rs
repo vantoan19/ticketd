@@ -336,12 +336,8 @@ impl Chats {
             Err(ChatFileRefreshError::Changed) if before.is_some() => Err(log_changed()),
             Err(ChatFileRefreshError::Changed) => Ok(None),
             Err(error) => {
-                if before.is_none()
-                    || matches!(
-                        error,
-                        ChatFileRefreshError::Gone | ChatFileRefreshError::Replaced
-                    )
-                {
+                // Paging can race with polling. Let each read report source loss itself.
+                if before.is_none() {
                     restore.file_previews.remove(index);
                 }
                 Err(match error {

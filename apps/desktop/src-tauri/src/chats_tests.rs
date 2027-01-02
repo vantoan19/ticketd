@@ -9512,6 +9512,23 @@ async fn archived_chat_log_pages_are_revision_checked_without_polling() {
             .code,
         "log_changed"
     );
+
+    f.core().set_chat_archived(&id, false).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
 }
 
 #[tokio::test]
