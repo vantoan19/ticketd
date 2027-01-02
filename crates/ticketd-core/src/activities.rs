@@ -164,7 +164,7 @@ pub(crate) fn add(
     brief: &str,
     agent: Option<&str>,
 ) -> Result<Activity, Error> {
-    add_with_work_action(conn, ticket, brief, agent, None)
+    add_with_work_action(conn, ticket, brief, agent, None, None)
 }
 
 pub(crate) fn add_with_work_action(
@@ -173,6 +173,8 @@ pub(crate) fn add_with_work_action(
     brief: &str,
     agent: Option<&str>,
     work_action: Option<TicketWorkAction>,
+    // The saved Agent an entry that ticketd writes itself speaks of.
+    of_agent: Option<&str>,
 ) -> Result<Activity, Error> {
     if is_blank_brief(brief) {
         return Err(Error::EmptyActivityBrief);
@@ -189,6 +191,9 @@ pub(crate) fn add_with_work_action(
         })?;
     let mut origin = RecordOrigin::capture(conn, reported_at.clone(), agent, None)?;
     origin.work_action = work_action;
+    if origin.agent_id.is_none() {
+        origin.agent_id = of_agent.map(str::to_owned);
+    }
     provenance::save(conn, Kind::Activity, &id, Some(ticket), &origin, None)?;
     crate::document_links::index_new_activity(conn, &id, ticket, brief)?;
     Ok(Activity {

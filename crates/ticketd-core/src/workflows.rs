@@ -1,6 +1,6 @@
 //! Workspace ticket types and atomic changes to their setup.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -87,7 +87,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS, crate::workflow_runs::STEP_STARTS, crate::workflow_runs::REPORT_RUNS],
+    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS, crate::workflow_runs::STEP_STARTS, crate::workflow_runs::ASKING_RUNS, crate::workflow_runs::REPORT_RUNS, crate::workflow_runs::REPORT_SAW],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -651,6 +651,7 @@ fn save_type(
     types: &mut BTreeMap<String, StoredType>,
     id: Option<&str>,
     entries: &TypeEntries,
+    adding: Option<&BTreeSet<String>>,
 ) -> Result<String, Error> {
     let current = id
         .map(|id| {
@@ -759,6 +760,7 @@ fn save_type(
     }
     if let Some(agent_id) = &entries.agent_id {
         if let Some(id) = agent_id
+            && !adding.is_some_and(|adding| adding.contains(id))
             && !crate::agents::exists(connection, id)?
         {
             return Err(validation("that default Agent is unavailable"));
@@ -973,14 +975,17 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
 
 struct TemplateSetup<'a> {
     project: Option<&'a str>,
+    /// The Agents the template adds first, which a type may name already.
+    agents: &'a BTreeSet<String>,
 }
 
 pub(crate) fn plan_template_setup(
     connection: &Connection,
     request: &SetupRequest,
     project: Option<&str>,
+    agents: &BTreeSet<String>,
 ) -> Result<SetupPlan, Error> {
-    plan_setup_in(connection, request, Some(TemplateSetup { project }))
+    plan_setup_in(connection, request, Some(TemplateSetup { project, agents }))
 }
 
 fn plan_setup_in(
@@ -1015,7 +1020,8 @@ fn plan_setup_in(
     for (index, change) in request.changes.iter().enumerate() {
         let id = match change {
             SetupChange::SaveType { id, entries } => {
-                save_type(connection, &mut after, id.as_deref(), entries)?
+                let adding = template.as_ref().map(|template| template.agents);
+                save_type(connection, &mut after, id.as_deref(), entries, adding)?
             }
             SetupChange::TakeTags { choices } => {
                 if request.changes.len() != 1 {
@@ -2184,6 +2190,23 @@ fn automatic_steps(
         .collect::<Result<_, _>>()?)
 }
 
+/// Saves who works at steps once a person has answered for it. The caller has made
+/// sure that it is a person.
+pub(crate) fn allow_steps(
+    connection: &Connection,
+    changes: Vec<SetupChange>,
+) -> Result<AppliedSetup, Error> {
+    let plan = plan_setup(
+        connection,
+        &SetupRequest {
+            changes,
+            basis: None,
+            moves: BTreeMap::new(),
+        },
+    )?;
+    write_setup_plan(connection, plan, &BTreeMap::new())
+}
+
 pub(crate) fn write_template_setup(
     connection: &Connection,
     plan: SetupPlan,
@@ -2382,6 +2405,62 @@ fn undo_assignments(
         }
     }
     Ok((restored, skipped))
+}
+
+/// After a yes to a template's Agents, a person can set a step back to what it arrived
+/// with by hand, which also drops what the template asked for. Puts that note back, so
+/// such a step counts as unchanged, and names the steps that still have more access.
+pub(crate) fn rest_template_access(
+    connection: &Connection,
+    change: &str,
+) -> Result<Vec<String>, Error> {
+    let receipt: Option<String> = connection
+        .prepare_cached("SELECT receipt FROM workflow_undo WHERE id = ?1")?
+        .query_row([change], |row| row.get(0))
+        .optional()?;
+    let Some(Ok(Undo::Setup { workflows, .. })) =
+        receipt.map(|receipt| serde_json::from_str(&receipt))
+    else {
+        // Undo itself refuses a change that is missing.
+        return Ok(Vec::new());
+    };
+    let current = definitions::read(connection)?;
+    let mut more = Vec::new();
+    for written in workflows {
+        let Some(now) = current.get(&written.after.workflow.id) else {
+            continue;
+        };
+        let mut rested = now.clone();
+        for step in &mut rested.workflow.steps {
+            let added = written.after.workflow.steps.iter();
+            let Some(Some(StepWho::Agent {
+                access: arrived,
+                asks_for: wanted,
+                ..
+            })) = added
+                .into_iter()
+                .find(|one| one.id == step.id)
+                .map(|one| &one.who)
+            else {
+                continue;
+            };
+            let Some(StepWho::Agent {
+                access, asks_for, ..
+            }) = &mut step.who
+            else {
+                continue;
+            };
+            if *access != *arrived {
+                more.push(format!("{} in {}", step.name, now.workflow.name));
+            } else if asks_for.is_none() {
+                *asks_for = *wanted;
+            }
+        }
+        if rested != *now && rested == written.after {
+            definitions::store(connection, Some(now), &rested)?;
+        }
+    }
+    Ok(more)
 }
 
 pub(crate) fn verify_template_setup_undo(

@@ -3462,6 +3462,7 @@ impl Supervisor {
             isolate_memory: false,
             scratchpad: None,
             design_tool: false,
+            draft_only: false,
         };
         let handover_opening = self.handover.opening.is_some();
         let approved_account = self
@@ -3514,9 +3515,13 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
+                    // A template builder's Chat gets the ticketd command line and
+                    // nothing else (ADR 0119): no Design tool and no scratchpad.
+                    let draft_only = workspace.is_template_builder_chat(&admission_chat.id)?;
                     // An adviser may look at a Design and never saves one.
-                    let design_tool =
-                        ordinary_chat && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
+                    let design_tool = ordinary_chat
+                        && !draft_only
+                        && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
@@ -3549,7 +3554,7 @@ impl Supervisor {
                     // After a restart the folder may hold work nobody saved yet.
                     crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
                     crate::scratchpad::sweep(&workspace);
-                    let scratchpad = may_use_scratchpad
+                    let scratchpad = (may_use_scratchpad && !draft_only)
                         .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
                         .flatten();
                     Ok((
@@ -3566,6 +3571,7 @@ impl Supervisor {
                         scratchpad,
                         unused,
                         design_tool,
+                        draft_only,
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(find_cli);
@@ -3587,6 +3593,7 @@ impl Supervisor {
                     scratchpad,
                     unused,
                     design_tool,
+                    draft_only,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3626,6 +3633,7 @@ impl Supervisor {
                     }
                 }
                 request.design_tool = design_tool;
+                request.draft_only = draft_only;
                 let context = match source {
                     Some(source) => {
                         tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))

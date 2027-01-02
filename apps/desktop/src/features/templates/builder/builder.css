@@ -665,3 +665,196 @@ body[data-building] aside.settings-nav {
 .tpl-builder .tpl-draft {
   line-height: var(--text-ui-line);
 }
+/* The Chat that builds the draft. */
+.tpl-chat {
+  display: flex;
+  width: 360px;
+  flex: none;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-inline-end: 1px solid var(--border);
+}
+
+.tpl-chat > .chat-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* The draft is what the pane is about, so the Chat has no window of its own. */
+.tpl-chat [aria-label="Expand Chat"],
+.tpl-chat [aria-label="Close Chat"] {
+  display: none;
+}
+
+/* Above the message box: what the Chat changed, then what to ask for. */
+.tpl-chat .chat-note {
+  color: var(--foreground);
+}
+.tpl-over {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tpl-over:empty {
+  display: none;
+}
+.tpl-changed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-changed > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.tpl-changed strong {
+  font-weight: 500;
+}
+.tpl-changed > span > span {
+  color: var(--muted-foreground);
+}
+.tpl-asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tpl-suggested {
+  margin-block-start: 28px;
+}
+.tpl-suggested p {
+  margin-block-end: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.tpl-suggested button {
+  display: flex;
+  max-width: 100%;
+  min-height: 36px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  margin-inline-start: -10px;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+}
+
+/* With no Chat yet, the question and its box sit at the top, as designed. */
+.tpl-chat .chat-new {
+  justify-content: flex-start;
+  padding-block-start: 80px;
+}
+.tpl-chat .chat-new > div {
+  margin-block: 0;
+}
+
+/* The review, one row for each change. */
+.tpl-review {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+}
+.tpl-review > li {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+.tpl-review > li + li {
+  border-block-start: 1px solid var(--group-hairline);
+}
+.tpl-review label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.tpl-review label small {
+  margin-inline-end: -4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  font-weight: 400;
+}
+.tpl-review label span {
+  min-width: 0;
+  font-size: var(--text-row);
+  overflow-wrap: anywhere;
+}
+.tpl-said {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: 24px;
+}
+.tpl-said-title {
+  color: var(--muted-foreground);
+}
+.tpl-said dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tpl-said dl > div {
+  align-self: stretch;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.tpl-said dl > div[data-now] {
+  background: var(--positive-surface);
+}
+.tpl-said dl > svg {
+  color: var(--muted-foreground);
+}
+.tpl-said dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.tpl-said dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tpl-said dd i {
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.tpl-said .agent-text-changes {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-said .agent-text-changes p:last-child {
+  margin-bottom: 0;
+}
+.dialog-shell-note:has(> .tpl-review-note) {
+  text-align: end;
+}
+@media (max-width: 640px) {
+  .tpl-said dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tpl-said dl > svg {
+    display: none;
+  }
+}
+
+/* Narrow, the Chat is a view of its own; the header chooses it. */
+@media (max-width: 1100px) {
+  .tpl-chat {
+    flex: 1;
+    width: auto;
+    border-inline-end: 0;
+  }
+  .tpl-builder:not([data-mode="chat"]) .tpl-chat,
+  .tpl-builder[data-mode="chat"] .tpl-builder-body > :not(.tpl-chat) {
+    display: none;
+  }
+}

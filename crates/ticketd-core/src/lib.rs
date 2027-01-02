@@ -2363,16 +2363,17 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
 pub use workflow_runs::{
-    Behind, DrivenStep, Reason, ReportWriting, Standing, StartStep, StepStarted, StepState,
+    Behind, DrivenStep, Reason, ReportSwitch, ReportWriting, Standing, StartStep, StepStarted,
+    StepState,
 };
 pub use workflow_runs::{CheckRecord, PlaceCheck};
 pub use workflow_runs::{StepAutomation, StepOtherAutomation};
 mod templates;
 pub use templates::{
-    MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,
-    TemplateChoice, TemplateEntry, TemplateError, TemplateFrom, TemplateMissing, TemplatePart,
-    TemplatePreview, TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate,
-    built_in_templates,
+    AgentMayDo, AgentsAllowed, AgentsQuestion, MAX_TEMPLATE_BYTES, PrivateKind, PrivateText,
+    SavedTemplate, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
+    TemplateFrom, TemplateMissing, TemplateNeed, TemplateNeedKind, TemplatePart, TemplatePreview,
+    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate, built_in_templates,
 };
 
 mod workflows;

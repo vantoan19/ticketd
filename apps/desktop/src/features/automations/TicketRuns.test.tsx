@@ -102,6 +102,19 @@ test("a ticket with no runs has no Runs section and no notice", async () => {
   expect(screen.queryByText("Runs")).toBeNull();
 });
 
+test("a step's run that stopped offers no Run again, which core refuses", async () => {
+  runs = [{ ...FAILED, automation_id: "" }];
+  ticket();
+
+  const notice = await screen.findByRole("region", {
+    name: "Triage new tickets needs attention",
+  });
+  expect(within(notice).getByRole("button", { name: "Open run" })).toBeTruthy();
+  expect(
+    within(notice).queryByRole("button", { name: "Run again" }),
+  ).toBeNull();
+});
+
 test("the Runs section lists the ticket's runs with how each ended, and opens one", async () => {
   runs = [ticketRun({ id: "run-2" }), FAILED];
   ticket();

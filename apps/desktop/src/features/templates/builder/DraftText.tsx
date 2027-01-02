@@ -41,6 +41,8 @@ export function DraftText({
   const [typed, setTyped] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const box = useRef<HTMLInputElement>(null);
+  /** What was last handed to `onSave`. */
+  const [sent, setSent] = useState<string | null>(null);
   const latest = useRef({ typed, value, onSave, refuse });
   useEffect(() => {
     latest.current = { typed, value, onSave, refuse };
@@ -54,7 +56,10 @@ export function DraftText({
     if (text === value || (required && !text)) return true;
     const why = refuse?.(text) ?? null;
     setRefused(why);
-    if (!why) onSave(text);
+    if (!why) {
+      setSent(text);
+      onSave(text);
+    }
     return !why;
   }
   const commitNow = useRef(commit);
@@ -62,6 +67,12 @@ export function DraftText({
     commitNow.current = commit;
   });
 
+  // A saved text left in the box makes way for a newer one, such as the Chat's.
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    setShown(value);
+    if (typed !== null && typed === sent) setTyped(null);
+  }
   useEffect(() => {
     if (typed === null) return;
     const timer = setTimeout(() => commitNow.current(), IDLE);

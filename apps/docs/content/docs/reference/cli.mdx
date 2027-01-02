@@ -69,6 +69,7 @@ ticket’s current Workflow.
 
 In a Workflow Chat opened by **Assign and start**, use
 `ticketd work finish T-ABCD --outcome "Passed" --brief "What you did and checked"`.
+Add `--open-check "What you did not try"` for each open check.
 This takes the outcome, posts the Activity, and ends work in one write.
 Retrying the same report returns its original result.
 Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
@@ -114,9 +115,27 @@ selected ticket types. Add `--no-type` to include tickets without a type.
 | Command    | Does                                                                                                                                                                                                                            |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `document` | `create`, `show`, `read`, `change`, `recent`, `search`, `pins`, `pin`, `keep`, `tag`, `tags`, `link`, `link-ticket`, `unlink-ticket`, `create-ticket`, `references`, `incoming`, `backlinks`, `trash`, `trash-list`, `restore`. |
-| `plan`     | `create`, `list` (`--all`), `show`, `context` (`--bodies`), `add`, `remove`, `rename`, `purpose`, `spec`, `document`, `archive`, `reactivate`.                                                                                  |
+| `plan`     | `create`, `list` (`--all`), `show`, `context` (`--bodies`), `add`, `remove`, `rename`, `purpose`, `spec`, `document`, `archive`, `reactivate`, `review`, `report`.                                                              |
 | `project`  | `create` (`--remote`/`--no-remote`), `edit`, `show`, `list` (`--all`), `register`, `unregister`, `archive`, `reactivate`, `connect-source`.                                                                                     |
 | `chat`     | Inside a hosted Chat: `rename`, `link`, `unlink`, and `links` (see [Native Chats](/docs/agents/chats-and-automations)).                                                                                                         |
+
+### Report on a Plan reviewed once
+
+`ticketd plan review PLAN_ID` shows how a Plan is reviewed, its report and what
+changed since. The app chooses that and records your answer. The Agent that
+writes the report gives it once, after the last ticket is done:
+
+```sh
+ticketd plan report PLAN_ID --brief "All 12 rows export." \
+  --point "met|Keep line breaks|Before and now|file:FILE_ID" \
+  --point "met|Leave private rows out|Iris's check|T-AB12" \
+  --not-tried "on macOS"
+```
+
+A point begins with `met`, `failed` or `not_tried`, then says what was asked and
+what shows it. Its last part, which may be left out, names a ticket or
+`file:ID`, a File of the Plan or of one of its tickets. A Chat that is not the
+report's own is refused.
 
 ## Whiteboards
 

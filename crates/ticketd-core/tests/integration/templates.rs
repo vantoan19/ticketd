@@ -170,7 +170,7 @@ fn all_template_parts_use_existing_setup_and_undo_together() {
     let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
     let choice = TemplateChoice::default();
     let preview = workspace.preview_template(&template, &choice).unwrap();
-    assert!(preview.unavailable.iter().any(|part| part.name == "Folio"));
+    assert!(preview.added.iter().any(|part| part.name == "Folio"));
     assert_eq!(preview.examples.len(), 1);
     let used = apply(&mut workspace, &template, &choice, "use");
     drop(workspace);
@@ -1207,7 +1207,7 @@ fn template_undo_clears_new_memberships_and_keeps_an_independent_same_named_tag(
 
 #[test]
 fn template_human_owners_and_instructions_survive_in_both_setup_scopes() {
-    use ticketd_core::{StepWho, TemplateWriter};
+    use ticketd_core::{StepAccess, StepStarts, StepWho, TemplateWriter};
     let template = Template::read(br#"{
         "ticketd":"template","format":1,"name":"Reviewing","version":1,"author":"A",
         "workflows":[{"name":"Reviewing","steps":[
@@ -1237,12 +1237,7 @@ fn template_human_owners_and_instructions_survive_in_both_setup_scopes() {
             ..Default::default()
         };
         let preview = workspace.preview_template(&template, &choice).unwrap();
-        assert!(
-            preview
-                .unavailable
-                .iter()
-                .any(|part| part.name == "Reviewing / Delegated")
-        );
+        assert!(preview.added.iter().any(|part| part.name == "Folio"));
         assert!(
             workspace
                 .use_template_as(
@@ -1276,11 +1271,19 @@ fn template_human_owners_and_instructions_survive_in_both_setup_scopes() {
             [
                 ("Triage", Some(&StepWho::You)),
                 ("Check", Some(&StepWho::Holder)),
-                ("Delegated", None),
+                (
+                    "Delegated",
+                    Some(&StepWho::Agent {
+                        agent: workspace.find_agent("folio").unwrap().id,
+                        starts: StepStarts::ByItself,
+                        access: StepAccess::Read,
+                        asks_for: Some(StepAccess::Edit),
+                    })
+                ),
                 ("Done", Some(&StepWho::Nobody)),
             ]
         );
-        assert!(workflow.steps.iter().all(|step| step.says.is_empty()));
+        assert_eq!(workflow.steps[2].says, "Agent words");
         assert_eq!(
             workspace.ticket_type("Report").unwrap().instructions,
             if project_scope {

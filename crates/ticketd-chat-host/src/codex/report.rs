@@ -80,6 +80,8 @@ pub(super) struct Reports {
     pub own: Option<Value>,
     /// The session is a person's Chat, so its own settings are learned when it opens.
     pub persons: bool,
+    /// A template builder's Chat, whose permissions are fixed with the person there.
+    pub builder: bool,
     /// ticketd sent Full access in this session: from then on every turn says which
     /// choice it runs on.
     full_access_sent: bool,
@@ -579,7 +581,13 @@ impl Reports {
             ),
             options: permission_options(&self.profiles),
             // A run's agent keeps the agent's sandbox until the person takes it over.
-            unchangeable: (!self.persons).then(|| AUTOMATION_RUNNING.to_owned()),
+            unchangeable: (!self.persons).then(|| {
+                if self.builder {
+                    DRAFT_ONLY.to_owned()
+                } else {
+                    AUTOMATION_RUNNING.to_owned()
+                }
+            }),
             applies_from: AppliesFrom::NextTurn,
             answered_by: None,
         });
@@ -591,6 +599,7 @@ impl Reports {
     }
 }
 
+const DRAFT_ONLY: &str = "A template builder's Chat can change only its draft.";
 const AUTOMATION_RUNNING: &str =
     "An Automation is running this Chat. Reply or stop it to take it over first.";
 

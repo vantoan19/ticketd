@@ -13,6 +13,7 @@ export type { StartStep };
 const reasonSchema = lazySchema(() =>
   g.discriminatedUnion("kind", [
     g.object({ kind: g.literal("you_start") }),
+    g.object({ kind: g.literal("you_stopped") }),
     g.object({ kind: g.literal("folder_missing") }),
     g.object({
       kind: g.literal("work_missing"),

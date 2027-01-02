@@ -4,6 +4,7 @@ import { cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
+import { MainObjectAttachmentOpenerContext } from "@/features/tabs/main-object-tabs-context";
 import { renderWithReads } from "@/test/render-with-reads";
 import { PlanReviewCard } from "./PlanReviewCard";
 import { PlanReviewDialog } from "./PlanReviewDialog";
@@ -31,6 +32,7 @@ const report = {
   ],
   version: ["723be4a"],
   current: true,
+  newer_work: false,
   points: [],
   not_tried: [],
   asked: null,
@@ -198,4 +200,56 @@ test("once at the end cannot be picked while a report cannot start", async () =>
   );
   const once = await screen.findByRole("radio", { name: /Once, at the end/ });
   expect(once).toHaveProperty("disabled", true);
+});
+
+test("a File shown as proof opens beside the report, compared", async () => {
+  core({
+    ...review,
+    report: {
+      ...report,
+      points: [
+        {
+          met: "met",
+          asked: "Keep line breaks",
+          proof: "Before and now",
+          file: "file-1",
+        },
+      ],
+    },
+  });
+  const answer = vi.mocked(invoke).getMockImplementation()!;
+  const file = {
+    id: "file-1",
+    display_name: "export.csv",
+    original_filename: "export.csv",
+    size_bytes: 42,
+    kind: "local_snapshot",
+    locator: "file-1/bytes/export.csv",
+  };
+  vi.mocked(invoke).mockImplementation(async (command, args) =>
+    command === "inspect_attachment" ? file : answer(command, args),
+  );
+  const open = vi.fn();
+  const user = userEvent.setup();
+  renderWithReads(
+    <MainObjectAttachmentOpenerContext value={open}>
+      <StatusLineRegion>
+        <PlanReviewCard
+          planId="plan-1"
+          members={[]}
+          spec={null}
+          onOpen={() => {}}
+        />
+      </StatusLineRegion>
+    </MainObjectAttachmentOpenerContext>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: /Before and now/ }),
+  );
+  await waitFor(() =>
+    expect(open).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "file-1" }),
+      { compare: true },
+    ),
+  );
 });

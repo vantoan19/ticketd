@@ -195,6 +195,7 @@ export const PlanOverview = memo(function PlanOverview({
           members={view.members}
           spec={spec}
           onOpen={onOpen}
+          onEvidence={() => setPane("plan")}
         />
         <PlanOverviewWrapUp view={view} plans={plans} state={state} />
       </>

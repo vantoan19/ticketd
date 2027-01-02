@@ -15,7 +15,11 @@ const color = g.enum([
 
 const who = g.union([
   g.enum(["you", "holder", "nobody"]),
-  g.object({ agent: g.string() }),
+  g.object({
+    agent: g.string(),
+    starts: g.enum(["manual", "automatic"]).optional(),
+    says: g.string().optional(),
+  }),
 ]);
 
 const names = g.record(g.string(), g.string()).optional();
@@ -26,6 +30,7 @@ const step = g.object({
   start: g.boolean().optional(),
   color: color.optional(),
   who: who.optional(),
+  about: g.string().optional(),
   on: names,
   back: names,
   pause: names,
@@ -82,6 +87,7 @@ const schema = g.object({
         name: g.string(),
         role: g.string(),
         picture: g.string().optional(),
+        runs_with: g.string().default(""),
         instructions: g.string(),
       }),
     )
@@ -151,7 +157,28 @@ export function countParts({ data }: Template) {
     tags: data.tags.length,
     instructions: data.instructions.length,
     agents: data.agents.length,
+    automations: automationsOf(data).length,
   };
+}
+
+/** Every step that can start an Agent by itself, and the types that reach it. */
+export function automationsOf({ workflows, types }: TemplateData) {
+  return workflows.flatMap((workflow) =>
+    workflow.steps.flatMap((step) =>
+      typeof step.who === "object" && step.who.starts === "automatic"
+        ? [
+            {
+              workflow: workflow.name,
+              step,
+              agent: step.who.agent,
+              types: types
+                .filter((type) => type.workflow === workflow.name)
+                .map(({ name }) => name),
+            },
+          ]
+        : [],
+    ),
+  );
 }
 
 const agentNamed = (step: TemplateStep) =>

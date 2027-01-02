@@ -9,6 +9,7 @@ export type StepAction =
   | { kind: "start"; label: string }
   | { kind: "undo" }
   | { kind: "cancel" }
+  | { kind: "stop" }
   | { kind: "open_chat" }
   | { kind: "open_ticket"; reference: string }
   | { kind: "choose_agent" }
@@ -74,6 +75,12 @@ function blocked(
           ? `You start ${agent} yourself: ${app} works only in Chats you drive.`
           : `${agent} starts when you start it.`,
         actions: [start],
+      };
+    case "you_stopped":
+      return {
+        state: "Stopped",
+        line: `You stopped ${agent}.`,
+        actions: [{ kind: "start", label: "Start again" }],
       };
     case "folder_missing":
       return {
@@ -240,12 +247,19 @@ function standingWords(
     case "open":
       return null;
     case "working":
+      // A Chat the person writes in is theirs: nothing of ticketd's is at work.
+      if (standing.driven)
+        return {
+          state: "With you",
+          line: `You are writing with ${agent}.`,
+          actions: names.driveOnly
+            ? chat
+            : [...chat, { kind: "start", label: "Start again" }],
+        };
       return {
         state: "Working",
-        line: standing.driven
-          ? `You are writing with ${agent}.`
-          : `${agent} is working on this ticket`,
-        actions: chat,
+        line: `${agent} is working on this ticket`,
+        actions: run ? [...chat, { kind: "stop" }] : chat,
       };
     case "in_line":
       return {
@@ -279,6 +293,8 @@ function standingWords(
       };
     case "waits": {
       const words = blocked(standing.reason, names, "start");
+      if (standing.reason.kind === "you_stopped")
+        return { ...words, actions: [...chat, ...words.actions] };
       // A step that starts by itself starts nobody for a ticket already there.
       return standing.reason.kind === "you_start" &&
         names.automatic &&

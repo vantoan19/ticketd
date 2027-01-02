@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod builder_gate;
 mod connector;
 mod design;
 mod instructions;
@@ -1926,7 +1927,7 @@ enum PlanCommand {
         /// The result in one line, then what proves it
         #[arg(long)]
         brief: String,
-        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the ticket may be left out)
+        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the last part is a ticket or file:ID, and may be left out)
         #[arg(long, value_parser = report_point)]
         point: Vec<ticketd_core::ReportPoint>,
         /// Something you did not try
@@ -2692,6 +2693,9 @@ enum WorkCommand {
         /// The result and any remaining checks, in Markdown
         #[arg(long, allow_hyphen_values = true)]
         brief: String,
+        /// Something you did not try; repeatable. Listed under "Open checks" after the brief
+        #[arg(long, allow_hyphen_values = true)]
+        open_check: Vec<String>,
     },
 }
 
@@ -2846,6 +2850,20 @@ fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> 
         read_text_file(path)
     }
 }
+/// The brief with its open checks as a Markdown list. Claude Code refuses a command
+/// with a line that starts with `#` inside quotes, so an Agent can't write the heading.
+fn with_open_checks(mut brief: String, checks: &[String]) -> String {
+    if !checks.is_empty() {
+        brief.push_str("\n\n## Open checks\n");
+        for check in checks {
+            let words: Vec<_> = check.split_whitespace().collect();
+            brief.push_str("\n- [ ] ");
+            brief.push_str(&words.join(" "));
+        }
+    }
+    brief
+}
+
 /// An Activity brief read from a file or stdin, without the newline that ends the
 /// file, so it matches the same text given with `--brief` or in a write request.
 fn read_brief(
@@ -4056,11 +4074,16 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .command
         }
     };
+    let mut builder = false;
     let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
         let path = match ticketd_core::test_workspace_env() {
             Some(path) => path,
             None => ticketd_core::default_workspace_path()?,
         };
+        if path.try_exists()? && Workspace::is_template_builder_chat_in_file(&path, chat)? {
+            builder_gate::check(&raw_args)?;
+            builder = true;
+        }
         if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
             let workspace = Workspace::open_existing(path)?;
             let claim =
@@ -4270,7 +4293,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     if let Command::Template(args) = command {
         return template::run(args, origin, output);
     }
-    let may_write = command.may_write();
+    // A builder's Chat always says who it is, so that core closes the Workspace to it.
+    let may_write = command.may_write() || builder;
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
         if may_write || planning.is_some() {
@@ -5233,7 +5257,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let (ticket, action, text, outcome) = match command {
                 WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task, None),
                 WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief, None),
-                WorkCommand::Finish { ticket, brief, outcome } => (ticket, TicketWorkAction::Finish, brief, outcome),
+                WorkCommand::Finish {
+                    ticket,
+                    brief,
+                    outcome,
+                    open_check,
+                } => (ticket, TicketWorkAction::Finish, with_open_checks(brief, &open_check), outcome),
             };
             let request_id = ticket.request_id.as_deref();
             let receipt = retry::on_workspace_lock(request_id, "record work", || {
@@ -6589,13 +6618,17 @@ fn report_point(text: &str) -> Result<ticketd_core::ReportPoint, String> {
     let Some(asked) = parts.next().filter(|asked| !asked.is_empty()) else {
         return Err("say what was asked after the first |".into());
     };
+    let proof = parts.next().unwrap_or_default().to_owned();
+    let last = parts.next().filter(|last| !last.is_empty());
     Ok(ticketd_core::ReportPoint {
         met,
         asked: asked.to_owned(),
-        proof: parts.next().unwrap_or_default().to_owned(),
-        ticket: parts
-            .next()
-            .filter(|ticket| !ticket.is_empty())
+        proof,
+        ticket: last
+            .filter(|last| !last.starts_with("file:"))
+            .map(str::to_owned),
+        file: last
+            .and_then(|last| last.strip_prefix("file:"))
             .map(str::to_owned),
     })
 }

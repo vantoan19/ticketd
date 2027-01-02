@@ -218,6 +218,7 @@ impl Fixture {
             attachments: Vec::new(),
             notes: Vec::new(),
             new_design: false,
+            template_draft: None,
             model: None,
             effort: None,
             permission: None,
@@ -9976,6 +9977,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             attachments: Vec::new(),
             notes: Vec::new(),
             new_design: false,
+            template_draft: None,
             model: None,
             effort: None,
             permission: None,
@@ -12903,6 +12905,7 @@ async fn a_chat_started_for_new_design_keeps_its_first_message_as_the_request() 
         .chats
         .create(NewChatInput {
             new_design: true,
+            template_draft: None,
             ..f.input("A gift card")
         })
         .await

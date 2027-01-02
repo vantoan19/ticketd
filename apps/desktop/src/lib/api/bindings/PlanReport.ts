@@ -11,7 +11,11 @@ version: Array<string>,
 /**
  * It saw the tickets as they are now. Only such a report can be accepted.
  */
-current: boolean, points: Array<ReportPoint>, not_tried: Array<string>, 
+current: boolean, 
+/**
+ * Work was linked that it did not see.
+ */
+newer_work: boolean, points: Array<ReportPoint>, not_tried: Array<string>, 
 /**
  * The request this report answers first.
  */

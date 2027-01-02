@@ -9,4 +9,8 @@ proof: string,
 /**
  * The ticket whose check or evidence the proof is.
  */
-ticket?: string, };
+ticket?: string, 
+/**
+ * The File that shows it, of a ticket of the Plan or of the Plan.
+ */
+file?: string, };

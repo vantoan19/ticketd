@@ -43,6 +43,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureState } from "@/components/ui/failure-alert";
 import { Time } from "@/components/ui/time";
 import { StatusDot, type StatusDotTone } from "@/components/ui/status-dot";
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
@@ -1099,11 +1100,15 @@ function TicketReport({
       <div className="ticket-decision-byline ticket-report-byline">
         {update && (
           <>
-            <HarnessMark
-              harness={editingHarness(name)}
-              name={name}
-              decorative
-            />
+            {update.origin?.agent_id ? (
+              <RecordAgentFace id={update.origin.agent_id} />
+            ) : (
+              <HarnessMark
+                harness={editingHarness(name)}
+                name={name}
+                decorative
+              />
+            )}
             <span className="font-medium text-foreground">{name}</span>
             <Time value={update.reported_at} />
             {newUpdate && <NewUpdateDot />}

@@ -263,6 +263,16 @@ pub(crate) fn head(connection: &Connection) -> Result<i64, Error> {
 /// The created event takes the values the ticket ended up with. Call it at the end of
 /// such a write, inside its transaction, with the head read at its start.
 pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<(), Error> {
+    // Nor did filling it in move it: a type or Project it was made with did not bring it
+    // to its first step from elsewhere, so that step's Agent starts like for any new one.
+    connection
+        .prepare_cached(
+            "DELETE FROM workflow_visit_details WHERE came_with IS NOT NULL AND number IN (
+                 SELECT h.number FROM workspace_events e
+                   JOIN ticket_history h ON h.ticket_id = e.ticket_id
+                  WHERE e.id > ?1 AND e.type = 'ticket.created')",
+        )?
+        .execute([since])?;
     let can_fold: bool = connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')

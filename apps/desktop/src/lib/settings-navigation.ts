@@ -16,3 +16,8 @@ export type NavigateSettings = (
  * outside the app shell (a test, a preview), where the link is left out.
  */
 export const SettingsNavigation = createContext<NavigateSettings | null>(null);
+
+/** Leaves Settings for a view of the app. Null outside the app shell. */
+export const ViewNavigation = createContext<
+  ((view: "agents" | "automations") => void) | null
+>(null);

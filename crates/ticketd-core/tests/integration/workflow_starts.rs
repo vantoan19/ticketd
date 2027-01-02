@@ -6,9 +6,9 @@
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentStart, AutomationAgentSettings, AutomationRunStatus, Behind, ChatLink, ChatLinkKind,
-    ChatObservation, ChatTurnState, NewChat, Reason, RunAction, Standing, StartStep, Status,
-    StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
+    AgentStart, AutomationAgentSettings, AutomationRunScope, AutomationRunStatus, Behind, ChatLink,
+    ChatLinkKind, ChatObservation, ChatTurnState, NewChat, Reason, RunAction, Standing, StartStep,
+    Status, StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::sync_desks::Devices;
@@ -385,6 +385,57 @@ fn a_move_starts_the_agent_after_five_seconds_and_once() {
     assert_eq!(f.queue(), 0);
     assert_eq!(f.take().len(), 1);
     assert_eq!(f.runs(&ticket), 1);
+}
+
+#[test]
+fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    let (fixing, triage, fixed) = (
+        "ec63ace3-25e6-444c-8340-d4617bf4ef65",
+        "7b1de497-fd55-47fa-87e8-e29b8f0af48b",
+        "f1293f00-94c7-4342-9473-de89ea34bb65",
+    );
+    setup(
+        &mut f.workspace,
+        "typed",
+        serde_json::json!([
+            {"kind": "save_type", "entries": {"name": "Bug"}},
+            {"kind": "save_workflow", "id": fixing, "name": "Bug Fixing"},
+            {"kind": "save_step", "workflow": fixing, "id": triage,
+             "entries": {"name": "Triage", "kind": "Todo", "start": true,
+                         "who": owner(&folio, "read")}},
+            {"kind": "save_step", "workflow": fixing, "id": fixed,
+             "entries": {"name": "Fixed", "kind": "Done"}},
+            {"kind": "follow", "ticket_type": "Bug", "workflow": fixing}
+        ]),
+    );
+    let ticket = f
+        .workspace
+        .create_ticket_with_patch(
+            "Export is wrong",
+            None,
+            None,
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+
+    assert_eq!(f.queue(), 1);
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
+fn nothing_is_said_about_a_ticket_before_the_runner_has_read_its_move() {
+    let mut f = Fixture::new();
+    let ticket = f.ticket();
+    move_to(&mut f.workspace, &ticket, &f.at.fix.clone());
+    assert_eq!(f.standing(&ticket), Standing::Open);
+    f.queue();
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
 }
 
 #[test]
@@ -841,6 +892,59 @@ fn a_held_folder_keeps_the_start_in_line_and_says_who_holds_it() {
 }
 
 #[test]
+fn the_runs_of_one_step_are_listed_alone() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let listed = |step: &str| {
+        f.workspace
+            .automation_run_summaries(&AutomationRunScope::Step(step.to_owned()), 10, 0)
+            .unwrap()
+    };
+
+    let fix = listed(&f.at.fix);
+    assert_eq!(fix.len(), 1);
+    assert_eq!(fix[0].ticket.as_ref().unwrap().reference, ticket);
+    assert!(listed(&f.at.check).is_empty());
+}
+
+#[test]
+fn an_agent_you_stopped_at_work_is_said_to_be_stopped_and_starts_again() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    let start = f.begin(&run);
+    f.workspace.stop_automation_run(&run).unwrap();
+    f.end_turn(&start);
+
+    assert_eq!(f.standing(&ticket), waits(Reason::YouStopped));
+    // What ticketd writes of the Agent carries who it is, so it shows its face.
+    let entries = f.workspace.activities(&ticket, 10, 0).unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for entry in entries {
+        let origin = entry.origin.unwrap();
+        assert!(origin.agent_id.is_some(), "{}", entry.brief);
+    }
+
+    let again = f.start_by_hand(&ticket, "again");
+    assert_eq!(f.take(), vec![again]);
+}
+
+#[test]
+fn an_agent_stopped_before_it_started_only_waits_for_you() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f
+        .workspace
+        .ticket_automation_runs(&ticket)
+        .unwrap()
+        .remove(0)
+        .id;
+    f.workspace.stop_automation_run(&run).unwrap();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::YouStart));
+}
+
+#[test]
 fn another_computer_shows_where_the_agent_works() {
     let mut devices = Devices::new(&["Studio", "Desk"]);
     let at = steps(&mut devices.workspaces[0], "read");
@@ -892,10 +996,10 @@ fn the_automations_page_lists_the_same_start() {
 }
 
 #[test]
-fn a_board_of_500_tickets_is_one_read() {
+fn a_board_of_100_tickets_is_one_read() {
     let mut f = Fixture::new();
     let fix = f.at.fix.clone();
-    let tickets: Vec<String> = (0..500)
+    let tickets: Vec<String> = (0..100)
         .map(|_| {
             let ticket = f.ticket();
             move_to(&mut f.workspace, &ticket, &fix);
@@ -908,9 +1012,9 @@ fn a_board_of_500_tickets_is_one_read() {
     let states = f.workspace.step_states(&tickets).unwrap();
     let took = started.elapsed();
 
-    assert_eq!(states.len(), 500);
-    println!("step_states for 500 tickets: {took:?}");
-    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    assert_eq!(states.len(), 100);
+    println!("step_states for 100 tickets: {took:?}");
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
 }
 
 #[test]

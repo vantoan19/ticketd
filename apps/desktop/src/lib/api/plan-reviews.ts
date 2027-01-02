@@ -4,6 +4,7 @@ import type { PlanChangeRoute as WirePlanChangeRoute } from "./bindings/PlanChan
 import type { PlanChangeTarget } from "./bindings/PlanChangeTarget";
 import type { PlanReview as WirePlanReview } from "./bindings/PlanReview";
 import type { PlanReviewChange } from "./bindings/PlanReviewChange";
+import type { ReportSwitch as WireReportSwitch } from "./bindings/ReportSwitch";
 import type { WaitingPlanReport as WireWaitingPlanReport } from "./bindings/WaitingPlanReport";
 import type { ValidatedWire } from "./validated-wire";
 
@@ -42,12 +43,14 @@ const reportSchema = g.object({
   ),
   version: g.array(g.string()),
   current: g.boolean(),
+  newer_work: g.boolean(),
   points: g.array(
     g.object({
       met: g.enum(["met", "failed", "not_tried"]),
       asked: g.string(),
       proof: g.string(),
       ticket: g.string().optional(),
+      file: g.string().optional(),
     }),
   ),
   not_tried: g.array(g.string()),
@@ -79,6 +82,7 @@ const reviewSchema = g.object({
       run: g.string(),
       chat_id: g.string().optional(),
       stopped: g.string().optional(),
+      starting: g.boolean(),
     })
     .nullable(),
   starts_here: g.boolean(),
@@ -100,6 +104,19 @@ const waitingSchema = g.array(
   }),
 );
 
+const switchSchema = g.array(
+  g.object({
+    plan_id: g.string(),
+    plan: g.string(),
+    agent: g.string(),
+    on: g.boolean(),
+  }),
+);
+
+export type ReportSwitch = ValidatedWire<
+  typeof switchSchema,
+  WireReportSwitch[]
+>[number];
 export type PlanReview = ValidatedWire<typeof reviewSchema, WirePlanReview>;
 export type OpenPlanTicket = PlanReview["open"][number];
 export type PlanReport = NonNullable<PlanReview["report"]>;
@@ -136,6 +153,13 @@ export const planReviewsClient = {
     return reviewSchema.parse(
       await invoke("change_plan_review", { requestId, planId, change }),
     );
+  },
+  /** The reports this computer may start by itself. */
+  async switches(): Promise<ReportSwitch[]> {
+    return switchSchema.parse(await invoke("plan_report_switches"));
+  },
+  async switch(planId: string, on: boolean): Promise<void> {
+    await invoke("switch_plan_report", { planId, on });
   },
   async waiting(): Promise<WaitingPlanReport[]> {
     return waitingSchema.parse(await invoke("waiting_plan_reports"));

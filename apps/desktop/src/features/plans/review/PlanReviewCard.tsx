@@ -1,12 +1,11 @@
 import {
   useContext,
-  useId,
   useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
-import { Card as KitCard } from "@/components/ui/card";
+import { Card as KitCard, CardFooter } from "@/components/ui/card";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { StatusDot } from "@/components/ui/status-dot";
@@ -16,6 +15,11 @@ import { AgentFace } from "@/features/agents/AgentFace";
 import { agentsRead } from "@/features/agents/reads";
 import { DocumentNavigation } from "@/features/documents/navigation";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { usePlanRecord } from "@/features/plans/record/use-plan-record";
+import { useMainObjectAttachmentOpener } from "@/features/tabs/main-object-tabs-context";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { ReviewEvidence } from "@/features/tickets/TicketReviewProof";
+import { attachments } from "@/lib/api/attachments";
 import {
   planReviewsClient,
   type PlanChangeTarget,
@@ -33,12 +37,15 @@ import { AskForChange, type Member } from "./AskForChange";
 import { planReviewRead } from "./reads";
 import { useReviewChange } from "./use-review-change";
 import { closedBy, headline, listed } from "./words";
+import "@/features/tickets/ticket-decision-card.css";
 import "./plan-review.css";
 
 type Places = {
   members: readonly Member[];
   spec: { id: string; heading: string } | null;
   onOpen: (reference: string) => void;
+  /** Shows every piece of the Plan's evidence. */
+  onEvidence?: () => void;
 };
 
 /** Where a Plan reviewed once stands: its report, or your answer to it. */
@@ -57,6 +64,7 @@ function ReviewState({
   members,
   spec,
   onOpen,
+  onEvidence,
 }: { review: PlanReview } & Places) {
   const { change, busy, failure } = useReviewChange(review.plan_id);
   const statusLine = useStatusLine();
@@ -65,19 +73,37 @@ function ReviewState({
   const { report, accepted, request } = review;
   const alert = failure && <FailureAlert failure={failure} size="compact" />;
   const chosen = agents?.find((agent) => agent.id === review.agent);
+  const who = chosen?.name ?? "The Agent";
 
   if (accepted) {
     const since = review.changed;
     const opened = since?.opened ?? [];
+    const title = since ? "Changed after you accepted" : "Accepted";
     return (
       <Card
-        title={since ? "Changed after you accepted" : "Accepted"}
-        meta={
-          <>
-            Accepted · <Time value={accepted.accepted_at} /> · by you
-          </>
+        label={title}
+        lip={
+          <Disclosure
+            brief={report?.brief}
+            label="What you accepted"
+            end={<OpenButtons references={opened} onOpen={onOpen} />}
+          />
         }
       >
+        <div className="ticket-decision-byline">
+          <p className="ticket-decision-title">
+            Accepted · <Time value={accepted.accepted_at} /> · by you
+          </p>
+          {since && (
+            <span
+              className="ticket-report-state ms-auto plan-review-changed"
+              data-asks
+            >
+              <StatusDot tone="attention" />
+              Changed after you accepted
+            </span>
+          )}
+        </div>
         <p>
           {since
             ? opened.length > 0
@@ -85,13 +111,6 @@ function ReviewState({
               : "Newer work was linked since. Your decision stays."
             : `You accepted what ${report?.agent ?? "the Agent"} reported. Merging the work and archiving the Plan stay your decisions.`}
         </p>
-        {report && (
-          <details className="plan-review-report">
-            <summary>What you accepted</summary>
-            <MarkdownDocument source={report.brief} />
-          </details>
-        )}
-        <OpenButtons references={opened} onOpen={onOpen} />
         {since && (
           <ReportStart review={review} agent={chosen?.name} onError={alert} />
         )}
@@ -102,20 +121,23 @@ function ReviewState({
   if (request) {
     return (
       <Card
-        title="Change requested"
-        meta={
+        label="Change requested"
+        lip={
           <>
-            <Time value={request.asked_at} /> · by you
+            <div className="ticket-decision-row plan-review-next">
+              <span>
+                {who} reports again when {request.reference} is done.
+              </span>
+              <OpenButtons references={[request.reference]} onOpen={onOpen} />
+            </div>
+            <ReportStart review={review} agent={chosen?.name} onError={alert} />
           </>
         }
       >
-        <p>{request.words}</p>
-        <p className="plan-review-note">
-          {chosen?.name ?? "The Agent"} reports again when {request.reference}{" "}
-          is done.
+        <p className="ticket-decision-title">
+          Change requested · <Time value={request.asked_at} /> · by you
         </p>
-        <OpenButtons references={[request.reference]} onOpen={onOpen} />
-        <ReportStart review={review} agent={chosen?.name} onError={alert} />
+        <blockquote className="plan-review-words">{request.words}</blockquote>
       </Card>
     );
   }
@@ -125,13 +147,14 @@ function ReviewState({
   if (!report) {
     if (!ready) return null;
     return (
-      <Card title="No report yet">
+      <Card label="No report yet">
+        <p className="ticket-decision-title">No report yet</p>
         <p>Every ticket is done.</p>
         <ReportStart review={review} agent={chosen?.name} onError={alert} />
         <div className="plan-review-actions">
           <Button
             variant="ghost"
-            size="sm"
+            size="compact"
             disabled={busy}
             onClick={() =>
               void change(
@@ -149,26 +172,37 @@ function ReviewState({
   }
 
   const author = agents?.find((agent) => agent.name === report.agent);
-  const byline = (
-    <>
+  const byline = (state: ReactNode) => (
+    <div className="ticket-decision-byline ticket-report-byline">
       {author && <AgentFace agent={author} size={18} />}
-      <strong>{report.agent ?? "Agent"}</strong> ·{" "}
+      <span className="font-medium text-foreground">
+        {report.agent ?? "Agent"}
+      </span>
       <Time value={report.written_at} />
-    </>
+      {state}
+    </div>
   );
 
   if (!report.current) {
     return (
-      <Card title="The report is out of date" meta={byline}>
+      <Card
+        label="The report is out of date"
+        lip={
+          <>
+            <Disclosure brief={report.brief} label="Read it anyway" />
+            <ReportStart review={review} agent={chosen?.name} onError={alert} />
+          </>
+        }
+      >
+        {byline(
+          <h2 className="ticket-report-state ms-auto">
+            The report is out of date
+          </h2>,
+        )}
         <p>
           It saw {listed(report.tickets.map(({ reference }) => reference))}. The
           Plan changed since, so it can no longer be accepted.
         </p>
-        <details className="plan-review-report">
-          <summary>Read it anyway</summary>
-          <MarkdownDocument source={report.brief} />
-        </details>
-        <ReportStart review={review} agent={chosen?.name} onError={alert} />
       </Card>
     );
   }
@@ -222,10 +256,9 @@ function ReviewState({
 
   return (
     <Card
-      title="Ready for review"
-      meta={byline}
+      label="Ready for review"
       onKeyDown={shortcut}
-      footer={
+      lip={
         asking ? (
           <>
             <AskForChange
@@ -239,42 +272,60 @@ function ReviewState({
           </>
         ) : (
           <>
-            <p className="plan-review-note">
+            <p className="plan-review-means">
               Accepting records your yes. Merging and archiving stay your
               decisions.
             </p>
-            <div className="plan-review-actions">
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-keyshortcuts={ariaKeyShortcuts("ticket-review-send-back")}
-                onClick={() => setAsking(true)}
-              >
-                <DesktopIcon name="RotateCcw" size={14} />
-                Ask for a change
-                <ButtonKeyHint>
-                  {shortcutLabel("ticket-review-send-back")}
-                </ButtonKeyHint>
-              </Button>
-              <Button
-                size="sm"
-                disabled={busy}
-                aria-keyshortcuts={ariaKeyShortcuts("dialog-submit-form")}
-                onClick={() => void accept(report.id)}
-              >
-                <DesktopIcon name="Check" size={14} />
-                Accept the result
-                <ButtonKeyHint>
-                  {shortcutLabel("dialog-submit-form")}
-                </ButtonKeyHint>
-              </Button>
-            </div>
+            <CardFooter
+              trailing={
+                <>
+                  <Button
+                    variant="ghost"
+                    size="compact"
+                    aria-keyshortcuts={ariaKeyShortcuts(
+                      "ticket-review-send-back",
+                    )}
+                    onClick={() => setAsking(true)}
+                  >
+                    <DesktopIcon name="Undo2" size={14} />
+                    Ask for a change
+                    <ButtonKeyHint>
+                      {shortcutLabel("ticket-review-send-back")}
+                    </ButtonKeyHint>
+                  </Button>
+                  <Button
+                    size="compact"
+                    disabled={busy}
+                    aria-keyshortcuts={ariaKeyShortcuts("dialog-submit-form")}
+                    onClick={() => void accept(report.id)}
+                  >
+                    <DesktopIcon name="Check" size={14} />
+                    Accept the result
+                    <ButtonKeyHint>
+                      {shortcutLabel("dialog-submit-form")}
+                    </ButtonKeyHint>
+                  </Button>
+                </>
+              }
+            />
             {alert}
           </>
         )
       }
     >
-      <ReportBody report={report} spec={spec} onOpen={onOpen} />
+      {byline(
+        <h2 className="ticket-report-state ms-auto">
+          <StatusIcon status="In review" size={14} decorative />
+          Ready for review
+        </h2>,
+      )}
+      <ReportBody
+        planId={review.plan_id}
+        report={report}
+        spec={spec}
+        onOpen={onOpen}
+        onEvidence={onEvidence}
+      />
     </Card>
   );
 }
@@ -286,30 +337,67 @@ const MET = {
 } as const;
 
 function ReportBody({
+  planId,
   report,
   spec,
   onOpen,
+  onEvidence,
 }: {
+  planId: string;
   report: PlanReport;
   spec: { id: string; heading: string } | null;
   onOpen: (reference: string) => void;
+  onEvidence: (() => void) | undefined;
 }) {
   const openDocument = useContext(DocumentNavigation);
+  const openAttachment = useMainObjectAttachmentOpener();
+  const { record } = usePlanRecord(planId);
+  const [failure, setFailure] = useState<ReturnType<
+    typeof describeFailure
+  > | null>(null);
   const { lead, rest } = headline(report.brief);
+  const closed = closedBy(report.tickets).join(". ");
+
+  /** The File that is the proof opens beside the report, compared. */
+  async function openFile(id: string) {
+    setFailure(null);
+    try {
+      openAttachment?.(await attachments.inspect(id), { compare: true });
+    } catch (reason) {
+      setFailure(describeFailure(reason, "open the file"));
+    }
+  }
+
   return (
     <>
-      <p className="plan-review-lead">{lead}</p>
-      {rest && <MarkdownDocument source={rest} />}
-      {report.asked && (
-        <div className="plan-review-asked">
-          <p className="plan-review-note">You asked for</p>
-          <p>{report.asked.words}</p>
-          <OpenButtons references={[report.asked.reference]} onOpen={onOpen} />
+      <div className="ticket-decision-report">
+        <div className="ticket-report-lead">
+          <MarkdownDocument source={lead} />
         </div>
+        {rest && <MarkdownDocument source={rest} />}
+      </div>
+      {report.newer_work && (
+        <p className="plan-review-note">
+          Newer work was linked since {report.agent ?? "the Agent"} looked.
+        </p>
+      )}
+      {report.asked && (
+        <section className="plan-review-points">
+          <h3>You asked for</h3>
+          <ul>
+            <li data-met="met">
+              <DesktopIcon name="Check" size={14} />
+              <span className="plan-review-point">{report.asked.words}</span>
+              <ProofButton onClick={() => onOpen(report.asked!.reference)}>
+                Done in {report.asked.reference}
+              </ProofButton>
+            </li>
+          </ul>
+        </section>
       )}
       {report.points.length > 0 && (
-        <>
-          <p className="plan-review-note">
+        <section className="plan-review-points">
+          <h3>
             Asked for in{" "}
             {spec ? (
               <Button
@@ -322,41 +410,111 @@ function ReportBody({
             ) : (
               "the Plan’s purpose"
             )}
-          </p>
-          <ul className="plan-review-points">
+          </h3>
+          <ul>
             {report.points.map((point, place) => (
               <li key={`${place} ${point.asked}`} data-met={point.met}>
                 <DesktopIcon name={MET[point.met].icon} size={14} />
                 <span className="sr-only">{MET[point.met].word}:</span>
                 <span className="plan-review-point">{point.asked}</span>
-                {point.ticket ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onOpen(point.ticket!)}
-                  >
+                {point.file && openAttachment ? (
+                  <ProofButton onClick={() => void openFile(point.file!)}>
+                    {point.proof || "The file"}
+                  </ProofButton>
+                ) : point.ticket ? (
+                  <ProofButton onClick={() => onOpen(point.ticket!)}>
                     {point.proof || point.ticket}
-                    <DesktopIcon name="ChevronRight" size={14} />
-                  </Button>
+                  </ProofButton>
                 ) : (
                   <span className="plan-review-note">{point.proof}</span>
                 )}
               </li>
             ))}
           </ul>
-        </>
+        </section>
       )}
-      {report.not_tried.map((line) => (
-        <p className="plan-review-untried" key={line}>
-          <StatusDot tone="attention" />
-          Not tried {line}
-        </p>
-      ))}
-      {closedBy(report.tickets).map((line) => (
-        <p className="plan-review-note" key={line}>
-          {line}
-        </p>
-      ))}
+      {failure && <FailureAlert failure={failure} size="compact" />}
+      {report.not_tried.length > 0 && (
+        <div className="ticket-open-checks plan-review-untried">
+          <ul>
+            {report.not_tried.map((line) => (
+              <li key={line}>
+                <StatusDot tone="attention" />
+                <span>Not tried {line}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(record?.evidence.total || closed) && (
+        <div className="ticket-decision-row ticket-report-proof" data-review>
+          {record?.evidence.total ? (
+            <ReviewEvidence
+              evidence={record.evidence}
+              onEvidence={() => onEvidence?.()}
+            />
+          ) : null}
+          {closed && <span className="ticket-evidence-summary">{closed}</span>}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ProofButton({
+  onClick,
+  children,
+}: {
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className="plan-review-proof">
+      <Button variant="ghost" size="compact" onClick={onClick}>
+        {children}
+        <DesktopIcon name="ChevronRight" size={14} />
+      </Button>
+    </span>
+  );
+}
+
+/** What a report said, folded away. */
+function Disclosure({
+  brief,
+  label,
+  end,
+}: {
+  brief: string | undefined;
+  label: string;
+  end?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="ticket-decision-row plan-review-next">
+        {brief && (
+          <span className="plan-review-disclosure">
+            <Button
+              variant="ghost"
+              size="compact"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            >
+              <DesktopIcon
+                name={open ? "ChevronDown" : "ChevronRight"}
+                size={14}
+              />
+              {label}
+            </Button>
+          </span>
+        )}
+        {end}
+      </div>
+      {open && brief && (
+        <div className="ticket-decision-report">
+          <MarkdownDocument source={brief} />
+        </div>
+      )}
     </>
   );
 }
@@ -375,7 +533,7 @@ function OpenButtons({
         <Button
           key={reference}
           variant="outline"
-          size="sm"
+          size="compact"
           onClick={() => onOpen(reference)}
         >
           Open {reference}
@@ -419,7 +577,11 @@ function ReportStart({
   if (writing && !writing.stopped) {
     return (
       <div className="plan-review-writing">
-        <p className="plan-review-note">{who} is writing the report.</p>
+        <p className="plan-review-note">
+          {writing.starting
+            ? `${who} starts the report by itself.`
+            : `${who} is writing the report.`}
+        </p>
         <Button
           variant="outline"
           size="sm"
@@ -432,7 +594,7 @@ function ReportStart({
             }, "stop the report")
           }
         >
-          Stop
+          {writing.starting ? "Undo" : "Stop"}
         </Button>
       </div>
     );
@@ -467,36 +629,25 @@ function ReportStart({
 }
 
 function Card({
-  title,
-  meta,
+  label,
   onKeyDown,
-  footer,
+  lip,
   children,
 }: {
-  title: string;
-  meta?: ReactNode;
-  footer?: ReactNode;
+  label: string;
+  lip?: ReactNode;
   onKeyDown?: (event: KeyboardEvent) => void;
   children: ReactNode;
 }) {
-  const titleId = useId();
   return (
     <KitCard asChild variant="summary">
       <section
-        className="plan-review"
-        aria-labelledby={titleId}
+        className="ticket-decision-card plan-review"
+        aria-label={label}
         onKeyDown={onKeyDown}
       >
-        <div className="plan-review-body">
-          <header className="plan-review-head">
-            {meta && <p className="plan-review-byline">{meta}</p>}
-            <h2 className="plan-review-title" id={titleId}>
-              {title}
-            </h2>
-          </header>
-          {children}
-        </div>
-        {footer && <div className="plan-review-footer">{footer}</div>}
+        <div className="ticket-decision-sheet">{children}</div>
+        {lip && <div className="ticket-decision-lip">{lip}</div>}
       </section>
     </KitCard>
   );

@@ -1,5 +1,5 @@
 import type { TemplateChoice, TemplatePart, TemplatePreview } from "./api";
-import type { Template } from "./template-file";
+import { automationsOf, type Template } from "./template-file";
 
 export const emptyChoice = (
   without: readonly TemplatePart[] = [],
@@ -25,12 +25,15 @@ export const PARTS: { part: TemplatePart; label: string }[] = [
   { part: "tags", label: "Tags" },
   { part: "instructions", label: "Instructions" },
   { part: "agents", label: "Agents" },
+  { part: "automations", label: "Automations" },
 ];
 
 export type DialogRow = {
   part: TemplatePart;
   label: string;
   added: string;
+  /** The new ones, by name. */
+  names?: string[];
   /** What you have already, and what will not work: a few plain words each. */
   notes: string[];
 };
@@ -57,10 +60,56 @@ export function dialogRows(preview: TemplatePreview, template: Template) {
       ...(yours.length ? [`You have ${words.format(yours)}`] : []),
       ...limitNotes(preview, part),
     ];
+    if (part === "automations") {
+      const starts = automationRows(preview, template);
+      return starts
+        ? [{ part, label, added: `${starts}, all switched off`, notes: [] }]
+        : [];
+    }
     if (!added.length && !notes.length) return [];
-    return [{ part, label, added: words.format(added), notes }];
+    // An Agent arrives reading only, so its row says so.
+    const listed =
+      part === "agents" && added.length
+        ? `${words.format(added)}, read-only`
+        : words.format(added);
+    return [{ part, label, added: listed, names: added, notes }];
   });
 }
+
+/** The steps that will be able to start an Agent by themselves. */
+function automationRows(preview: TemplatePreview, template: Template) {
+  const out = preview.omitted ?? [];
+  if (
+    (["automations", "agents", "workflows"] as const).some((part) =>
+      out.includes(part),
+    )
+  )
+    return 0;
+  const flows = names(preview.added, "workflows");
+  return automationsOf(template.data).filter(({ workflow }) =>
+    flows.includes(workflow),
+  ).length;
+}
+
+/** The one line for the Agents that can't work yet; null when all of them can. */
+export function agentNeedsLine(needs: TemplatePreview["needs"]) {
+  const lines = (needs ?? []).flatMap(({ kind, name, agents, checked }) => {
+    if (!agents.length) return [];
+    const who = words.format(agents);
+    if (kind === "app")
+      return [`${who} can’t work until ${appName(name)} is set up here.`];
+    return checked ? [`${who} can’t use ${name} until it’s connected.`] : [];
+  });
+  return lines.length ? lines.join(" ") : null;
+}
+
+const APPS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
+
+export const appName = (key: string) => APPS[key] ?? key;
 
 /** What will not work in one part, said in its row. */
 function limitNotes(preview: TemplatePreview, part: TemplatePart) {
@@ -83,7 +132,7 @@ function limitNotes(preview: TemplatePreview, part: TemplatePart) {
 /** The one line for what stays empty; core's words are for the command line. */
 export function cannotWork(preview: TemplatePreview) {
   return preview.unavailable.some(({ part }) => part === "agents")
-    ? "Agents aren’t added yet, so their steps have nobody."
+    ? "Agents are left out, so their steps have nobody."
     : null;
 }
 
@@ -98,4 +147,51 @@ export function renamedField(
       (choice.rename_fields[name.toLowerCase()] ?? name).toLowerCase() ===
       shown.toLowerCase(),
   )?.name;
+}
+
+/**
+ * Which workflow types follow in the Project a template was added to, and everywhere
+ * else. Said from what the dialog already knew, so the ready page never moves for it.
+ * Null where both are the same.
+ */
+export function followsLine(
+  template: Template,
+  project: string,
+  added: readonly string[],
+  taken: readonly { name: string; elsewhere: string }[],
+) {
+  const follows = [
+    // A new type follows Everyday outside the Project.
+    ...added.map((name) => ({ name, elsewhere: "Everyday" })),
+    ...taken,
+  ].flatMap(({ name, elsewhere }) => {
+    const here = template.data.types.find(
+      (type) => type.name.toLowerCase() === name.toLowerCase(),
+    )?.workflow;
+    return here && here !== elsewhere ? [{ name, here, elsewhere }] : [];
+  });
+  if (!follows.length) return null;
+  const groups = new Map<string, typeof follows>();
+  for (const one of follows) {
+    const key = JSON.stringify([one.here, one.elsewhere]);
+    groups.set(key, [...(groups.get(key) ?? []), one]);
+  }
+  const only = groups.size === 1 && taken.length === 0;
+  const fresh = added.length
+    ? `${words.format(added)} ${added.length === 1 ? "is a new type" : "are new types"} for everyone. `
+    : "";
+  return (
+    fresh +
+    [...groups.values()]
+      .map((group) => {
+        const { here, elsewhere } = group[0]!;
+        const one = group.length === 1;
+        // The types were just named, unless they go different ways.
+        const who = only
+          ? ` ${one ? "it follows" : "they follow"}`
+          : `, ${words.format(group.map(({ name }) => name))} ${one ? "follows" : "follow"}`;
+        return `In ${project}${who} ${here}, everywhere else ${elsewhere}.`;
+      })
+      .join(" ")
+  );
 }

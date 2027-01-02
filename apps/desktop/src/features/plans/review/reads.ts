@@ -18,6 +18,13 @@ export const waitingPlanReportsRead = read({
   failure: "list the reports waiting for you",
 });
 
+/** The reports this computer may start by itself. */
+export const reportSwitchesRead = read({
+  key: "plan-report-switches",
+  call: () => planReviewsClient.switches(),
+  failure: "list the reports that start by themselves",
+});
+
 /** Where a request for a change goes. */
 export const planChangeRouteRead = read({
   key: "plan-change-route",

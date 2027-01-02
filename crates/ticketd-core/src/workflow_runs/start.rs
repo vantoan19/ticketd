@@ -173,6 +173,19 @@ pub(crate) fn on_here(connection: &Connection, step: &str) -> Result<bool, Error
     })
 }
 
+/// Whether the runner has still to read how the ticket reached a step that is on here.
+/// Until it has, nothing can be said about who starts.
+pub(super) fn arriving(connection: &Connection, ticket: &str, step: &str) -> Result<bool, Error> {
+    let unread: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workspace_events
+              WHERE id > (SELECT cursor FROM step_arrivals) AND ticket_id = ?1
+                AND type IN ('ticket.created', 'ticket.status_changed'))",
+        )?
+        .query_row([ticket], |row| row.get(0))?;
+    Ok(unread && on_here(connection, step)?)
+}
+
 /// Switches the step on for the Agent and access it has now. A step that does not
 /// start by itself is switched off.
 pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), Error> {
@@ -198,7 +211,7 @@ pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), E
 }
 
 /// Nobody else starts here: what is in line ends without a word, work goes on.
-fn switch_off(connection: &Connection, step: &str) -> Result<(), Error> {
+pub(crate) fn switch_off(connection: &Connection, step: &str) -> Result<(), Error> {
     connection.execute("DELETE FROM step_starts WHERE step_id = ?1", [step])?;
     let queued = connection
         .prepare_cached(
@@ -315,7 +328,7 @@ impl Workspace {
             [],
             |row| row.get(0),
         )?;
-        if !waiting {
+        if !waiting && super::report::stale(&self.connection)?.is_empty() {
             return Ok(0);
         }
         write_scope::run(&self.connection, |scope| {
@@ -352,6 +365,7 @@ impl Workspace {
                     made += 1;
                 }
             }
+            super::report::stop_stale(scope)?;
             scope.execute("UPDATE step_arrivals SET cursor = ?1", [cursor])?;
             Ok(made)
         })
@@ -741,10 +755,12 @@ pub(super) fn at_work_on(connection: &Connection, run: &str) -> Result<Vec<Strin
 /// The Agents at work on this computer, at a step or in an Automation: what fills the
 /// places.
 pub(super) fn at_work_here(connection: &Connection) -> Result<Vec<String>, Error> {
+    // Named twice so that SQLite takes the index of the open runs.
     Ok(connection
         .prepare_cached(
             "SELECT COALESCE(owner_name, 'Agent') FROM automation_runs
-              WHERE status = 'running' ORDER BY started_at, rowid",
+              WHERE status IN ('queued', 'running') AND status = 'running'
+              ORDER BY started_at, rowid",
         )?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?)
@@ -781,11 +797,18 @@ fn chats_in(connection: &Connection, folder: &str) -> Result<Vec<String>, Error>
 pub(crate) fn note_work(
     connection: &Connection,
     ticket: &str,
-    agent: &str,
+    (agent_id, agent): (Option<&str>, &str),
     action: TicketWorkAction,
     words: &str,
 ) -> Result<(), Error> {
-    crate::activities::add_with_work_action(connection, ticket, words, Some(agent), Some(action))?;
+    crate::activities::add_with_work_action(
+        connection,
+        ticket,
+        words,
+        Some(agent),
+        Some(action),
+        agent_id,
+    )?;
     Ok(())
 }
 
@@ -793,21 +816,27 @@ pub(crate) fn note_work(
 pub(crate) fn note_stopped(connection: &Connection, runs: &[&str]) -> Result<(), Error> {
     let stopped = connection
         .prepare_cached(
-            "SELECT r.ticket_id, COALESCE(r.owner_name, 'Agent') FROM automation_runs r
-               JOIN tickets t ON t.id = r.ticket_id AND t.trashed = 0
+            "SELECT r.ticket_id, COALESCE(r.owner_name, 'Agent'),
+                    json_extract(r.definition, '$.steps[0].agent_id')
+               FROM automation_runs r
+               CROSS JOIN tickets t ON t.id = r.ticket_id AND t.trashed = 0
               WHERE r.step_id IS NOT NULL AND r.status = 'needs_attention'
                 AND r.outcome IS NULL AND r.started_at IS NOT NULL
                 AND r.id IN (SELECT value FROM json_each(?1))",
         )?
         .query_map([serde_json::to_string(runs)?], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    for (ticket, agent) in stopped {
+    for (ticket, agent, agent_id) in stopped {
         note_work(
             connection,
             &ticket,
-            &agent,
+            (agent_id.as_deref(), &agent),
             TicketWorkAction::Finish,
             "Stopped without a result.",
         )?;

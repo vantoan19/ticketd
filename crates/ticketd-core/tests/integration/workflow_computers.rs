@@ -735,22 +735,25 @@ fn stories(seeds: std::ops::RangeInclusive<u64>) {
     assert!(started.values().sum::<usize>() > count, "{started:?}");
 }
 
-#[test]
-fn random_stories_on_two_computers_keep_the_rules_1() {
-    stories(1..=50);
+// In parts, so that none comes near the five minutes a test may take on Windows.
+macro_rules! random_stories_keep_the_rules {
+    ($($name:ident: $seeds:expr,)*) => {
+        mod random_stories_on_two_computers_keep_the_rules {
+            $(#[test]
+            fn $name() {
+                super::stories($seeds);
+            })*
+        }
+    };
 }
 
-#[test]
-fn random_stories_on_two_computers_keep_the_rules_2() {
-    stories(51..=100);
-}
-
-#[test]
-fn random_stories_on_two_computers_keep_the_rules_3() {
-    stories(101..=150);
-}
-
-#[test]
-fn random_stories_on_two_computers_keep_the_rules_4() {
-    stories(151..=200);
+random_stories_keep_the_rules! {
+    seeds_from_1: 1..=25,
+    seeds_from_26: 26..=50,
+    seeds_from_51: 51..=75,
+    seeds_from_76: 76..=100,
+    seeds_from_101: 101..=125,
+    seeds_from_126: 126..=150,
+    seeds_from_151: 151..=175,
+    seeds_from_176: 176..=200,
 }

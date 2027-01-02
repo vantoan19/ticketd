@@ -31,7 +31,14 @@ import {
   type TemplatePart,
   type TemplatePreview,
 } from "./api";
-import { cannotWork, dialogRows, emptyChoice, renamedField } from "./choice";
+import {
+  agentNeedsLine,
+  cannotWork,
+  dialogRows,
+  followsLine,
+  emptyChoice,
+  renamedField,
+} from "./choice";
 import type { Template } from "./template-file";
 import { TypesTable, type YourType } from "./TypesTable";
 import "./templates.css";
@@ -121,7 +128,37 @@ export function UseDialog({
       }
       void wrote();
       const used = answer.id;
-      if (used) rememberAdded(template.id, { id: used, where });
+      if (used)
+        rememberAdded(template.id, {
+          id: used,
+          where,
+          project: choice.project,
+          workflows: answer.workflows ?? [],
+          needs: answer.preview.needs,
+          rows: dialogRows(answer.preview, template),
+          types: [
+            ...answer.preview.added
+              .filter(({ part }) => part === "types")
+              .map(({ name }) => name),
+            ...choice.take,
+          ],
+          taken: choice.take,
+          follows: choice.project
+            ? followsLine(
+                template,
+                where,
+                answer.preview.added
+                  .filter(
+                    ({ part, name }) =>
+                      part === "types" && !choice.take.includes(name),
+                  )
+                  .map(({ name }) => name),
+                yours
+                  .filter(({ taken }) => taken)
+                  .map(({ name, current }) => ({ name, elsewhere: current })),
+              )
+            : null,
+        });
       line.show({
         message: used
           ? `Added ${template.data.name} to ${where}`
@@ -187,6 +224,7 @@ export function UseDialog({
   const others = conflicts.filter((entry) => entry.part !== "fields");
   const rows = preview ? dialogRows(preview, template) : [];
   const limit = preview ? cannotWork(preview) : null;
+  const waiting = agentNeedsLine(preview?.needs);
   const nothing = preview !== null && preview.added.length === 0;
 
   return (
@@ -334,6 +372,7 @@ export function UseDialog({
           </section>
         )}
 
+        {waiting && <p className="tpl-use-note">{waiting}</p>}
         {limit && <p className="tpl-use-note">{limit}</p>}
         <p className="tpl-use-note">
           It makes no tickets and no Plans. Your own instructions stay as they
