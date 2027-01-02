@@ -1751,7 +1751,7 @@ pub(crate) fn ticket_place(
     let (returns_to, returns_instead) = if waiting {
         outcomes::waiting_return(connection, ticket, &visit, id, &steps)?
             .map_or((None, false), |(target, instead)| (Some(target), instead))
-    } else if step.kind == crate::Status::InReview
+    } else if step.person_reviews()
         && !step.outcomes.is_empty()
         && !ways.iter().any(|way| way.way == OutcomeWay::Back)
     {
@@ -1767,7 +1767,7 @@ pub(crate) fn ticket_place(
             returns_to.kind,
             returns_instead,
         ))?)
-    } else if step.kind == crate::Status::InReview && !step.outcomes.is_empty() {
+    } else if step.person_reviews() && !step.outcomes.is_empty() {
         let fallback = back_fallback(&steps);
         Some(outcomes::decision_basis(&(
             id,

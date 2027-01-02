@@ -115,6 +115,12 @@ pub(super) fn read_who(value: Option<String>) -> Result<Option<StepWho>, Error> 
         .map_err(Into::into)
 }
 
+impl WorkflowStep {
+    pub(crate) fn person_reviews(&self) -> bool {
+        self.kind == Status::InReview && matches!(self.who, None | Some(StepWho::You))
+    }
+}
+
 fn is_false(value: &bool) -> bool {
     !value
 }

@@ -58,6 +58,9 @@ const CURRENT: &str = "
     LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, h.origin_id) AND o.kind = 'status'
       AND o.ticket_id = t.id AND o.to_status = 'In review'
     WHERE t.status = 'In review' AND t.trashed = 0 AND h.to_value = 'In review'
+      AND NOT EXISTS(SELECT 1 FROM workflow_steps s
+        WHERE s.status_id = COALESCE(t.project_status_id, h.to_status_id)
+          AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
         OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person'))";

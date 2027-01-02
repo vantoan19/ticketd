@@ -1738,7 +1738,7 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
     let step = workspace
         .add_workspace_status(
             "Check the fix",
-            Status::InProgress,
+            Status::InReview,
             TicketTagColor::Teal,
             None,
         )
@@ -2036,6 +2036,7 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
     assert_eq!(result["brief"], "The cache checks passed.");
     assert_eq!(result["origin"]["agent_id"], agent.id);
     assert_eq!(result["origin"]["outcome"]["name"], "Passed");
+    assert_eq!(result["origin"]["outcome"]["kind"], "outcome");
     let origin_id = result["origin"]["id"].as_str().unwrap();
     let portable = workspace
         .export_sync_record(ticketd_core::SyncKind::RecordOrigin, origin_id)

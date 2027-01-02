@@ -902,9 +902,22 @@ fn edit_returning_id(
             duplicates::clear(scope, &ticket.id, patch.editing_agent.as_deref())?;
         }
     }
-    let review_notification = (status != ticket.status && status == Status::InReview)
-        .then(|| inbox::ReviewNotificationBoundary::capture(scope))
-        .transpose()?;
+    let review_notification = if status != ticket.status && status == Status::InReview {
+        let to = status_write
+            .as_ref()
+            .and_then(|write| write.after.as_deref());
+        let person = scope
+            .prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM workflow_steps s WHERE s.status_id = ?1
+             AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))",
+            )?
+            .query_row([to], |row| row.get::<_, bool>(0))?;
+        person
+            .then(|| inbox::ReviewNotificationBoundary::capture(scope))
+            .transpose()?
+    } else {
+        None
+    };
     if let Some(write) = &status_write {
         statuses::write(
             scope,

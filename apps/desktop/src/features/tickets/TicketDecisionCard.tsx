@@ -105,7 +105,11 @@ export function TicketDecisionCard({
     latestUpdate.value === undefined
       ? (ticket.progress_summary ?? null)
       : latestUpdate.value;
-  const review = !ticket.trashed && ticket.status === "In review";
+  const who = ticket.place?.step.who?.kind;
+  const review =
+    !ticket.trashed &&
+    ticket.status === "In review" &&
+    (who === undefined || who === "you");
   const reviewReport = useOpenTicket("reviewReport", active && review);
   const update = reviewReport.value ?? latestReport;
   const {
