@@ -756,16 +756,24 @@ export function ComposerField({
       )}
       <div className="chat-composer-input">
         <div ref={mirror} className="chat-composer-mirror" aria-hidden="true">
-          {segments.map((segment, index) =>
-            segment.token?.kind === "record" ? (
-              <span key={index} className="chat-token">
-                {segment.text}
-              </span>
-            ) : (
-              <span key={index}>{segment.text}</span>
-            ),
+          {/* The placeholder sizes the grid like draft text. Keep the textarea's
+              native placeholder and accessible name in sync with this mirror. */}
+          {!text ? (
+            placeholder
+          ) : (
+            <>
+              {segments.map((segment, index) =>
+                segment.token?.kind === "record" ? (
+                  <span key={index} className="chat-token">
+                    {segment.text}
+                  </span>
+                ) : (
+                  <span key={index}>{segment.text}</span>
+                ),
+              )}
+              {"​"}
+            </>
           )}
-          {"​"}
         </div>
         <textarea
           readOnly={readOnly}

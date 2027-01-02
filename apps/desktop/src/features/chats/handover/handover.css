@@ -494,6 +494,25 @@
     white-space: normal;
   }
 }
+/* At the smallest sizes the metadata needs a row of its own. */
+@container handover-preview (max-width: 18em) {
+  .handover-excerpt-line {
+    grid-template-columns: minmax(0, 1fr) 14px;
+    row-gap: 2px;
+    padding-block: 4px;
+  }
+  .handover-excerpt-source {
+    grid-column: 1;
+    text-align: start;
+  }
+  .handover-excerpt-source:empty {
+    display: none;
+  }
+  .handover-excerpt-line > svg:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}
 /* A held message keeps its words: its buttons go below when there is no room. */
 .handover-held-row {
   flex-wrap: wrap;

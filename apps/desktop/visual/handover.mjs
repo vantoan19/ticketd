@@ -8,7 +8,8 @@ import { parseArgs } from "node:util";
 import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
 import { verifyNarrowMenu } from "./handover-narrow-menu.mjs";
-import { reflow, checkReflow } from "./handover-reflow.mjs";
+import { checkDetailReflow, detailReflow } from "./handover-detail-reflow.mjs";
+import { reflow, checkReflow, scaleReflowText } from "./handover-reflow.mjs";
 import {
   acts,
   screens,
@@ -28,6 +29,7 @@ const { values } = parseArgs({
     output: { type: "string" },
     only: { type: "string" },
     reflow: { type: "boolean" },
+    "detail-reflow": { type: "boolean" },
     "narrow-menu": { type: "boolean" },
   },
 });
@@ -45,7 +47,14 @@ await mkdir(target, { recursive: true });
 const outDir = await mkdtemp(path.join(target, "handover-assets-"));
 const only = values.only?.split(",");
 const narrowMenu = values["narrow-menu"];
-const visualScenes = values.reflow ? reflow : narrowMenu ? [] : screens;
+const detail = values["detail-reflow"];
+const visualScenes = detail
+  ? detailReflow
+  : values.reflow
+    ? reflow
+    : narrowMenu
+      ? []
+      : screens;
 const failures = [];
 let server, browser;
 try {
@@ -102,7 +111,7 @@ try {
       serviceWorkers: "block",
     });
     const page = await context.newPage();
-    if (values.reflow) page.setDefaultTimeout(7000);
+    if (values.reflow || detail) page.setDefaultTimeout(7000);
     const errors = [];
     page.on("pageerror", (error) => {
       // WebKit raises this layout notice as a window error.
@@ -161,13 +170,17 @@ try {
         await page.locator(".chat-composer textarea").last().focus();
       if (act) await acts[act](page);
       else await page.mouse.move(0, 0);
-      if (values.reflow)
-        await checkReflow(page, { scene, reviewer, textScale }, (suffix) =>
-          page.screenshot({
-            path: path.join(output, id + suffix + ".png"),
-            animations: "disabled",
-          }),
-        );
+      const capture = (suffix) =>
+        page.screenshot({
+          path: path.join(output, id + suffix + ".png"),
+          animations: "disabled",
+        });
+      if (detail) {
+        await scaleReflowText(page, textScale);
+        await checkDetailReflow(page, id, scene, width, reviewer, capture);
+      } else if (values.reflow) {
+        await checkReflow(page, { scene, reviewer, textScale }, capture);
+      }
       await page.screenshot({
         path: path.join(output, id + ".png"),
         animations: "disabled",

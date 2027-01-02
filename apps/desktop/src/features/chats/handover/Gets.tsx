@@ -1,5 +1,12 @@
 /** Opened only by who wants to know: what goes along, and what stays in reach. */
-import { useEffect, useId, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -54,6 +61,30 @@ function FoldRow({
 }) {
   const [open, setOpen] = useState(false);
   const id = useId();
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const panel = body.current?.closest<HTMLElement>(".takes-over-gets");
+    const first = body.current?.firstElementChild;
+    if (!open || !panel || !(first instanceof HTMLTextAreaElement)) return;
+    // Keep the disclosure in view when possible. Reveal only as much of the
+    // body as it takes to read the first line instead of jumping to its end.
+    const style = getComputedStyle(first);
+    const line = parseFloat(style.lineHeight);
+    const inset =
+      parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth);
+    const bounds = first.getBoundingClientRect();
+    const firstLineBottom =
+      bounds.top +
+      Math.min(
+        bounds.height,
+        inset + (Number.isFinite(line) ? line : bounds.height),
+      );
+    const panelTop = panel.getBoundingClientRect().top + panel.clientTop;
+    const panelBottom = panelTop + panel.clientHeight;
+    if (bounds.top < panelTop) panel.scrollTop += bounds.top - panelTop;
+    else if (firstLineBottom > panelBottom)
+      panel.scrollTop += firstLineBottom - panelBottom;
+  }, [open]);
   return (
     <li
       className="handover-excerpt"
@@ -74,7 +105,7 @@ function FoldRow({
         <DesktopIcon name="ChevronDown" size={14} />
       </button>
       {open && (
-        <div className="handover-excerpt-body" id={id}>
+        <div className="handover-excerpt-body" id={id} ref={body}>
           {children}
         </div>
       )}

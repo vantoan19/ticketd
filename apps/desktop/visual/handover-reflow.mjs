@@ -69,25 +69,28 @@ async function assertFits(locator, within, label) {
   assert(!outside, `${label} fits horizontally`);
 }
 
+export async function scaleReflowText(page, textScale) {
+  if (!textScale) return;
+  await page.evaluate((scale) => {
+    // Enlarge text and its line heights without enlarging controls or the window.
+    const root = document.documentElement;
+    const style = getComputedStyle(root);
+    const tokens = [...style]
+      .filter((key) => key.startsWith("--text-"))
+      .map((key) => [key, style.getPropertyValue(key).trim()]);
+    for (const [key, value] of tokens) {
+      if (/^\d+(\.\d+)?px$/.test(value))
+        root.style.setProperty(key, `${parseFloat(value) * scale}px`);
+    }
+  }, textScale);
+}
+
 export async function checkReflow(
   page,
   { scene, reviewer, textScale },
   capture,
 ) {
-  if (textScale) {
-    await page.evaluate((scale) => {
-      // Enlarge text and its line heights without enlarging controls or the window.
-      const root = document.documentElement;
-      const style = getComputedStyle(root);
-      const tokens = [...style]
-        .filter((key) => key.startsWith("--text-"))
-        .map((key) => [key, style.getPropertyValue(key).trim()]);
-      for (const [key, value] of tokens) {
-        if (/^\d+(\.\d+)?px$/.test(value))
-          root.style.setProperty(key, `${parseFloat(value) * scale}px`);
-      }
-    }, textScale);
-  }
+  await scaleReflowText(page, textScale);
   const composer = page.locator(".chat-composer");
   if (scene === "picked-idle") {
     const row = composer.locator(".takes-over");
