@@ -116,6 +116,7 @@ export function TextStage({
   editedLines,
   lineActions,
   showEarlier,
+  newerLines,
 }: StageSource<string> & {
   scope: Scope;
   /** Bumped by Retry: the text is read again. */
@@ -133,6 +134,7 @@ export function TextStage({
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
   showEarlier?: ReactNode;
+  newerLines?: boolean | undefined;
 }) {
   const key = `${workspace}/${file.id}/${attempt}`;
   const { total_bytes, shown_bytes, partial, logStart } = scope;
@@ -211,6 +213,7 @@ export function TextStage({
       editedLines={editedLines}
       lineActions={lineActions}
       showEarlier={showEarlier}
+      newerLines={newerLines}
     />
   );
 }
@@ -287,6 +290,7 @@ function TextLines({
   lineJump,
   language,
   showEarlier,
+  newerLines,
 }: {
   name: string;
   index: SearchIndex;
@@ -306,6 +310,7 @@ function TextLines({
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
   showEarlier?: ReactNode;
+  newerLines?: boolean | undefined;
   /** Find was asked for from the table: it opens with the text. */
   startFinding?: boolean;
 }) {
@@ -324,7 +329,9 @@ function TextLines({
     Math.ceil(String(firstLine + dropped + lines.length).length * charWidth) +
       GUTTER_PADDING,
   );
-  const note = scopeNote(scope, lines.length, dropped);
+  const note = newerLines
+    ? "More lines are available."
+    : scopeNote(scope, lines.length, dropped);
   const origin = note ? SCOPE_LINE : 0;
 
   // The stage's size, its scroll position, and the width of one character.

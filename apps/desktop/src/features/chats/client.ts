@@ -959,6 +959,7 @@ export const localFilePreviewSchema = lazySchema(() =>
         text: z.string(),
         start: z.number().int().nonnegative(),
         total_bytes: z.number().int().nonnegative(),
+        continued_from: z.number().int().nonnegative().optional(),
       }),
       z.object({
         kind: z.literal("recording"),

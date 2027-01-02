@@ -9585,6 +9585,18 @@ async fn archived_chat_log_pages_are_revision_checked_without_polling() {
     let earlier = serde_json::to_value(earlier).unwrap();
     assert_eq!(earlier["start"], 0);
     assert_eq!(earlier["total_bytes"], preview["total_bytes"]);
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.write_all(b"X").unwrap();
+    writer.set_modified(modified).unwrap();
+    drop(writer);
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
     std::fs::OpenOptions::new()
         .append(true)
         .open(&path)

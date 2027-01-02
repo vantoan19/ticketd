@@ -12,6 +12,8 @@ pub struct ChatLogPage {
     pub text: String,
     pub start: u64,
     pub total_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continued_from: Option<u64>,
 }
 
 pub(super) fn preview(path: &Path, opened: &OpenedLocalFile) -> Result<Option<ChatLogPage>, Error> {
@@ -63,6 +65,7 @@ pub(super) fn page(opened: &OpenedLocalFile, size: u64, end: u64) -> Result<Chat
         text,
         start: start + skip as u64,
         total_bytes: size,
+        continued_from: None,
     })
 }
 
@@ -113,5 +116,19 @@ mod tests {
         };
         assert!(page.text.ends_with("changed revision\n"));
         assert!(receipt.earlier_log(page.start).is_ok());
+
+        file.write_all(tail.as_bytes()).unwrap();
+        let Some(ChatLocalFilePreview::Log { page: burst }) = receipt.refresh(false).unwrap()
+        else {
+            panic!("a burst beyond the visible tail is still paged");
+        };
+        assert!(burst.start >= page.total_bytes);
+        assert_eq!(burst.continued_from, Some(page.total_bytes));
+        std::fs::write(&path, "changed\n".repeat(3_000_000)).unwrap();
+        let Some(ChatLocalFilePreview::Log { page: rewritten }) = receipt.refresh(false).unwrap()
+        else {
+            panic!("a rewritten log is still paged");
+        };
+        assert_eq!(rewritten.continued_from, None);
     }
 }

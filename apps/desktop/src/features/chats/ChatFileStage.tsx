@@ -468,6 +468,7 @@ function SnapshotStage({
   editedLines,
   lineActions,
   showEarlier,
+  newerLines,
 }: {
   title: string;
   preview:
@@ -484,6 +485,7 @@ function SnapshotStage({
   editedLines?: ReadonlySet<number> | undefined;
   lineActions?: TextLineActions | undefined;
   showEarlier?: ReactNode;
+  newerLines?: boolean | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -603,6 +605,7 @@ function SnapshotStage({
             editedLines={editedLines}
             lineActions={lineActions}
             showEarlier={showEarlier}
+            newerLines={newerLines}
           />
         );
       }
@@ -1738,6 +1741,8 @@ function WorkingLogStage({
     });
   }
   const { page } = loaded;
+  const newer = page.total_bytes < firstPage.total_bytes;
+  const [jump, setJump] = useState(0);
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<FailureDescription>();
   const pending = useRef<AbortController | null>(null);
@@ -1760,7 +1765,7 @@ function WorkingLogStage({
       if (
         earlier?.kind !== "log" ||
         earlier.start >= page.start ||
-        earlier.total_bytes !== page.total_bytes
+        earlier.total_bytes !== firstPage.total_bytes
       )
         throw new Error("Earlier lines are unavailable.");
       setLoaded((current) =>
@@ -1796,22 +1801,40 @@ function WorkingLogStage({
     <>
       {failure && <FailureState size="inline" failure={failure} />}
       <SnapshotStage
+        key={jump}
         title={title}
         preview={page}
         attempt={attempt}
         retry={retry}
+        newerLines={newer}
         showEarlier={
-          page.start > 0 &&
-          firstPage.refresh_id && (
+          newer ? (
             <Button
               type="button"
               size="compact"
               variant="ghost"
               disabled={loading}
-              onClick={() => void showEarlier()}
+              onClick={() => {
+                setLoaded({ tail: firstPage, page: firstPage });
+                setFailure(undefined);
+                setJump((value) => value + 1);
+              }}
             >
-              {loading ? "Reading earlier lines…" : "Show earlier lines"}
+              Show latest lines
             </Button>
+          ) : (
+            page.start > 0 &&
+            firstPage.refresh_id && (
+              <Button
+                type="button"
+                size="compact"
+                variant="ghost"
+                disabled={loading}
+                onClick={() => void showEarlier()}
+              >
+                {loading ? "Reading earlier lines…" : "Show earlier lines"}
+              </Button>
+            )
           )
         }
       />
@@ -1826,6 +1849,7 @@ function extendLog(
   loaded: WorkingLogPage,
   next: WorkingLogPage,
 ): WorkingLogPage {
+  if (next.continued_from === previous.total_bytes) return loaded;
   if (
     next.total_bytes <= previous.total_bytes ||
     next.start < previous.start ||
@@ -1837,6 +1861,7 @@ function extendLog(
     bytes.subarray(next.start - previous.start),
   );
   if (!overlap || !next.text.startsWith(overlap)) return next;
+  if (loaded.total_bytes < previous.total_bytes) return loaded;
   return {
     ...next,
     start: loaded.start,
