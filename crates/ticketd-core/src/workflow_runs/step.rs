@@ -878,7 +878,10 @@ impl Workspace {
                 Behind::Folder
             }
             (_, (true, _)) => Behind::Blockers,
-            (_, (_, true)) => Behind::AgentAtWork,
+            (_, (_, true)) => {
+                holders = start::at_work_on(&self.connection, &run.id)?;
+                Behind::AgentAtWork
+            }
             // Once the five seconds are over, the runner takes it at its next look.
             _ if early || run.by_hand => Behind::Undo,
             _ => Behind::Places,

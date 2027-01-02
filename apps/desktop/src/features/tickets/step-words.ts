@@ -154,7 +154,9 @@ function waiting(
     case "blockers":
       return `${agent} starts when the blockers are done.`;
     case "agent_at_work":
-      return `${agent} starts when the work on this ticket is over.`;
+      return holders?.length
+        ? `${agent} starts when ${both(holders)} is done with this ticket.`
+        : `${agent} starts when the work on this ticket is over.`;
     case "folder":
       return `${agent} starts when ${both(holders ?? [])} leaves the folder.`;
   }

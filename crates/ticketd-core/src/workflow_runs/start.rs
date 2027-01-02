@@ -651,7 +651,10 @@ fn at_work_sql() -> String {
         EXISTS(SELECT 1 FROM chat_links l
                  JOIN chats c ON c.id = l.chat_id AND c.trashed = 0
                  JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
-                WHERE l.kind = 'ticket' AND l.target_id = r.ticket_id)
+                WHERE l.kind = 'ticket' AND l.target_id = r.ticket_id
+                  -- A step's Chat works on its own ticket, not on those it makes.
+                  AND NOT EXISTS(SELECT 1 FROM workflow_chat_work own
+                                  WHERE own.chat_id = c.id AND own.ticket_id <> r.ticket_id))
         OR EXISTS(SELECT 1 FROM ticket_work_attempts w
                     LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
                     LEFT JOIN chat_sub_agent_runs sub
@@ -685,6 +688,32 @@ pub(super) fn waits_for(connection: &Connection, run: &str) -> Result<(bool, boo
             at_work_sql()
         ))?
         .query_row([run], |row| Ok((row.get(0)?, row.get(1)?)))?)
+}
+
+/// Who is at work on the ticket of this run: the Agents of other runs, else the
+/// Chats in a turn. A command of a named Agent names nobody here.
+pub(super) fn at_work_on(connection: &Connection, run: &str) -> Result<Vec<String>, Error> {
+    let running = connection
+        .prepare_cached(
+            "SELECT COALESCE(o.owner_name, 'Agent') FROM automation_runs r
+               JOIN automation_runs o ON o.ticket_id = r.ticket_id AND o.id <> r.id
+              WHERE r.id = ?1 AND o.status = 'running'",
+        )?
+        .query_map([run], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    if !running.is_empty() {
+        return Ok(running);
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT DISTINCT c.title FROM automation_runs r
+               JOIN chat_links l ON l.kind = 'ticket' AND l.target_id = r.ticket_id
+               JOIN chats c ON c.id = l.chat_id AND c.trashed = 0
+               JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
+              WHERE r.id = ?1",
+        )?
+        .query_map([run], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?)
 }
 
 /// The Chats that work in this folder, by name.

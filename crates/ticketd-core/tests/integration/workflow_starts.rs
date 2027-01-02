@@ -14,7 +14,7 @@ use ticketd_core::{
 use crate::support::sync_desks::Devices;
 use crate::support::worktree_git::git;
 
-const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
+pub(crate) const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
 const LATER: &str = "2999-01-01T00:00:00.000Z";
 const FIXED: &str = "00000000-0000-4000-9000-000000000001";
 const PASSED: &str = "00000000-0000-4000-9000-000000000002";
@@ -22,16 +22,16 @@ const CHANGES: &str = "00000000-0000-4000-9000-000000000003";
 
 /// The steps of one Workspace: Folio fixes, Iris checks, both by themselves.
 #[derive(Clone)]
-struct Steps {
-    folio: String,
-    iris: String,
-    backlog: String,
-    fix: String,
-    check: String,
-    done: String,
+pub(crate) struct Steps {
+    pub(crate) folio: String,
+    pub(crate) iris: String,
+    pub(crate) backlog: String,
+    pub(crate) fix: String,
+    pub(crate) check: String,
+    pub(crate) done: String,
 }
 
-fn steps(workspace: &mut Workspace, access: &str) -> Steps {
+pub(crate) fn steps(workspace: &mut Workspace, access: &str) -> Steps {
     let mut status = |name: &str, kind: Status| {
         workspace
             .add_workspace_status(name, kind, TicketTagColor::Teal, None)
@@ -95,7 +95,7 @@ fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
     workspace.change_setup(request, &request_body).unwrap();
 }
 
-fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
+pub(crate) fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
     workspace
         .change_ticket(
             ticket,
@@ -537,7 +537,13 @@ fn a_chat_that_works_on_the_ticket_keeps_the_agent_in_line() {
     );
 
     assert!(f.take().is_empty());
-    assert_eq!(f.standing(&ticket), behind(Behind::AgentAtWork));
+    assert_eq!(
+        f.standing(&ticket),
+        Standing::InLine {
+            behind: Behind::AgentAtWork,
+            holders: vec!["Mine".into()],
+        }
+    );
 
     f.observe(
         &chat,
@@ -873,4 +879,41 @@ fn a_board_of_500_tickets_is_one_read() {
     assert_eq!(states.len(), 500);
     println!("step_states for 500 tickets: {took:?}");
     assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+}
+
+#[test]
+fn a_deleted_agent_starts_nobody_and_is_named() {
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    f.workspace.delete_automation_agent(&folio).unwrap();
+
+    let ticket = f.arrived();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::AgentGone));
+    assert!(f.take().is_empty());
+}
+
+#[test]
+fn a_command_of_an_agent_holds_a_ticket_only_when_written_after_it_arrived() {
+    let mut f = Fixture::new();
+    let mut command = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    command.act_from_command_line().unwrap();
+    let fix = f.at.fix.clone();
+
+    // What the Agent before wrote a moment ago doesn't keep the next one waiting.
+    let handed_on = f.ticket();
+    command
+        .add_activity(&handed_on, "Halfway.", Some("codex"))
+        .unwrap();
+    move_to(&mut f.workspace, &handed_on, &fix);
+    f.queue();
+    assert_eq!(f.take().len(), 1);
+
+    let taken_up = f.arrived();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    command
+        .add_activity(&taken_up, "I have this.", Some("codex"))
+        .unwrap();
+    assert_eq!(f.standing(&taken_up), behind(Behind::AgentAtWork));
+    assert!(f.take().is_empty());
 }
