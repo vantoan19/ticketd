@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import { IconButton } from "@/components/ui/icon-button";
 import { MessageSquarePlus } from "@/lib/icons";
 import { RegionLayer } from "@/features/discussions/RegionLayer";
@@ -34,6 +35,7 @@ export function usePictureComments(
   url?: string,
   compact = false,
 ) {
+  const status = useStatusLine();
   const recipient = useLineCommentRecipient(review?.chatId);
   const { quotes, addPictureComment, replacement, replacePicture } = useQuotes(
     review?.chatId ?? "",
@@ -41,8 +43,14 @@ export function usePictureComments(
   );
   const [verified, setVerified] = useState<{ url: string; digest: string }>();
   const [picking, setPicking] = useState(false);
-  const [selected, setSelected] =
-    useState<Omit<PictureCommentAnchor, "number">>();
+  const [selection, setSelection] = useState<{
+    anchor: Omit<PictureCommentAnchor, "number">;
+    replacement: typeof replacement;
+  }>();
+  // A different or edited draft must never inherit the previous editor's spot.
+  if (selection && selection.replacement !== replacement)
+    setSelection(undefined);
+  const selected = selection?.anchor;
   const [active, setActive] = useState<string | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -63,7 +71,7 @@ export function usePictureComments(
 
   function cancel() {
     setPicking(false);
-    setSelected(undefined);
+    setSelection(undefined);
     replacePicture();
     button.current?.focus({ preventScroll: true });
   }
@@ -81,14 +89,17 @@ export function usePictureComments(
       : undefined;
   const pick = (region: Region) => {
     if (!digest) return;
-    setSelected({
-      source: review.source,
-      title: review.title,
-      digest,
-      recipient: replacement?.picture
-        ? replacement.picture.recipient
-        : recipient(),
-      region,
+    setSelection({
+      replacement,
+      anchor: {
+        source: review.source,
+        title: review.title,
+        digest,
+        recipient: replacement?.picture
+          ? replacement.picture.recipient
+          : recipient(),
+        region,
+      },
     });
     setPicking(false);
   };
@@ -154,9 +165,14 @@ export function usePictureComments(
           initialText={replacement?.text ?? ""}
           onCancel={cancel}
           onSave={(text) => {
-            addPictureComment(selected, text, replacement?.id);
+            addPictureComment(selected, text, selection.replacement?.id);
             cancel();
-            review.onShowDraft?.();
+            status.show({
+              message: "Added to your message",
+              ...(review.onShowDraft && {
+                action: { label: "Show", run: review.onShowDraft },
+              }),
+            });
           }}
         />
       </div>

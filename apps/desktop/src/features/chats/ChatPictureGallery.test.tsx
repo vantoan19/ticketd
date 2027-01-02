@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
+  renderHook,
   fireEvent,
   render,
   screen,
@@ -19,7 +21,7 @@ import {
   type TranscriptItem,
 } from "./client";
 import { createMockChatClient } from "./mock-client";
-import { clearQuoteDrafts, quoteDraft } from "./quotes";
+import { clearQuoteDrafts, quoteDraft, useQuotes } from "./quotes";
 
 afterEach(() => {
   cleanup();
@@ -39,10 +41,12 @@ test("marks points and areas by pointer or keyboard without sending the picture"
   client.listStepPictures = async () => [pictureId(0)];
   client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
   const send = vi.spyOn(client, "send");
+  const showDraft = vi.fn();
   render(
     <ChatClientContext value={client}>
       <ChatPictureGallery
         chatId="review-chat"
+        onShowDraft={showDraft}
         items={steps(1)}
         requested={pictureId(0)}
         links={[]}
@@ -100,7 +104,71 @@ test("marks points and areas by pointer or keyboard without sending the picture"
     { kind: "image_region", x: 5200, y: 5000, width: 200, height: 200 },
     { kind: "image_region", x: 1000, y: 1500, width: 3000, height: 2500 },
   ]);
+  expect(showDraft).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
+});
+
+test("switching the missing picture to replace discards the previous spot editor", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.spyOn(workspace, "readWorkspaceId").mockResolvedValue("review-workspace");
+  const client = createMockChatClient();
+  client.listStepPictures = async () => [pictureId(0)];
+  client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
+  const draft = renderHook(() => useQuotes("replace-chat", true));
+  render(
+    <ChatClientContext value={client}>
+      <ChatPictureGallery
+        chatId="replace-chat"
+        items={steps(1)}
+        requested={pictureId(0)}
+        links={[]}
+        canReview
+      />
+    </ChatClientContext>,
+  );
+  const button = await screen.findByRole("button", {
+    name: "Comment on a spot",
+  });
+  await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  act(() => {
+    for (const name of ["first", "second"]) {
+      draft.result.current.addPictureComment(
+        {
+          source: { kind: "local", path: name + ".png" },
+          title: name,
+          digest: "0".repeat(64),
+          recipient: name,
+          region: {
+            kind: "image_region",
+            x: 5000,
+            y: 5000,
+            width: 0,
+            height: 0,
+          },
+        },
+        name,
+      );
+    }
+  });
+  const original = quoteDraft("replace-chat");
+  const pick = () => {
+    fireEvent.click(button);
+    fireEvent.keyDown(screen.getByRole("application"), { key: "Enter" });
+  };
+  act(() => draft.result.current.replacePicture(original[0]!.id));
+  pick();
+  expect(screen.getByDisplayValue("first")).toBeTruthy();
+  act(() => draft.result.current.replacePicture(original[1]!.id));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(quoteDraft("replace-chat")).toEqual(original);
+  pick();
+  expect(screen.getByDisplayValue("second")).toBeTruthy();
+  act(() => draft.result.current.editComment(original[1]!.id, "updated"));
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(quoteDraft("replace-chat").map(({ text }) => text)).toEqual([
+    "first",
+    "updated",
+  ]);
 });
 
 function steps(
