@@ -464,6 +464,45 @@ test("a working file's keyboard comment waits with only its selected line", asyn
   ]);
 });
 
+test("reopening a clicked file preserves words typed on its previous revision", async () => {
+  const client = createMockChatClient();
+  const path = "C:/Temp/working.txt";
+  const file = (id: number, text: string) => {
+    const target: WorkingFile = {
+      kind: "file",
+      title: "working.txt",
+      path,
+      [clickedPreview]: {
+        id,
+        chatId: "current-chat",
+        path,
+        value: { kind: "text", text, revision: String(id) },
+      },
+    };
+    return (
+      <ChatClientContext value={client}>
+        <ChatFileStage
+          chatId="current-chat"
+          tab={{ ...target, key: path, preview: true }}
+        />
+      </ChatClientContext>
+    );
+  };
+  const view = render(file(1, "original text"));
+  const label = "Comment on line 1";
+  fireEvent.click(await screen.findByRole("button", { name: label }));
+  fireEvent.change(screen.getByRole("textbox", { name: label }), {
+    target: { value: "Please clarify the original sentence." },
+  });
+  view.rerender(file(2, "replacement text"));
+  expect(await screen.findByText("replacement text")).toBeTruthy();
+  const retained = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Unsent review comment",
+  });
+  expect(retained.value).toBe("Please clarify the original sentence.");
+  expect(quoteDraft("current-chat")).toEqual([]);
+});
+
 test("a 48-file comparison renders only nearby lines of a 10,000-line change", async () => {
   const observations = new Map<Element, IntersectionObserverCallback>();
   vi.stubGlobal(

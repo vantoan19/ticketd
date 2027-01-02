@@ -740,6 +740,17 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       localFilePreviewSchema.parse(
         await call("chat_preview_local_file", { chatId: id, path }),
       ),
+    validateLineComments: async (chatId, comments, recipient) =>
+      z
+        .string()
+        .nullable()
+        .parse(
+          await call("chat_validate_line_comments", {
+            chatId,
+            comments,
+            recipient,
+          }),
+        ),
     previewArchiveEntry: async (chatId, archiveId, path) =>
       localFilePreviewSchema.parse(
         await call("chat_preview_archive_entry", { chatId, archiveId, path }),

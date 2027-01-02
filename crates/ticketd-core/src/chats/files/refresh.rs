@@ -165,8 +165,7 @@ impl ChatFilePreviewReceipt {
     }
 
     /// An opaque comparison value for a saved comment, without reread authority.
-    pub fn comment_revision(&self, chat_folder: &Path) -> Option<String> {
-        ScopedPath::new(chat_folder, &self.path).ok()?;
+    pub fn comment_revision(&self) -> String {
         let mut digest = Sha256::new();
         digest.update(b"chat file comment revision 1");
         self.identity.add_to_revision(&mut digest);
@@ -181,7 +180,7 @@ impl ChatFilePreviewReceipt {
             digest.update(self.revision.changed.1.to_le_bytes());
         }
         digest.update(self.digest);
-        Some(format!("{:x}", digest.finalize()))
+        format!("{:x}", digest.finalize())
     }
 
     fn reopen(&self) -> Result<(OpenedLocalFile, Self), ChatFileRefreshError> {
@@ -345,6 +344,37 @@ impl ChatFilePreviewReceipt {
         self.digest = Sha256::digest(bytes).into();
         true
     }
+}
+
+pub(in crate::chats) fn read_line_comment_file(
+    folder: &Path,
+    path: &Path,
+    receipt: Option<&ChatFilePreviewReceipt>,
+) -> Result<Option<(String, String)>, Error> {
+    let (source, bytes) = if let Some(receipt) = receipt {
+        let Some(bytes) = receipt.read_unchanged() else {
+            return Ok(None);
+        };
+        (receipt.clone(), bytes)
+    } else {
+        let scoped = ScopedPath::new(folder, path)?;
+        let path = scoped.root.join(scoped.path);
+        let opened = open_local(&scoped.root, &path, false, true)?;
+        let mut source = ChatFilePreviewReceipt::capture(&scoped.root, &path, &opened)?;
+        let Some(bytes) = opened.read_bounded(local_preview_limit(&path))? else {
+            return Ok(None);
+        };
+        if !source.finish(&opened.file, &bytes) {
+            return Ok(None);
+        }
+        (source, bytes)
+    };
+    Ok(match preview_local_bytes(&source.path, bytes) {
+        ChatLocalFilePreview::Text { text }
+        | ChatLocalFilePreview::Html { text }
+        | ChatLocalFilePreview::Csv { text } => Some((source.comment_revision(), text)),
+        _ => None,
+    })
 }
 
 pub fn preview_local_chat_file_with_refresh(

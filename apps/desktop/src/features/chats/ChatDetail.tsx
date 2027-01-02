@@ -2064,7 +2064,11 @@ function Conversation({
         ? await revalidateLineComments(client, id, quotes, recipient)
         : recipient;
       if (!draft.belongsToWorkspace()) return "keep_draft";
-      requireCurrentCommentDraft(id, quotes);
+      requireCurrentCommentDraft(
+        id,
+        quotes,
+        draft.snapshot().recipient?.id === submitted.recipient?.id,
+      );
       if (!queueEdit && messageIds.length) {
         attemptedDraft = draft.snapshot();
         const key = requestKey(messageIds);
@@ -2143,6 +2147,7 @@ function Conversation({
     attachments: ChatAttachmentInput[] = [],
     excluded: string[] = [],
   ): Promise<SaveResult> => {
+    const submitted = draft.snapshot();
     const input = {
       chat_id: id,
       agent_id: agentId,
@@ -2150,7 +2155,7 @@ function Conversation({
       links: [...links, ...quoteLinks(quotes)],
       attachments,
       excluded,
-      notes: draft.snapshot().notes,
+      notes: submitted.notes,
     };
     // A retry of the same message finds the same new Chat.
     const command_id = draft.requestId(
@@ -2158,7 +2163,7 @@ function Conversation({
         "continue",
         {
           ...input,
-          attachments: draft.snapshot().items.map((item) => item.id),
+          attachments: submitted.items.map((item) => item.id),
         },
       ]),
     );
@@ -2169,7 +2174,11 @@ function Conversation({
         if (hasLineComments) {
           await revalidateLineComments(client, id, quotes, agentId);
           if (!draft.belongsToWorkspace()) return;
-          requireCurrentCommentDraft(id, quotes);
+          requireCurrentCommentDraft(
+            id,
+            quotes,
+            draft.snapshot().recipient?.id === submitted.recipient?.id,
+          );
         }
         const outcome = await client.continueChat({ command_id, ...input });
         if (hasLineComments && outcome.send_error)

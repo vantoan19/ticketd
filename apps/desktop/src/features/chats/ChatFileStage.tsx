@@ -1006,15 +1006,7 @@ function LocalImageStage({
   );
 }
 
-function WorkingFileStage({
-  chatId,
-  folder,
-  tab,
-  active,
-  items,
-  onShowDraft,
-  canReview,
-}: {
+type WorkingFileStageProps = {
   chatId: string;
   folder: string | undefined;
   tab: WorkingFile;
@@ -1022,13 +1014,35 @@ function WorkingFileStage({
   items: readonly TranscriptItem[];
   onShowDraft?: (() => void) | undefined;
   canReview: boolean;
+};
+
+function WorkingFileStage(props: WorkingFileStageProps) {
+  const comments = useLineCommentRows(
+    props.canReview ? props.chatId : undefined,
+    props.onShowDraft,
+  );
+  return (
+    <WorkingFilePreview
+      key={props.tab[clickedPreview]?.id}
+      {...props}
+      comments={comments}
+    />
+  );
+}
+
+function WorkingFilePreview({
+  chatId,
+  folder,
+  tab,
+  active,
+  items,
+  onShowDraft,
+  comments,
+}: WorkingFileStageProps & {
+  comments: ReturnType<typeof useLineCommentRows>;
 }) {
   const client = useChatClient();
   const { path, title, line, jumpId } = tab;
-  const comments = useLineCommentRows(
-    canReview ? chatId : undefined,
-    onShowDraft,
-  );
   const clicked = tab[clickedPreview];
   const current =
     clicked?.chatId === chatId && clicked.path === path ? clicked : undefined;
@@ -1924,12 +1938,7 @@ export const ChatFileStage = memo(function ChatFileStage({
         return <PickedFileStage tab={tab} active={active} />;
       return (
         <WorkingFileStage
-          key={JSON.stringify([
-            chatId,
-            tab.key,
-            tab.path,
-            (tab as WorkingFile)[clickedPreview]?.id,
-          ])}
+          key={JSON.stringify([chatId, tab.key, tab.path])}
           chatId={chatId}
           folder={folder}
           tab={tab}

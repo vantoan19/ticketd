@@ -23,6 +23,7 @@ mod recording;
 mod refresh;
 pub use log_page::ChatLogPage;
 pub use recording::ChatRecording;
+pub(super) use refresh::read_line_comment_file;
 pub use refresh::{
     ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
     preview_local_chat_file_with_refresh,

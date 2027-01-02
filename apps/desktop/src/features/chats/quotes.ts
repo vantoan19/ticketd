@@ -4,8 +4,8 @@ import type { LinkRef } from "@/features/chats/client";
 import { readWorkspaceId } from "@/lib/api/workspace-id";
 import { useWorkspaceScope } from "@/lib/workspace-change";
 import {
-  commentLocation,
   commentSource,
+  lineCommentAnchor,
   LineCommentSendError,
   type CommentLocation,
 } from "./comment-anchors";
@@ -15,11 +15,7 @@ const lineComment = g.object({
   source: g.string(),
   text: g.string(),
   record: g.literal(null),
-  code: g.object({
-    lineText: g.string(),
-    location: commentLocation.optional(),
-    recipient: g.string().nullable().optional(),
-  }),
+  code: lineCommentAnchor,
 });
 
 /**
@@ -59,11 +55,19 @@ export function quoteDraft(chatId: string) {
   return store.get(chatId) ?? NONE;
 }
 
-export function requireCurrentCommentDraft(chatId: string, submitted: Quote[]) {
+export function requireCurrentCommentDraft(
+  chatId: string,
+  submitted: Quote[],
+  recipientUnchanged: boolean,
+) {
   const current = quoteDraft(chatId);
   if (submitted.some((quote) => quote.code && !current.includes(quote)))
     throw new LineCommentSendError(
       "Your comments changed during verification. Send the draft again.",
+    );
+  if (!recipientUnchanged && submitted.some((quote) => quote.code))
+    throw new LineCommentSendError(
+      "The recipient changed during comment verification. Check the recipient and send the draft again.",
     );
 }
 

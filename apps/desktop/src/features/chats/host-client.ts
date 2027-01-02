@@ -345,6 +345,7 @@ const LAZY_ASYNC_METHODS = [
   "listStepPictures",
   "hasLocalFile",
   "previewLocalFile",
+  "validateLineComments",
   "previewArchiveEntry",
   "refreshFile",
   "closeFilePreview",

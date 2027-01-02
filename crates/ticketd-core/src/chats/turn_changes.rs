@@ -42,6 +42,24 @@ pub struct TurnChangesView {
     selected: String,
 }
 
+impl TurnChangesView {
+    pub(super) fn comment_patch(
+        &self,
+        scope: Option<&str>,
+        file: &str,
+        patch: usize,
+    ) -> Option<&ChatFileDiff> {
+        if scope != Some(self.selected.as_str()) {
+            return None;
+        }
+        self.files
+            .iter()
+            .find(|entry| entry.anchor.as_deref().unwrap_or(&entry.path) == file)?
+            .diffs
+            .get(patch)
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ComparisonChoice {
     pub id: String,

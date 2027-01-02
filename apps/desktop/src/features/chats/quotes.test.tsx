@@ -75,24 +75,25 @@ test("line comments reopen only in their own Workspace and Chat and clear after 
     "> From src/main.ts:10:\n> Line text:   render();\n>\n> Comment:\n> Report a failure.",
   );
   const quotes = restored.result.current.quotes;
-  const previewLocalFile = vi.fn().mockResolvedValue({
-    kind: "text",
-    revision: "observed version",
-    text: "unselected line\r\n".repeat(9) + "  render();\r\n  report();",
-  });
-  const client = { ...createMockChatClient(), previewLocalFile };
-  await expect(
-    revalidateLineComments(client, "chat-1", quotes, "other"),
-  ).rejects.toThrow(/different recipient/);
-  expect(previewLocalFile).not.toHaveBeenCalled();
+  const previewLocalFile = vi.fn();
+  const validateLineComments = vi.fn().mockResolvedValue("reviewer");
+  const client = {
+    ...createMockChatClient(),
+    previewLocalFile,
+    validateLineComments,
+  };
   await expect(
     revalidateLineComments(client, "chat-1", quotes, "reviewer"),
   ).resolves.toBe("reviewer");
-  expect(previewLocalFile).toHaveBeenCalledExactlyOnceWith(
+  expect(validateLineComments).toHaveBeenCalledExactlyOnceWith(
     "chat-1",
-    "src/main.ts",
+    [quotes[0]?.code],
+    "reviewer",
   );
-  previewLocalFile.mockRejectedValue(new ChatError("gone", "Removed"));
+  expect(previewLocalFile).not.toHaveBeenCalled();
+  validateLineComments.mockRejectedValue(
+    new ChatError("failed", "The source is no longer available."),
+  );
   await expect(
     revalidateLineComments(client, "chat-1", quotes, "reviewer"),
   ).rejects.toThrow(/no longer available/);

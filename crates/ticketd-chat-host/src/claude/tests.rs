@@ -88,6 +88,8 @@ async fn a_claude_picture_is_readable_only_in_its_live_chat_and_never_present_in
         secret: None,
         generation: GENERATION,
         chat_id: "picture-chat".into(),
+        scratchpad: None,
+        design_tool: false,
         working_directory: PathBuf::from("/work/chat-1"),
         session: SessionStart::New,
         unattended: None,

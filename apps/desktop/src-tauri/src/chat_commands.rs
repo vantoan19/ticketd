@@ -1217,6 +1217,18 @@ pub fn chat_file_diff(
 }
 
 #[tauri::command]
+pub fn chat_validate_line_comments(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    comments: Vec<ticketd_core::chat_line_comments::LineComment>,
+    recipient: Option<String>,
+) -> Outcome<Option<String>> {
+    bridge
+        .chats
+        .validate_line_comments(&chat_id, &comments, recipient)
+}
+
+#[tauri::command]
 pub fn chat_list_step_pictures(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2319,6 +2331,7 @@ command_family![
     chat_list_step_pictures: blocking,
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,
+    chat_validate_line_comments: blocking,
     chat_preview_clicked_file: blocking,
     pick_file_preview: blocking,
     chat_refresh_file: blocking,
