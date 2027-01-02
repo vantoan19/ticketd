@@ -306,17 +306,18 @@ test("the Chat's changes are kept or taken back one by one, with Undo", async ()
   drafts = [chats()];
   show();
   await user.click(await screen.findByRole("button", { name: /^Theirs/ }));
-  expect(screen.getByText("3 changes in the draft")).toBeTruthy();
+  expect(screen.getByText("2 changes in the draft")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Review changes" }));
   await user.click(screen.getByRole("checkbox", { name: "Name" }));
-  await user.click(screen.getByRole("button", { name: "Keep 2 changes" }));
+  await user.click(screen.getByRole("button", { name: "Keep 1 change" }));
   await waitFor(() => expect(saved().at(-1).name).toBe("Small fixes"));
   expect(saved().at(-1).types[0].fields).toEqual(["Severity", "Environment"]);
+  expect(saved().at(-1).fields.at(-1).name).toBe("Environment");
   expect(screen.queryByText(/in the draft$/)).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "Undo" }));
   await waitFor(() => expect(saved().at(-1).name).toBe("Theirs"));
-  expect(screen.getByText("3 changes in the draft")).toBeTruthy();
+  expect(screen.getByText("2 changes in the draft")).toBeTruthy();
   expect([...new Set(changes())]).toEqual(["save_template_draft"]);
 });
 

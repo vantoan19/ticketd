@@ -125,7 +125,7 @@ test("Antigravity is not offered, and there is no folder to choose", async () =>
   expect(screen.queryByText(/Antigravity/)).toBeNull();
   expect(screen.queryByText(/Scratch folder/)).toBeNull();
   expect(
-    screen.queryByRole("heading", { name: "New Chat" })?.closest(".hidden"),
+    screen.getByRole("heading", { name: "New Chat" }).closest(".hidden"),
   ).not.toBeNull();
 });
 
