@@ -700,6 +700,74 @@ fn an_example_keeps_one_note_per_step_a_result_in_parts_and_its_picture() {
 }
 
 #[test]
+fn a_new_type_gets_a_field_that_is_already_here_and_undo_takes_back_only_that() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let template = |name: &str, kind: &str| {
+        Template::read(
+            &serde_json::to_vec(&serde_json::json!({
+                "ticketd": "template", "format": 1, "name": name, "version": 1, "author": "A",
+                "types": [{"name": kind, "fields": ["Priority"]}],
+                "fields": [{"name": "Priority", "type": "single", "options": {"High": "red"}}]
+            }))
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let choice = TemplateChoice::default();
+    apply(&mut workspace, &template("Code", "Bug"), &choice, "first");
+    let priority = |workspace: &Workspace| workspace.workspace_fields().unwrap()[0].clone();
+    let before = priority(&workspace);
+    let design = template("Design", "Screen");
+    let preview = workspace.preview_template(&design, &choice).unwrap();
+    assert!(preview.added.iter().any(|entry| entry.name == "Priority"
+        && entry.detail == serde_json::json!({ "also_asked_for": ["Screen"] })));
+    let used = apply(&mut workspace, &design, &choice, "second");
+    let screen = workspace.ticket_type("Screen").unwrap().id;
+    let placed = priority(&workspace);
+    assert!(placed.types.contains(&screen));
+    assert_eq!(placed.types.len(), before.types.len() + 1);
+    assert_eq!(placed.options.len(), before.options.len());
+
+    // A place a person adds afterwards stays.
+    let note = workspace
+        .change_setup(
+            "note-type",
+            &ticketd_core::SetupRequest {
+                changes: vec![ticketd_core::SetupChange::SaveType {
+                    id: None,
+                    entries: ticketd_core::TypeEntries {
+                        name: Some("Note".into()),
+                        ..Default::default()
+                    },
+                }],
+                basis: None,
+                moves: Default::default(),
+            },
+        )
+        .unwrap();
+    assert!(matches!(note, ticketd_core::SetupAnswer::Applied(_)));
+    let note = workspace.ticket_type("Note").unwrap().id;
+    let mut types = placed.types.clone();
+    types.push(note.clone());
+    workspace
+        .edit_workspace_field(
+            &before.id,
+            ticketd_core::ProjectFieldEdit {
+                types: Some(types),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    workspace.undo_template("undo-second", &used).unwrap();
+    let after = priority(&workspace);
+    assert!(!after.types.contains(&screen));
+    assert!(after.types.contains(&note));
+    assert_eq!(after.types.len(), before.types.len() + 1);
+}
+
+#[test]
 fn template_files_refuse_unknown_agent_settings_and_invalid_workflow_shapes() {
     let mut data: serde_json::Value = serde_json::from_str(DATA).unwrap();
     data["workflows"][0]["steps"][0]["who"] = serde_json::json!({

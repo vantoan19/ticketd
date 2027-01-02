@@ -27,6 +27,7 @@ pub(super) struct Plan {
     pub setup: Option<workflows::SetupPlan>,
     pub moves: BTreeMap<String, String>,
     pub fields: Vec<Field>,
+    pub placements: Vec<Placement>,
     pub tags: Vec<Tag>,
     pub instructions: Vec<Instruction>,
     pub new_types: Vec<String>,
@@ -37,6 +38,12 @@ pub(super) struct Plan {
 pub(super) struct Field {
     pub named: TemplateField,
     pub name: String,
+    pub types: Vec<String>,
+}
+
+/// A field already here, now asked for by types that take a template's setup.
+pub(super) struct Placement {
+    pub field: String,
     pub types: Vec<String>,
 }
 
@@ -72,6 +79,7 @@ struct Planner<'a> {
     conflicts: Vec<TemplateEntry>,
     new_types: Vec<String>,
     new_workflows: Vec<String>,
+    placements: Vec<Placement>,
 }
 
 fn note(list: &mut Vec<TemplateEntry>, part: TemplatePart, name: &str, detail: impl Into<Value>) {
@@ -452,6 +460,7 @@ impl Planner<'_> {
                         serde_json::to_value(field)?,
                     );
                     if !field.types.is_empty() {
+                        let mut placed = Vec::new();
                         for kind in &types {
                             let known = setup
                                 .ticket_types
@@ -464,15 +473,20 @@ impl Planner<'_> {
                                         .iter()
                                         .any(|tag| field.types.contains(tag))
                             }) {
-                                note(
-                                    &mut self.unavailable,
-                                    TemplatePart::Fields,
-                                    name,
-                                    format!(
-                                        "The existing field keeps its placement, which omits {kind:?}."
-                                    ),
-                                );
+                                placed.push(kind.clone());
                             }
+                        }
+                        if !placed.is_empty() {
+                            note(
+                                &mut self.added,
+                                TemplatePart::Fields,
+                                name,
+                                json!({ "also_asked_for": placed }),
+                            );
+                            self.placements.push(Placement {
+                                field: field.id.clone(),
+                                types: placed,
+                            });
                         }
                     }
                 }
@@ -695,6 +709,7 @@ pub(super) fn build(
         conflicts: Vec::new(),
         new_types: Vec::new(),
         new_workflows: Vec::new(),
+        placements: Vec::new(),
     };
     let configuration = workspace.workflow_setup()?;
     let workflow_ids = planner.workflows(&configuration)?;
@@ -753,6 +768,7 @@ pub(super) fn build(
         setup,
         moves: choice.moves.clone(),
         fields,
+        placements: planner.placements,
         tags,
         instructions,
         new_types: planner.new_types,

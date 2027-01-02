@@ -31,9 +31,9 @@ use crate::{
     plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
     proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
     review_commands, s3_commands, screen_capture, source_commands, sync_commands,
-    tag_group_organizing_commands, template_commands, terminal, ticket_commands, ticket_record_commands,
-    today_commands, updates, upgrade_progress, webview_report, whiteboard_commands,
-    workflow_setup_commands, workspace_commands, worktree_storage_commands,
+    tag_group_organizing_commands, template_commands, terminal, ticket_commands,
+    ticket_record_commands, today_commands, updates, upgrade_progress, webview_report,
+    whiteboard_commands, workflow_setup_commands, workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
