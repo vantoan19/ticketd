@@ -2424,3 +2424,44 @@ test("Plan reviews share one attention row and older reviews stay closed until o
     ),
   );
 });
+
+test("a step of your own that is no review says where it is and offers no answers", async () => {
+  const mine = entry({
+    id: 44,
+    title: "Publish the release notes",
+    from_value: "In progress",
+    to_value: "In progress",
+    to_project_status: { id: "publish", name: "Publish", color: "teal" },
+    editing_agent: "Codex",
+    review_cycle: {
+      id: "publish",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [mine];
+  reviewStates = [
+    {
+      reference: mine.reference,
+      status: "In progress",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: mine.id,
+    },
+  ];
+  render(<Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />);
+  const row = await screen.findByRole("button", {
+    name: /T-KQ44.*Publish the release notes/,
+  });
+  expect(row.textContent).toContain("moved it to Publish, waiting for you");
+  expect(screen.getByRole("button", { name: "Open" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+  fireEvent.contextMenu(row);
+  await screen.findByRole("menu", { name: "T-KQ44 actions" });
+  for (const name of ["Move to Done", "Accept", "Ask for a change"]) {
+    expect(screen.queryByRole("menuitem", { name })).toBeNull();
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  }
+});

@@ -3719,12 +3719,20 @@ fn a_handoff_between_two_statuses_of_one_kind_names_the_same_actor_on_another_co
     }
     let statuses = studio.workspace_statuses().unwrap();
     let [check, review, drafting, yours, done] =
-        ["Check", "Review", "Drafting", "Your turn", "Done"]
-            .map(|name| status_id(&statuses, name));
-    // One review with outcomes, and one step of yours that has none.
+        ["Check", "Review", "Drafting", "Your turn", "Done"].map(|name| status_id(&statuses, name));
+    let checker = studio
+        .create_agent(AgentChanges {
+            name: Some("Checker".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    // A check and a review with outcomes, and one step of yours that has none.
     let request = setup_request(serde_json::json!([
         { "kind": "save_step", "workflow": everyday, "id": check,
-          "entries": { "outcomes": [{ "id": REVIEW_BACK, "name": "Passed",
+          "entries": { "who": { "kind": "agent", "agent": checker.id,
+                                "starts": "by_hand", "access": "read" },
+                       "outcomes": [{ "id": REVIEW_BACK, "name": "Passed",
                                       "to": { "kind": "step", "id": review } }] } },
         { "kind": "save_step", "workflow": everyday, "id": review,
           "entries": { "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",

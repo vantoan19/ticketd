@@ -55,37 +55,21 @@ pub struct ReviewCycle {
 /// move inside one kind also begins. Its origin `o` gives a portable identity even if
 /// its metadata arrives after the ticket.
 fn current(connection: &Connection) -> Result<String, Error> {
-    let yours: bool = connection
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM workflow_steps
-              WHERE json_extract(who, '$.kind') = 'you')",
-        )?
-        .query_row([], |row| row.get(0))?;
     let step = crate::statuses::shown_sql("t");
     let set_up = format!(
         "(EXISTS(SELECT 1 FROM workflow_steps s WHERE s.status_id = {step} AND s.who IS NOT NULL)
           OR EXISTS(SELECT 1 FROM workflow_outcomes w
               WHERE w.status_id = {step} AND w.outcomes <> '[]'))"
     );
-    let waiting = if yours {
-        format!(
-            "(t.status = 'In review' OR t.status IN ('Todo', 'In progress') AND {step} IN (
-                SELECT status_id FROM workflow_steps WHERE json_extract(who, '$.kind') = 'you'))"
-        )
-    } else {
-        "t.status = 'In review'".into()
-    };
+    let waiting = waiting_sql(connection, &step)?;
     Ok(format!(
         "
     FROM tickets t
-    JOIN ticket_history h ON h.number = CASE WHEN {set_up} THEN (
+    JOIN ticket_history h ON h.number = (
         SELECT c.number FROM ticket_history c WHERE c.ticket_id = t.id AND c.kind = 'status'
-          AND (c.from_value <> c.to_value OR c.from_status_id IS NOT c.to_status_id)
+          AND (c.from_value <> c.to_value
+            OR c.from_status_id IS NOT c.to_status_id AND {set_up})
         ORDER BY c.number DESC LIMIT 1)
-      ELSE (
-        SELECT c.number FROM ticket_history c WHERE c.ticket_id = t.id AND c.kind = 'status'
-          AND c.from_value <> c.to_value ORDER BY c.number DESC LIMIT 1)
-      END
     LEFT JOIN inbox_review_resumptions r ON r.number = h.number
     LEFT JOIN workflow_visit_details v ON v.number = h.number
     LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, v.visit_id, h.origin_id)
@@ -97,6 +81,39 @@ fn current(connection: &Connection) -> Result<String, Error> {
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
         OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person'))"
+    ))
+}
+
+/// Which tickets may wait. A status the person gave to themselves narrows the read to
+/// its kind, and to the tickets that name it unless their kind's default shows it.
+fn waiting_sql(connection: &Connection, step: &str) -> Result<String, Error> {
+    const YOURS: &str = "SELECT status_id FROM workflow_steps
+        WHERE json_extract(who, '$.kind') = 'you'";
+    let default = crate::statuses::default_sql("s.project_id", "s.kind");
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT s.kind, MAX(s.id IS {default}) FROM project_statuses s
+          WHERE s.trashed = 0 AND s.kind IN ('Todo', 'In progress') AND s.id IN ({YOURS})
+          GROUP BY s.kind"
+    ))?;
+    let mut kinds = Vec::new();
+    let mut implicit = false;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        kinds.push(format!("'{}'", row.get::<_, String>(0)?));
+        implicit |= row.get::<_, bool>(1)?;
+    }
+    if kinds.is_empty() {
+        return Ok("t.status = 'In review'".into());
+    }
+    let kinds = kinds.join(", ");
+    let shown = if implicit {
+        step
+    } else {
+        "t.project_status_id"
+    };
+    Ok(format!(
+        "t.status IN ('In review', {kinds})
+          AND (t.status = 'In review' OR {shown} IN ({YOURS}))"
     ))
 }
 

@@ -352,6 +352,8 @@ export function TodayAttention({
                   ({ reference }) => reference === review.reference,
                 ),
             )?.preview;
+          // A status of your own that is no review: nothing to accept, only to open.
+          const yourStep = review && review.to_value !== "In review";
           const detail =
             held.kind === "chat"
               ? answered
@@ -367,7 +369,9 @@ export function TodayAttention({
                 : (held.problem?.status.word ??
                   (held.entries.length > 1
                     ? `${held.entries.length} tickets waiting for your review`
-                    : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
+                    : yourStep
+                      ? `${review.editing_agent ?? "Command line"} moved it to ${review.to_project_status?.name ?? review.to_value}, waiting for you`
+                      : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
           const references = [...attentionTickets(held)];
           const reference = references.length === 1 ? references[0] : undefined;
           const reminder = references
@@ -427,7 +431,9 @@ export function TodayAttention({
             !answered;
           const label =
             held.kind === "review"
-              ? "Review"
+              ? yourStep
+                ? "Open"
+                : "Review"
               : chat?.status.rank === "approval"
                 ? "Decide"
                 : chat?.status.rank === "question"

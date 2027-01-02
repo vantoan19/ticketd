@@ -1375,6 +1375,8 @@ pub(crate) fn tracks_visit(
               WHERE s.id = ?1 AND (
                   EXISTS(SELECT 1 FROM workflows w WHERE w.id = s.project_id)
                   OR EXISTS(SELECT 1 FROM workflow_outcomes r WHERE r.status_id = s.id)
+                  OR EXISTS(SELECT 1 FROM workflow_steps st
+                      WHERE st.status_id = s.id AND st.who IS NOT NULL)
               ))",
         )?
         .query_row([step], |row| row.get(0))?)
