@@ -9,4 +9,8 @@ proof: string,
 /**
  * The ticket whose check or evidence the proof is.
  */
-ticket?: string, };
+ticket?: string, 
+/**
+ * The File that is the proof, which opens beside the report.
+ */
+file?: string, };

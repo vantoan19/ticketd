@@ -2,7 +2,8 @@
 
 use super::{BridgeFailure, open_workspace};
 use ticketd_core::{
-    PlanChangeRoute, PlanChangeTarget, PlanReview, PlanReviewChange, WaitingPlanReport,
+    PlanChangeRoute, PlanChangeTarget, PlanReview, PlanReviewChange, ReportSwitch,
+    WaitingPlanReport,
 };
 
 #[tauri::command]
@@ -48,10 +49,26 @@ fn start_plan_report(request_id: String, plan_id: String) -> Result<String, Brid
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+fn plan_report_switches() -> Result<Vec<ReportSwitch>, BridgeFailure> {
+    open_workspace()
+        .and_then(|w| w.plan_report_switches())
+        .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn switch_plan_report(plan_id: String, on: bool) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut w| w.switch_plan_report(&plan_id, on))
+        .map_err(BridgeFailure::from)
+}
+
 command_family![
     plan_review: blocking,
     change_plan_review: blocking,
     waiting_plan_reports: blocking,
     plan_change_route: blocking,
     start_plan_report: blocking,
+    plan_report_switches: blocking,
+    switch_plan_report: blocking,
 ];

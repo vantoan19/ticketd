@@ -1,51 +1,55 @@
-.plan-review {
-  margin-block: 16px 32px;
-  font-size: var(--text-sm);
+.ticket-decision-card.plan-review {
+  margin-block: 0 32px;
+  margin-block-start: 16px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
   overflow-wrap: anywhere;
 }
 
-.plan-review-body,
-.plan-review-footer {
-  display: flex;
-  flex-direction: column;
+.plan-review .ticket-report-state {
+  display: inline-flex;
+  align-items: center;
   gap: 8px;
-  padding: 16px;
-}
-
-.plan-review-footer {
-  padding-block: 8px 16px;
-  border-block-start: 1px solid var(--group-hairline);
-}
-
-.plan-review-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.plan-review-head h2 {
-  margin-inline-start: auto;
-}
-
-.plan-review-byline,
-.plan-review-note {
-  color: var(--muted-foreground);
-  font-size: var(--text-xs);
-}
-
-.plan-review-title {
   font-size: var(--text-ui);
   font-weight: 400;
 }
 
-.plan-review-byline strong {
-  color: var(--foreground);
-  font-weight: 500;
+.plan-review-changed {
+  color: var(--muted-foreground);
 }
 
-.plan-review-report summary {
-  cursor: pointer;
+.plan-review-note,
+.plan-review-points h3 {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+
+.plan-review-means {
+  margin-block: 2px 8px;
+}
+
+.plan-review-next > span {
+  flex: 1;
+}
+
+.plan-review-next > .plan-review-open {
+  margin-inline-start: auto;
+}
+
+.plan-review-disclosure {
+  margin-inline-start: -8px;
+}
+
+.plan-review .ticket-evidence-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+
+.plan-review .ui-button svg {
+  inline-size: 14px;
+  block-size: 14px;
 }
 
 .plan-review-actions {
@@ -93,23 +97,33 @@
   color: var(--muted-foreground);
 }
 
-.plan-review-byline {
+.plan-review-points {
   display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.plan-review-lead {
-  font-size: var(--text-body);
-  font-weight: 500;
+  flex-direction: column;
+  gap: 2px;
+  margin-block: 4px;
 }
 
 .plan-review-points li {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  min-block-size: 32px;
+  padding-block: 5px;
   border-block-end: 1px solid var(--group-hairline);
+}
+
+.plan-review-points li:last-child {
+  border-block-end: 0;
+}
+
+.plan-review-points li > svg {
+  flex: none;
+  margin-block-start: 3px;
+}
+
+.plan-review-proof {
+  margin-block: -3px;
+  margin-inline-end: -8px;
 }
 
 .plan-review-points li[data-met="met"] > svg {
@@ -123,13 +137,6 @@
 .plan-review-point {
   flex: 1;
   min-inline-size: 0;
-}
-
-.plan-review-untried {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted-foreground);
 }
 
 .plan-review-open,

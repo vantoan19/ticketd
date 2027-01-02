@@ -87,6 +87,7 @@ export function bridgeDefault(
         writing: null,
         starts_here: false,
       };
+    case "plan_report_switches":
     case "waiting_plan_reports":
       return [];
     case "today_choices":

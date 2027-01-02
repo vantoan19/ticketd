@@ -45,34 +45,36 @@ export type MainObjectOwner = {
 
 export type ChatOutput = { command: string; text: string; wrap: boolean };
 
-export type TabTarget = { title: string } & (
-  | { kind: "attachment"; target: PreviewTarget }
-  | { kind: "sent"; file: ChatAttachment }
-  | { kind: "image"; path: string; src?: string }
-  | {
-      kind: "diff";
-      path: string;
-      toolId?: string;
-      line?: number;
-      jumpId?: number;
-    }
-  | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
-  | { kind: "background-task"; taskId: string }
-  | { kind: "document"; id: string }
-  /** A Chat beside a board; `chatId` starts with `new:` until the first message makes the Chat. */
-  | { kind: "chat"; chatId: string }
-  /** A Design this Chat was asked for and has not saved yet. */
-  | { kind: "new-design"; chatId: string }
-  | {
-      kind: "file";
-      path: string;
-      line?: number | undefined;
-      jumpId?: number | undefined;
-    }
-  | RecordTabFields
-  | TerminalTabTarget
-  | BrowserTabTarget
-);
+export type TabTarget = { title: string } &
+  /** `compare` changes each time the comparison is asked for. */
+  (
+    | { kind: "attachment"; target: PreviewTarget; compare?: number }
+    | { kind: "sent"; file: ChatAttachment }
+    | { kind: "image"; path: string; src?: string }
+    | {
+        kind: "diff";
+        path: string;
+        toolId?: string;
+        line?: number;
+        jumpId?: number;
+      }
+    | { kind: "output"; id: string; output: ChatOutput; toolId?: string }
+    | { kind: "background-task"; taskId: string }
+    | { kind: "document"; id: string }
+    /** A Chat beside a board; `chatId` starts with `new:` until the first message makes the Chat. */
+    | { kind: "chat"; chatId: string }
+    /** A Design this Chat was asked for and has not saved yet. */
+    | { kind: "new-design"; chatId: string }
+    | {
+        kind: "file";
+        path: string;
+        line?: number | undefined;
+        jumpId?: number | undefined;
+      }
+    | RecordTabFields
+    | TerminalTabTarget
+    | BrowserTabTarget
+  );
 
 export type MainObjectRecordKind = RecordTabFields["recordKind"];
 

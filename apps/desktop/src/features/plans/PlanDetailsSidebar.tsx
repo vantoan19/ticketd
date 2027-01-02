@@ -1,3 +1,5 @@
+import { listed } from "./review/words";
+import { agentsRead } from "@/features/agents/reads";
 import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, useMemo, useState, type ReactNode } from "react";
@@ -62,16 +64,37 @@ const FILES_FOLD_ABOVE = 9;
  * include a member's (ADR 0043).
  */
 /** Where your answer to a Plan reviewed once stands; nothing otherwise. */
-function yourReview(review: PlanReview | undefined, now: number) {
+function yourReview(
+  review: PlanReview | undefined,
+  agent: string | undefined,
+  now: number,
+) {
   if (!review || (!review.once && !review.accepted)) return null;
-  const { accepted, report } = review;
+  const { accepted, changed, report, request, open } = review;
   let state: string | null = null;
-  if (accepted) state = `Accepted ${agoSentence(accepted.accepted_at, now)}`;
-  else if (report?.current)
+  let icon: "Check" | "RotateCcw" | "Undo2" | "review" = "review";
+  if (changed) {
+    state = "Changed after you accepted";
+    icon = "RotateCcw";
+  } else if (accepted) {
+    state = `Accepted ${agoSentence(accepted.accepted_at, now)}`;
+    icon = "Check";
+  } else if (request) {
+    state = `You asked for a change · ${request.reference}`;
+    icon = "Undo2";
+  } else if (report?.current)
     state = `Waits for you · reported ${agoSentence(report.written_at, now)}`;
+  else if (open.length > 0) {
+    const when =
+      open.length > 3
+        ? "every ticket is"
+        : `${listed(open.map(({ reference }) => reference))} ${open.length > 1 ? "are" : "is"}`;
+    state = `${agent ?? "The Agent"} reports when ${when} done`;
+  }
   return {
     how: review.once ? "Once, at the end" : "Ticket by ticket",
     now: state,
+    icon,
   };
 }
 
@@ -122,7 +145,13 @@ export function PlanDetailsSidebar({
     }
   };
 
-  const reviewState = yourReview(useRead(planReviewRead, plan.id).value, now);
+  const review = useRead(planReviewRead, plan.id).value;
+  const agents = useRead(agentsRead, null).value;
+  const reviewState = yourReview(
+    review,
+    agents?.find(({ id }) => id === review?.agent)?.name,
+    now,
+  );
   const counts = view?.counts ?? null;
   const ready = work?.sections.ready.length ?? 0;
   const blocked = work?.sections.blocked.length ?? 0;
@@ -345,10 +374,15 @@ export function PlanDetailsSidebar({
 
       {reviewState && (
         <MainObjectDetailsSection title="Your review">
-          <p className="plan-details-note">{reviewState.how}</p>
-          {reviewState.now && (
-            <p className="plan-details-note">{reviewState.now}</p>
-          )}
+          <div className="plan-details-review">
+            {reviewState.icon === "review" ? (
+              <StatusIcon status="In review" size={14} decorative />
+            ) : (
+              <DesktopIcon name={reviewState.icon} size={14} />
+            )}
+            <span>{reviewState.how}</span>
+            {reviewState.now && <small>{reviewState.now}</small>}
+          </div>
         </MainObjectDetailsSection>
       )}
 
