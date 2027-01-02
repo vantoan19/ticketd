@@ -650,9 +650,11 @@ impl Planner<'_> {
     /// What is read for every ticket and is not a topic's: the template's Agent guide.
     fn for_every_ticket(&self) -> impl Iterator<Item = &TemplateInstruction> {
         self.template.instructions.iter().filter(|named| {
-            named.read_for.as_deref().is_none_or(|target| {
-                matches!(name_key(target).as_str(), "every ticket" | "all")
-            }) && topics::named(&named.name).is_none()
+            named
+                .read_for
+                .as_deref()
+                .is_none_or(|target| matches!(name_key(target).as_str(), "every ticket" | "all"))
+                && topics::named(&named.name).is_none()
         })
     }
 

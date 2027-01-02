@@ -559,7 +559,10 @@ fn the_templates_that_ship_are_listed_and_previewed_by_name() {
     let listed = success(cli(&path).args(["template", "list"]).output().unwrap());
     let listed = listed.as_array().unwrap();
     assert_eq!(
-        listed.iter().map(|entry| &entry["name"]).collect::<Vec<_>>(),
+        listed
+            .iter()
+            .map(|entry| &entry["name"])
+            .collect::<Vec<_>>(),
         [
             "Software Development",
             "Product Manager",

@@ -68,7 +68,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 fn setup(workspace: &Workspace) -> [BTreeSet<String>; 5] {
     let setup = workspace.workflow_setup().unwrap();
     [
-        setup.ticket_types.into_iter().map(|kind| kind.name).collect(),
+        setup
+            .ticket_types
+            .into_iter()
+            .map(|kind| kind.name)
+            .collect(),
         setup.workflows.into_iter().map(|flow| flow.name).collect(),
         workspace
             .workspace_fields()
@@ -170,12 +174,7 @@ fn four_templates_ship_and_each_is_added_and_undone_on_an_empty_workspace() {
 fn the_built_in_templates_are_added_in_any_order_and_lose_nothing() {
     let files = files();
     // Each template once first, and each pair once in both orders.
-    let orders = [
-        [0, 1, 2, 3],
-        [3, 2, 1, 0],
-        [1, 3, 0, 2],
-        [2, 0, 3, 1],
-    ];
+    let orders = [[0, 1, 2, 3], [3, 2, 1, 0], [1, 3, 0, 2], [2, 0, 3, 1]];
     for order in orders {
         let folder = tempfile::tempdir().unwrap();
         let mut workspace = open(&folder);
@@ -197,7 +196,9 @@ fn the_built_in_templates_are_added_in_any_order_and_lose_nothing() {
             }
         }
         for (at, used) in used.iter().enumerate().rev() {
-            workspace.undo_template(&format!("undo-{at}"), used).unwrap();
+            workspace
+                .undo_template(&format!("undo-{at}"), used)
+                .unwrap();
         }
         assert_eq!(setup(&workspace), before, "{order:?}");
 
