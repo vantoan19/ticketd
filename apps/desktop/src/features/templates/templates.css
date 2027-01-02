@@ -493,39 +493,6 @@
     order: 2;
   }
 }
-.tpl .settings-shell:has(.tpl-builder) {
-  block-size: 100dvh;
-}
-.tpl .settings-shell .settings-page-column:has(> .tpl-builder) {
-  display: flex;
-  flex: 1 1 0%;
-  flex-direction: column;
-  min-block-size: 0px;
-  padding: 0px;
-}
-@media (max-width: 999px) {
-  .tpl .settings-shell:has(.tpl-builder) .tpl-wide {
-    display: none;
-  }
-}
-@media (max-width: 999px) {
-  .tpl .settings-shell:has(.tpl-builder) .tpl-narrow {
-    display: inline-flex;
-  }
-}
-.tpl .tpl-builder .wf-settings-status-flow {
-  min-block-size: 0px;
-}
-@container cfg-column (width < 680px) {
-  .tpl
-    .tpl-builder
-    .wf-settings-status-flow
-    > .flow-body:not([data-panel="none"]) {
-    flex: 1 1 0%;
-    grid-template: minmax(0px, 2fr) minmax(0px, 3fr) / minmax(0px, 1fr);
-    block-size: auto;
-  }
-}
 .covers {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
@@ -574,12 +541,9 @@
   margin-inline: auto;
   padding-block: 16px 48px;
 }
-.tpl .settings-shell .settings-page-column:has(> .settings-page-header) {
+/* The library and a template use the width, not the Settings column. */
+.settings-page-column:has(> .tpl-page) {
   max-width: 1200px;
-  padding: 24px 32px 48px;
-}
-.tpl .settings-page-header + .tpl-page {
-  padding-block: var(--set-top) 0;
 }
 .tpl-tools {
   display: flex;
@@ -591,24 +555,6 @@
 }
 .tpl-search {
   width: 280px;
-}
-.tpl .tpl-narrow {
-  display: none;
-}
-@media (max-width: 767px) {
-  .tpl .tpl-wide {
-    display: none;
-  }
-}
-@media (max-width: 767px) {
-  .tpl .tpl-narrow {
-    display: inline-flex;
-  }
-}
-@media (max-width: 767px) {
-  .tpl .settings-shell .settings-page-column:has(> .settings-page-header) {
-    padding: 16px 16px 32px;
-  }
 }
 @media (max-width: 767px) {
   .tpl-search {
@@ -1216,5 +1162,106 @@
   }
   .tpl-takes [role="combobox"] {
     grid-column: 1 / -1;
+  }
+}
+.tpl-turn {
+  display: grid;
+  grid-template-columns: auto minmax(0px, 1fr);
+  gap: 4px 10px;
+  align-items: start;
+}
+.tpl-turn > header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 28px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-turn > header > span {
+  color: var(--muted-foreground);
+}
+.tpl-turn > p {
+  grid-column: 2;
+}
+.tpl-chip > i {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--icon-foreground);
+}
+.tpl-chip > i[data-color="red"] {
+  background: var(--tag-red-glyph);
+}
+.tpl-chip > i[data-color="orange"] {
+  background: var(--tag-orange-glyph);
+}
+.tpl-chip > i[data-color="yellow"] {
+  background: var(--tag-yellow-glyph);
+}
+.tpl-chip > i[data-color="green"] {
+  background: var(--tag-green-glyph);
+}
+.tpl-chip > i[data-color="teal"] {
+  background: var(--tag-teal-glyph);
+}
+.tpl-chip > i[data-color="purple"] {
+  background: var(--tag-purple-glyph);
+}
+.tpl-rename {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tpl-rename > strong {
+  font-weight: 500;
+}
+.tpl-rename > span {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-window-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  padding-inline: 12px 16px;
+  border-block-end: 1px solid var(--border);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-window-bar > span:last-child {
+  flex: 0 0 auto;
+  color: var(--muted-foreground);
+}
+@container tpl-page (max-width: 560px) {
+  .tpl-window-bar > span:last-child {
+    display: none;
+  }
+}
+.tpl-bar-action {
+  margin-inline-start: auto;
+}
+.settings-page-column:has(> .tpl-page:first-child) {
+  padding-block-start: 8px;
+}
+/* A narrow window has room for the template's name and one short action. */
+@media (max-width: 767px) {
+  .tpl-bar-long {
+    display: none;
+  }
+  .settings-shell:has(.tpl-page)
+    .settings-panel-bar[data-compact]
+    li:not([aria-current]) {
+    display: none;
+  }
+  .settings-shell:has(.tpl-page) .settings-panel-bar li[aria-current]::before {
+    display: none;
+  }
+  .settings-shell:has(.tpl-page) .settings-panel-bar-end:empty {
+    display: none;
   }
 }

@@ -136,6 +136,13 @@ export function TemplateStage({
                 )}
                 {example.tags.map((tag) => (
                   <span key={tag} className="tpl-chip">
+                    <i
+                      aria-hidden="true"
+                      data-color={
+                        template.data.tags.find((entry) => entry.name === tag)
+                          ?.color
+                      }
+                    />
                     {tag}
                   </span>
                 ))}
@@ -151,11 +158,27 @@ export function TemplateStage({
                 </div>
               )}
               {example.ask && <p className="tpl-ask">{example.ask}</p>}
-              {note && !reviewing && (
-                <p className="tpl-says">
-                  {speaker && <strong>{speaker} </strong>}
-                  {note}
-                </p>
+              {note && !reviewing && speaker && (
+                <div className="tpl-turn">
+                  <AgentFace
+                    agent={{
+                      id: speaker,
+                      avatar:
+                        template.data.agents.find(
+                          (agent) => agent.name === speaker,
+                        )?.picture ?? "",
+                    }}
+                    size={28}
+                  />
+                  <header>
+                    <strong>{speaker}</strong>
+                    <span>{step.name}</span>
+                  </header>
+                  <p className="tpl-says">{note}</p>
+                </div>
+              )}
+              {note && !reviewing && !speaker && (
+                <p className="tpl-says">{note}</p>
               )}
             </div>
             <footer>

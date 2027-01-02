@@ -38,6 +38,7 @@ import type { Template } from "./template-file";
 import "./templates.css";
 
 const WORKSPACE = "workspace";
+const words = new Intl.ListFormat("en-US");
 
 /** What adding a template would do here, asked before it does it. */
 export function UseDialog({
@@ -166,6 +167,7 @@ export function UseDialog({
   );
   const others = conflicts.filter((entry) => entry.part !== "fields");
   const rows = preview ? dialogRows(preview) : [];
+  const have = [...new Set(rows.flatMap((row) => row.have))];
   const limits = preview ? cannotWork(preview) : [];
   const nothing = preview !== null && preview.added.length === 0;
 
@@ -342,11 +344,7 @@ export function UseDialog({
                     ),
                   ),
               ) || "nothing new"}
-              .{" "}
-              {rows
-                .map(({ yours: have }) => have)
-                .filter(Boolean)
-                .join(". ")}
+              .{have.length > 0 && ` You have ${words.format(have)}.`}
             </p>
             <Disclosure label="What it adds">
               <ul className="tpl-adds">
