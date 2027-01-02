@@ -220,8 +220,13 @@ pub use location::{
 
 mod plan_activity;
 mod plan_records;
+mod plan_reviews;
 pub use plan_records::{
     PlanEvent, PlanEventChange, PlanFeedEntry, PlanRecord, PlanUpdate, UpdateDetails,
+};
+pub use plan_reviews::{
+    OnceFor, OpenPlanTicket, PlanAcceptance, PlanChangedSince, PlanReport, PlanReview,
+    PlanReviewChange, SeenTicket, WaitingPlanReport,
 };
 mod plan_work;
 mod plans;

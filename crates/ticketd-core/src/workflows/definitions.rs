@@ -71,6 +71,10 @@ pub struct WorkflowStep {
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "is_false")]
     pub only_outcomes: bool,
+    /// A review that asks you also in a Plan that is reviewed once.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub always_asks: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -147,6 +151,8 @@ pub struct StepEntries {
     pub outcomes: Option<Vec<WorkflowOutcome>>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub only_outcomes: Option<bool>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub always_asks: Option<bool>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -233,7 +239,8 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
         });
     let mut stmt = connection.prepare_cached(
         "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
-                o.outcomes, COALESCE(o.only_outcomes, 0), m.who, COALESCE(m.says, '')
+                o.outcomes, COALESCE(o.only_outcomes, 0), m.who, COALESCE(m.says, ''),
+                COALESCE(m.always_asks, 0)
          FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
          LEFT JOIN workflow_outcomes o ON o.status_id = s.id
          WHERE s.trashed = 0 AND (s.project_id IS NULL OR s.project_id IN (SELECT id FROM workflows)
@@ -269,6 +276,7 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
             only_outcomes: row.get(8)?,
             who: read_who(row.get(9)?)?,
             says: row.get(10)?,
+            always_asks: row.get(11)?,
         });
     }
     Ok(workflows)
@@ -330,6 +338,7 @@ pub(super) fn virtual_steps() -> Vec<WorkflowStep> {
             default: true,
             outcomes: Vec::new(),
             only_outcomes: false,
+            always_asks: false,
             who: None,
             says: String::new(),
             start: kind == Status::Todo,
@@ -611,6 +620,9 @@ pub(super) fn save_step(
         id,
         who: current.and_then(|step| step.who.clone()),
         says: current.map(|step| step.says.clone()).unwrap_or_default(),
+        always_asks: entries
+            .always_asks
+            .unwrap_or_else(|| current.is_some_and(|step| step.always_asks)),
         outcomes: result_choices,
         only_outcomes: entries
             .only_outcomes
@@ -821,10 +833,17 @@ fn store_step_entries(
     }) {
         outcomes::store(connection, &step.id, &step.outcomes, step.only_outcomes)?;
     }
-    if old.map_or(step.who.is_some() || !step.says.is_empty(), |old| {
-        old.who != step.who || old.says != step.says
+    let set = step.who.is_some() || !step.says.is_empty() || step.always_asks;
+    if old.map_or(set, |old| {
+        old.who != step.who || old.says != step.says || old.always_asks != step.always_asks
     }) {
-        store_owner_fields(connection, &step.id, step.who.as_ref(), &step.says)?;
+        store_owner_fields(
+            connection,
+            &step.id,
+            step.who.as_ref(),
+            &step.says,
+            step.always_asks,
+        )?;
     }
     Ok(())
 }
@@ -834,11 +853,18 @@ pub(crate) fn store_owner_fields(
     step: &str,
     who: Option<&StepWho>,
     says: &str,
+    always_asks: bool,
 ) -> Result<(), Error> {
     connection.execute(
-        "INSERT INTO workflow_steps (status_id, who, says) VALUES (?1, ?2, ?3)
-         ON CONFLICT(status_id) DO UPDATE SET who=excluded.who, says=excluded.says",
-        params![step, who.map(serde_json::to_string).transpose()?, says],
+        "INSERT INTO workflow_steps (status_id, who, says, always_asks) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(status_id) DO UPDATE SET who=excluded.who, says=excluded.says,
+             always_asks=excluded.always_asks",
+        params![
+            step,
+            who.map(serde_json::to_string).transpose()?,
+            says,
+            always_asks
+        ],
     )?;
     Ok(())
 }

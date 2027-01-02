@@ -505,12 +505,13 @@ pub(super) fn needs_info() -> WorkflowStep {
         start: false,
         outcomes: Vec::new(),
         only_outcomes: false,
+        always_asks: false,
         who: None,
         says: String::new(),
     }
 }
 
-pub(super) fn ways(
+pub(crate) fn ways(
     connection: &Connection,
     owner: Option<&str>,
     steps: &[WorkflowStep],

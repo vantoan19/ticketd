@@ -123,6 +123,7 @@ mod plan_overview_updates;
 mod plan_records;
 mod plan_records_format;
 mod plan_records_sync;
+mod plan_reviews;
 mod plan_work;
 mod portable_export;
 mod project_remotes;

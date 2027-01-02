@@ -59,6 +59,7 @@ pub enum SyncKind {
     Note,
     WorkspaceInstructions,
     Plan,
+    PlanReview,
     /// Before the tickets assigned to one, which may name it, and before
     /// Automations, whose steps name agents.
     AutomationAgent,
@@ -73,7 +74,7 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -90,6 +91,7 @@ impl SyncKind {
         Self::Note,
         Self::WorkspaceInstructions,
         Self::Plan,
+        Self::PlanReview,
         Self::AutomationAgent,
         Self::Ticket,
         Self::Automation,
@@ -120,6 +122,7 @@ impl SyncKind {
             Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
+            Self::PlanReview => "plan_review",
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
@@ -155,6 +158,7 @@ impl SyncKind {
             Self::Note => "notes",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
+            Self::PlanReview => "plan_review_facts",
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
@@ -890,6 +894,12 @@ const PLAN_EVENT: &[Field] = &[
 /// The whole record or passage is one field, so competing relocations are one review.
 /// `pinned` and `original_pin` place it in a File. They are carried as stored: a new
 /// kind of location needs nothing here.
+/// One fact of a Plan's review, written once.
+const PLAN_REVIEW: &[Field] = &[
+    ("plan", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("fact", Type::Text, true),
+];
 const REVIEW_DECISION: &[Field] = &[
     ("dismissed", Type::Flag, true),
     ("changed_at", Type::Time, true),
@@ -1018,7 +1028,7 @@ fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
 
 fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
     if matches!(block, Block::Record(SyncKind::ProjectStatus))
-        && (step_outcome_field(name) || matches!(name, "who" | "says"))
+        && (step_outcome_field(name) || matches!(name, "who" | "says" | "always_asks"))
         || matches!(block, Block::Record(SyncKind::RecordOrigin))
             && matches!(name, "outcome" | "agent")
     {
@@ -1041,6 +1051,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Document) => (DOCUMENT, true),
         Block::Record(SyncKind::WorkspaceInstructions) => (WORKSPACE_INSTRUCTIONS, false),
         Block::Record(SyncKind::Plan) => (PLAN, true),
+        Block::Record(SyncKind::PlanReview) => (PLAN_REVIEW, false),
         Block::Record(SyncKind::TicketTagLayout) => (&[] as &[Field], true),
         Block::Record(SyncKind::TicketTagAppearance) => (TICKET_TAG_APPEARANCE, false),
         Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
@@ -1737,12 +1748,15 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
-        Block::Record(SyncKind::TicketType | SyncKind::Workflow) => FILE_FORMAT_WITH_WORKFLOWS,
+        Block::Record(SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview) => {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
         Block::Record(SyncKind::ProjectStatus)
             if fields.contains_key("workflow")
                 || fields.contains_key("start")
                 || fields.contains_key("who")
                 || fields.contains_key("says")
+                || fields.contains_key("always_asks")
                 || fields.keys().any(|name| step_outcome_field(name)) =>
         {
             FILE_FORMAT_WITH_WORKFLOWS
@@ -2736,6 +2750,7 @@ impl SyncRecord {
             SyncKind::TodayTodo => format!("To-do {}", self.id),
             SyncKind::TodayTick => format!("To-do tick {}", self.id),
             SyncKind::ReviewDecision => format!("Review decision {}", self.id),
+            SyncKind::PlanReview => format!("Plan review {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::Board
@@ -2805,8 +2820,10 @@ impl SyncRecord {
                     {
                         return Err(bad("workspace_instructions requires format 6 or later"));
                     }
-                    if matches!(kind, SyncKind::TicketType | SyncKind::Workflow)
-                        && format < FILE_FORMAT_WITH_WORKFLOWS
+                    if matches!(
+                        kind,
+                        SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview
+                    ) && format < FILE_FORMAT_WITH_WORKFLOWS
                     {
                         return Err(bad(format!("{} requires format 25 or later", kind.name())));
                     }
@@ -3825,6 +3842,10 @@ fn read_record_inner(
                  FROM projects WHERE id = ?1",
                 &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE, "typed_tickets"],
             ),
+            SyncKind::PlanReview => (
+                "SELECT plan_id, created_at, body FROM plan_review_facts WHERE id = ?1",
+                &["plan", "created_at", "fact"],
+            ),
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
                         channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
@@ -4017,6 +4038,14 @@ fn read_record_inner(
                 let wire = crate::workflows::definitions::owner_to_wire(&owner)?;
                 fields.insert("who".into(), SyncValue::Text(wire));
             }
+            let always_asks: bool = c.query_row(
+                "SELECT COALESCE((SELECT always_asks FROM workflow_steps WHERE status_id = ?1), 0)",
+                [id],
+                |row| row.get(0),
+            )?;
+            if always_asks {
+                fields.insert("always_asks".into(), SyncValue::Flag(true));
+            }
         }
         SyncKind::Ticket if current => {
             if let Some(tag) = crate::workflows::tag_conversion::raw_tag(c, id)? {
@@ -4091,6 +4120,7 @@ fn read_record_inner(
         | SyncKind::TodayTodo
         | SyncKind::TodayTick
         | SyncKind::ReviewDecision
+        | SyncKind::PlanReview
         | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
@@ -4641,7 +4671,8 @@ impl Apply<'_> {
             | SyncKind::RecordOrigin
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
-            | SyncKind::ReviewDecision => {
+            | SyncKind::ReviewDecision
+            | SyncKind::PlanReview => {
                 return Err(bad("this record kind must be applied as a whole"));
             }
         }
@@ -4816,7 +4847,8 @@ impl Apply<'_> {
                 | SyncKind::Discussion
                 | SyncKind::TodayTodo
                 | SyncKind::TodayTick
-                | SyncKind::ReviewDecision => {}
+                | SyncKind::ReviewDecision
+                | SyncKind::PlanReview => {}
             }
         }
         match (record.kind, field) {
@@ -5572,7 +5604,7 @@ impl Apply<'_> {
             crate::workflows::outcomes::apply_fields(c, &record.id, &record.fields)?;
         }
         if record.kind == SyncKind::ProjectStatus
-            && ["who", "says"]
+            && ["who", "says", "always_asks"]
                 .iter()
                 .any(|key| current.fields.get(*key) != record.fields.get(*key))
         {
@@ -5584,6 +5616,7 @@ impl Apply<'_> {
                 &record.id,
                 who.as_ref(),
                 text(&record.fields, "says").unwrap_or_default(),
+                record.fields.get("always_asks") == Some(&SyncValue::Flag(true)),
             )?;
         }
         let mut wrote_source = false;
@@ -5757,7 +5790,8 @@ impl Apply<'_> {
                 | SyncKind::Discussion
                 | SyncKind::TodayTodo
                 | SyncKind::TodayTick
-                | SyncKind::ReviewDecision => {}
+                | SyncKind::ReviewDecision
+                | SyncKind::PlanReview => {}
             }
         }
         if !self.defer_automation_check
@@ -5954,7 +5988,8 @@ impl Workspace {
             | SyncKind::RecordOrigin
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
-            | SyncKind::ReviewDecision => Error::NotFound(id.to_owned()),
+            | SyncKind::ReviewDecision
+            | SyncKind::PlanReview => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
@@ -6235,6 +6270,16 @@ impl Workspace {
             }
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
+                return Ok(Vec::new());
+            }
+            if record.kind == SyncKind::PlanReview {
+                crate::plan_reviews::apply_synced(
+                    transaction,
+                    &record.id,
+                    text(&record.fields, "plan").unwrap_or_default(),
+                    text(&record.fields, "created_at").unwrap_or_default(),
+                    text(&record.fields, "fact").unwrap_or_default(),
+                )?;
                 return Ok(Vec::new());
             }
             if record.kind == SyncKind::AgentMemory {
@@ -6822,8 +6867,10 @@ review_decision: dismissed changed_at deferred_until
                 .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
                 .filter(|kind| {
-                    !matches!(kind, SyncKind::TicketType | SyncKind::Workflow)
-                        || format >= FILE_FORMAT_WITH_WORKFLOWS
+                    !matches!(
+                        kind,
+                        SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview
+                    ) || format >= FILE_FORMAT_WITH_WORKFLOWS
                 })
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .filter(|kind| {
