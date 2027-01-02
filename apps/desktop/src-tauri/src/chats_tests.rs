@@ -12740,6 +12740,83 @@ async fn a_send_from_a_design_takes_its_picture_into_a_new_chat() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_design_continuation_restores_its_removed_managed_worktree() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let source = f.dir.path().join("source");
+    init_worktree_project(&source);
+    workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let worktree = workspace
+        .create_managed_worktree(
+            uuid::Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "design-checkout".into(),
+            },
+        )
+        .unwrap();
+    let earlier = workspace
+        .create_chat_for_first_message_in_worktree(
+            &uuid::Uuid::new_v4().to_string(),
+            NewChat {
+                title: None,
+                harness: f.fake.harness().key.as_str().to_owned(),
+                execution_folder: worktree.path.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+            ChatStartPicks::default(),
+            "Work on this Design",
+            &[],
+            worktree.id,
+        )
+        .unwrap();
+    let design = sketched_design(&f);
+    let mut input = with_a_sketch(&design, None);
+    input.continues = Some(earlier.id);
+
+    std::fs::remove_dir_all(&worktree.path).unwrap();
+    std::fs::create_dir(&worktree.path).unwrap();
+    let occupant = worktree.path.join("keep.txt");
+    std::fs::write(&occupant, "this file belongs to the person").unwrap();
+    let blocked = f
+        .chats
+        .send_design_changes(input.clone())
+        .await
+        .unwrap_err();
+    assert!(blocked.message.contains("is taken"), "{blocked:?}");
+    assert_eq!(
+        std::fs::read_to_string(occupant).unwrap(),
+        "this file belongs to the person"
+    );
+    assert!(
+        workspace
+            .design_requests(&design.id)
+            .unwrap()
+            .requests
+            .is_empty()
+    );
+
+    std::fs::remove_dir_all(&worktree.path).unwrap();
+    let created = f.chats.send_design_changes(input).await.unwrap();
+    settle().await;
+    assert_eq!(created.send_error, None);
+    assert_eq!(
+        workspace.chat_worktree_id(&created.chat_id).unwrap(),
+        Some(worktree.id)
+    );
+    assert_eq!(
+        workspace.chat(&created.chat_id).unwrap().execution_folder,
+        worktree.path.to_string_lossy()
+    );
+    assert_sketch_went(&f, &created.chat_id);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_harness_that_takes_no_pictures_refuses_a_send_from_a_design() {
     let f = Fixture::new().await;
     let chat = f.chat().await;
