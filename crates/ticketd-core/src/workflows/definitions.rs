@@ -821,6 +821,15 @@ pub(super) fn store(
             if written != 1 {
                 return Err(validation("that status belongs to another Workflow"));
             }
+            if !previous.iter().any(|old| old.id == step.id) {
+                // A step that was here before left its entries behind.
+                for table in ["workflow_steps", "workflow_outcomes"] {
+                    connection.execute(
+                        &format!("DELETE FROM {table} WHERE status_id = ?1"),
+                        [&step.id],
+                    )?;
+                }
+            }
             store_step_entries(connection, step, previous)?;
             let old_start = previous
                 .iter()

@@ -2133,7 +2133,22 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     }
     let chooses = outcomes::by_the_app(connection)?;
     let before = automatic_steps(connection)?;
+    let workflows = live_workflows(connection)?;
+    let mut left_alone = std::collections::BTreeSet::new();
+    for change in &request.changes {
+        if let SetupChange::SaveStep {
+            id: Some(id),
+            entries,
+            ..
+        } = change
+            && let Some(who) = &entries.who
+            && crate::workflow_runs::lowers_while_off(connection, id, who)?
+        {
+            left_alone.insert(id.clone());
+        }
+    }
     let applied = write_setup_plan(connection, plan, &request.moves)?;
+    left_alone.extend(switch_copies(connection, &workflows, chooses)?);
     // Choosing Automatic in the app switches the step on for this computer. A change
     // that only leaves it as it was, made here or elsewhere, switches nothing on.
     if chooses {
@@ -2149,11 +2164,58 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             } if entries.who.is_some() => Some(id.clone()),
             _ => None,
         }));
-        for step in chosen {
-            crate::workflow_runs::follow_choice(connection, &step)?;
+        for step in chosen.difference(&left_alone) {
+            crate::workflow_runs::follow_choice(connection, step)?;
         }
     }
     Ok(SetupAnswer::Applied(applied))
+}
+
+fn live_workflows(connection: &Connection) -> Result<std::collections::BTreeSet<String>, Error> {
+    Ok(connection
+        .prepare_cached("SELECT id FROM workflows WHERE trashed = 0")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?)
+}
+
+/// A copied step starts its Agent by itself here only where the step it came from does.
+/// What a person set differently for the copy is their choice. Returns the steps of the
+/// copies made since `before`.
+fn switch_copies(
+    connection: &Connection,
+    before: &std::collections::BTreeSet<String>,
+    chooses: bool,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let mut copied = std::collections::BTreeSet::new();
+    if live_workflows(connection)?.is_subset(before) {
+        return Ok(copied);
+    }
+    let workflows = definitions::read(connection)?;
+    for stored in workflows.values() {
+        let copy = &stored.workflow;
+        let Some(source) = copy.copy_of.as_ref().and_then(|id| workflows.get(id)) else {
+            continue;
+        };
+        if stored.trashed || before.contains(&copy.id) {
+            continue;
+        }
+        for step in &copy.steps {
+            // An earlier copy for the same Project had the same step IDs.
+            crate::workflow_runs::switch_off(connection, &step.id)?;
+            let same = source.workflow.steps.iter().find(|from| {
+                from.who == step.who && definitions::copy_step_id(&copy.id, &from.id) == step.id
+            });
+            let on = match same {
+                Some(from) => crate::workflow_runs::step_starts_here(connection, &from.id)?,
+                None => true,
+            };
+            if chooses && on {
+                crate::workflow_runs::follow_choice(connection, &step.id)?;
+            }
+            copied.insert(step.id.clone());
+        }
+    }
+    Ok(copied)
 }
 
 /// Every step of every live workflow and Project, with the workflow's ID and name.
