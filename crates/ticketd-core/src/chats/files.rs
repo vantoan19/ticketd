@@ -50,6 +50,8 @@ struct ScopedPath {
 #[derive(Debug)]
 struct OpenedLocalFile {
     file: File,
+    #[cfg(windows)]
+    _download_pin: Option<File>,
     directories: Vec<File>,
 }
 
@@ -565,7 +567,11 @@ fn open_windows(
         let file = directories
             .pop()
             .ok_or_else(|| io::Error::other("Choose a folder within the drive."))?;
-        return Ok(Some(OpenedLocalFile { file, directories }));
+        return Ok(Some(OpenedLocalFile {
+            file,
+            directories,
+            _download_pin: None,
+        }));
     }
     let parent = path
         .parent()
@@ -642,10 +648,12 @@ fn open_windows(
     } else {
         file
     };
-    let mut directories = directories;
-    // Keep the placeholder's original identity pinned through the content read.
-    directories.extend(pinned_download);
-    Ok(Some(OpenedLocalFile { file, directories }))
+    // The placeholder pins the download but is not a parent directory.
+    Ok(Some(OpenedLocalFile {
+        file,
+        directories,
+        _download_pin: pinned_download,
+    }))
 }
 
 #[cfg(windows)]
@@ -811,6 +819,15 @@ impl CheckedChatFile {
     /// The system opener uses a path, so verify it still names the held file
     /// immediately before dispatch. Keep this value alive through the dispatch.
     pub fn revalidate(&self) -> Result<(), Error> {
+        #[cfg(windows)]
+        let current = if matches!(self.path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::UNC(..)))
+        {
+            // Only a picked file with fresh network consent can hold a share handle.
+            open_windows(&self.path, false, false, None)?.ok_or_else(not_regular_file)?
+        } else {
+            open_local(&self.root, &self.path, false, false)?
+        };
+        #[cfg(not(windows))]
         let current = open_local(&self.root, &self.path, false, false)?;
         let changed = || invalid("The file changed while opening it.");
         if !same_file(&self.opened.file, &current.file)?
@@ -1044,7 +1061,14 @@ pub fn preview_clicked_chat_file_with_refresh(
     path: &Path,
     consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
 ) -> Result<Option<RefreshableChatFilePreview>, Error> {
-    with_clicked_file(folder, path, consent, refresh::preview_with_refresh)
+    with_clicked_file(
+        folder,
+        path,
+        consent,
+        |parent, path, file, direct, prompted| {
+            refresh::preview_with_refresh(parent, path, file, direct && !prompted)
+        },
+    )
 }
 
 pub struct PickedLocalFilePreview {
@@ -1061,11 +1085,11 @@ pub fn preview_picked_file(
         Path::new(""),
         path,
         consent,
-        |parent, path, file, direct| {
+        |parent, path, file, direct, prompted| {
             let original = direct
                 .then(|| ChatFilePreviewReceipt::capture(parent, path, &file).ok())
                 .flatten();
-            let preview = refresh::preview_with_refresh(parent, path, file, direct)?;
+            let preview = refresh::preview_with_refresh(parent, path, file, direct && !prompted)?;
             Ok(PickedLocalFilePreview { preview, original })
         },
     )
@@ -1075,7 +1099,7 @@ fn with_clicked_file<T>(
     folder: &Path,
     path: &Path,
     mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
-    read: impl FnOnce(&Path, &Path, OpenedLocalFile, bool) -> Result<T, Error>,
+    read: impl FnOnce(&Path, &Path, OpenedLocalFile, bool, bool) -> Result<T, Error>,
 ) -> Result<Option<T>, Error> {
     let mut path = path;
     let mut base = if path.is_absolute() {
@@ -1100,7 +1124,7 @@ fn with_clicked_file<T>(
         consent(request)
     })?;
     opened
-        .map(|(file, direct)| read(parent, &path, file, direct && !needed_consent))
+        .map(|(file, direct)| read(parent, &path, file, direct, needed_consent))
         .transpose()
 }
 
@@ -2255,7 +2279,28 @@ mod windows_tests {
                 })
             );
         }
+        let picked = preview_picked_file(&path, |_| true).unwrap().unwrap();
+        assert!(
+            picked.preview.1.is_none(),
+            "a download cannot grant refresh"
+        );
+        let receipt = picked.original.unwrap();
+        let mut asked = false;
+        assert!(
+            receipt
+                .checked_pick(|_| {
+                    asked = true;
+                    false
+                })
+                .is_none()
+        );
+        assert!(asked);
         winsafe::SetFileAttributes(path.to_str().unwrap(), FILE_ATTRIBUTE::NORMAL).unwrap();
+        receipt
+            .checked_pick(|_| false)
+            .unwrap()
+            .revalidate()
+            .unwrap();
     }
 }
 

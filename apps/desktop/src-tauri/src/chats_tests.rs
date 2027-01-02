@@ -9440,9 +9440,13 @@ async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_act
     let picked = serde_json::to_value(picked).unwrap();
     assert_eq!(picked["view"]["kind"], "unreadable");
     let receipt = picked["external_id"].as_str().unwrap();
-    assert!(f.chats.picked_file_original("other", receipt).is_err());
+    assert!(
+        f.chats
+            .picked_file_original("other", receipt, |_| false)
+            .is_err()
+    );
     f.chats
-        .picked_file_original("main", receipt)
+        .picked_file_original("main", receipt, |_| false)
         .unwrap()
         .revalidate()
         .unwrap();
@@ -9472,20 +9476,31 @@ async fn a_picked_fallback_is_bound_to_its_window_and_original() {
     let receipt = pick();
     assert!(
         f.chats
-            .picked_file_original("another-window", &receipt)
+            .picked_file_original("another-window", &receipt, |_| false)
             .is_err()
     );
-    let original = f.chats.picked_file_original("main", &receipt).unwrap();
+    let original = f
+        .chats
+        .picked_file_original("main", &receipt, |_| false)
+        .unwrap();
     assert_eq!(original.path(), path);
     original.revalidate().unwrap();
     drop(original);
     f.chats.close_file_preview("", &receipt);
-    assert!(f.chats.picked_file_original("main", &receipt).is_err());
+    assert!(
+        f.chats
+            .picked_file_original("main", &receipt, |_| false)
+            .is_err()
+    );
 
     let receipt = pick();
     std::fs::rename(&path, f.dir.path().join("moved.doc")).unwrap();
     std::fs::write(&path, b"old format").unwrap();
-    assert!(f.chats.picked_file_original("main", &receipt).is_err());
+    assert!(
+        f.chats
+            .picked_file_original("main", &receipt, |_| false)
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -139,6 +139,27 @@ impl ChatFilePreviewReceipt {
         })
     }
 
+    /// The picker grant is for one preview. Ask again before protected I/O.
+    pub fn checked_pick(
+        &self,
+        mut consent: impl FnMut(super::ClickedChatFileConsent<'_>) -> bool,
+    ) -> Option<super::CheckedChatFile> {
+        let (opened, direct) =
+            super::open_clicked(&self.scope, &self.path, &mut consent).ok()??;
+        if !direct {
+            return None;
+        }
+        let current = Self::capture(&self.scope, &self.path, &opened).ok()?;
+        (current.identity == self.identity
+            && current.parents == self.parents
+            && current.revision == self.revision)
+            .then(|| super::CheckedChatFile {
+                root: self.scope.clone(),
+                path: self.path.clone(),
+                opened,
+            })
+    }
+
     pub(super) fn capture(scope: &Path, path: &Path, opened: &OpenedLocalFile) -> io::Result<Self> {
         Ok(Self {
             scope: scope.to_owned(),
