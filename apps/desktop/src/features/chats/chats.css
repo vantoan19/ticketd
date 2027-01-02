@@ -1221,7 +1221,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.chat-pane[data-width~="max-400"]) .chat-fold > span {
+:where(.chat-pane[data-width~="max-400"]) .chat-fold > span,
+.chat-fold > span:has([data-test-changed]) {
   white-space: normal;
 }
 .chat-turnpart,
