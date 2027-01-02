@@ -13,7 +13,7 @@ use crate::automation_run_machine::RunEnd;
 use crate::automation_runs::{AutomationRunStatus, DISMISSED, NOW, announce_runs, named};
 
 /// Why a run the person stopped did not finish.
-const STOPPED: &str = "You stopped this run.";
+pub(crate) const STOPPED: &str = "You stopped this run.";
 /// Why the step a run was on did not finish when the person took its Chat over.
 const TAKEN_OVER: &str = "You took this run over.";
 /// Why a run ended when its Automation was switched off with "Stop it and turn off".

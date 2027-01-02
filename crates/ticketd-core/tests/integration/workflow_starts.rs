@@ -6,9 +6,9 @@
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentStart, AutomationAgentSettings, AutomationRunStatus, Behind, ChatLink, ChatLinkKind,
-    ChatObservation, ChatTurnState, NewChat, Reason, RunAction, Standing, StartStep, Status,
-    StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
+    AgentStart, AutomationAgentSettings, AutomationRunScope, AutomationRunStatus, Behind, ChatLink,
+    ChatLinkKind, ChatObservation, ChatTurnState, NewChat, Reason, RunAction, Standing, StartStep,
+    Status, StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::sync_desks::Devices;
@@ -889,6 +889,59 @@ fn a_held_folder_keeps_the_start_in_line_and_says_who_holds_it() {
     drop(claim);
     assert_eq!(f.take(), vec![again.clone()]);
     f.begin(&again);
+}
+
+#[test]
+fn the_runs_of_one_step_are_listed_alone() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let listed = |step: &str| {
+        f.workspace
+            .automation_run_summaries(&AutomationRunScope::Step(step.to_owned()), 10, 0)
+            .unwrap()
+    };
+
+    let fix = listed(&f.at.fix);
+    assert_eq!(fix.len(), 1);
+    assert_eq!(fix[0].ticket.as_ref().unwrap().reference, ticket);
+    assert!(listed(&f.at.check).is_empty());
+}
+
+#[test]
+fn an_agent_you_stopped_at_work_is_said_to_be_stopped_and_starts_again() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    let start = f.begin(&run);
+    f.workspace.stop_automation_run(&run).unwrap();
+    f.end_turn(&start);
+
+    assert_eq!(f.standing(&ticket), waits(Reason::YouStopped));
+    // What ticketd writes of the Agent carries who it is, so it shows its face.
+    let entries = f.workspace.activities(&ticket, 10, 0).unwrap();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    for entry in entries {
+        let origin = entry.origin.unwrap();
+        assert!(origin.agent_id.is_some(), "{}", entry.brief);
+    }
+
+    let again = f.start_by_hand(&ticket, "again");
+    assert_eq!(f.take(), vec![again]);
+}
+
+#[test]
+fn an_agent_stopped_before_it_started_only_waits_for_you() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f
+        .workspace
+        .ticket_automation_runs(&ticket)
+        .unwrap()
+        .remove(0)
+        .id;
+    f.workspace.stop_automation_run(&run).unwrap();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::YouStart));
 }
 
 #[test]

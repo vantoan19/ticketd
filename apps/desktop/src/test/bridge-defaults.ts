@@ -261,6 +261,7 @@ export function bridgeDefault(
     case "automation_list":
     case "automation_run_list":
     case "automation_run_list_all":
+    case "automation_run_list_for_step":
     case "automation_run_list_for_ticket":
     case "step_automations":
     case "step_states":
