@@ -17,6 +17,7 @@ use ticketd_core::{
 
 use crate::support::fake_source::{FakeSource, issue};
 use crate::support::sync_desks::Devices;
+use crate::support::worktree_git::git;
 use crate::workflow_starts::move_to;
 
 const FLOW: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a01";
@@ -1327,4 +1328,111 @@ fn an_older_ticketd_reads_what_a_review_leaves_and_takes_nothing_from_it() {
     let review = studio.plan_review(&plan).unwrap();
     assert!(review.once);
     assert!(review.accepted.is_some());
+}
+
+/// A Plan whose two Done tickets each have a commit on a branch of their own, writing
+/// `first` and `second`; and the report's start.
+fn report_over_two_branches(first: &str, second: &str) -> (Desk, RunAction) {
+    let mut desk = desk(false);
+    let source = desk.directory.path().join("project");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(&source, &["config", "user.name", "Fixture"]);
+    git(&source, &["config", "user.email", "fixture@example.test"]);
+    git(&source, &["config", "commit.gpgSign", "false"]);
+    git(&source, &["commit", "--allow-empty", "-m", "Project base"]);
+    let project = desk
+        .workspace
+        .create_project("Export", source.to_str().unwrap())
+        .unwrap()
+        .id;
+    for (number, file) in [first, second].into_iter().enumerate() {
+        let branch = format!("work-{number}");
+        git(&source, &["checkout", "-b", &branch, "main"]);
+        std::fs::write(source.join(file), format!("work of ticket {number}\n")).unwrap();
+        git(&source, &["add", file]);
+        git(&source, &["commit", "-m", &branch]);
+        let sha = git(&source, &["rev-parse", "HEAD"]);
+        git(&source, &["checkout", "main"]);
+        let ticket = desk
+            .workspace
+            .create_ticket_in_project(&branch, Some(&project))
+            .unwrap()
+            .reference;
+        desk.workspace
+            .set_plan(&ticket, Some(&desk.plan), None)
+            .unwrap();
+        desk.workspace.add_evidence(&ticket, commit(&sha)).unwrap();
+        desk.workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    status: Some(Status::Done),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let folio = desk
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    desk.workspace
+        .change_plan_review(
+            "choose-folio",
+            &desk.plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: Some(folio),
+            },
+        )
+        .unwrap();
+    let run = desk
+        .workspace
+        .start_plan_report("start", &desk.plan)
+        .unwrap();
+    desk.workspace.start_automation_runs(2).unwrap();
+    let action = desk.workspace.advance_automation_run(&run, None).unwrap();
+    (desk, action)
+}
+
+#[test]
+fn the_plans_folder_holds_the_work_of_every_done_ticket() {
+    let (desk, action) = report_over_two_branches("list.txt", "titles.txt");
+
+    assert!(matches!(action, RunAction::RunAgent(_)), "{action:?}");
+    let folder = desk.workspace.managed_worktrees().unwrap().remove(0).path;
+    assert_eq!(
+        std::fs::read_to_string(folder.join("list.txt")).unwrap(),
+        "work of ticket 0\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("titles.txt")).unwrap(),
+        "work of ticket 1\n"
+    );
+}
+
+#[test]
+fn a_report_does_not_start_when_the_work_of_two_tickets_clashes() {
+    let (desk, action) = report_over_two_branches("list.txt", "list.txt");
+
+    assert_eq!(action, RunAction::Ended);
+    let writing = desk
+        .workspace
+        .plan_review(&desk.plan)
+        .unwrap()
+        .writing
+        .expect("it says why it stopped");
+    assert!(
+        writing
+            .stopped
+            .as_deref()
+            .is_some_and(|words| words.contains("don't clash")),
+        "{writing:?}"
+    );
 }
