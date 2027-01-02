@@ -130,6 +130,7 @@ import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
 import { waitingPlanReportsRead } from "@/features/plans/review/reads";
+import { WaitingReportRow } from "@/features/plans/review/WaitingReportRow";
 import { useRead } from "@/lib/workspace-reads";
 import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
@@ -2220,28 +2221,11 @@ function InboxContent({
             >
               {group === "Needs you" &&
                 reports.map((report) => (
-                  <li
-                    className="inbox-entry flex items-center gap-3 px-3 py-2"
+                  <WaitingReportRow
                     key={report.report}
-                  >
-                    <StatusDot tone="attention" size={6} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {report.plan_name}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        The result waits for your review
-                      </p>
-                    </div>
-                    <Button
-                      size="compact"
-                      variant="outline"
-                      aria-label={`Review ${report.plan_name}`}
-                      onClick={() => openPlan?.(report.plan_id)}
-                    >
-                      Review
-                    </Button>
-                  </li>
+                    report={report}
+                    onReview={() => openPlan?.(report.plan_id)}
+                  />
                 ))}
               {group === "Needs you" &&
                 projection.needsInfo?.map((question) => (
