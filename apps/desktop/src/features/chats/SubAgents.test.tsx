@@ -88,6 +88,63 @@ async function open(
   return client;
 }
 
+test("a completed Turn shows its sub-agents' latest screenshots below the answer", async () => {
+  const finished = subAgentFixtures().finished;
+  const agents = [DEMO.bypass, DEMO.bypass, DEMO.tests, DEMO.docs];
+  const ids = agents.map(
+    (_, index) => `00000000-0000-4000-8000-00000000000${index}`,
+  );
+  const pictures = agents.map((agent, index): TranscriptItem => ({
+    kind: "steps",
+    id: `result-capture-${index}`,
+    at: `2027-01-01T10:00:0${index}Z`,
+    owner: agent.id,
+    turn_id: `${agent.id}:run-1`,
+    steps: [
+      {
+        kind: "other",
+        target: `Review screenshot ${index + 1}`,
+        state: "done",
+        pictures: [
+          { id: ids[index]!, kind: "screenshot", width: 320, height: 180 },
+        ],
+      },
+    ],
+  }));
+  const chat = { ...finished, items: [...(finished.items ?? []), ...pictures] };
+  const client = createMockChatClient({ chats: [chat] });
+  vi.spyOn(client, "listStepPictures").mockResolvedValue(ids);
+  vi.spyOn(client, "readStepPicture").mockResolvedValue(
+    Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+  );
+  await open(chat, null, client);
+
+  const detail = within(screen.getByTestId("chat-detail"));
+  const answer = detail.getByText(/I started three reviewers/);
+  const strip = await detail.findByRole("group", {
+    name: "Sub-agent screenshots",
+  });
+  expect(
+    answer.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: /^Sub-agent Find limiter bypasses/ }),
+  ).toBeNull();
+  await waitFor(() =>
+    expect(within(strip).getAllByRole("button")).toHaveLength(3),
+  );
+  expect(
+    detail.getByRole("button", { name: "All 4 screenshots" }),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(strip).getByRole("button", {
+      name: `Open screenshot from ${DEMO.bypass.title}`,
+    }),
+  );
+  const gallery = await screen.findByRole("region", { name: "Screenshots" });
+  expect(within(gallery).getByText("Review screenshot 2")).toBeTruthy();
+});
+
 test("each Sub-agent keeps its newest available screenshot from work through completion", async () => {
   const active = [{ status: "running" as const, startedAgo: 1000, work: [] }];
   const running = heroChat(
