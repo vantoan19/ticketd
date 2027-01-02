@@ -987,7 +987,7 @@
 }
 .wf-mapping-count {
   color: var(--muted-foreground);
-  font-size: var(--text-ui);
+  font-size: var(--text-caption);
   text-align: end;
 }
 
