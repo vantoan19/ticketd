@@ -2132,9 +2132,15 @@ export interface ChatClient {
   /**
    * Opens a file in the Chat's folder in the system's default app: one a step
    * named (relative to the folder) or one a turn changed (absolute). Fails with
-   * `gone` when the file is no longer there; a path outside the folder fails.
+   * `gone` when the file is no longer there. With a recording ID only the checked
+   * original is eligible, regardless of the supplied path.
    */
-  openFile(id: string, path: string, reveal?: boolean): Promise<void>;
+  openFile(
+    id: string,
+    path: string,
+    reveal?: boolean,
+    recordingId?: string,
+  ): Promise<void>;
   /** A passive image inside this Chat's folder, validated by the host. */
   readLocalImage(id: string, path: string): Promise<string>;
   readStepPicture(

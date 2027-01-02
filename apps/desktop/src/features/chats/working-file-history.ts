@@ -7,10 +7,19 @@ import type {
 } from "./client";
 import { turnChangesScope } from "./chat-file-tabs";
 import { withoutVerbatim } from "@/lib/paths";
+import { absolutePath } from "./chat-menu-actions";
 
-function history(items: readonly TranscriptItem[], path: string) {
-  const samePath = (candidate: string) =>
-    withoutVerbatim(candidate) === withoutVerbatim(path);
+function history(
+  items: readonly TranscriptItem[],
+  path: string,
+  folder?: string,
+) {
+  const key = (name: string) => {
+    const full = withoutVerbatim(absolutePath(folder, name));
+    return /^[a-z]:[\\/]/i.test(full) ? full.replaceAll("\\", "/") : full;
+  };
+  const selected = key(path);
+  const samePath = (candidate: string) => key(candidate) === selected;
   let change: { id: string; scope: string; file: ChangedFile } | undefined;
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
@@ -33,18 +42,16 @@ function history(items: readonly TranscriptItem[], path: string) {
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i]!;
     if (item.kind !== "steps") continue;
-    if (
-      item.steps.some(
-        (step) =>
-          step.kind === "read" &&
-          step.state === "done" &&
-          step.targets?.some(
-            ({ text }) =>
-              samePath(text) || text === file?.path || text === file?.open_path,
-          ),
-      )
-    )
-      return { readAt: Date.parse(item.at), change };
+    const read = item.steps.findLast(
+      (step) =>
+        step.kind === "read" &&
+        step.state === "done" &&
+        step.targets?.some(
+          ({ text }) =>
+            samePath(text) || text === file?.path || text === file?.open_path,
+        ),
+    );
+    if (read) return { readAt: Date.parse(read.started_at ?? item.at), change };
   }
   return { readAt: undefined, change };
 }
@@ -74,8 +81,12 @@ export function useWorkingFileHistory(
   items: readonly TranscriptItem[],
   path: string,
   text: string | undefined,
+  folder?: string,
 ) {
-  const { readAt, change } = useMemo(() => history(items, path), [items, path]);
+  const { readAt, change } = useMemo(
+    () => history(items, path, folder),
+    [items, path, folder],
+  );
   const id = change?.id;
   const absolute = change?.file.open_path;
   const relative = change?.file.path;

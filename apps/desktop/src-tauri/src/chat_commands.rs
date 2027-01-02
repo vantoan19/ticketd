@@ -1346,8 +1346,12 @@ pub fn chat_open_file(
     chat_id: String,
     path: String,
     reveal: Option<bool>,
+    recording_id: Option<String>,
 ) -> Outcome<()> {
-    let file = bridge.chats.file_in_folder(&chat_id, &path)?;
+    let file = match recording_id {
+        Some(id) => bridge.chats.recording_original(&chat_id, &id)?,
+        None => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
+    };
     let path = file.path();
     let reveal = reveal == Some(true)
         || crate::chats::runs_when_opened(&file)

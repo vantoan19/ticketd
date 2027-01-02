@@ -706,10 +706,11 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       settingChangeSchema.parse(
         await call("chat_change_setting", { chatId: id, setting, value }),
       ),
-    openFile: (id, path, reveal) =>
+    openFile: (id, path, reveal, recordingId) =>
       run("chat_open_file", {
         chatId: id,
         path,
+        ...(recordingId && { recordingId }),
         ...(reveal && { reveal }),
       }),
     listStepPictures: async (chatId) =>

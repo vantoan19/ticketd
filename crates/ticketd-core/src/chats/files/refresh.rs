@@ -206,7 +206,16 @@ pub(super) fn preview_with_refresh(
 ) -> Result<RefreshableChatFilePreview, Error> {
     if ChatRecording::recognizes(path) {
         return Ok(match ChatRecording::probe(&opened)? {
-            Some(recording) => (recording.preview(), None, Some(recording)),
+            Some(mut recording) => {
+                if refreshable {
+                    recording.original = Some(std::sync::Arc::new(super::CheckedChatFile {
+                        root: scope.to_owned(),
+                        path: path.to_owned(),
+                        opened,
+                    }));
+                }
+                (recording.preview(), None, Some(recording))
+            }
             None => (
                 local_unreadable("This recording format could not be recognized."),
                 None,

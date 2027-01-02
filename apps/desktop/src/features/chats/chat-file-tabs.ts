@@ -1,6 +1,6 @@
 import { createContext } from "react";
-import type { TabTarget } from "@/features/tabs/owner-tabs";
-import type { LocalFilePreview } from "./client";
+import { releaseFileTab, type TabTarget } from "@/features/tabs/owner-tabs";
+import type { ChatClient, LocalFilePreview } from "./client";
 
 export type { ChatOutput } from "@/features/tabs/owner-tabs";
 
@@ -29,8 +29,40 @@ export type WorkingFile = Extract<TabTarget, { kind: "file" }> & {
     chatId: string;
     path: string;
     id: number;
+    playback?: () => Promise<string>;
   } & ClickedResult;
 };
+
+/** A clicked file belongs to the tab even while its panel is hidden. */
+export function clickedFileTarget(
+  client: ChatClient,
+  chatId: string,
+  file: WorkingFile,
+  id: number,
+  result: ClickedResult,
+): WorkingFile {
+  const clicked = { chatId, path: file.path, id, ...result };
+  const target: WorkingFile = { ...file, [clickedPreview]: clicked };
+  if ("error" in result) return target;
+  const value = result.value;
+  if (value.kind === "recording") {
+    let source: Promise<string> | undefined;
+    target[clickedPreview] = {
+      ...clicked,
+      playback: () =>
+        (source ??= client.openRecording(chatId, value.recording_id)),
+    };
+    target[releaseFileTab] = () => {
+      void client.closeRecording(value.recording_id).catch(() => {});
+    };
+  } else if (value.refresh_id) {
+    const receipt = value.refresh_id;
+    target[releaseFileTab] = () => {
+      void client.closeFilePreview(chatId, receipt).catch(() => {});
+    };
+  }
+  return target;
+}
 
 export function openFileLineTarget(
   path: string,

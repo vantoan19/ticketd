@@ -25,6 +25,7 @@ pub(super) struct RecordingPreview {
     folder: String,
     opened: Instant,
     source: Option<ChatRecording>,
+    original: Option<std::sync::Arc<ticketd_core::CheckedChatFile>>,
     listener: Option<RecordingListener>,
 }
 
@@ -119,6 +120,7 @@ impl Chats {
                 chat_id: chat.id.clone(),
                 folder: chat.execution_folder.clone(),
                 opened: Instant::now(),
+                original: recording.original(),
                 source: Some(recording),
                 listener: None,
             });
@@ -162,6 +164,32 @@ impl Chats {
             .map_err(|_| failed("Could not start the recording player."))?;
         entry.listener = Some(listener);
         Ok(url)
+    }
+
+    pub fn recording_original(
+        &self,
+        chat_id: &str,
+        recording_id: &str,
+    ) -> Outcome<std::sync::Arc<ticketd_core::CheckedChatFile>> {
+        let unavailable = || stale("Open the original local recording again.");
+        let id = Uuid::parse_str(recording_id).map_err(|_| unavailable())?;
+        let generation = lock(&self.restore_state).generation;
+        let chat = self.preview_chat(chat_id, generation)?;
+        let restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        restore
+            .recordings
+            .iter()
+            .find(|entry| {
+                entry.id == id
+                    && entry.chat_id == chat_id
+                    && entry.folder == chat.execution_folder
+                    && entry.listener.is_some()
+            })
+            .and_then(|entry| entry.original.clone())
+            .ok_or_else(unavailable)
     }
 
     pub fn close_recording(&self, recording_id: &str) {

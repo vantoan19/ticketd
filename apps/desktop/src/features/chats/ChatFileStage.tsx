@@ -22,6 +22,8 @@ import {
   type Ref,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { DialogShell } from "@/components/ui/dialog-shell";
+import { Input } from "@/components/ui/input";
 import {
   clickedPreview,
   CurrentFileOpener,
@@ -761,6 +763,7 @@ function RecordedTurnStage({
     jumpId: number | undefined;
     scope: string;
   }>();
+  const [commitId, setCommitId] = useState<string>();
   const scope = choice?.jumpId === tab.jumpId ? choice?.scope : undefined;
   const setScope = (scope: string) => setChoice({ jumpId: tab.jumpId, scope });
   const read = useCallback(
@@ -777,6 +780,7 @@ function RecordedTurnStage({
   const current = changes?.choices?.find(
     (choice) => choice.id === changes.selected,
   );
+  const validCommit = /^[0-9a-f]{7,64}$/i.test(commitId?.trim() ?? "");
   const comparisonControls = current && (
     <>
       <DropdownMenu>
@@ -802,8 +806,37 @@ function RecordedTurnStage({
               </DropdownMenuRadioItem>
             ))}
           </DropdownMenuRadioGroup>
+          {changes?.choices?.some((choice) => choice.id === "uncommitted") && (
+            <DropdownMenuItem onSelect={() => setCommitId("")}>
+              Find commit…
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
+      <DialogShell
+        open={commitId !== undefined}
+        onOpenChange={(open) => {
+          if (!open) setCommitId(undefined);
+        }}
+        title="Find commit"
+        size="sm"
+        primaryLabel="Show changes"
+        blockedReason={
+          validCommit ? null : "Enter 7 to 64 hexadecimal characters."
+        }
+        onSubmit={() => {
+          if (!validCommit || !commitId) return;
+          setScope("commit:" + commitId.trim());
+          setCommitId(undefined);
+        }}
+      >
+        <Input
+          aria-label="Commit ID"
+          placeholder="Commit ID"
+          value={commitId ?? ""}
+          onChange={(event) => setCommitId(event.target.value)}
+        />
+      </DialogShell>
       {refreshFailed && (
         <span role="status" className="text-muted-foreground">
           Waiting to refresh changes
@@ -816,7 +849,14 @@ function RecordedTurnStage({
       {!result ? (
         <PreviewLoading />
       ) : "failure" in result ? (
-        <FailureState failure={result.failure} onRetry={retry} />
+        <>
+          <FailureState failure={result.failure} onRetry={retry} />
+          {scope?.startsWith("commit:") && (
+            <Button variant="ghost" onClick={() => setScope("chat")}>
+              Back to Whole Chat
+            </Button>
+          )}
+        </>
       ) : (
         <TurnChangesStage
           changes={result.value}
@@ -903,6 +943,7 @@ function LocalImageStage({
 
 function WorkingFileStage({
   chatId,
+  folder,
   tab,
   active,
   items,
@@ -910,6 +951,7 @@ function WorkingFileStage({
   canReview,
 }: {
   chatId: string;
+  folder: string | undefined;
   tab: WorkingFile;
   active: boolean;
   items: readonly TranscriptItem[];
@@ -949,6 +991,7 @@ function WorkingFileStage({
     items,
     path,
     active && file?.kind === "text" ? file.text : undefined,
+    folder,
   );
   useEffect(() => {
     if (!active || !refreshId) return;
@@ -996,14 +1039,18 @@ function WorkingFileStage({
     source: boolean;
   }>();
   const [openFailure, setOpenFailure] = useState<FailureDescription>();
-  const canOpenExternally = file !== undefined && (!current || scoped);
+  const playback = current?.playback;
+  const canOpenExternally =
+    file !== undefined && (!current || scoped || playback !== undefined);
   const openExternally = () => {
     setOpenFailure(undefined);
-    void client
-      .openFile(chatId, path)
-      .catch((error: unknown) =>
-        setOpenFailure(describeFailure(error, `open “${title}”`)),
-      );
+    const result =
+      playback && file?.kind === "recording"
+        ? client.openFile(chatId, path, false, file.recording_id)
+        : client.openFile(chatId, path);
+    void result.catch((error: unknown) =>
+      setOpenFailure(describeFailure(error, `open “${title}”`)),
+    );
   };
   const page = useRef<HTMLDivElement>(null);
   const retainViewFocus = useRef(false);
@@ -1215,6 +1262,7 @@ function WorkingFileStage({
           title={title}
           chatId={chatId}
           recording={result.value}
+          playback={playback}
           active={active}
           openExternally={canOpenExternally ? openExternally : undefined}
         />
@@ -1276,12 +1324,14 @@ function WorkingRecordingStage({
   title,
   chatId,
   recording,
+  playback,
   active,
   openExternally,
 }: {
   title: string;
   chatId: string;
   recording: Extract<LocalFilePreview, { kind: "recording" }>;
+  playback: (() => Promise<string>) | undefined;
   active: boolean;
   openExternally: (() => void) | undefined;
 }) {
@@ -1290,8 +1340,8 @@ function WorkingRecordingStage({
   const [url, setUrl] = useState<string>();
   const [failure, setFailure] = useState<string>();
   const release = useCallback(() => {
-    void client.closeRecording(id).catch(() => {});
-  }, [client, id]);
+    if (!playback) void client.closeRecording(id).catch(() => {});
+  }, [client, id, playback]);
   useEffect(() => {
     let mounted = true;
     let opened = false;
@@ -1299,7 +1349,7 @@ function WorkingRecordingStage({
     queueMicrotask(() => {
       if (!mounted) return;
       opened = true;
-      void client.openRecording(chatId, id).then(
+      void (playback ? playback() : client.openRecording(chatId, id)).then(
         (source) => {
           if (mounted) setUrl(source);
         },
@@ -1315,7 +1365,7 @@ function WorkingRecordingStage({
       mounted = false;
       if (opened) release();
     };
-  }, [client, chatId, id, release]);
+  }, [client, chatId, id, playback, release]);
   if (failure)
     return (
       <EmptyState
@@ -1472,6 +1522,7 @@ function OutputStage({
 
 export const ChatFileStage = memo(function ChatFileStage({
   chatId,
+  folder,
   harnessId,
   tab,
   active = true,
@@ -1484,6 +1535,7 @@ export const ChatFileStage = memo(function ChatFileStage({
 }: {
   chatId: string;
   harnessId?: string;
+  folder?: string | undefined;
   tab: OwnerTab;
   active?: boolean;
   working?: boolean;
@@ -1504,6 +1556,7 @@ export const ChatFileStage = memo(function ChatFileStage({
             (tab as WorkingFile)[clickedPreview]?.id,
           ])}
           chatId={chatId}
+          folder={folder}
           tab={tab}
           active={active}
           canReview={canReview}

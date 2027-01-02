@@ -232,6 +232,7 @@ pub use credit::{
 pub(crate) mod addressing;
 mod files;
 mod receipt;
+pub mod turn_changes;
 pub use files::{
     ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
     ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison, ChatLocalFilePreview,

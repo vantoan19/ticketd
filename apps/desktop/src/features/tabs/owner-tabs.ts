@@ -74,6 +74,7 @@ export type TabTarget = { title: string } & (
   | { kind: "chat"; chatId: string }
   | {
       kind: "file";
+      [releaseFileTab]?: () => void;
       path: string;
       line?: number | undefined;
       jumpId?: number | undefined;
@@ -84,6 +85,8 @@ export type TabTarget = { title: string } & (
 );
 
 export type MainObjectRecordKind = RecordTabFields["recordKind"];
+
+export const releaseFileTab = Symbol("releaseFileTab");
 
 export type OwnerTab = TabTarget & { key: string; preview: boolean };
 export type TerminalOwnerTab = Extract<OwnerTab, { kind: "terminal" }>;
@@ -498,6 +501,17 @@ function createOwnerTabs(
     closedNew = [...closedNew, ...newChats(state.open)].filter(
       (id) => !open.includes(id),
     );
+    const retained = new Set(
+      next.open.map((tab) => tab.kind === "file" && tab[releaseFileTab]),
+    );
+    for (const tab of state.open) {
+      if (
+        tab.kind === "file" &&
+        tab[releaseFileTab] &&
+        !retained.has(tab[releaseFileTab])
+      )
+        tab[releaseFileTab]();
+    }
     state = next;
     persist(next);
     notify();
@@ -855,6 +869,10 @@ export function createOwnerTabsRegistry(options?: { storage?: Storage }) {
     setPanelWidth,
     forOwner,
     reset() {
+      for (const store of stores.values()) {
+        for (const tab of store.snapshot().open)
+          if (tab.kind === "file") tab[releaseFileTab]?.();
+      }
       stores.clear();
       clearMainObjectViewMemory();
     },

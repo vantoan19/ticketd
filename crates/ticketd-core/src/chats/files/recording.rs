@@ -1,9 +1,9 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use super::{ChatLocalFilePreview, OpenedLocalFile, local_preview_extension};
+use super::{ChatLocalFilePreview, CheckedChatFile, OpenedLocalFile, local_preview_extension};
 use crate::attachment_previews;
 
 /// A recording read through the exact file handle checked by the Chat resolver.
@@ -12,6 +12,7 @@ pub struct ChatRecording {
     file: Mutex<File>,
     media_type: &'static str,
     length: u64,
+    pub(super) original: Option<Arc<CheckedChatFile>>,
 }
 
 impl ChatRecording {
@@ -36,7 +37,13 @@ impl ChatRecording {
             file: Mutex::new(opened.file.try_clone()?),
             media_type,
             length: opened.file.metadata()?.len(),
+            original: None,
         }))
+    }
+
+    /// The system player may only open the same checked, direct local file.
+    pub fn original(&self) -> Option<Arc<CheckedChatFile>> {
+        self.original.clone()
     }
 
     pub fn preview(&self) -> ChatLocalFilePreview {

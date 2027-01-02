@@ -16,6 +16,7 @@ import { InlineDiffView } from "./InlineDiffView";
 import { ChatFileStage } from "./ChatFileStage";
 import {
   clickedPreview,
+  clickedFileTarget,
   CurrentFileOpener,
   type WorkingFile,
 } from "./chat-file-tabs";
@@ -27,7 +28,10 @@ import {
 } from "./client";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
-import type { OwnerTab } from "@/features/tabs/owner-tabs";
+import {
+  createOwnerTabsRegistry,
+  type OwnerTab,
+} from "@/features/tabs/owner-tabs";
 
 vi.mock("@/lib/api/workspace-id", () => ({
   readWorkspaceId: async () => "file-stage-test-workspace",
@@ -91,6 +95,60 @@ test("a large Chat log keeps the tail visible while earlier lines are loaded", a
     "receipt",
     22,
   );
+});
+
+test("a clicked recording survives panel remount and is revoked with its tab", async () => {
+  const registry = createOwnerTabsRegistry();
+  const tabs = registry.forOwner({ kind: "chat", id: "current-chat" });
+  const recordingId = "f".repeat(32);
+  const path = "C:\\Downloads\\recording.mp4";
+  const client = {
+    ...createMockChatClient(),
+    hasLocalFile: vi.fn<ChatClient["hasLocalFile"]>().mockResolvedValue(false),
+    openRecording: vi
+      .fn<ChatClient["openRecording"]>()
+      .mockResolvedValue("http://127.0.0.1:1234/recording/" + "f".repeat(32)),
+    closeRecording: vi
+      .fn<ChatClient["closeRecording"]>()
+      .mockResolvedValue(undefined),
+    openFile: vi.fn<ChatClient["openFile"]>().mockResolvedValue(undefined),
+  };
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const target = clickedFileTarget(
+    client,
+    "current-chat",
+    { kind: "file", title: "recording.mp4", path },
+    1,
+    {
+      value: {
+        kind: "recording",
+        recording_id: recordingId,
+        media_type: "video/mp4",
+        total_bytes: 4000,
+      },
+    },
+  );
+  const key = tabs.open(target);
+  const first = show(tabs.snapshot().open[0]!, client);
+  await screen.findByLabelText("recording.mp4", { selector: "video" });
+  first.unmount();
+  tabs.keep(key);
+  expect(client.closeRecording).not.toHaveBeenCalled();
+  show(tabs.snapshot().open[0]!, client);
+  fireEvent.error(
+    await screen.findByLabelText("recording.mp4", { selector: "video" }),
+  );
+  expect(client.openRecording).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "Open externally" }));
+  expect(client.openFile).toHaveBeenCalledWith(
+    "current-chat",
+    path,
+    false,
+    recordingId,
+  );
+  tabs.close(key);
+  expect(client.closeRecording).toHaveBeenCalledExactlyOnceWith(recordingId);
 });
 
 test("a Chat recording uses a tab-owned player and offers to open it externally when playback fails", async () => {
@@ -527,6 +585,94 @@ test("a device refusal explains why there is no file to preview", async () => {
     await screen.findByText("Only ordinary files can be previewed."),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: /retry/i })).toBeNull();
+});
+
+test("a relative read associates with the same file in the Chat folder without an edit report", async () => {
+  const path = "C:\\project\\src\\old.txt";
+  const at = "2027-01-01T12:00:00Z";
+  const previewLocalFile = vi
+    .fn<ChatClient["previewLocalFile"]>()
+    .mockResolvedValue({
+      kind: "text",
+      text: "more recent",
+      modified_ms: Date.parse(at) + 5000,
+    });
+  render(
+    <ChatClientContext value={{ ...createMockChatClient(), previewLocalFile }}>
+      <ChatFileStage
+        chatId="current-chat"
+        folder={"C:\\project"}
+        tab={{ kind: "file", key: path, path, title: "old.txt", preview: true }}
+        items={[
+          {
+            kind: "steps",
+            id: "read",
+            at,
+            steps: [
+              {
+                kind: "read",
+                target: "src/old.txt",
+                targets: [{ text: "src/old.txt" }],
+                state: "done",
+              },
+            ],
+          },
+        ]}
+      />
+    </ChatClientContext>,
+  );
+  expect(
+    await screen.findByText("Changed since the agent read it"),
+  ).toBeTruthy();
+});
+
+test("the comparison menu accepts an older commit by ID without accepting Git expressions", async () => {
+  const user = userEvent.setup();
+  const choices = [
+    { id: "chat", label: "Whole Chat" },
+    { id: "uncommitted", label: "Not committed" },
+  ];
+  const turnChanges = vi.fn(
+    async (_chat: string, _tool: string | null, scope?: string) => ({
+      files: [],
+      commands: [],
+      incomplete: false,
+      choices,
+      selected: scope ?? "chat",
+    }),
+  );
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      preview: true,
+    },
+    { turnChanges },
+  );
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Whole Chat" }), {
+    key: "ArrowDown",
+  });
+  await user.click(
+    await screen.findByRole("menuitem", { name: "Find commit…" }),
+  );
+  const input = await screen.findByRole("textbox", { name: "Commit ID" });
+  await user.type(input, "HEAD~42");
+  expect(screen.getByRole("button", { name: "Show changes" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  await user.clear(input);
+  await user.type(input, "cf26407fd{Enter}");
+  await waitFor(() =>
+    expect(turnChanges).toHaveBeenCalledWith(
+      "current-chat",
+      "edit",
+      "commit:cf26407fd",
+    ),
+  );
 });
 
 test("a changes tab selects the whole Chat without offering Git in a folder without it", async () => {

@@ -9378,6 +9378,33 @@ async fn an_explicit_chat_preview_reads_scratch_content_without_an_observation()
 }
 
 #[tokio::test]
+async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_active() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("demo.wav");
+    std::fs::write(&path, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+    let preview = f
+        .chats
+        .preview_clicked_file(&chat, path.to_str().unwrap(), |_| false)
+        .unwrap()
+        .unwrap();
+    let preview = serde_json::to_value(preview).unwrap();
+    let id = preview["recording_id"].as_str().unwrap();
+    assert!(f.chats.recording_original(&chat, id).is_err());
+    f.chats
+        .open_recording(&chat, id, "http://tauri.localhost".into())
+        .unwrap();
+    assert!(f.chats.recording_original(&other, id).is_err());
+    let original = f.chats.recording_original(&chat, id).unwrap();
+    assert_eq!(original.path().file_name(), path.file_name());
+    original.revalidate().unwrap();
+    f.chats.close_recording(id);
+    assert!(f.chats.recording_original(&chat, id).is_err());
+}
+
+#[tokio::test]
 async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt() {
     let f = Fixture::new().await;
     let id = f.chat().await;

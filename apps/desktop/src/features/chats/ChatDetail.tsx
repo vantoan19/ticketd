@@ -168,13 +168,13 @@ import {
   type BackgroundTasks,
 } from "./background-task-context";
 import {
-  clickedPreview,
+  clickedFileTarget,
   CurrentFileOpener,
   focusChatFilePreview,
   type ClickedResult,
   type OpenChatFile,
-  type WorkingFile,
 } from "./chat-file-tabs";
+import { releaseFileTab } from "@/features/tabs/owner-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import {
   ChatActionsMenu,
@@ -4039,16 +4039,15 @@ export const ChatDetail = memo(function ChatDetail({
       const selection = tabs.snapshot();
       const { path } = file;
       const reveal = (result: ClickedResult) => {
+        const target = clickedFileTarget(client, id, file, request, result);
         if (
           request !== pendingFile.current ||
           !opener.isConnected ||
           selection !== tabs.snapshot()
-        )
+        ) {
+          target[releaseFileTab]?.();
           return;
-        const target: WorkingFile = {
-          ...file,
-          [clickedPreview]: { chatId: id, path, id: request, ...result },
-        };
+        }
         showPreview(target, opener, group ?? [file]);
       };
       void client.previewClickedFile(id, path).then(
