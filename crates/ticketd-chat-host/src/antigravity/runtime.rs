@@ -365,6 +365,7 @@ impl Prompt {
         update: acp::ToolCallUpdate,
         raw_output: Option<&Value>,
         allow_coalesce: bool,
+        pictures: Option<&crate::step_pictures::SessionPictures>,
         children: &mut BTreeMap<String, TrackedChild>,
         events: &mut Vec<EventKind>,
     ) -> bool {
@@ -376,6 +377,9 @@ impl Prompt {
             .or_insert_with(|| steps::Tool::new(id.clone()));
         let update_files =
             update.fields.content.is_some() || tool.status() != acp::ToolCallStatus::Completed;
+        if !self.denied.contains(&id) && !self.cancelled_approvals.contains(&id) {
+            tool.record_pictures(&update.fields, pictures);
+        }
         let only_output_changed = tool.merge(update.fields, raw_output);
         if allow_coalesce
             && existed
@@ -579,6 +583,7 @@ impl Prompt {
         if let Some(files) = files
             && update_files
             && !declined
+            && !self.cancelled_approvals.contains(id)
             && tool.status() == acp::ToolCallStatus::Completed
         {
             for file in tool.changes() {
@@ -850,6 +855,7 @@ struct Session {
     /// `execute` calls that may be, or are, background tasks. Unlike a Prompt's tools they
     /// outlive it: a backgrounded command goes on reporting after the Prompt replies.
     executes: Executes,
+    pictures: Option<crate::step_pictures::SessionPictures>,
 }
 
 impl Session {
@@ -1216,7 +1222,11 @@ impl Session {
                         let raw = tool.raw_output.take();
                         prompt.tools.insert(
                             id.clone(),
-                            steps::Tool::from_call_with_raw_output(tool, raw.as_ref()),
+                            steps::Tool::from_call_with_raw_output(
+                                tool,
+                                raw.as_ref(),
+                                self.pictures.as_ref(),
+                            ),
                         );
                         if let Some(caller) = &owner_child
                             && let Some(entry) = self.children.get_mut(caller)
@@ -1320,6 +1330,7 @@ impl Session {
                             update,
                             raw.as_ref(),
                             true,
+                            self.pictures.as_ref(),
                             &mut self.children,
                             &mut events,
                         );
@@ -1380,7 +1391,7 @@ impl Session {
     }
 
     fn permission(&mut self, id: Value, raw: Value) -> (Vec<EventKind>, Option<Response>) {
-        let Ok(request) = serde_json::from_value::<acp::RequestPermissionRequest>(raw.clone())
+        let Ok(mut request) = serde_json::from_value::<acp::RequestPermissionRequest>(raw.clone())
         else {
             return refused(id, -32602, "Invalid Antigravity permission request");
         };
@@ -1487,10 +1498,34 @@ impl Session {
             prompt.flush_message(&mut events);
             prompt.flush_thought(&mut events);
         }
+        let proposed_edits = (request.tool_call.fields.kind == Some(acp::ToolKind::Edit)
+            || prompt.tools.get(&tool).is_some_and(steps::Tool::is_edit)
+            || request
+                .tool_call
+                .fields
+                .content
+                .as_ref()
+                .is_some_and(|content| {
+                    content
+                        .iter()
+                        .any(|part| matches!(part, acp::ToolCallContent::Diff(_)))
+                }))
+        .then(|| {
+            steps::proposed_edits(
+                request
+                    .tool_call
+                    .fields
+                    .content
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
+        });
+        request.tool_call.fields.status = Some(acp::ToolCallStatus::Pending);
         if prompt.tool_update(
             request.tool_call,
             None,
             false,
+            None,
             &mut self.children,
             &mut events,
         ) {
@@ -1527,6 +1562,7 @@ impl Session {
                 description: request_description,
                 reason: (!reason.is_empty()).then_some(reason),
                 options: shown,
+                proposed_edits,
             },
             detail: None,
         }));
@@ -2764,12 +2800,29 @@ async fn brain_poller(
     }
 }
 
+pub(super) async fn open_with_pictures(
+    io: Io,
+    request: OpenRequest,
+    permission: String,
+    pictures: crate::step_pictures::SessionPictures,
+) -> Result<OpenedRuntime, Problem> {
+    open_session_with_brain_root(
+        io,
+        request,
+        permission,
+        default_brain_root(),
+        Some(pictures),
+    )
+    .await
+}
+
+#[cfg(test)]
 pub(super) async fn open(
     io: Io,
     request: OpenRequest,
     permission: String,
 ) -> Result<OpenedRuntime, Problem> {
-    open_session_with_brain_root(io, request, permission, default_brain_root()).await
+    open_session_with_brain_root(io, request, permission, default_brain_root(), None).await
 }
 
 #[cfg(test)]
@@ -2779,7 +2832,7 @@ pub(super) async fn open_with_brain_root(
     permission: String,
     brain_root: Option<PathBuf>,
 ) -> Result<OpenedRuntime, Problem> {
-    open_session_with_brain_root(io, request, permission, brain_root).await
+    open_session_with_brain_root(io, request, permission, brain_root, None).await
 }
 
 async fn open_session_with_brain_root(
@@ -2787,11 +2840,13 @@ async fn open_session_with_brain_root(
     request: OpenRequest,
     permission: String,
     brain_root: Option<PathBuf>,
+    pictures: Option<crate::step_pictures::SessionPictures>,
 ) -> Result<OpenedRuntime, Problem> {
     let (connection, events, sender) = Connection::start(
         io,
         Session {
             brain_root,
+            pictures,
             permission_policy: if permission == settings::FULL {
                 PermissionPolicy::Full
             } else {

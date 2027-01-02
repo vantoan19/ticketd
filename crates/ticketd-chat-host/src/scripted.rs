@@ -497,6 +497,7 @@ pub(crate) fn brief(kind: &EventKind) -> String {
                 description,
                 reason,
                 options,
+                ..
             } => format!(
                 "approval {} {description:?} {reason:?} {options:?}",
                 request.request.0

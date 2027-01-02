@@ -3017,9 +3017,10 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
         },
         connector_approval: connector.map(|approval| Box::new(approval.into())),
         proposed_edits: match asked.map(|request| &request.kind) {
-            Some(InteractionKind::Approval { proposed_edits, .. }) if pending => {
-                proposed_edits.clone()
-            }
+            Some(
+                InteractionKind::Approval { proposed_edits, .. }
+                | InteractionKind::NativeApproval { proposed_edits, .. },
+            ) if pending => proposed_edits.clone(),
             _ => None,
         },
         options,
@@ -6498,6 +6499,7 @@ mod tests {
             kind: InteractionKind::NativeApproval {
                 description: "Print a fixture".to_owned(),
                 reason: Some(reason.to_owned()),
+                proposed_edits: None,
                 options: vec![
                     ApprovalOption {
                         id: "allow".to_owned(),
@@ -6536,6 +6538,7 @@ mod tests {
         let view = item(&approval, &chat, &live, None, &tracker).unwrap();
         let json = serde_json::to_value(view).unwrap();
         assert_eq!(json["reason"], reason);
+        assert!(json.get("proposed_edits").is_none());
         assert_eq!(
             json["options"],
             json!([
@@ -6546,6 +6549,20 @@ mod tests {
                 {"id": "option-93", "label": "Skip every time", "approval_scope": "deny_always"},
             ])
         );
+        let InteractionKind::NativeApproval { proposed_edits, .. } = &mut live.interactions[0].kind
+        else {
+            panic!("a native approval");
+        };
+        *proposed_edits = Some(
+            ticketd_core::recorded_diffs(
+                "sample.txt",
+                &[ticketd_core::ChatPatch::Added("new contents".to_owned())],
+            )
+            .0,
+        );
+        let view = item(&approval, &chat, &live, None, &tracker).unwrap();
+        let json = serde_json::to_value(view).unwrap();
+        assert_eq!(json["proposed_edits"][0]["path"], "sample.txt");
     }
 
     #[test]

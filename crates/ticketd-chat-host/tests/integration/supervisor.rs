@@ -2649,6 +2649,7 @@ async fn incompatible_answers_leave_a_native_approval_waiting_for_its_option() {
         kind: InteractionKind::NativeApproval {
             description: "Read the fixtures".to_owned(),
             reason: None,
+            proposed_edits: None,
             options: vec![ApprovalOption {
                 id: "permission-option-7".to_owned(),
                 label: "Allow".to_owned(),

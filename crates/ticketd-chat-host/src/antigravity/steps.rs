@@ -1,8 +1,11 @@
 //! Keep the ACP facts needed to report a Step across partial tool updates.
 use agent_client_protocol_schema::v1 as acp;
 use serde_json::{Value, json};
-use ticketd_core::{CHAT_TOOL_OUTPUT_LIMIT, ChatToolState};
+use ticketd_core::{
+    CHAT_TOOL_OUTPUT_LIMIT, ChatFileDiff, ChatFilePatch, ChatPatch, ChatToolState, recorded_diffs,
+};
 
+use crate::step_pictures::{DETAIL_FIELD, SessionPictures, StepPicture, StepPictureKind};
 use crate::tool_steps::{CommandFacts, shell_step};
 use crate::{
     EventKind, FileChange, FileChangeKind, FileTargets, LineCounts, MAX_PROVIDER_DETAIL_BYTES,
@@ -291,6 +294,7 @@ pub(super) struct Tool {
     content_output: Option<String>,
     files: Vec<FileChange>,
     applied_diffs: Vec<acp::ToolCallContent>,
+    pictures: Vec<StepPicture>,
     last_emitted: Option<std::time::Instant>,
     coalesced_output: bool,
 }
@@ -303,6 +307,7 @@ impl Tool {
             content_output: None,
             files: Vec::new(),
             applied_diffs: Vec::new(),
+            pictures: Vec::new(),
             last_emitted: None,
             coalesced_output: false,
         }
@@ -310,17 +315,65 @@ impl Tool {
 
     #[cfg(test)]
     pub(super) fn from_call(call: acp::ToolCall) -> Self {
-        Self::from_call_with_raw_output(call, None)
+        Self::from_call_with_raw_output(call, None, None)
     }
 
     pub(super) fn from_call_with_raw_output(
         call: acp::ToolCall,
         raw_output: Option<&Value>,
+        pictures: Option<&SessionPictures>,
     ) -> Self {
         let update = acp::ToolCallUpdate::from(call);
         let mut tool = Self::new(update.tool_call_id);
+        tool.record_pictures(&update.fields, pictures);
         tool.merge(update.fields, raw_output);
         tool
+    }
+
+    pub(super) fn record_pictures(
+        &mut self,
+        update: &acp::ToolCallUpdateFields,
+        cache: Option<&SessionPictures>,
+    ) {
+        let Some(cache) = cache else { return };
+        if update.status.unwrap_or(self.native.status) != acp::ToolCallStatus::Completed
+            || !self.pictures.is_empty()
+        {
+            return;
+        }
+        let name = update
+            .name
+            .as_deref()
+            .or(self.native.name.as_deref())
+            .unwrap_or_default();
+        let action = crate::browser_tool_action(name).unwrap_or(name);
+        let kind = if matches!(
+            action,
+            "take_screenshot" | "browser_take_screenshot" | "screenshot"
+        ) {
+            StepPictureKind::Screenshot
+        } else if update.kind.unwrap_or(self.native.kind) == acp::ToolKind::Read {
+            StepPictureKind::OpenedImage
+        } else {
+            StepPictureKind::ToolImage
+        };
+        let images = update
+            .content
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|part| match part {
+                acp::ToolCallContent::Content(content)
+                    if let acp::ContentBlock::Image(image) = &content.content =>
+                {
+                    Some((image.mime_type == "image/png").then_some(image.data.as_str()))
+                }
+                _ => None,
+            });
+        self.pictures = cache.record(kind, images);
+        if self.pictures.is_empty() && kind == StepPictureKind::Screenshot {
+            self.pictures.push(StepPicture::unverified_file(kind));
+        }
     }
 
     pub(super) fn title(&self) -> &str {
@@ -333,6 +386,10 @@ impl Tool {
 
     pub(super) fn is_execute(&self) -> bool {
         self.native.kind == acp::ToolKind::Execute
+    }
+
+    pub(super) fn is_edit(&self) -> bool {
+        self.native.kind == acp::ToolKind::Edit
     }
 
     /// The command line, when it was small enough to keep.
@@ -362,6 +419,9 @@ impl Tool {
         mut update: acp::ToolCallUpdateFields,
         raw_output: Option<&Value>,
     ) -> bool {
+        let status = update.status.unwrap_or(self.native.status);
+        let completed = status == acp::ToolCallStatus::Completed;
+        let edit = update.kind.unwrap_or(self.native.kind) == acp::ToolKind::Edit;
         let mut non_output_changed = self.native.status != acp::ToolCallStatus::InProgress
             || update
                 .status
@@ -380,6 +440,9 @@ impl Tool {
             // Location metadata is opaque. The reader only uses the path and line.
             for location in locations.iter_mut() {
                 location.meta = None;
+                if edit {
+                    location.path = edit_path(&location.path.to_string_lossy()).into();
+                }
             }
             if *locations != self.native.locations {
                 non_output_changed = true;
@@ -393,7 +456,7 @@ impl Tool {
                 .or(self.native.name.as_deref())
                 .and_then(crate::browser_tool_action)
                 .is_some();
-            self.merge_input(input, browser);
+            self.merge_input(input, browser, edit);
             if self.native.raw_input != before {
                 non_output_changed = true;
             }
@@ -402,7 +465,7 @@ impl Tool {
         if let Some(output) = raw_output.or(owned_raw.as_ref()) {
             // An update with no output string says nothing about the output so far.
             if let Some(text) = raw_output_str(output) {
-                self.raw_output = Some(output_tail(text));
+                self.raw_output = Some(output_tail(safe_output(text)));
             }
             let next_exit = raw_exit_code(output).map(|code| json!({"exit_code": code}));
             if next_exit != self.native.raw_output {
@@ -411,10 +474,22 @@ impl Tool {
             self.native.raw_output = next_exit;
         }
         if let Some(content) = update.content.take() {
-            let next_files: Vec<FileChange> = content
+            self.content_output = content_text(&content).map(|text| output_tail(&text));
+            let reported: Vec<_> = content
+                .into_iter()
+                .filter_map(|part| match part {
+                    acp::ToolCallContent::Diff(mut diff) => {
+                        diff.meta = None;
+                        diff.path = edit_path(&diff.path.to_string_lossy()).into();
+                        Some(acp::ToolCallContent::Diff(diff))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let next_files: Vec<_> = reported
                 .iter()
                 .filter_map(|part| match part {
-                    acp::ToolCallContent::Diff(diff) => Some(file_change(diff)),
+                    acp::ToolCallContent::Diff(diff) => Some(file_change(diff, completed)),
                     _ => None,
                 })
                 .collect();
@@ -422,19 +497,8 @@ impl Tool {
                 self.files = next_files;
                 non_output_changed = true;
             }
-            self.content_output = content_text(&content).map(|text| output_tail(&text));
-            let reported: Vec<_> = content
-                .into_iter()
-                .filter_map(|part| match part {
-                    acp::ToolCallContent::Diff(mut diff) => {
-                        diff.meta = None;
-                        Some(acp::ToolCallContent::Diff(diff))
-                    }
-                    _ => None,
-                })
-                .collect();
-            // Content updates may carry only output. Keep the latest bounded diff evidence.
-            if !reported.is_empty() {
+            // A completion can omit content altogether. Its earlier proposal is not a receipt.
+            if completed && !reported.is_empty() {
                 self.applied_diffs = if serde_json::to_vec(&reported)
                     .is_ok_and(|bytes| bytes.len() <= crate::contract::MAX_APPLIED_EDIT_BYTES)
                 {
@@ -521,11 +585,16 @@ impl Tool {
             content_output: None,
             files,
             applied_diffs: Vec::new(),
+            pictures: Vec::new(),
             last_emitted: None,
             coalesced_output: false,
         };
         if !args.is_null() {
-            tool.merge_input(args.clone(), crate::browser_tool_action(name).is_some());
+            tool.merge_input(
+                args.clone(),
+                crate::browser_tool_action(name).is_some(),
+                false,
+            );
         }
         tool
     }
@@ -580,7 +649,7 @@ impl Tool {
         (lower, arg_fp)
     }
 
-    fn merge_input(&mut self, input: Value, browser: bool) {
+    fn merge_input(&mut self, input: Value, browser: bool, edit: bool) {
         let Value::Object(fields) = input else {
             self.native.raw_input = None;
             return;
@@ -616,6 +685,11 @@ impl Tool {
                         if text.len() <= MAX_PROVIDER_DETAIL_BYTES
                             && !BROWSER_DIMENSIONS.contains(&key.as_str()) =>
                     {
+                        let text = if edit && FILE_PATH.contains(&key.as_str()) {
+                            edit_path(&text)
+                        } else {
+                            text
+                        };
                         known.insert(key, Value::String(text));
                     }
                     Value::String(text) if COMMAND.contains(&key.as_str()) => {
@@ -651,7 +725,8 @@ impl Tool {
             acp::ToolCallStatus::Failed => ToolStatus::Failed,
             _ => ToolStatus::Running,
         };
-        let (detail, command_unavailable) = self.detail(status == ToolStatus::Succeeded);
+        let (detail, command_unavailable) =
+            self.detail(status == ToolStatus::Succeeded && !approval_cancelled);
         (
             EventKind::ToolUpdated {
                 turn,
@@ -752,6 +827,17 @@ impl Tool {
             detail.clear();
         }
         if applied
+            && !self.pictures.is_empty()
+            && let Ok(Value::Object(mut object)) = serde_json::from_str(&detail)
+        {
+            object.insert(DETAIL_FIELD.to_owned(), json!(self.pictures));
+            let with_pictures = Value::Object(object).to_string();
+            if with_pictures.len() <= MAX_PROVIDER_DETAIL_BYTES {
+                size = size.saturating_add(with_pictures.len().saturating_sub(detail.len()));
+                detail = with_pictures;
+            }
+        }
+        if applied
             && !self.applied_diffs.is_empty()
             && let Ok(Value::Object(mut object)) = serde_json::from_str(&detail)
         {
@@ -773,31 +859,73 @@ impl Tool {
     }
 }
 
-pub(crate) fn read_patches(input: &str) -> Vec<ticketd_core::ChatFilePatch> {
-    use ticketd_core::{ChatFilePatch, ChatPatch};
+pub(crate) fn read_patches(input: &str) -> Vec<ChatFilePatch> {
     let Ok(mut detail) = serde_json::from_str::<Value>(input) else {
         return Vec::new();
     };
+    let Some(evidence) = detail.get_mut("ticketd_applied_diffs") else {
+        return Vec::new();
+    };
     let evidence: Vec<acp::ToolCallContent> =
-        serde_json::from_value(detail["ticketd_applied_diffs"].take()).unwrap_or_default();
+        serde_json::from_value(evidence.take()).unwrap_or_default();
     evidence
         .into_iter()
         .filter_map(|part| {
             let acp::ToolCallContent::Diff(diff) = part else {
                 return None;
             };
-            Some(ChatFilePatch {
-                path: diff.path.to_string_lossy().into_owned(),
-                change: match diff.old_text {
-                    Some(before) => ChatPatch::Snapshot {
-                        before,
-                        after: diff.new_text,
-                    },
-                    None => ChatPatch::Added(diff.new_text),
-                },
-            })
+            Some(file_patch(diff))
         })
         .collect()
+}
+
+pub(super) fn proposed_edits(content: &[acp::ToolCallContent]) -> Vec<ChatFileDiff> {
+    if !serde_json::to_vec(content)
+        .is_ok_and(|bytes| bytes.len() <= crate::contract::MAX_PROPOSED_EDIT_BYTES)
+    {
+        return Vec::new();
+    }
+    content
+        .iter()
+        .filter_map(|part| match part {
+            acp::ToolCallContent::Diff(diff) => Some(file_patch(diff.clone())),
+            _ => None,
+        })
+        .map(|patch| {
+            let (mut views, incomplete) = recorded_diffs(&patch.path, &[patch.change]);
+            let view = views.pop()?;
+            (!incomplete && !patch.path.trim().is_empty() && !view.binary && !view.baseline_missing)
+                .then_some(view)
+        })
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
+}
+
+fn file_patch(diff: acp::Diff) -> ChatFilePatch {
+    ChatFilePatch {
+        path: edit_path(&diff.path.to_string_lossy()),
+        change: match diff.old_text {
+            Some(before) => ChatPatch::Snapshot {
+                before,
+                after: diff.new_text,
+            },
+            None => ChatPatch::Added(diff.new_text),
+        },
+    }
+}
+
+fn edit_path(path: &str) -> String {
+    // ACP spells the same drive path as a verbatim Windows path or as /C:/...
+    let drive = path
+        .strip_prefix(r"\\?\")
+        .or_else(|| path.strip_prefix('/'))
+        .unwrap_or(path);
+    if matches!(drive.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic())
+    {
+        drive.replace('/', "\\")
+    } else {
+        path.to_owned()
+    }
 }
 
 fn diffs(tool: &acp::ToolCall) -> impl Iterator<Item = &acp::Diff> {
@@ -807,7 +935,7 @@ fn diffs(tool: &acp::ToolCall) -> impl Iterator<Item = &acp::Diff> {
     })
 }
 
-fn file_change(diff: &acp::Diff) -> FileChange {
+fn file_change(diff: &acp::Diff, completed: bool) -> FileChange {
     let created = diff.old_text.is_none();
     FileChange {
         path: diff.path.to_string_lossy().into_owned(),
@@ -816,7 +944,7 @@ fn file_change(diff: &acp::Diff) -> FileChange {
         } else {
             FileChangeKind::Modified
         },
-        added_lines: created
+        added_lines: (created && completed)
             .then(|| u32::try_from(diff.new_text.lines().count()).unwrap_or(u32::MAX)),
         removed_lines: created.then_some(0),
         confirmed: false,
@@ -844,7 +972,7 @@ fn raw_exit_code(raw: &Value) -> Option<i64> {
 
 pub(super) fn raw_facts(raw: &Value) -> RawFacts {
     RawFacts {
-        output: raw_output_str(raw).map(str::to_owned),
+        output: raw_output_str(raw).map(safe_output).map(str::to_owned),
         exit_code: raw_exit_code(raw),
     }
 }
@@ -858,12 +986,21 @@ pub(super) fn content_text(content: &[acp::ToolCallContent]) -> Option<String> {
             acp::ToolCallContent::Content(content)
                 if let acp::ContentBlock::Text(text) = &content.content =>
             {
-                Some(text.text.as_str())
+                Some(safe_output(&text.text))
             }
             _ => None,
         })
         .collect();
     (!texts.is_empty()).then(|| texts.join("\n"))
+}
+
+fn safe_output(text: &str) -> &str {
+    // ACP reports offloads as text, with no independent source authorization.
+    if text.contains("[Resource offloaded to file:") {
+        "Antigravity did not provide a verified image preview."
+    } else {
+        text
+    }
 }
 
 fn output_tail(output: &str) -> String {
