@@ -206,7 +206,7 @@ pub struct WorkflowSetup {
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_steps: BTreeMap<String, Vec<WorkflowStep>>,
-    /// Effective outcomes by source step, for the Settings views and trial.
+    // Effective outcomes by source step, for the Settings views and trial.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub routes: BTreeMap<String, Vec<ResolvedWorkflowOutcome>>,

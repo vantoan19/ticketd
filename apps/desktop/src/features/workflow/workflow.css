@@ -1133,7 +1133,8 @@
   margin-inline: auto;
 }
 .wf-named-editor {
-  block-size: var(--wf-editor-height, calc(100dvh - 100px));
+  --wf-editor-height: calc(100dvh - 100px);
+  block-size: var(--wf-editor-height);
   min-block-size: min(66vh, 440px);
 }
 @container cfg-column (width < 680px) {

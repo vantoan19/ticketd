@@ -57,7 +57,7 @@ export function WorkflowStepOwner({
         />
       )}
       <span>{label}</span>
-      {starts && !trial && (
+      {starts && agent && !trial && (
         <span className="wf-graph-starts">
           {starts === "by_itself" ? "Automatic" : "Manual"}
         </span>
