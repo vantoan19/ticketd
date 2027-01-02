@@ -190,13 +190,13 @@ fn access(access: &TemplateAccess) -> StepAccess {
 }
 
 /// A step's Agent as it arrives: reading only, with what the template asks kept on it.
-pub(super) fn arriving(agent: &str, who: &TemplateStepAgent) -> StepWho {
+pub(super) fn arriving(agent: &str, who: &TemplateStepAgent, by_itself: bool) -> StepWho {
     let asks = who.access.as_ref().map_or(StepAccess::Read, access);
     StepWho::Agent {
         agent: agent.to_owned(),
         starts: match who.starts {
-            Some(TemplateStart::Automatic) => StepStarts::ByItself,
-            Some(TemplateStart::Manual) | None => StepStarts::ByHand,
+            Some(TemplateStart::Automatic) if by_itself => StepStarts::ByItself,
+            _ => StepStarts::ByHand,
         },
         access: StepAccess::Read,
         asks_for: (asks != StepAccess::Read).then_some(asks),

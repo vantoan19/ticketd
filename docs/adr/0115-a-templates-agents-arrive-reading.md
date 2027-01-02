@@ -15,9 +15,12 @@ until a person allows it. An Agent that already has the name is used and not
 changed.
 
 One question for each Workflow names who gets which access. Only a person
-answers it, in the app or at a command line. The answer raises each step to what
+answers it, in the app: the command line reads the question and cannot answer,
+because an Agent reaches it and can leave its name out. The answer covers what
+was shown, so it is refused if a step changed since. It raises each step to what
 it asks for and switches on, for this computer, the steps that start by
-themselves. It can be taken back.
+themselves. It can be taken back. While it stands, the template's Undo is
+refused: the Workflow has changed.
 
 The services a template's Agents use are the ones their instructions and their
 steps name, as whole words in the service's own spelling. Saving writes those

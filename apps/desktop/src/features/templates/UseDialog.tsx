@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Disclosure } from "@/components/ui/disclosure";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
@@ -12,20 +13,17 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useStatusLine } from "@/components/ui/use-status-line";
-import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
-import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
 import type { Project } from "@/lib/api/client";
 import {
   describeFailure,
   type FailureDescription,
 } from "@/lib/api/describe-failure";
-import type { TicketType } from "@/lib/api/ticket-types";
-import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import {
   useWorkflowCounts,
   useWorkflowSetup,
 } from "@/lib/workspace-reads/workflow-setup";
+import { AddsTable } from "./AddsTable";
 import { forgetAdded, rememberAdded } from "./added";
 import {
   templatesClient,
@@ -41,6 +39,7 @@ import {
   renamedField,
 } from "./choice";
 import type { Template } from "./template-file";
+import { TypesTable, type YourType } from "./TypesTable";
 import "./templates.css";
 
 const WORKSPACE = "workspace";
@@ -96,6 +95,7 @@ export function UseDialog({
     };
   }, [template, choice]);
 
+  const open = projects.filter(({ archived }) => !archived);
   const project = projects.find(({ id }) => id === choice.project);
   const where = project?.name ?? "Workspace";
 
@@ -131,8 +131,17 @@ export function UseDialog({
         rememberAdded(template.id, {
           id: used,
           where,
-          workflows: answer.workflows,
+          project: choice.project,
+          workflows: answer.workflows ?? [],
           needs: answer.preview.needs,
+          rows: dialogRows(answer.preview, template),
+          types: [
+            ...answer.preview.added
+              .filter(({ part }) => part === "types")
+              .map(({ name }) => name),
+            ...choice.take,
+          ],
+          taken: choice.take,
         });
       line.show({
         message: used
@@ -157,14 +166,33 @@ export function UseDialog({
   const types = setup.value?.ticket_types ?? [];
   const yours = (preview?.existing ?? [])
     .filter(({ part }) => part === "types")
-    .flatMap(({ name }) => {
+    .flatMap(({ name }): YourType[] => {
       const mine = types.find(
         (type) => type.name.toLowerCase() === name.toLowerCase(),
       );
-      const workflow = template.data.types.find(
+      const theirs = template.data.types.find(
         (type) => type.name.toLowerCase() === name.toLowerCase(),
-      )?.workflow;
-      return mine && workflow ? [{ name, mine, workflow }] : [];
+      );
+      if (!mine || !theirs?.workflow) return [];
+      const current = setup.value?.workflows.find(
+        ({ id }) => id === mine.workflow_id,
+      )?.name;
+      return [
+        {
+          name,
+          mine,
+          workflow: theirs.workflow,
+          current: current ?? "Everyday",
+          count: counts.value?.ticket_types[mine.id] ?? 0,
+          taken: choice.take.includes(name),
+          asks: (preview?.added ?? [])
+            .filter(
+              (entry) =>
+                entry.part === "fields" && theirs.fields.includes(entry.name),
+            )
+            .map((entry) => entry.name),
+        },
+      ];
     });
   const conflicts = preview?.conflicts ?? [];
   const renames = new Set(Object.keys(choice.rename_fields));
@@ -178,9 +206,8 @@ export function UseDialog({
       ),
   );
   const others = conflicts.filter((entry) => entry.part !== "fields");
-  const rows = preview ? dialogRows(preview) : [];
-  const have = [...new Set(rows.flatMap((row) => row.have))];
-  const limits = preview ? cannotWork(preview) : [];
+  const rows = preview ? dialogRows(preview, template) : [];
+  const limit = preview ? cannotWork(preview) : null;
   const waiting = agentNeedsLine(preview?.needs);
   const nothing = preview !== null && preview.added.length === 0;
 
@@ -229,85 +256,64 @@ export function UseDialog({
               });
             }}
           >
-            <SelectTrigger aria-label="Add it to">
+            <SelectTrigger size="sm" aria-label="Add it to">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value={WORKSPACE}>Workspace</SelectItem>
-              {projects
-                .filter(({ archived }) => !archived)
-                .map(({ id, name }) => (
-                  <SelectItem key={id} value={id}>
-                    {name}
-                  </SelectItem>
-                ))}
+              <SelectItem value={WORKSPACE}>
+                <DesktopIcon name="Globe" size={14} />
+                Workspace
+              </SelectItem>
+              {open.map(({ id, name }) => (
+                <SelectItem key={id} value={id}>
+                  <DesktopIcon name="Folder" size={14} />
+                  {name}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
           <p>
             {project
               ? `Its workflows, fields and instructions are for ${project.name} only.`
-              : "For every Project, and tickets without one."}
+              : open.length && open.length <= 3
+                ? `For ${words.format([...open.map(({ name }) => name), "tickets without a Project"])}.`
+                : "For every Project, and tickets without one."}
           </p>
         </div>
 
         {yours.length > 0 && (
           <section className="tpl-use-part">
-            <p className="tpl-use-note">
-              Your{" "}
-              {new Intl.ListFormat("en-US").format(yours.map((t) => t.name))}{" "}
+            <h3>
+              Your {words.format(yours.map((type) => type.name))}{" "}
               {yours.length === 1 ? "stays as it is" : "stay as they are"},
               unless {yours.length === 1 ? "it takes" : "they take"} the new
               workflow.
-            </p>
-            <ul className="tpl-takes">
-              {yours.map(({ name, mine, workflow }) => (
-                <TypeRow
-                  key={name}
-                  type={mine}
-                  count={counts.value?.ticket_types[mine.id] ?? 0}
-                  current={
-                    setup.value?.workflows.find(
-                      ({ id }) => id === mine.workflow_id,
-                    )?.name ?? "Everyday"
-                  }
-                  next={workflow}
-                  taken={choice.take.includes(name)}
-                  asks={
-                    preview?.added
-                      .filter(
-                        (entry) =>
-                          entry.part === "fields" &&
-                          template.data.types
-                            .find((type) => type.name === name)
-                            ?.fields.includes(entry.name),
-                      )
-                      .map((entry) => entry.name) ?? []
-                  }
-                  onTake={(taken) => {
-                    setMoves({});
-                    setChoice({
-                      ...choice,
-                      take: taken
-                        ? [...choice.take, name]
-                        : choice.take.filter((other) => other !== name),
-                    });
-                  }}
-                />
-              ))}
-            </ul>
-            <StatusMappingRows
+            </h3>
+            <TypesTable
+              types={yours}
               mappings={preview?.setup?.mappings ?? []}
               moves={moves}
-              onChange={(key, status) => setMoves({ ...moves, [key]: status })}
+              onTake={(name, taken) => {
+                setMoves({});
+                setChoice({
+                  ...choice,
+                  take: taken
+                    ? [...choice.take, name]
+                    : choice.take.filter((other) => other !== name),
+                });
+              }}
+              onMove={(key, status) => setMoves({ ...moves, [key]: status })}
             />
           </section>
         )}
 
         {fieldRows.map(({ name }) => (
           <section className="tpl-use-part" key={name}>
+            <h3 className="tpl-rename-head">
+              {where} already has a field named {name}
+            </h3>
             <label className="tpl-rename">
-              <strong>There is already a field named {name}</strong>
-              <span>Yours stays. Name the new one</span>
+              <span>{where} keeps its own. Name the new one</span>
               <Input
                 aria-label={`New name for ${name}`}
                 defaultValue={choice.rename_fields[name.toLowerCase()] ?? ""}
@@ -344,103 +350,19 @@ export function UseDialog({
 
         {rows.length > 0 && (
           <section className="tpl-use-part">
-            <p className="tpl-use-note">
-              Adds{" "}
-              {new Intl.ListFormat("en-US").format(
-                rows
-                  .filter(({ count }) => count > 0)
-                  .map(({ label, count }) =>
-                    plural(
-                      count,
-                      label.toLowerCase().replace(/s$/, ""),
-                      label.toLowerCase(),
-                    ),
-                  ),
-              ) || "nothing new"}
-              .{have.length > 0 && ` You have ${words.format(have)}.`}
-            </p>
             <Disclosure label="What it adds">
-              <ul className="tpl-adds">
-                {rows.map((row) => (
-                  <li key={row.part}>
-                    <span aria-hidden="true" />
-                    <span>{row.label}</span>
-                    <span>
-                      {row.added}
-                      {row.yours && <small>{row.yours}</small>}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <AddsTable rows={rows} />
             </Disclosure>
           </section>
         )}
 
         {waiting && <p className="tpl-use-note">{waiting}</p>}
-
-        {limits.length > 0 && (
-          <section className="tpl-use-part">
-            <h3>Can’t work yet</h3>
-            {limits.map((limit) => (
-              <p key={limit} className="tpl-use-note">
-                {limit}
-              </p>
-            ))}
-          </section>
-        )}
-
-        {preview?.notices?.map((notice) => (
-          <p key={notice} className="tpl-use-note">
-            {notice}
-          </p>
-        ))}
+        {limit && <p className="tpl-use-note">{limit}</p>}
         <p className="tpl-use-note">
           It makes no tickets and no Plans. Your own instructions stay as they
           are.
         </p>
       </div>
     </DialogShell>
-  );
-}
-
-function TypeRow({
-  type,
-  count,
-  current,
-  next,
-  taken,
-  asks,
-  onTake,
-}: {
-  type: TicketType;
-  count: number;
-  current: string;
-  next: string;
-  taken: boolean;
-  asks: string[];
-  onTake: (taken: boolean) => void;
-}) {
-  return (
-    <li>
-      <TicketTypeMark type={type} />
-      <span>{plural(count, "ticket")}</span>
-      <Select
-        value={taken ? "new" : "keep"}
-        onValueChange={(value) => onTake(value === "new")}
-      >
-        <SelectTrigger aria-label={`Workflow of ${type.name}`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="keep">{current}, as now</SelectItem>
-          <SelectItem value="new">{next}</SelectItem>
-        </SelectContent>
-      </Select>
-      {taken && asks.length > 0 && (
-        <p>
-          {type.name} also asks for {new Intl.ListFormat("en-US").format(asks)}
-        </p>
-      )}
-    </li>
   );
 }

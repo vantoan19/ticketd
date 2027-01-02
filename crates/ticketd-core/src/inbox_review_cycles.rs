@@ -80,7 +80,9 @@ fn current(connection: &Connection) -> Result<String, Error> {
           AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
-        OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person'))"
+        OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person')
+        -- A blocker that got Done brought it, not the person's own move.
+        OR json_extract(o.workflow_outcome, '$.waited') IS NOT NULL)"
     ))
 }
 

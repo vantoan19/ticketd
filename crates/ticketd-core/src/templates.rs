@@ -40,6 +40,8 @@ pub enum TemplatePart {
     Tags,
     Instructions,
     Agents,
+    // Agents starting by themselves. Left out, every step is started by hand.
+    Automations,
     Examples,
 }
 

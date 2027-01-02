@@ -1,5 +1,5 @@
 //! One question for each Workflow: may its Agents start here. It names who gets which
-//! access, and only a person answers it.
+//! access, and only a person in the app answers it: an Agent reaches the command line too.
 
 use serde::{Deserialize, Serialize};
 
@@ -8,10 +8,11 @@ use crate::{
     write_scope,
 };
 
-use super::{TemplateWriter, refusal};
+use super::refusal;
 
 const ALLOW: &str = "let_agents_start";
 const UNDO: &str = "undo_let_agents_start";
+const CHANGED: &str = "This changed since you looked. Look again.";
 
 // The most one Agent gets in a Workflow.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -32,6 +33,8 @@ pub struct AgentsQuestion {
     pub workflow_id: String,
     pub workflow: String,
     pub agents: Vec<AgentMayDo>,
+    // The steps as they were read. A yes is refused once one of them differs.
+    pub basis: String,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -57,6 +60,16 @@ fn rank(access: StepAccess) -> u8 {
         StepAccess::Check => 1,
         StepAccess::Edit => 2,
     }
+}
+
+/// The command line is reached by Agents, which can leave their name out.
+fn only_the_app(workspace: &Workspace) -> Result<(), Error> {
+    if crate::workflows::outcomes::by_the_app(&workspace.connection)? {
+        return Ok(());
+    }
+    Err(refusal(
+        "Only a person lets an Agent start or go further, in the ticketd app.",
+    ))
 }
 
 /// One line for each Agent and way of starting. What it may do by itself it may do when
@@ -89,6 +102,7 @@ impl Workspace {
             let mut questions = Vec::new();
             for workflow in workspace.workflow_setup()?.workflows {
                 let mut all = Vec::new();
+                let mut steps = Vec::new();
                 let mut waits = false;
                 for step in &workflow.steps {
                     let Some(StepWho::Agent {
@@ -106,6 +120,13 @@ impl Workspace {
                     let by_itself = *starts == StepStarts::ByItself;
                     waits |= asks_for.is_some_and(|asked| rank(asked) > rank(*access))
                         || (by_itself && !on.contains(&step.id));
+                    steps.push((
+                        step.id.clone(),
+                        agent.id.clone(),
+                        *starts,
+                        *access,
+                        *asks_for,
+                    ));
                     all.push(AgentMayDo {
                         agent_id: agent.id.clone(),
                         name: agent.name.clone(),
@@ -118,6 +139,7 @@ impl Workspace {
                         workflow_id: workflow.id,
                         workflow: workflow.name,
                         agents: who_gets_what(all),
+                        basis: serde_json::to_string(&steps)?,
                     });
                 }
             }
@@ -125,20 +147,19 @@ impl Workspace {
         })
     }
 
-    /// A person's yes for these Workflows: each step gets the access it asks for, and
-    /// one that starts by itself is switched on for this computer. Tickets already
-    /// there stay as they are.
+    /// A person's yes to these questions, as they were shown: each step gets the access
+    /// it asks for, and one that starts by itself is switched on for this computer.
+    /// Tickets already there stay as they are. Refused when a question differs by now.
     pub fn let_agents_start(
         &mut self,
         request_id: &str,
-        workflows: &[String],
-        writer: TemplateWriter<'_>,
+        seen: &[AgentsQuestion],
     ) -> Result<AgentsAllowed, Error> {
-        self.check_template_writer(writer)?;
+        only_the_app(self)?;
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }
-        let request = serde_json::to_string(&(ALLOW, workflows))?;
+        let request = serde_json::to_string(&(ALLOW, seen))?;
         self.in_immediate_write(|workspace| {
             if let Some(saved) =
                 write_scope::replay_outcome::<Receipt>(&workspace.connection, request_id, &request)?
@@ -157,16 +178,16 @@ impl Workspace {
             let mut asked = Vec::new();
             let mut changes = Vec::new();
             let mut by_itself = Vec::new();
-            for id in workflows {
+            for one in seen {
+                if !questions.contains(one) {
+                    return Err(refusal(CHANGED));
+                }
                 let workflow: &Workflow = setup
                     .workflows
                     .iter()
-                    .find(|workflow| &workflow.id == id)
-                    .ok_or_else(|| refusal(format!("No Workflow has the ID {id:?}")))?;
-                let Some(question) = questions.iter().find(|one| &one.workflow_id == id) else {
-                    continue;
-                };
-                asked.push(question.clone());
+                    .find(|workflow| workflow.id == one.workflow_id)
+                    .ok_or_else(|| refusal(CHANGED))?;
+                asked.push(one.clone());
                 for step in &workflow.steps {
                     let Some(StepWho::Agent {
                         agent,
@@ -224,13 +245,8 @@ impl Workspace {
     }
 
     /// Takes a yes back: the access and the switches are as they were before it.
-    pub fn undo_let_agents_start(
-        &mut self,
-        request_id: &str,
-        allowed: &str,
-        writer: TemplateWriter<'_>,
-    ) -> Result<(), Error> {
-        self.check_template_writer(writer)?;
+    pub fn undo_let_agents_start(&mut self, request_id: &str, allowed: &str) -> Result<(), Error> {
+        only_the_app(self)?;
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
         }

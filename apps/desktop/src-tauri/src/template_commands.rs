@@ -7,7 +7,7 @@ use std::sync::Arc;
 use tauri::State;
 use ticketd_core::{
     AgentsAllowed, AgentsQuestion, Template, TemplateApply, TemplateChoice, TemplateNeedKind,
-    TemplatePreview, TemplateUndone, TemplateWriter, built_in_templates,
+    TemplatePreview, TemplateUndone, built_in_templates,
 };
 
 use crate::{
@@ -148,17 +148,17 @@ fn agents_questions() -> Result<Vec<AgentsQuestion>, BridgeFailure> {
 #[tauri::command]
 fn let_agents_start(
     request_id: String,
-    workflows: Vec<String>,
+    seen: Vec<AgentsQuestion>,
 ) -> Result<AgentsAllowed, BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| w.let_agents_start(&request_id, &workflows, TemplateWriter::default()))
+        .and_then(|mut w| w.let_agents_start(&request_id, &seen))
         .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
 fn undo_let_agents_start(request_id: String, allowed: String) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| w.undo_let_agents_start(&request_id, &allowed, TemplateWriter::default()))
+        .and_then(|mut w| w.undo_let_agents_start(&request_id, &allowed))
         .map_err(BridgeFailure::from)
 }
 

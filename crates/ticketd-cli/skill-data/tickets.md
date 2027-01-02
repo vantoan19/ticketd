@@ -195,10 +195,9 @@ are unchanged and unused. Agent and Chat commands can preview and leave the
 results for a person to review.
 
 Added Agents can only read and start nothing. `ticketd template questions` says,
-for each Workflow, who would get which access; a person lets them start with
-`ticketd template allow WORKFLOW_ID...` and takes that back with
-`ticketd template disallow ID`. The preview's `needs` lists services that aren't
-connected; `checked: false` means this command could not tell.
+for each Workflow, who would get which access; only a person lets them start, in
+the ticketd app. The preview's `needs` lists services that aren't connected;
+`checked: false` means this command could not tell.
 
 A person can write their setup to a file with `ticketd template save FILE`:
 everything, `--type TYPE` or `--project PROJECT_ID`, with `--name`, `--for` and

@@ -22,6 +22,7 @@ const part = g.enum([
   "tags",
   "instructions",
   "agents",
+  "automations",
   "examples",
 ]);
 
@@ -84,6 +85,7 @@ const questionSchema = g.object({
       by_itself: g.boolean(),
     }),
   ),
+  basis: g.string(),
 });
 export type AgentsQuestion = ValidatedWire<typeof questionSchema, WireQuestion>;
 
@@ -120,9 +122,10 @@ export const templatesClient = {
   async agentsQuestions(): Promise<AgentsQuestion[]> {
     return g.array(questionSchema).parse(await invoke("agents_questions"));
   },
-  async letAgentsStart(requestId: string, workflows: string[]) {
+  /** The questions as they were shown: core refuses one that differs by now. */
+  async letAgentsStart(requestId: string, seen: readonly AgentsQuestion[]) {
     return allowedSchema.parse(
-      await invoke("let_agents_start", { requestId, workflows }),
+      await invoke("let_agents_start", { requestId, seen }),
     );
   },
   async undoLetAgentsStart(requestId: string, allowed: string) {

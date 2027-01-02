@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { Project } from "@/lib/api/client";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
@@ -26,6 +27,7 @@ export function StartPage({
   projects: readonly Project[];
   guide: ReactNode;
 }) {
+  const isMobile = useIsMobile();
   const library = useTemplateLibrary();
   const setup = useWorkflowSetup();
   const settings = useContext(SettingsNavigation);
@@ -58,8 +60,8 @@ export function StartPage({
             size="compact"
             onClick={() => setSkipped(true)}
           >
-            Start without a template
-            <DesktopIcon name="ArrowRight" size={14} />
+            {isMobile ? "Skip" : "Start without a template"}
+            <DesktopIcon name="ArrowRight" data-icon="inline-end" />
           </Button>
         }
       />
@@ -83,12 +85,13 @@ export function StartPage({
               size="compact"
               onClick={() => browse()}
             >
-              <DesktopIcon name="LayoutGrid" size={14} />
-              All templates
+              <DesktopIcon name="LayoutGrid" data-icon="inline-start" />
+              All {templates.length} templates
             </Button>
           </header>
           <div className="tpl-types">
             <SegmentedControl
+              variant="section"
               aria-label="Kind of work"
               value={category}
               onValueChange={setCategory}
@@ -126,11 +129,16 @@ export function StartPage({
                 <Button
                   type="button"
                   variant="outline"
+                  size="compact"
                   onClick={() => browse(template.id)}
                 >
                   See what’s inside
                 </Button>
-                <Button type="button" onClick={() => setUsing(true)}>
+                <Button
+                  type="button"
+                  size="compact"
+                  onClick={() => setUsing(true)}
+                >
                   Use this template
                 </Button>
               </footer>
@@ -147,7 +155,11 @@ export function StartPage({
           without={[]}
           projects={projects}
           onClose={() => setUsing(false)}
-          onAdded={() => setSkipped(true)}
+          onAdded={() => {
+            setSkipped(true);
+            // Its page says what is ready, and asks to let the Agents start.
+            browse(template.id);
+          }}
         />
       )}
     </div>

@@ -1,10 +1,15 @@
 import { useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { agentsRead } from "@/features/agents/reads";
+import {
+  SettingsList,
+  SettingsRow,
+} from "@/features/settings/layout/SettingsList";
+import { SettingsSection } from "@/features/settings/layout/SettingsSection";
 import {
   describeFailure,
   type FailureDescription,
@@ -58,32 +63,36 @@ const REACH: Record<string, string> = {
  */
 export function LetAgentsStartRow({
   workflows,
+  title,
 }: {
   workflows: readonly string[];
+  /** The heading above the row, where it stands in a section of its own. */
+  title?: string;
 }) {
   const [asking, setAsking] = useState(false);
   const questions = useAgentsQuestions();
   const waits = questions.value?.some(({ workflow_id }) =>
     workflows.includes(workflow_id),
   );
+  const list = (
+    <SettingsList>
+      <SettingsRow
+        leading={<DesktopIcon name="Zap" />}
+        title="Let the Agents start"
+        description="So far they can only read, and none starts by itself."
+        openText="Switch on…"
+        onOpen={() => setAsking(true)}
+      />
+    </SettingsList>
+  );
   return (
     <>
-      {waits && (
-        <div className="tpl-need">
-          <p>
-            <b>Let the Agents start</b> So far they can only read, and none
-            starts by itself.
-          </p>
-          <Button
-            type="button"
-            size="compact"
-            variant="outline"
-            onClick={() => setAsking(true)}
-          >
-            Switch on…
-          </Button>
-        </div>
-      )}
+      {waits &&
+        (title ? (
+          <SettingsSection title={title}>{list}</SettingsSection>
+        ) : (
+          list
+        ))}
       {asking && (
         <LetAgentsStart
           workflows={workflows}
@@ -135,15 +144,14 @@ export function LetAgentsStart({
     if (busy || !chosen.length) return;
     setBusy(true);
     setFailure(null);
-    const ids = chosen.map(({ workflow_id }) => workflow_id);
     // A retry after an uncertain bridge failure replays the same request.
-    const key = JSON.stringify(ids);
+    const key = JSON.stringify(chosen);
     if (request.current?.key !== key)
       request.current = { id: crypto.randomUUID(), key };
     try {
       const allowed = await templatesClient.letAgentsStart(
         request.current.id,
-        ids,
+        chosen,
       );
       void wrote();
       line.show({
@@ -159,6 +167,9 @@ export function LetAgentsStart({
       onClose();
     } catch (reason) {
       setFailure(describeFailure(reason, "let the Agents start"));
+      // A refusal can mean the question changed: read it again and show it.
+      request.current = null;
+      void wrote();
     } finally {
       setBusy(false);
     }

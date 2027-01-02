@@ -363,7 +363,7 @@ fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
 }
 
 #[test]
-fn only_a_person_lets_a_templates_agents_start() {
+fn the_command_line_reads_who_waits_and_cannot_say_yes() {
     let directory = tempfile::tempdir().unwrap();
     let workspace_path = directory.path().join("workspace.sqlite3");
     let workspace = Workspace::open(&workspace_path).unwrap();
@@ -420,37 +420,16 @@ fn only_a_person_lets_a_templates_agents_start() {
     assert_eq!(asked[0]["agents"][0]["name"], "Folio");
     assert_eq!(asked[0]["agents"][0]["access"], "edit");
 
+    // Saying yes is the app's: an Agent reaches the command line too.
     let before = workspace.change_token().unwrap();
-    for origin in [
-        None,
-        Some(CHAT_ID_VARIABLE),
-        Some(AUTOMATION_RUN_ID_VARIABLE),
-    ] {
-        let mut command = cli(&workspace_path);
-        command.args(["template", "allow", flow]);
-        if let Some(variable) = origin {
-            command.env(variable, "synthetic");
-        } else {
-            command.args(["--agent", "Agent"]);
-        }
-        let result = command.output().unwrap();
-        assert_eq!(result.status.code(), Some(1));
-        assert!(String::from_utf8_lossy(&result.stderr).contains("A person"));
+    for command in ["allow", "disallow"] {
+        let result = cli(&workspace_path)
+            .args(["template", command, flow])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("unrecognized subcommand"));
     }
     assert_eq!(workspace.change_token().unwrap(), before);
-
-    let allowed = success(
-        cli(&workspace_path)
-            .args(["template", "allow", flow])
-            .output()
-            .unwrap(),
-    );
-    assert!(workspace.step_automations().unwrap()[0].on);
-    success(
-        cli(&workspace_path)
-            .args(["template", "disallow", allowed["id"].as_str().unwrap()])
-            .output()
-            .unwrap(),
-    );
     assert!(!workspace.step_automations().unwrap()[0].on);
 }

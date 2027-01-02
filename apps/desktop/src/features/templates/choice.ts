@@ -1,5 +1,5 @@
 import type { TemplateChoice, TemplatePart, TemplatePreview } from "./api";
-import type { Template } from "./template-file";
+import { automationsOf, type Template } from "./template-file";
 
 export const emptyChoice = (
   without: readonly TemplatePart[] = [],
@@ -25,32 +25,68 @@ export const PARTS: { part: TemplatePart; label: string }[] = [
   { part: "tags", label: "Tags" },
   { part: "instructions", label: "Instructions" },
   { part: "agents", label: "Agents" },
+  { part: "automations", label: "Automations" },
 ];
 
+export type DialogRow = {
+  part: TemplatePart;
+  label: string;
+  added: string;
+  /** What you have already, and what will not work: a few plain words each. */
+  notes: string[];
+};
+
 /** For each part: what is new, and what has a name already used here. */
-export function dialogRows(preview: TemplatePreview) {
-  return PARTS.flatMap(({ part, label }) => {
+export function dialogRows(preview: TemplatePreview, template: Template) {
+  const types = template.data.types.map(({ name }) => name);
+  return PARTS.flatMap(({ part, label }): DialogRow[] => {
     // A type that takes a Workflow is both: it is listed as one you have.
     const yours = names(preview.existing, part);
-    const added = names(preview.added, part).filter(
+    let added = names(preview.added, part).filter(
       (name) => !yours.includes(name),
     );
-    if (!added.length && !yours.length) return [];
-    return [
-      {
-        part,
-        label,
-        // An Agent arrives reading only, so its row says so.
-        added:
-          part === "agents" && added.length
-            ? `${words.format(added)}, read-only`
-            : words.format(added),
-        yours: yours.length ? `You have ${words.format(yours)}` : "",
-        have: yours,
-        count: added.length,
-      },
+    // A note for every type is said once, not as a second list of types.
+    if (part === "instructions") {
+      const each = added.filter((name) => types.includes(name));
+      if (each.length > 2)
+        added = [
+          ...added.filter((name) => !types.includes(name)),
+          "one for each type",
+        ];
+    }
+    const notes = [
+      ...(yours.length ? [`You have ${words.format(yours)}`] : []),
+      ...limitNotes(preview, part),
     ];
+    if (part === "automations") {
+      const starts = automationRows(preview, template);
+      return starts
+        ? [{ part, label, added: `${starts}, all switched off`, notes: [] }]
+        : [];
+    }
+    if (!added.length && !notes.length) return [];
+    // An Agent arrives reading only, so its row says so.
+    const listed =
+      part === "agents" && added.length
+        ? `${words.format(added)}, read-only`
+        : words.format(added);
+    return [{ part, label, added: listed, notes }];
   });
+}
+
+/** The steps that will be able to start an Agent by themselves. */
+function automationRows(preview: TemplatePreview, template: Template) {
+  const out = preview.omitted ?? [];
+  if (
+    (["automations", "agents", "workflows"] as const).some((part) =>
+      out.includes(part),
+    )
+  )
+    return 0;
+  const flows = names(preview.added, "workflows");
+  return automationsOf(template.data).filter(({ workflow }) =>
+    flows.includes(workflow),
+  ).length;
 }
 
 /** The one line for the Agents that can't work yet; null when all of them can. */
@@ -73,18 +109,29 @@ const APPS: Record<string, string> = {
 
 export const appName = (key: string) => APPS[key] ?? key;
 
-/** What the template holds that will not work here, in core's words. */
-export function cannotWork(preview: TemplatePreview) {
-  // One line for each reason: a reason can hold for every Step of a Workflow.
-  const reasons = new Map<string, Set<string>>();
-  for (const { name, detail } of preview.unavailable) {
-    const reason = typeof detail === "string" ? detail : "Can’t be added";
-    reasons.set(reason, (reasons.get(reason) ?? new Set()).add(name));
+/** What will not work in one part, said in its row. */
+function limitNotes(preview: TemplatePreview, part: TemplatePart) {
+  const limited = names(preview.unavailable, part);
+  if (!limited.length) return [];
+  if (part === "workflows") return ["Step descriptions aren’t added yet."];
+  if (part === "types") return ["The new ones follow Everyday."];
+  if (part === "fields") return ["Your types keep their own fields."];
+  if (part === "instructions") {
+    const kept = names(preview.existing, "types");
+    return kept.length
+      ? [
+          `Your ${words.format(kept)} ${kept.length === 1 ? "keeps its" : "keep their"} own text.`,
+        ]
+      : ["Some aren’t attached to a type."];
   }
-  const rest = [...reasons].map(([reason, who]) =>
-    who.size > 3 ? reason : `${words.format(who)}: ${reason}`,
-  );
-  return rest;
+  return [];
+}
+
+/** The one line for what stays empty; core's words are for the command line. */
+export function cannotWork(preview: TemplatePreview) {
+  return preview.unavailable.some(({ part }) => part === "agents")
+    ? "Agents are left out, so their steps have nobody."
+    : null;
 }
 
 /** The template's field that a conflict is about, by the name shown for it. */

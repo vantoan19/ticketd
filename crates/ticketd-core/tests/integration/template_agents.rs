@@ -5,9 +5,9 @@
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentChanges, AgentsQuestion, StepAccess, StepStarts, StepWho, Template, TemplateApply,
-    TemplateChoice, TemplateFrom, TemplateNeedKind, TemplatePreview, TemplateSource,
-    TemplateWriter, TicketPatch, UsedTemplate, Workflow, Workspace,
+    AgentChanges, AgentsQuestion, SetupChange, SetupRequest, StepAccess, StepEntries, StepStarts,
+    StepWho, Template, TemplateApply, TemplateChoice, TemplateFrom, TemplateNeedKind, TemplatePart,
+    TemplatePreview, TemplateSource, TicketPatch, UsedTemplate, Workflow, Workspace,
 };
 
 const LATER: &str = "2999-01-01T00:00:00.000Z";
@@ -258,6 +258,25 @@ fn agents_arrive_reading_with_every_start_off_and_nobody_starts() {
 }
 
 #[test]
+fn without_automations_every_step_is_started_by_hand() {
+    let mut desk = desk();
+    let choice = TemplateChoice {
+        without: [TemplatePart::Automations].into(),
+        ..Default::default()
+    };
+    add(&mut desk.workspace, &template(), &choice);
+    assert_eq!(
+        who(&bug_fixing(&desk.workspace), "Fixing"),
+        (StepStarts::ByHand, StepAccess::Read, Some(StepAccess::Edit))
+    );
+    assert!(
+        question(&desk.workspace)
+            .iter()
+            .all(|(_, agents)| { agents.iter().all(|(_, _, by_itself)| !by_itself) })
+    );
+}
+
+#[test]
 fn an_agent_of_yours_with_the_name_is_used_and_stays_as_it_is() {
     let mut desk = desk();
     let workspace = &mut desk.workspace;
@@ -309,6 +328,13 @@ fn question(workspace: &Workspace) -> Asked {
         .collect()
 }
 
+/// The questions about these Workflows, as a screen would show them.
+fn asked(workspace: &Workspace, workflows: &[String]) -> Vec<AgentsQuestion> {
+    let mut questions = workspace.agents_questions().unwrap();
+    questions.retain(|one| workflows.contains(&one.workflow_id));
+    questions
+}
+
 #[test]
 fn one_yes_for_a_workflow_gives_the_access_and_the_switch_and_can_be_taken_back() {
     let mut desk = desk();
@@ -324,45 +350,36 @@ fn one_yes_for_a_workflow_gives_the_access_and_the_switch_and_can_be_taken_back(
         )]
     );
 
-    // An Agent's Chat or run never answers.
-    let flows = used.workflows;
-    for writer in [
-        TemplateWriter {
-            agent: Some("codex"),
-            ..Default::default()
-        },
-        TemplateWriter {
-            chat: Some("chat"),
-            ..Default::default()
-        },
-        TemplateWriter {
-            run: Some("run"),
-            ..Default::default()
-        },
-    ] {
-        assert!(
-            desk.workspace
-                .let_agents_start("no", &flows, writer)
-                .unwrap_err()
-                .to_string()
-                .contains("A person")
-        );
-    }
-    assert!(switched_on(&desk.workspace).is_empty());
-
-    // A person answers, also at a command line.
+    // The command line is where an Agent works too, whatever it calls itself.
+    let seen = asked(&desk.workspace, &used.workflows);
     let mut terminal = Workspace::open(&desk.path).unwrap();
     terminal.act_from_command_line().unwrap();
-    let allowed = terminal
-        .let_agents_start("yes", &flows, TemplateWriter::default())
-        .unwrap();
-    assert_eq!(
+    let before = terminal.change_token().unwrap();
+    assert!(
         terminal
-            .let_agents_start("yes", &flows, TemplateWriter::default())
-            .unwrap(),
+            .let_agents_start("no", &seen)
+            .unwrap_err()
+            .to_string()
+            .contains("in the ticketd app")
+    );
+    assert_eq!(terminal.change_token().unwrap(), before);
+    assert!(switched_on(&desk.workspace).is_empty());
+
+    let allowed = desk.workspace.let_agents_start("yes", &seen).unwrap();
+    assert_eq!(
+        desk.workspace.let_agents_start("yes", &seen).unwrap(),
         allowed
     );
-    let flow = bug_fixing(&terminal);
+    let before = terminal.change_token().unwrap();
+    assert!(
+        terminal
+            .undo_let_agents_start("back", &allowed.id)
+            .unwrap_err()
+            .to_string()
+            .contains("in the ticketd app")
+    );
+    assert_eq!(terminal.change_token().unwrap(), before);
+    let flow = bug_fixing(&desk.workspace);
     assert_eq!(
         who(&flow, "Fixing"),
         (StepStarts::ByItself, StepAccess::Edit, None)
@@ -371,25 +388,81 @@ fn one_yes_for_a_workflow_gives_the_access_and_the_switch_and_can_be_taken_back(
         who(&flow, "Checking"),
         (StepStarts::ByHand, StepAccess::Check, None)
     );
-    assert_eq!(switched_on(&terminal), ["Fixing"]);
-    assert!(question(&terminal).is_empty());
+    assert_eq!(switched_on(&desk.workspace), ["Fixing"]);
+    assert!(question(&desk.workspace).is_empty());
 
-    terminal
-        .undo_let_agents_start("back", &allowed.id, TemplateWriter::default())
+    // The yes changed the Workflow, so the template stays until the yes is taken back.
+    let id = used.id.unwrap();
+    let refused = desk.workspace.undo_template("early", &id).unwrap_err();
+    assert!(
+        refused.to_string().contains("Bug Fixing changed"),
+        "{refused}"
+    );
+    assert_eq!(desk.workspace.agents().unwrap().len(), 2);
+    assert_eq!(switched_on(&desk.workspace), ["Fixing"]);
+
+    desk.workspace
+        .undo_let_agents_start("back", &allowed.id)
         .unwrap();
-    assert!(switched_on(&terminal).is_empty());
+    assert!(switched_on(&desk.workspace).is_empty());
     assert_eq!(
-        who(&bug_fixing(&terminal), "Fixing"),
+        who(&bug_fixing(&desk.workspace), "Fixing"),
         (
             StepStarts::ByItself,
             StepAccess::Read,
             Some(StepAccess::Edit)
         )
     );
-    desk.workspace
-        .undo_template("undo", used.id.as_deref().unwrap())
-        .unwrap();
+    desk.workspace.undo_template("undo", &id).unwrap();
     assert!(desk.workspace.agents().unwrap().is_empty());
+}
+
+#[test]
+fn a_yes_to_a_question_that_changed_is_refused() {
+    let mut desk = desk();
+    let used = add(&mut desk.workspace, &template(), &TemplateChoice::default());
+    let seen = asked(&desk.workspace, &used.workflows);
+    // While the question is open, a step asks for more than it showed.
+    let flow = bug_fixing(&desk.workspace);
+    let step = step_id(&flow, "Checking");
+    let agent = desk.workspace.find_agent("iris").unwrap().id;
+    desk.workspace
+        .change_setup(
+            "edited",
+            &SetupRequest {
+                changes: vec![SetupChange::SaveStep {
+                    workflow: flow.id,
+                    id: Some(step),
+                    entries: StepEntries {
+                        who: Some(StepWho::Agent {
+                            agent,
+                            starts: StepStarts::ByHand,
+                            access: StepAccess::Edit,
+                            asks_for: None,
+                        }),
+                        ..Default::default()
+                    },
+                }],
+                basis: None,
+                moves: Default::default(),
+            },
+        )
+        .unwrap();
+    let refused = desk.workspace.let_agents_start("yes", &seen).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("This changed since you looked. Look again."),
+        "{refused}"
+    );
+    assert!(switched_on(&desk.workspace).is_empty());
+    assert_eq!(
+        who(&bug_fixing(&desk.workspace), "Fixing").1,
+        StepAccess::Read
+    );
+    let now = asked(&desk.workspace, &used.workflows);
+    assert_ne!(now, seen);
+    desk.workspace.let_agents_start("again", &now).unwrap();
 }
 
 #[test]
@@ -397,9 +470,8 @@ fn after_the_yes_a_new_arrival_starts() {
     let mut desk = desk();
     let used = add(&mut desk.workspace, &template(), &TemplateChoice::default());
     assert_eq!(arrives(&mut desk.workspace), 0);
-    desk.workspace
-        .let_agents_start("yes", &used.workflows, TemplateWriter::default())
-        .unwrap();
+    let seen = asked(&desk.workspace, &used.workflows);
+    desk.workspace.let_agents_start("yes", &seen).unwrap();
     assert_eq!(arrives(&mut desk.workspace), 1);
 }
 
@@ -442,9 +514,8 @@ fn undo_never_removes_an_agent_that_was_changed_or_has_worked() {
 fn a_saved_template_brings_its_agents_and_services_to_another_workspace() {
     let mut desk = desk();
     let used = add(&mut desk.workspace, &template(), &TemplateChoice::default());
-    desk.workspace
-        .let_agents_start("yes", &used.workflows, TemplateWriter::default())
-        .unwrap();
+    let seen = asked(&desk.workspace, &used.workflows);
+    desk.workspace.let_agents_start("yes", &seen).unwrap();
     let saved = desk
         .workspace
         .template_from(&TemplateFrom {

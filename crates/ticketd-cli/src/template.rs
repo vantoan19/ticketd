@@ -21,6 +21,7 @@ enum Part {
     Tags,
     Instructions,
     Agents,
+    Automations,
     Examples,
 }
 
@@ -33,6 +34,7 @@ impl From<Part> for TemplatePart {
             Part::Tags => Self::Tags,
             Part::Instructions => Self::Instructions,
             Part::Agents => Self::Agents,
+            Part::Automations => Self::Automations,
             Part::Examples => Self::Examples,
         }
     }
@@ -120,25 +122,8 @@ pub(crate) enum Command {
         #[arg(long)]
         request_id: Option<String>,
     },
-    /// Which Agents wait for your yes, Workflow by Workflow
+    /// Which Agents wait for your yes, Workflow by Workflow. You answer in the app
     Questions,
-    /// Let the Agents of these Workflows start here, with the access their steps ask for
-    Allow {
-        /// Workflow IDs, as `questions` and `apply` print them.
-        #[arg(required = true, value_name = "WORKFLOW")]
-        workflows: Vec<String>,
-        /// Repeating the same request returns the saved result.
-        #[arg(long)]
-        request_id: Option<String>,
-    },
-    /// Take back that yes
-    Disallow {
-        /// ID returned by allow.
-        id: String,
-        /// Repeating the same request returns the saved result.
-        #[arg(long)]
-        request_id: Option<String>,
-    },
     /// Take back an applied template whose parts are still unused
     Undo {
         /// ID returned by apply.
@@ -373,29 +358,6 @@ pub(crate) fn run(
             Ok(())
         }
         Command::Questions => output::write_json(output, &open_current()?.agents_questions()?),
-        Command::Allow {
-            workflows,
-            request_id,
-        } => {
-            writer.require_person()?;
-            let mut workspace = open_current()?;
-            workspace.act_from_command_line()?;
-            let id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            let allowed = retry::on_workspace_lock(Some(&id), "let Agents start", || {
-                workspace.let_agents_start(&id, &workflows, writer)
-            })?;
-            output::write_json(output, &allowed)
-        }
-        Command::Disallow { id, request_id } => {
-            writer.require_person()?;
-            let mut workspace = open_current()?;
-            workspace.act_from_command_line()?;
-            let request_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            retry::on_workspace_lock(Some(&request_id), "take back a yes", || {
-                workspace.undo_let_agents_start(&request_id, &id, writer)
-            })?;
-            output::write_json(output, &serde_json::json!({ "undone": id }))
-        }
         Command::Undo { id, request_id } => {
             writer.require_person()?;
             let mut workspace = open_current()?;

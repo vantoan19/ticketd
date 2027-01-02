@@ -267,10 +267,12 @@ impl Planner<'_> {
                         TemplatePerson::Holder => StepWho::Holder,
                         TemplatePerson::Nobody => StepWho::Nobody,
                     }),
-                    Some(TemplateWho::Agent(who)) => self
-                        .agents
-                        .get(&name_key(&who.agent))
-                        .map(|agent| agents::arriving(agent, who)),
+                    Some(TemplateWho::Agent(who)) => {
+                        self.agents.get(&name_key(&who.agent)).map(|agent| {
+                            let by_itself = self.has(TemplatePart::Automations);
+                            agents::arriving(agent, who, by_itself)
+                        })
+                    }
                     None => None,
                 };
                 self.changes.push(SetupChange::SaveStep {

@@ -28,6 +28,7 @@ const questions = [
       { agent_id: "iris", name: "Iris", access: "check", by_itself: true },
       { agent_id: "rae", name: "Rae", access: "edit", by_itself: false },
     ],
+    basis: "build",
   },
   {
     workflow_id: "docs",
@@ -35,6 +36,7 @@ const questions = [
     agents: [
       { agent_id: "tess", name: "Tess", access: "read", by_itself: true },
     ],
+    basis: "docs",
   },
 ];
 
@@ -79,9 +81,45 @@ test("one yes says who gets what and answers only the chosen workflows", async (
   await waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(bridge).toHaveBeenCalledWith("let_agents_start", {
     requestId: expect.any(String),
-    workflows: ["build"],
+    seen: [questions[0]],
   });
   expect(await screen.findByText("Switched on Iris and Rae")).toBeTruthy();
+});
+
+test("a question that changed is read again and shown", async () => {
+  let asked = [questions[0]!];
+  bridge.mockImplementation((command: string) => {
+    if (command !== "let_agents_start")
+      return Promise.resolve(command === "agents_questions" ? asked : []);
+    asked = [
+      {
+        ...questions[0]!,
+        agents: [
+          { agent_id: "iris", name: "Iris", access: "edit", by_itself: true },
+        ],
+        basis: "changed",
+      },
+    ];
+    return Promise.reject({
+      code: "validation",
+      message: "This changed since you looked. Look again.",
+    });
+  });
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <LetAgentsStart onClose={vi.fn()} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+  await screen.findByText(/Iris runs checks/);
+  fireEvent.click(screen.getByRole("button", { name: "Let them start" }));
+
+  expect(
+    await screen.findByText("Iris edits files and runs commands."),
+  ).toBeTruthy();
+  expect(screen.getByText(/This changed since you looked/)).toBeTruthy();
 });
 
 test("a need names the Agents that cannot work until it is there", () => {

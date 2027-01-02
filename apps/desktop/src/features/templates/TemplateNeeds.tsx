@@ -1,11 +1,20 @@
 import { useContext } from "react";
 import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { ConnectorMark } from "@/features/settings/plugins/PluginsPicture";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import type { TemplatePreview } from "./api";
 import { appName } from "./choice";
 import "./templates.css";
 
 const words = new Intl.ListFormat("en");
+
+const SERVICE_IDS: Record<string, string> = {
+  GitHub: "github",
+  Linear: "linear",
+  Notion: "notion",
+  "Jira and Confluence": "atlassian",
+};
 
 /**
  * What the Agents of a template use that isn't ready here, and who can't use
@@ -26,6 +35,11 @@ export function TemplateNeeds({ needs }: { needs: TemplatePreview["needs"] }) {
       : "";
     return (
       <div key={`${kind}:${name}`} className="tpl-need">
+        {kind === "service" ? (
+          <ConnectorMark id={SERVICE_IDS[name] ?? name} />
+        ) : (
+          <DesktopIcon name="Bot" />
+        )}
         <p>
           Works with <b>{shown}</b>, which {state}. {who}Everything else works.
         </p>
