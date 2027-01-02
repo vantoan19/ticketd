@@ -76,10 +76,18 @@ write a link, folder, address or key.
   ],
   "fields": [
     { "name": "Class date", "type": "date" },
-    { "name": "Level", "type": "single", "options": { "Beginners": "green", "Regulars": "purple" } }
+    {
+      "name": "Level",
+      "type": "single",
+      "options": { "Beginners": "green", "Regulars": "purple" }
+    }
   ],
   "instructions": [
-    { "name": "Class", "read_for": "Class", "body": "Keep the evening under two hours." }
+    {
+      "name": "Class",
+      "read_for": "Class",
+      "body": "Keep the evening under two hours."
+    }
   ],
   "agents": [
     {
