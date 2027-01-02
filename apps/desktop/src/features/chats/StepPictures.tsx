@@ -208,7 +208,9 @@ export function StepPictures({
       {turnResult ? (
         <Card variant="summary" asChild>
           <section aria-label="Generated images">
-            <div className="chat-generated-image-strip bg-muted p-4">{strip}</div>
+            <div className="chat-generated-image-strip bg-muted p-4">
+              {strip}
+            </div>
             <div className="p-1">
               <Button
                 type="button"
