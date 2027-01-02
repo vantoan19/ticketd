@@ -752,18 +752,56 @@ pub(crate) fn canonicalize_layout(
     Ok(())
 }
 
+/// Restore the appearance of a name brought back by a synced assignment or group.
+pub(crate) fn ensure_name(connection: &Connection, name: &str) -> Result<(), Error> {
+    if !tags::ensure_name(connection, name)? {
+        return Ok(());
+    }
+    // Template Undo removes the unused local definition, but an unchanged
+    // appearance file is still shared and will not be downloaded again.
+    let id = ticket_tag_groups::id_for_name(name);
+    let content: Option<String> = connection
+        .prepare_cached(
+            "SELECT content FROM sync_files
+             WHERE kind = 'ticket_tag_appearance' AND id = ?1 AND content IS NOT NULL",
+        )?
+        .query_row([&id], |row| row.get(0))
+        .optional()?;
+    if let Some(record) = content.and_then(|content| SyncRecord::parse(&content).ok())
+        && record.kind == SyncKind::TicketTagAppearance
+        && record.id == id
+        && sync_files::text(&record.fields, "name") == Some(name)
+    {
+        apply_appearance(connection, &record)?;
+    }
+    Ok(())
+}
+
+fn apply_appearance(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
+    let field = |name| sync_files::text(&record.fields, name);
+    connection.execute(
+        "UPDATE ticket_tag_definitions SET color = ?2, description = ?3, icon = ?4 WHERE id = ?1
+         AND (color IS NOT ?2 OR description IS NOT ?3 OR icon IS NOT ?4)",
+        params![
+            record.id,
+            field("color").unwrap_or(TicketTagColor::Neutral.as_str()),
+            field("description"),
+            field("icon")
+        ],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn apply(
     connection: &Connection,
     record: &SyncRecord,
 ) -> Result<Vec<MissingTarget>, Error> {
     if record.kind == SyncKind::TicketTagAppearance {
-        let field = |name| sync_files::text(&record.fields, name);
-        tags::ensure_name(connection, field("name").unwrap_or(""))?;
-        connection.execute(
-            "UPDATE ticket_tag_definitions SET color = ?2, description = ?3, icon = ?4 WHERE id = ?1
-             AND (color IS NOT ?2 OR description IS NOT ?3 OR icon IS NOT ?4)",
-            params![record.id, field("color").unwrap_or(TicketTagColor::Neutral.as_str()), field("description"), field("icon")],
+        tags::ensure_name(
+            connection,
+            sync_files::text(&record.fields, "name").unwrap_or(""),
         )?;
+        apply_appearance(connection, record)?;
         return Ok(Vec::new());
     }
 
@@ -853,7 +891,7 @@ pub(crate) fn apply(
         )?;
     }
     for (tag, group) in next.membership {
-        tags::ensure_name(connection, &tag)?;
+        ensure_name(connection, &tag)?;
         connection.execute(
             "UPDATE ticket_tag_definitions SET group_id = ?2 WHERE tag_name = ?1",
             params![tag, group],
@@ -1575,7 +1613,7 @@ pub(crate) fn assignments_with_vocab(
         }
     }
     for tag in &wanted {
-        tags::ensure_name(connection, tag)?;
+        ensure_name(connection, tag)?;
     }
     Ok(wanted)
 }

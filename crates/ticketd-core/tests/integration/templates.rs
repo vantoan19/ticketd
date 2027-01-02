@@ -1195,3 +1195,178 @@ fn a_template_keeps_person_review_distinct_from_the_ticket_holders_step() {
         }
     }
 }
+
+const TAG_ONLY: &str = r#"{
+    "ticketd":"template","format":1,"name":"QA tags","version":1,"author":"A",
+    "tags":[{"name":"quality","color":"green","one_of":"Team"}]
+}"#;
+
+#[test]
+fn an_offline_assignment_brings_back_a_synced_template_tags_appearance_after_undo() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::{TicketTagColor, sync::remote::RemoteKind};
+
+    let mut devices = Devices::with_rollback_journal(&["Author", "Receiver", "Third"]);
+    let author = &mut devices.workspaces[0];
+    let team = author
+        .create_ticket_tag_group("Team", &["release".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let template = Template::read(TAG_ONLY.as_bytes()).unwrap();
+    let id = apply(
+        &mut devices.workspaces[0],
+        &template,
+        &TemplateChoice::default(),
+        "apply",
+    );
+    devices.sync(0);
+    devices.sync(1);
+
+    let receiver = &mut devices.workspaces[1];
+    let ticket = receiver.create_ticket("Check the release offline").unwrap();
+    assert_eq!(
+        receiver.add_tag(&ticket.reference, "quality").unwrap().tags,
+        ["quality"]
+    );
+    devices.workspaces[0].undo_template("undo", &id).unwrap();
+    devices.sync(0);
+    assert!(
+        devices.workspaces[0]
+            .search_tags("quality", 1)
+            .unwrap()
+            .is_empty()
+    );
+    let appearances = |devices: &Devices| {
+        devices
+            .versions()
+            .into_iter()
+            .filter(|(key, _)| key.kind == RemoteKind::TicketTagAppearance)
+            .collect::<Vec<_>>()
+    };
+    let before = appearances(&devices);
+    devices.sync(1);
+
+    for _ in 0..3 {
+        for index in 0..3 {
+            devices.sync(index);
+        }
+    }
+    devices.workspaces[0] = devices.desks.launched_again("Author");
+    devices.sync(0);
+
+    for workspace in &devices.workspaces {
+        let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+        assert!(vocabulary.groups.iter().any(|group| group.id == team.id));
+        let tag = vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == "quality")
+            .unwrap();
+        assert_eq!(tag.color, TicketTagColor::Green);
+        assert_eq!(tag.group_id, None);
+        assert_eq!(tag.usage_count, 1);
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["quality"]
+        );
+        let conflicts = workspace.sync_conflicts().unwrap();
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+    }
+    assert_eq!(appearances(&devices), before);
+}
+
+#[test]
+fn undo_keeps_an_independently_created_tag_and_its_real_color_review() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::{
+        SyncKind, SyncValue, TicketTagColor,
+        sync::{
+            SyncChoice, SyncResolution,
+            remote::{RemoteKey, RemoteKind},
+        },
+    };
+
+    let mut devices = Devices::new(&["Author", "Receiver", "Third"]);
+    let author = &mut devices.workspaces[0];
+    author
+        .create_ticket_tag_group("Team", &["release".into()])
+        .unwrap();
+    let independent = author
+        .create_ticket_tag_group("Independent", &["anchor".into()])
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let receiver = &mut devices.workspaces[1];
+    let owned = receiver
+        .add_ticket_tag_to_group(&independent.id, "quality")
+        .unwrap();
+    receiver
+        .update_ticket_tag_color(&owned.id, TicketTagColor::Purple)
+        .unwrap();
+    let ticket = receiver.create_ticket("Independent work").unwrap();
+    receiver.add_tag(&ticket.reference, "quality").unwrap();
+
+    let template = Template::read(TAG_ONLY.as_bytes()).unwrap();
+    let id = apply(
+        &mut devices.workspaces[0],
+        &template,
+        &TemplateChoice::default(),
+        "apply",
+    );
+    devices.sync(0);
+    devices.workspaces[0].undo_template("undo", &id).unwrap();
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 1);
+
+    let receiver = &mut devices.workspaces[1];
+    let review = receiver
+        .sync_conflict(SyncKind::TicketTagAppearance, &owned.id)
+        .unwrap();
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.field, "color");
+    assert_eq!(field.local, Some(SyncValue::Text("purple".into())));
+    assert_eq!(field.remote, Some(SyncValue::Text("green".into())));
+    receiver
+        .resolve_sync_conflict(
+            SyncKind::TicketTagAppearance,
+            &owned.id,
+            &[SyncResolution {
+                field: field.field.clone(),
+                detected_at: field.detected_at.clone(),
+                choice: SyncChoice::Local,
+            }],
+        )
+        .unwrap();
+    devices.sync(1);
+
+    let appearance = RemoteKey::new(RemoteKind::TicketTagAppearance, &owned.id);
+    let before = devices.versions()[&appearance].clone();
+    for _ in 0..3 {
+        for index in 0..3 {
+            devices.sync(index);
+        }
+    }
+    assert_eq!(devices.versions()[&appearance], before);
+
+    for workspace in &devices.workspaces {
+        let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+        let tag = vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.id == owned.id)
+            .unwrap();
+        assert_eq!(tag.color, TicketTagColor::Purple);
+        assert_eq!(tag.group_id.as_deref(), Some(independent.id.as_str()));
+        assert_eq!(tag.usage_count, 1);
+        assert_eq!(
+            workspace.show_ticket(&ticket.reference).unwrap().tags,
+            ["quality"]
+        );
+        let conflicts = workspace.sync_conflicts().unwrap();
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+    }
+}
