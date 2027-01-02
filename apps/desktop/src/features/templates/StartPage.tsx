@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { PaneHeader } from "@/components/ui/list-header";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useIsMobile } from "@/hooks/use-mobile";
 import type { Project } from "@/lib/api/client";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
@@ -26,6 +27,7 @@ export function StartPage({
   projects: readonly Project[];
   guide: ReactNode;
 }) {
+  const isMobile = useIsMobile();
   const library = useTemplateLibrary();
   const setup = useWorkflowSetup();
   const settings = useContext(SettingsNavigation);
@@ -58,7 +60,7 @@ export function StartPage({
             size="compact"
             onClick={() => setSkipped(true)}
           >
-            Start without a template
+            {isMobile ? "Skip" : "Start without a template"}
             <DesktopIcon name="ArrowRight" data-icon="inline-end" />
           </Button>
         }

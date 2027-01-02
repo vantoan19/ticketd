@@ -34,7 +34,9 @@ export function ExampleDecision({
                   agent={{ id: agent.name, avatar: agent.picture }}
                   size={18}
                 />
-                <span className="font-medium">{agent.name}</span>
+                <span className="text-foreground font-medium">
+                  {agent.name}
+                </span>
               </>
             )}
             <h3 className="ticket-report-state ms-auto">

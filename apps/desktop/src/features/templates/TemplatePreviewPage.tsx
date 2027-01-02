@@ -145,7 +145,7 @@ export function TemplatePreviewPage({
                         value: kind.name,
                         label: kind.name,
                         icon: (
-                          <span aria-hidden="true">
+                          <span aria-hidden="true" className="flex">
                             <TicketTypeMark
                               type={{
                                 id: kind.name,

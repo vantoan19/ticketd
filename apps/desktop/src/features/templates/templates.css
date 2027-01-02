@@ -218,11 +218,15 @@
   display: grid;
   margin: 0px;
   padding: 4px 0px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-card);
-  box-shadow: 0 0 0 1px var(--border);
   font-size: var(--text-ui);
   line-height: var(--text-ui-line);
   list-style: none;
+}
+/* The table keeps the dialog's width under its chevron. */
+.tpl-use-part .ui-disclosure-body {
+  padding-inline-start: 0;
 }
 .tpl-adds > li {
   display: grid;
@@ -419,6 +423,9 @@
 .tpl-ticket-body .ticket-decision-card {
   margin: 1px 1px 2px;
 }
+.tpl-ticket-body .ticket-decision-byline {
+  min-height: 24px;
+}
 .tpl-ask,
 .tpl-says {
   margin: 0px;
@@ -505,6 +512,12 @@
 .cover[data-ctx-target] {
   outline-offset: 4px;
   background: none;
+}
+.cover-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .cover strong {
   font-size: var(--text-row);
@@ -1162,12 +1175,16 @@
 }
 @media (max-width: 479px) {
   .tpl-takes > li:not(.tpl-asks) {
-    grid-template-columns: minmax(0, 2fr) 14px minmax(0, 3fr);
+    grid-template-columns: minmax(0, 1fr) 14px minmax(0, 1.3fr);
     gap: 8px;
   }
   .tpl-takes > li > span {
     flex-wrap: wrap;
     row-gap: 0;
+  }
+  .tpl-takes > li > span > small {
+    flex-basis: 100%;
+    margin-inline-start: 22px;
   }
 }
 .tpl-turn {

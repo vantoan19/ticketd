@@ -48,11 +48,12 @@ export function TypesTable({
   return (
     <ul className="tpl-takes" aria-label="Which workflow your types follow">
       {types.map((type) => {
-        // A mapping key is the workflow's name, then the status it moves from.
+        // A mapping key is the workflow's name in lower case, then the status
+        // it moves from. Two types that take one workflow share its rows.
+        const prefix = `${type.workflow.trim().toLowerCase()}:`;
         const own = type.taken
           ? mappings.filter(
-              ({ key }) =>
-                !placed.has(key) && key.startsWith(`${type.workflow}:`),
+              ({ key }) => !placed.has(key) && key.startsWith(prefix),
             )
           : [];
         own.forEach(({ key }) => placed.add(key));
