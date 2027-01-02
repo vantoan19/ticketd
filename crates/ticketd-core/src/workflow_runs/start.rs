@@ -328,7 +328,7 @@ impl Workspace {
             [],
             |row| row.get(0),
         )?;
-        if !waiting {
+        if !waiting && super::report::stale(&self.connection)?.is_empty() {
             return Ok(0);
         }
         write_scope::run(&self.connection, |scope| {
@@ -365,6 +365,7 @@ impl Workspace {
                     made += 1;
                 }
             }
+            super::report::stop_stale(scope)?;
             scope.execute("UPDATE step_arrivals SET cursor = ?1", [cursor])?;
             Ok(made)
         })

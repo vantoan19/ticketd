@@ -197,3 +197,20 @@ p.plan-details-note {
 [data-plan-details-body] .main-details-row-icon [data-status="Done"] {
   color: var(--icon-positive);
 }
+
+.plan-details-review {
+  padding: 0 16px 4px;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: center;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plan-details-review > small {
+  grid-column: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}

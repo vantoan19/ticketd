@@ -393,6 +393,10 @@ automatic events (renamed, purpose, spec, archived, evidence added or removed); 
 evidence and files; follow its `fetch` command for the full update. Archived Plans
 still accept these writes.
 
+A Plan reviewed once ends with a report: `ticketd plan report PLAN_ID --brief
+TEXT --point "met|asked|proof|T-1 or file:ID" --not-tried TEXT`, given by the
+Agent ticketd started for it. `ticketd plan review PLAN_ID` shows the review.
+
 Plan records never mix with member tickets: a Plan's updates, evidence and files are
 its own, and a member ticket's records are never shown as the Plan's, nor the reverse.
 Record ticket work on the ticket and the run's overall story on the Plan.

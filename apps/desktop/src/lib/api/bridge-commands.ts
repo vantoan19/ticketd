@@ -803,6 +803,8 @@ export type BridgeCommand =
   | "use_another_google_account"
   | "use_sync_uploads_folder"
   | "use_template"
+  | "plan_report_switches"
+  | "switch_plan_report"
   | "whiteboard_trash"
   | "workflow_counts"
   | "workflow_setup"

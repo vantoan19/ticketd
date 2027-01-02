@@ -736,6 +736,7 @@ export function PlanWorkspaceShell({
           kind: "attachment",
           title: attachment.display_name || attachment.original_filename,
           target: { id: attachment.id, initial: attachment },
+          ...(options?.compare && { compare: Date.now() }),
         },
         options,
       );

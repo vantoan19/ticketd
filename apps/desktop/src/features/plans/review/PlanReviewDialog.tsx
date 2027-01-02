@@ -9,6 +9,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { agentsRead } from "@/features/agents/reads";
+import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import type { PlanReview } from "@/lib/api/plan-reviews";
 import { useRead } from "@/lib/workspace-reads";
 import { planReviewRead } from "./reads";
@@ -73,6 +74,7 @@ function ReviewChoice({
   const agentLabel = useId();
   const agents = useRead(agentsRead, null, { active: open }).value ?? [];
   const { change, busy, failure } = useReviewChange(review.plan_id);
+  const catalog = useHarnessCatalog();
   const [once, setOnce] = useState(review.once);
   const [agent, setAgent] = useState(review.agent);
 
@@ -129,11 +131,17 @@ function ReviewChoice({
                   <SelectValue placeholder="Choose an Agent" />
                 </SelectTrigger>
                 <SelectContent>
-                  {agents.map(({ id, name }) => (
-                    <SelectItem key={id} value={id}>
-                      {name}
-                    </SelectItem>
-                  ))}
+                  {agents.map(({ id, name, runs_with }) => {
+                    // An app you drive cannot write a report by itself.
+                    const app = catalog.find((h) => h.id === runs_with.harness);
+                    const driven = app?.unattended === null;
+                    return (
+                      <SelectItem key={id} value={id} disabled={driven}>
+                        {name}
+                        {driven && ` · ${app.name} can’t work alone`}
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
             </div>

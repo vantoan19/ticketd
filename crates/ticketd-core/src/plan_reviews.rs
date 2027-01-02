@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::workflow_runs::{ReportWriting, is_newer, linked_items};
+use crate::workflow_runs::{ReportRun, ReportWriting, is_newer, linked_items};
 use crate::workflows::check_counts::passed_check_counts;
 use crate::workflows::outcomes::{self, OutcomeWay};
 use crate::{Error, Status, StatusChoice, StepWho, Ticket, Workspace, plans, read_scope};
@@ -133,6 +133,10 @@ pub struct ReportPoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub ticket: Option<String>,
+    /// The File that shows it, of a ticket of the Plan or of the Plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub file: Option<String>,
 }
 
 /// What a report holds beside its words.
@@ -209,6 +213,8 @@ pub struct PlanReport {
     pub version: Vec<String>,
     /// It saw the tickets as they are now. Only such a report can be accepted.
     pub current: bool,
+    /// Work was linked that it did not see.
+    pub newer_work: bool,
     pub points: Vec<ReportPoint>,
     pub not_tried: Vec<String>,
     /// The request this report answers first.
@@ -322,6 +328,15 @@ impl Workspace {
                     {
                         return Err(refused("that Agent is unavailable"));
                     }
+                    if once
+                        && let Some(agent) = &agent
+                        && let Some(name) = crate::workflow_runs::needs_driving(connection, agent)?
+                    {
+                        return Err(refused(&format!(
+                            "{name} runs with an app you drive, which can't write a report \
+                             alone. Choose another Agent"
+                        )));
+                    }
                     Fact::Choice { once, agent }
                 }
                 PlanReviewChange::Accept { report } => {
@@ -368,6 +383,20 @@ impl Workspace {
                 }
             };
             insert(&workspace.connection, &id, plan, &fact)?;
+            // The Plan's worktree is tidied some days after you accept; Undo keeps it.
+            match &fact {
+                Fact::Accepted { .. } => {
+                    workspace.record_plan_report_accepted(plan, chrono::Utc::now())?;
+                }
+                Fact::Undone { fact }
+                    if facts.iter().any(|stored| {
+                        &stored.id == fact && matches!(stored.fact, Fact::Accepted { .. })
+                    }) =>
+                {
+                    workspace.forget_plan_report_accepted(plan)?;
+                }
+                _ => {}
+            }
             if let Some(once) = match &fact {
                 Fact::Choice { once, .. } => Some(*once),
                 Fact::Undone { .. } => Some(reviewed_once(&workspace.connection, plan)?),
@@ -402,9 +431,20 @@ impl Workspace {
             plans::ensure_active(&workspace.connection, plan)?;
             ensure_report_due(&workspace.connection, plan)?;
             let members = members(&workspace.connection, plan)?;
-            check_points(&workspace.connection, &members, &proof.points)?;
-            let version = version(&workspace.connection, &members)?;
-            let tickets = members.into_iter().map(|(_, seen)| seen).collect();
+            check_points(&workspace.connection, plan, &members, &proof.points)?;
+            // A started Agent reports on what its folder was made from.
+            let (tickets, version) = match run.as_ref().map(ReportRun::looked_at).transpose()? {
+                Some(Some((tickets, version))) => {
+                    if !saw(&tickets, &members) {
+                        return Err(refused("the Plan's tickets changed since you started"));
+                    }
+                    (tickets, version)
+                }
+                _ => {
+                    let version = version(&workspace.connection, &members)?;
+                    (members.into_iter().map(|(_, seen)| seen).collect(), version)
+                }
+            };
             let agent = run.as_ref().map(|run| run.agent_name.as_str()).or(agent);
             let update = workspace.add_plan_update(plan, brief, agent, None, None)?;
             let fact = Fact::Report {
@@ -498,6 +538,16 @@ pub(crate) fn ticket_list(connection: &Connection, plan: &str) -> Result<String,
     Ok(seen.join(" "))
 }
 
+/// The tickets and linked work a report written now would be about.
+pub(crate) fn looked_at(
+    connection: &Connection,
+    plan: &str,
+) -> Result<(Vec<SeenTicket>, Vec<String>), Error> {
+    let members = members(connection, plan)?;
+    let version = version(connection, &members)?;
+    Ok((members.into_iter().map(|(_, seen)| seen).collect(), version))
+}
+
 /// Whether a report already counts for the Plan as it is.
 pub(crate) fn reported(connection: &Connection, plan: &str) -> Result<bool, Error> {
     let facts = facts(connection, plan)?;
@@ -508,12 +558,20 @@ pub(crate) fn reported(connection: &Connection, plan: &str) -> Result<bool, Erro
 /// A failed or outdated check never stands in a report as passed.
 fn check_points(
     connection: &Connection,
+    plan: &str,
     members: &[(Ticket, SeenTicket)],
     points: &[ReportPoint],
 ) -> Result<(), Error> {
     for point in points {
         if point.asked.trim().is_empty() {
             return Err(refused("a point of the report has no words"));
+        }
+        if let Some(file) = &point.file
+            && !plan_holds_file(connection, plan, file)?
+        {
+            return Err(refused(&format!(
+                "the File {file} is not linked in this Plan or to one of its tickets"
+            )));
         }
         let Some(reference) = &point.ticket else {
             continue;
@@ -533,6 +591,18 @@ fn check_points(
         }
     }
     Ok(())
+}
+
+fn plan_holds_file(connection: &Connection, plan: &str, file: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(
+                 SELECT 1 FROM plan_attachments WHERE plan_id = ?1 AND attachment_id = ?2
+                 UNION ALL
+                 SELECT 1 FROM ticket_attachments a JOIN tickets t ON t.id = a.ticket_id
+                  WHERE t.plan_id = ?1 AND t.trashed = 0 AND a.attachment_id = ?2)",
+        )?
+        .query_row([plan, file], |row| row.get(0))?)
 }
 
 fn refused(message: &str) -> Error {
@@ -894,6 +964,7 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
     let mut changed = None;
     let mut request = newest_request(&facts);
     if let Some(found) = newest_report(&facts) {
+        let linked_now = version(connection, &members)?;
         let before = &facts[..found.at];
         let since = before
             .iter()
@@ -917,6 +988,7 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
                 tickets: found.tickets.to_vec(),
                 version: found.version.to_vec(),
                 current: saw(found.tickets, &members),
+                newer_work: linked_now.iter().any(|item| is_newer(found.version, item)),
                 points: found.points.to_vec(),
                 not_tried: found.not_tried.to_vec(),
                 asked: newest_request(&before[since..]),
