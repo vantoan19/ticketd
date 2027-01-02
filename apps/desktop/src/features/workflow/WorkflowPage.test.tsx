@@ -2140,7 +2140,8 @@ test("a Project’s first shared step edit copies the workflow and edits it in o
   ).toBeTruthy();
   await user.keyboard("{Escape}");
 
-  await user.click(screen.getByRole("button", { name: "Add step" }));
+  await user.click(screen.getByRole("button", { name: "More for Bug Fixing" }));
+  await user.click(screen.getByRole("menuitem", { name: "Add a step" }));
   const add = screen.getByRole("dialog", { name: "Add step" });
   await user.type(
     within(add).getByRole("textbox", { name: "Name" }),

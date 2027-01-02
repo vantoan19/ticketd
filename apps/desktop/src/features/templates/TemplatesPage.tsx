@@ -10,7 +10,7 @@ import { useBuilder } from "./builder/useBuilder";
 import { CompareDialog } from "./CompareDialog";
 import { useTemplateLibrary } from "./api";
 import { RouteArt } from "./RouteArt";
-import { CATEGORIES, type Template } from "./template-file";
+import { categoriesOf, type Template } from "./template-file";
 import { TemplatePreviewPage } from "./TemplatePreviewPage";
 import "./templates.css";
 import { useYours, YOURS } from "./YoursLibrary";
@@ -88,7 +88,7 @@ export function TemplatesPage({
               onValueChange={setCategory}
               options={[
                 { value: ALL, label: ALL },
-                ...CATEGORIES,
+                ...categoriesOf(templates),
                 { value: YOURS, label: "Yours" },
               ]}
             />

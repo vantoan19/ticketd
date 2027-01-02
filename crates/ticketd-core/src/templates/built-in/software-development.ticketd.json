@@ -1,0 +1,911 @@
+{
+ "ticketd": "template",
+ "format": 1,
+ "name": "Software Development",
+ "version": 1,
+ "author": "ticketd",
+ "for": "Design, build, test and fix software, frontend and backend.",
+ "types": [
+  {
+   "name": "Bug",
+   "about": "Something that worked and now doesn’t.",
+   "icon": "bug",
+   "color": "red",
+   "workflow": "Bug Fixing",
+   "agent": "Folio",
+   "fields": [
+    "Severity",
+    "Priority",
+    "Browser or device"
+   ],
+   "starting_description": "## What happened\n\n## Steps to see it\n\n## What should happen\n\n## Done when\n- [ ] The original steps work on the fixed build"
+  },
+  {
+   "name": "Feature",
+   "about": "Something new, or a change to how it works.",
+   "icon": "sparkles",
+   "color": "purple",
+   "workflow": "Development",
+   "agent": "Folio",
+   "fields": [
+    "Priority",
+    "Area"
+   ],
+   "starting_description": "## What it should do\n\n## Who it is for\n\n## Done when\n- [ ] The main path works from start to end"
+  },
+  {
+   "name": "Screen",
+   "about": "A screen or part of one to build from a design.",
+   "icon": "layout",
+   "color": "teal",
+   "workflow": "Interface Build",
+   "agent": "Folio",
+   "fields": [
+    "Design",
+    "Priority"
+   ],
+   "starting_description": "## What to build\n\n## States it needs\n- Empty\n- Loading\n- Error\n\n## Done when\n- [ ] It matches the design, wide and narrow\n- [ ] It works with the keyboard alone\n"
+  },
+  {
+   "name": "Task",
+   "about": "A piece of work with a result you can check.",
+   "icon": "square_check",
+   "color": "teal",
+   "workflow": "Development",
+   "agent": "Folio",
+   "fields": [
+    "Priority"
+   ],
+   "starting_description": "## What to do\n\n## Done when\n- [ ] The change works where people use it"
+  },
+  {
+   "name": "QA",
+   "about": "Try a build and report what fails.",
+   "icon": "clipboard_check",
+   "color": "green",
+   "workflow": "Quality Assurance",
+   "agent": "Pip",
+   "fields": [
+    "Build",
+    "Risk",
+    "Browser or device"
+   ],
+   "starting_description": "## What to try\n1. \n\n## What should happen\n"
+  },
+  {
+   "name": "Design",
+   "about": "A screen or interaction for someone to accept.",
+   "icon": "pen_tool",
+   "color": "orange",
+   "workflow": "Design",
+   "agent": "Rae",
+   "fields": [
+    "Area"
+   ],
+   "starting_description": "## What it should let people do\n\n## Where it appears\n\n## Done when\n- [ ] The main path is drawn, wide and narrow"
+  }
+ ],
+ "workflows": [
+  {
+   "name": "Bug Fixing",
+   "about": "Reproduce, fix, an Agent checks, you decide.",
+   "steps": [
+    {
+     "name": "Needs triage",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Check the report and look for related tickets.",
+     "who": {
+      "agent": "Tess",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Find related work and clarify the expected outcome before anyone starts."
+     },
+     "on": {
+      "Confirmed": "Reproducing"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     },
+     "end": {
+      "Already reported": "Duplicate"
+     }
+    },
+    {
+     "name": "Reproducing",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "See the Bug happen on the reported build.",
+     "who": {
+      "agent": "Folio",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Reproduce this Bug on the reported build. Write the smallest test that fails because of it, and leave the fix for the next step."
+     },
+     "on": {
+      "Reproduced": "Ready for Agent"
+     },
+     "pause": {
+      "Cannot reproduce": "Needs info"
+     }
+    },
+    {
+     "name": "Ready for Agent",
+     "kind": "Todo",
+     "color": "neutral",
+     "about": "Clear enough for an Agent to pick up.",
+     "who": {
+      "agent": "Folio",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Fix the cause, not the symptom. Add a regression test for the reported steps and attach the checks."
+     },
+     "on": {
+      "Picked up": "Fixing"
+     }
+    },
+    {
+     "name": "Fixing",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The fix and its regression test are being written.",
+     "who": "holder",
+     "on": {
+      "Submitted": "Needs Agent review"
+     }
+    },
+    {
+     "name": "Needs Agent review",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "Another Agent checks the fix.",
+     "who": {
+      "agent": "Iris",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Compare the change with the report. See the regression test fail without the fix. If anything you found would stop you accepting it, choose Changes requested."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs human review"
+     },
+     "back": {
+      "Changes requested": "Ready for Agent"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs human review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Look at the evidence and decide.",
+     "who": "you",
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Ready for Agent"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Accepted. Its history and evidence stay here.",
+     "who": "nobody"
+    }
+   ]
+  },
+  {
+   "name": "Development",
+   "about": "Triage, build, an Agent checks, you decide.",
+   "steps": [
+    {
+     "name": "Backlog",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Not chosen yet.",
+     "who": "you",
+     "on": {
+      "Sent to triage": "Needs triage"
+     }
+    },
+    {
+     "name": "Needs triage",
+     "kind": "Todo",
+     "color": "neutral",
+     "about": "Check the request and look for related tickets.",
+     "who": {
+      "agent": "Tess",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Find related work and clarify the expected outcome before anyone starts."
+     },
+     "on": {
+      "Confirmed": "Ready for Agent"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     },
+     "end": {
+      "Already requested": "Duplicate"
+     }
+    },
+    {
+     "name": "Ready for Agent",
+     "kind": "Todo",
+     "color": "neutral",
+     "about": "Clear enough for an Agent to pick up.",
+     "who": {
+      "agent": "Folio",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Confirm the expected behavior. Change the code and its test together, and attach the checks before review."
+     },
+     "on": {
+      "Picked up": "In progress"
+     }
+    },
+    {
+     "name": "In progress",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The change and its checks are being written.",
+     "who": "holder",
+     "on": {
+      "Submitted": "Needs Agent review"
+     }
+    },
+    {
+     "name": "Needs Agent review",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not write the change checks it.",
+     "who": {
+      "agent": "Iris",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Check each acceptance criterion on the delivered commit. Try the main path and one edge case."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs human review"
+     },
+     "back": {
+      "Changes requested": "Ready for Agent"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs human review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Look at the evidence and decide.",
+     "who": "you",
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Ready for Agent"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Accepted. Its history and evidence stay here.",
+     "who": "nobody"
+    }
+   ]
+  },
+  {
+   "name": "Interface Build",
+   "about": "Build from the design, an Agent checks the screen, you decide.",
+   "steps": [
+    {
+     "name": "Ready to build",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "The design and what to build are on the ticket.",
+     "who": {
+      "agent": "Folio",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Read the design first. If a state or a width is not drawn, ask. Then build with the parts the app already has."
+     },
+     "on": {
+      "Picked up": "Building"
+     }
+    },
+    {
+     "name": "Building",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The interface and its tests are being written.",
+     "who": "holder",
+     "on": {
+      "Submitted": "Checking the screen"
+     }
+    },
+    {
+     "name": "Checking the screen",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not build it uses it.",
+     "who": {
+      "agent": "Iris",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Use the built screen, not only the code. Compare it with the design wide and narrow, then by keyboard alone, with text at 200% and with empty, loading and error states."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs human review"
+     },
+     "back": {
+      "Changes requested": "Ready to build"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs human review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Look at the screen and decide.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Ready to build"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Accepted. Its history and evidence stay here.",
+     "who": "nobody"
+    }
+   ]
+  },
+  {
+   "name": "Quality Assurance",
+   "about": "Test, report what fails, retest the fix.",
+   "steps": [
+    {
+     "name": "Ready to test",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "A build is ready to try.",
+     "who": {
+      "agent": "Pip",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Try each case in the ticket on the named build. Write down what you expected and what you saw."
+     },
+     "on": {
+      "Started": "Testing"
+     }
+    },
+    {
+     "name": "Testing",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "Each scenario is tried on the exact build.",
+     "who": "holder",
+     "on": {
+      "Checks passed": "Needs Agent review"
+     },
+     "pause": {
+      "Bug found": "Waiting for fix"
+     }
+    },
+    {
+     "name": "Waiting for fix",
+     "kind": "Todo",
+     "color": "neutral",
+     "about": "Waits for the Bug that blocks it.",
+     "who": "nobody",
+     "on": {
+      "Fix ready": "Retesting"
+     }
+    },
+    {
+     "name": "Retesting",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The failed check runs again on the fixed build.",
+     "who": {
+      "agent": "Pip",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Try the failed cases again on the fixed build, with the original steps. Then try the others."
+     },
+     "on": {
+      "Checks passed": "Needs Agent review"
+     },
+     "back": {
+      "Still fails": "Waiting for fix"
+     }
+    },
+    {
+     "name": "Needs Agent review",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not run the test checks the evidence.",
+     "who": {
+      "agent": "Iris",
+      "starts": "automatic",
+      "access": "check",
+      "says": "Compare every result with what the ticket expects. Check that each failure links its Bug."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs human review"
+     },
+     "back": {
+      "Changes requested": "Retesting"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs human review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Look at the evidence and decide.",
+     "who": "you",
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Retesting"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Accepted. Its history and evidence stay here.",
+     "who": "nobody"
+    }
+   ]
+  },
+  {
+   "name": "Design",
+   "about": "Brief, draft, and a person decides.",
+   "steps": [
+    {
+     "name": "Brief",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Say what it should do and for whom.",
+     "who": "you",
+     "on": {
+      "Ready to draw": "Designing"
+     }
+    },
+    {
+     "name": "Designing",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "The screen is being drawn at full and narrow width.",
+     "who": {
+      "agent": "Rae",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Draw the interaction at full and narrow width. Include the empty, waiting and error states and the keyboard path."
+     },
+     "on": {
+      "Submitted": "Needs Agent review"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs Agent review",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent checks it against the brief.",
+     "who": {
+      "agent": "Iris",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Check spacing, keyboard, focus and error recovery against the brief, at full and narrow width."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs human review"
+     },
+     "back": {
+      "Changes requested": "Designing"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs human review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Look at the evidence and decide.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Designing"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Accepted. Its history and evidence stay here.",
+     "who": "nobody"
+    }
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "name": "Severity",
+   "type": "single",
+   "options": {
+    "Critical": "red",
+    "Major": "orange",
+    "Minor": "neutral"
+   }
+  },
+  {
+   "name": "Priority",
+   "type": "single",
+   "options": {
+    "High": "red",
+    "Medium": "yellow",
+    "Low": "neutral"
+   }
+  },
+  {
+   "name": "Area",
+   "type": "single",
+   "options": {
+    "Frontend": "teal",
+    "Backend": "purple",
+    "Docs": "yellow"
+   }
+  },
+  {
+   "name": "Build",
+   "type": "text"
+  },
+  {
+   "name": "Risk",
+   "type": "single",
+   "options": {
+    "High": "red",
+    "Medium": "yellow",
+    "Low": "neutral"
+   }
+  },
+  {
+   "name": "Design",
+   "type": "link"
+  },
+  {
+   "name": "Browser or device",
+   "type": "text"
+  }
+ ],
+ "tags": [
+  {
+   "name": "dev",
+   "color": "teal",
+   "one_of": "Found in"
+  },
+  {
+   "name": "prod",
+   "color": "red",
+   "one_of": "Found in"
+  },
+  {
+   "name": "regression",
+   "color": "orange"
+  },
+  {
+   "name": "smoke",
+   "color": "teal"
+  },
+  {
+   "name": "security",
+   "color": "purple"
+  },
+  {
+   "name": "accessibility",
+   "color": "purple"
+  },
+  {
+   "name": "performance",
+   "color": "orange"
+  },
+  {
+   "name": "tech debt",
+   "color": "neutral"
+  }
+ ],
+ "instructions": [
+  {
+   "name": "Agent guide",
+   "read_for": "every ticket",
+   "body": "Name the result and the checks that will prove it. Read the latest evidence and any ticket that blocks this one.\n\nUse the parts the app already has. Where the ticket or the design does not say, ask one question.\n\n## Before you hand it on\n\nTry the change where people use it. If it is on screen, try it wide and narrow, and by keyboard.\n\nOnly what you ran counts as checked. Link every failure to its Bug. Leave the decision and any merge to a person."
+  },
+  {
+   "name": "Bug",
+   "read_for": "Bug",
+   "body": "Confirm the build and how bad it is. See the Bug happen before you change code, in the named browser or device if there is one.\n\nTag it prod when customers have it, and dev when they don’t.\n\nKeep the failing case as a test. If it shows on screen, attach a picture before and after."
+  },
+  {
+   "name": "Feature",
+   "read_for": "Feature",
+   "body": "Agree on who needs it and how to check it. Cover who may use it and what happens when it fails.\n\nLink related work and write down what you left out."
+  },
+  {
+   "name": "Screen",
+   "read_for": "Screen",
+   "body": "Build the empty, loading and error states with the main one.\n\nAttach pictures of the result, wide and narrow."
+  },
+  {
+   "name": "Task",
+   "read_for": "Task",
+   "body": "Confirm the result and what it depends on. Make the smallest change that does it.\n\nWrite down how you checked it and what is left."
+  },
+  {
+   "name": "QA",
+   "read_for": "QA",
+   "body": "Try the agreed cases on the named build. Give each one its result: passed, failed or not run.\n\nReport or link a Bug for every new failure, and try each fix with the original steps."
+  },
+  {
+   "name": "Design",
+   "read_for": "Design",
+   "body": "Start with what the person wants to do. Show the whole interaction, with the odd cases and the keyboard.\n\nName the version to review and what is still open."
+  },
+  {
+   "name": "Evidence",
+   "read_for": "every ticket",
+   "body": "Name the build or version, the checks you ran, what you expected and what you saw.\n\nLink each failure to the ticket that tracks it. Say what nobody checked."
+  }
+ ],
+ "agents": [
+  {
+   "name": "Tess",
+   "role": "Triage",
+   "picture": "owl",
+   "runs_with": "claude-code",
+   "instructions": "Compare a new ticket with the ones that exist. Say what is missing before anyone starts.\n\nAsk one clear question. Never close a ticket you are not sure about."
+  },
+  {
+   "name": "Folio",
+   "role": "Engineer",
+   "picture": "whale",
+   "runs_with": "codex",
+   "instructions": "Find the smallest change that does what the ticket asks. Write its test with it.\n\nSay which build you tried and what you did not check. Leave merging and releasing to a person."
+  },
+  {
+   "name": "Iris",
+   "role": "Code reviewer",
+   "picture": "cat",
+   "runs_with": "claude-code",
+   "instructions": "Check work you did not do. Run the checks again yourself.\n\nName the version you looked at. Say what would stop you from accepting it."
+  },
+  {
+   "name": "Pip",
+   "role": "QA",
+   "picture": "ghost",
+   "runs_with": "codex",
+   "instructions": "Try the build the way a customer would. Report each new failure as a Bug.\n\nNever count a check you could not run as passed."
+  },
+  {
+   "name": "Rae",
+   "role": "Designer",
+   "picture": "fox",
+   "runs_with": "claude-code",
+   "instructions": "Show the whole interaction with the parts the app already has.\n\nInclude the empty, waiting and error states, and the way through with the keyboard."
+  }
+ ],
+ "examples": [
+  {
+   "type": "Bug",
+   "title": "CSV export splits multiline titles",
+   "ask": "The filter matches 12 tickets. The CSV has 13 rows when a title contains a line break.",
+   "fields": {
+    "Severity": "Major",
+    "Priority": "High"
+   },
+   "tags": [
+    "prod"
+   ],
+   "says": [
+    "Nobody reported this before. The report says what goes wrong and when, so Folio can start.",
+    "I reproduced it. A title with a line break becomes two records when the file is opened.",
+    "The failing case is attached. The same 12 tickets have to come back as 12 records.",
+    "Titles with line breaks now stay in one cell. The new regression test passes.",
+    "I read the change and exported the list again. All 12 records are there, in order."
+   ],
+   "result": {
+    "lead": "The same 12 tickets come back as 12 records.",
+    "text": "Quotes and commas survive a second export, and the new test fails without the fix.",
+    "open": "Not tried on macOS",
+    "proof": "CSV regression check"
+   },
+   "picture": {
+    "shape": "snake",
+    "thing": "window"
+   }
+  },
+  {
+   "type": "Feature",
+   "title": "Export a filtered list to CSV",
+   "ask": "I need to send the filtered results to accounting, without any private tickets.",
+   "fields": {
+    "Priority": "High",
+    "Area": "Backend"
+   },
+   "says": [
+    "",
+    "Accounting needs the current filters and the visible columns. Private tickets stay out of the file.",
+    "I’ll check the filters, private tickets, column order and an empty list.",
+    "The export uses the same filters and permissions as the list. An empty list gives only the header.",
+    "I tried both permission levels and an empty list. The file held only the visible tickets."
+   ],
+   "result": {
+    "lead": "The file holds exactly the tickets on screen.",
+    "text": "Private tickets stay out, and an empty list gives only the header.",
+    "open": "Column order is Folio’s choice",
+    "proof": "CSV acceptance, 4 scenarios"
+   },
+   "picture": {
+    "shape": "snake",
+    "thing": "blocks"
+   }
+  },
+  {
+   "type": "Screen",
+   "title": "Build the empty state of the activity feed",
+   "ask": "A new team sees a blank page. Build version 3 of the design.",
+   "fields": {
+    "Design": "https://example.com/design/activity-feed",
+    "Priority": "High"
+   },
+   "tags": [],
+   "says": [
+    "I read version 3. It draws the empty and offline states; I asked nothing more.",
+    "The empty and offline states are built from the parts the app has. Pictures attached.",
+    "I used it at 1440 and 375 wide and by keyboard. Retry is reached and works."
+   ],
+   "result": {
+    "lead": "The built feed matches version 3, wide and narrow.",
+    "text": "The empty and offline states are there, and Retry works by keyboard.",
+    "proof": "Screen check, 4 states",
+    "open": "Not tried in Safari"
+   },
+   "picture": {
+    "shape": "knot",
+    "thing": "window"
+   }
+  },
+  {
+   "type": "Task",
+   "title": "Open the export in two spreadsheet apps",
+   "ask": "Compare the headers and accented names in both.",
+   "fields": {
+    "Priority": "Medium"
+   },
+   "says": [
+    "",
+    "The sample has accented names, quoted commas and two-line titles. Clear enough to start.",
+    "Both apps get the same file, so the headers and names can be compared line by line.",
+    "I opened the file on both systems and compared the headers and names.",
+    "I repeated all four combinations. Headers and names matched every time."
+   ],
+   "result": {
+    "lead": "Both apps show the same headers and names.",
+    "text": "One file works on Windows and macOS.",
+    "open": "The older app was not tried",
+    "proof": "Reader matrix, 4 combinations"
+   },
+   "picture": {
+    "shape": "wave",
+    "thing": "diff"
+   }
+  },
+  {
+   "type": "QA",
+   "title": "Check exports on Windows and macOS",
+   "ask": "Keep the failed cases linked to their fixes.",
+   "fields": {
+    "Build": "1.8.4",
+    "Risk": "High",
+    "Browser or device": "Windows, macOS"
+   },
+   "says": [
+    "12 cases are ready for build 1.8.4, on both systems.",
+    "Two of the 12 cases failed. I linked a Bug for each: two-line titles and quotes.",
+    "Waiting for both fixes.",
+    "Build 1.8.5 has both fixes. All 12 cases pass on both systems, with the two that failed.",
+    "I checked all 12 results. Each Bug links its failure and a passing retest."
+   ],
+   "result": {
+    "lead": "All 12 cases pass on build 1.8.5.",
+    "text": "The two that failed were tried again with their original steps.",
+    "proof": "Build 1.8.5, 12 passed"
+   },
+   "picture": {
+    "shape": "loop",
+    "thing": "lens"
+   }
+  },
+  {
+   "type": "Design",
+   "title": "Show a helpful empty activity feed",
+   "ask": "A new team sees an empty page. Help them understand what will appear here.",
+   "fields": {
+    "Area": "Frontend"
+   },
+   "says": [
+    "",
+    "Version 3 says when activity appears. Offline, it keeps the last time and offers Retry.",
+    "I checked both states against the brief. Retry works with the keyboard."
+   ],
+   "result": {
+    "lead": "The empty feed says what will appear, and when.",
+    "text": "The offline view keeps the last time it was read and offers Retry.",
+    "open": "Choose the picture for the empty state",
+    "proof": "Activity feed, version 3"
+   },
+   "picture": {
+    "shape": "knot",
+    "thing": "frame"
+   }
+  }
+ ],
+ "category": "engineering",
+ "color": "purple",
+ "search": [
+  "software",
+  "code",
+  "developer",
+  "engineer",
+  "programming",
+  "app",
+  "frontend",
+  "backend",
+  "fullstack",
+  "web",
+  "ui",
+  "screen",
+  "accessibility",
+  "qa",
+  "testing",
+  "regression",
+  "review",
+  "bug",
+  "feature",
+  "design"
+ ]
+}

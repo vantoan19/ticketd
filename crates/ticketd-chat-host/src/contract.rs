@@ -407,6 +407,16 @@ pub struct Unattended {
     pub for_step: bool,
 }
 
+/// The commands of the tool a template builder's Chat in Claude Code has for its draft:
+/// Claude Code's "don't ask" mode refuses a shell command that carries a whole file.
+pub(crate) const DRAFT_VERBS: [&str; 2] = ["show", "save"];
+/// The Chat's own draft is the only one it may save.
+pub(crate) const DRAFT_REFUSED_OPTIONS: [&str; 1] = ["--id"];
+pub(crate) const DRAFT_TOOL_DESCRIPTION: &str = "Read or save this Chat's template draft. \
+    `arguments` are what would follow `ticketd template draft`, one string each: [\"show\"], or \
+    [\"save\", \"--file\", \"-\", \"--revision\", \"N\"] with the whole JSON file in `stdin`. Always save \
+    with this tool: a shell command that carries the file is refused.";
+
 /// What a template builder's Chat may use: nothing but the ticketd command line, which
 /// refuses that Chat everything except reading and saving its own draft.
 pub(crate) fn draft_only_tools() -> Unattended {

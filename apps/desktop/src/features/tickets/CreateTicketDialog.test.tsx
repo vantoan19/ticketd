@@ -227,7 +227,7 @@ test("picking and clearing a ticket type keeps a person's description in a proje
   const create = vi.fn().mockResolvedValue("T-KQ1");
   render(<Harness create={create} />);
   fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
-  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Bug/ }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Edit Markdown source" }),
   );
@@ -238,7 +238,7 @@ test("picking and clearing a ticket type keeps a person's description in a proje
   fireEvent.click(screen.getByRole("option", { name: "No type" }));
   expect(source).toHaveProperty("value", "What I saw");
   fireEvent.click(screen.getByRole("button", { name: "Type: No type" }));
-  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Bug/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Missing attachment" },
   });
@@ -276,7 +276,7 @@ test("a stale new ticket type releases the draft so another type can be chosen",
     .mockResolvedValueOnce("T-KQ1");
   render(<Harness create={create} />);
   fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
-  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Bug/ }));
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
     target: { value: "Report" },
   });
@@ -1355,7 +1355,7 @@ test("a new typed ticket shows and writes the configured workflow start", async 
   const create = vi.fn().mockResolvedValue("T-KQ1");
   render(<Harness create={create} />);
   fireEvent.click(await screen.findByRole("button", { name: "Type: No type" }));
-  fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+  fireEvent.click(screen.getByRole("option", { name: /^Bug/ }));
   expect(
     screen.getByRole("button", { name: "Status: Needs triage" }),
   ).toBeTruthy();
@@ -1453,7 +1453,7 @@ test.each([
     fireEvent.click(
       await screen.findByRole("button", { name: "Type: No type" }),
     );
-    fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+    fireEvent.click(screen.getByRole("option", { name: /^Bug/ }));
     const shown = start.split("-")[1]!;
     expect(
       screen.getByRole("button", { name: `Status: ${shown}` }),

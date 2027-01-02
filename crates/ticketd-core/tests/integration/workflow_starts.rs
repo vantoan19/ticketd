@@ -92,7 +92,11 @@ fn owner(agent: &str, access: &str) -> serde_json::Value {
 
 pub(crate) fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
     let request_body = serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap();
-    workspace.change_setup(request, &request_body).unwrap();
+    let answer = workspace.change_setup(request, &request_body).unwrap();
+    assert!(
+        matches!(answer, ticketd_core::SetupAnswer::Applied(_)),
+        "{request} was not applied"
+    );
 }
 
 pub(crate) fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
@@ -570,6 +574,15 @@ fn you_can_start_one_that_is_in_line() {
     let run = f.start_by_hand(&held, "now");
     assert_eq!(f.take(), vec![run.clone()]);
     assert_eq!(f.start_by_hand(&held, "now"), run);
+
+    // The one that stood in line says what became of it.
+    let replaced = f.workspace.ticket_automation_runs(&held).unwrap();
+    assert!(
+        replaced
+            .iter()
+            .any(|run| run.reason.as_deref() == Some("You started it yourself instead.")),
+        "{replaced:?}"
+    );
 
     // The start it took over from doesn't come back.
     f.queue();
@@ -1171,13 +1184,14 @@ fn a_second_copy_for_a_project_keeps_nothing_of_the_first() {
     );
     assert_eq!(starts(&f.workspace, "Fix it").len(), 1);
 
-    setup(
-        &mut f.workspace,
-        "back",
-        serde_json::json!([
+    let mut back: ticketd_core::SetupRequest =
+        serde_json::from_value(serde_json::json!({"changes": [
             {"kind": "restore_workspace_workflow", "project": project, "workflow": shared}
-        ]),
-    );
+        ]}))
+        .unwrap();
+    back.basis = Some(f.workspace.preview_setup(&back).unwrap().basis);
+    let taken_back = f.workspace.change_setup("back", &back).unwrap();
+    assert!(matches!(taken_back, ticketd_core::SetupAnswer::Applied(_)));
     setup(&mut f.workspace, "second", copy);
 
     assert_eq!(found(&f.workspace, Some(&project)), first);

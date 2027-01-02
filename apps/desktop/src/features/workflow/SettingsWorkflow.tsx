@@ -75,6 +75,7 @@ export function SettingsWorkflow({
   const [graphFits, setGraphFits] = useState(true);
   const [trial, setTrial] = useState<{ step?: string } | null>(null);
   const tryButton = useRef<HTMLButtonElement>(null);
+  const addOpener = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const opening = useRef(!!initialDestination);
   const [returningId, setReturningId] = useState<string>();
@@ -325,7 +326,10 @@ export function SettingsWorkflow({
   ) {
     if (action === "add") {
       if (id !== named?.id) openEditor(id, last);
-      if (id !== EVERYDAY_WORKFLOW_ID) setAdding(true);
+      if (id !== EVERYDAY_WORKFLOW_ID) {
+        addOpener.current = button;
+        setAdding(true);
+      }
       return;
     }
     dialogOpener.current = button;
@@ -411,6 +415,15 @@ export function SettingsWorkflow({
                 >
                   <DesktopIcon name="Play" size={14} /> Try it
                 </Button>
+              )}
+              {project && (
+                <WorkflowMenu
+                  name={named.name}
+                  project={project.name}
+                  onAction={(action, button) =>
+                    activate(named.id, action, button)
+                  }
+                />
               )}
               {project ? (
                 named.project_id === project.id && named.copy_of ? (
@@ -572,7 +585,7 @@ export function SettingsWorkflow({
             workflow={named}
             projects={projects}
             counts={counts?.steps}
-            countScope={project?.name}
+            addOpener={addOpener}
             countProject={project?.id ?? named.project_id}
             scopePending={!!scope}
             view={editorView}

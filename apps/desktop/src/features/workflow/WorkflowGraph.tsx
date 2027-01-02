@@ -30,14 +30,7 @@ export function WorkflowGraph({
   onInsert,
   onMove,
   onOutcome,
-  drawn = false,
 }: {
-  /**
-   * The drawing of design version 9: text keeps its size as the graph shrinks,
-   * and what the chosen step does not touch steps back. Needs the layout of
-   * `drawnGraphLayout`.
-   */
-  drawn?: boolean;
   name: string;
   steps: readonly Step[];
   layout: ReturnType<typeof workflowGraphLayout>;
@@ -55,8 +48,8 @@ export function WorkflowGraph({
   const [target, setTarget] = useState<number | null>(null);
   const [requestedZoom, setRequestedZoom] = useState<number>();
   const scroller = useRef<HTMLDivElement>(null);
-  // The drawn graph keeps a margin around itself.
-  const margin = drawn ? 32 : 0;
+  // The graph keeps a margin around itself.
+  const margin = 32;
   const fit = Math.max(
     MIN_GRAPH_ZOOM,
     Math.min(
@@ -89,12 +82,13 @@ export function WorkflowGraph({
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
-    // The drawn graph starts at its left edge, and centers only on a phone.
+    // A graph too wide for its pane starts at its left edge, and centers only
+    // on a phone.
     viewport.scrollLeft =
-      drawn && viewport.clientWidth >= 500
+      viewport.clientWidth >= 500
         ? 0
         : Math.max(0, layout.center * zoom - viewport.clientWidth / 2);
-  }, [activeCenter, drawn, layout.center, paneWidth, zoom]);
+  }, [activeCenter, layout.center, paneWidth, zoom]);
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport || activeTop === undefined) return;
@@ -118,7 +112,7 @@ export function WorkflowGraph({
     const id = route?.to.id;
     return { from, to: (id && targets.get(id)) ?? id };
   });
-  const chosen = drawn && activeIndex >= 0 ? activeIndex : undefined;
+  const chosen = activeIndex >= 0 ? activeIndex : undefined;
   const near = new Set<number | string | undefined>([chosen]);
   for (const { from, to } of ends) {
     if (from === chosen) near.add(to);
@@ -147,20 +141,16 @@ export function WorkflowGraph({
     step?.kind === "Done" || step?.kind === "Canceled";
   if (!steps.length) return null;
   return (
-    <section
-      className="wf-graph"
-      aria-label={`${name} graph`}
-      data-drawn={drawn || undefined}
-    >
+    <section className="wf-graph" aria-label={`${name} graph`}>
       <div ref={scroller} className="wf-graph-scroll q-scroll">
         <div
           className="wf-graph-room"
           style={{
             width: layout.width * zoom,
             height: layout.height * zoom,
-            // A drawn graph too wide for its pane keeps a margin at the left.
+            // A graph too wide for its pane keeps a margin at the left.
             marginInlineStart:
-              drawn && paneWidth >= 500 && layout.width * zoom > paneWidth
+              paneWidth >= 500 && layout.width * zoom > paneWidth
                 ? 12
                 : undefined,
           }}
@@ -172,9 +162,7 @@ export function WorkflowGraph({
                 width: layout.width,
                 height: layout.height,
                 "--wf-graph-zoom": zoom,
-                ...(drawn && {
-                  "--flow-label-scale": Math.min(1.34, 1 / zoom),
-                }),
+                "--flow-label-scale": Math.min(1.34, 1 / zoom),
               } as CSSProperties
             }
           >
@@ -196,27 +184,18 @@ export function WorkflowGraph({
                 >
                   <path d="M 1 1 L 7 4 L 1 7" />
                 </marker>
-                {drawn && (
-                  <marker
-                    id={`${arrow}-strong`}
-                    markerWidth="8"
-                    markerHeight="8"
-                    refX="7"
-                    refY="4"
-                    orient="auto"
-                    markerUnits="userSpaceOnUse"
-                  >
-                    <path data-strong d="M 1 1 L 7 4 L 1 7" />
-                  </marker>
-                )}
+                <marker
+                  id={`${arrow}-strong`}
+                  markerWidth="8"
+                  markerHeight="8"
+                  refX="7"
+                  refY="4"
+                  orient="auto"
+                  markerUnits="userSpaceOnUse"
+                >
+                  <path data-strong d="M 1 1 L 7 4 L 1 7" />
+                </marker>
               </defs>
-              {(drawn ? [] : steps.slice(1)).map(({ key }, index) => (
-                <path
-                  key={key}
-                  className="wf-graph-guide"
-                  d={`M ${layout.center} ${layout.stepTop(index) + STEP_HEIGHT} V ${layout.stepTop(index + 1)}`}
-                />
-              ))}
               {layout.outcomes.map(({ id, line, route, from }, at) => {
                 const state = wayState(at);
                 return (
@@ -269,16 +248,11 @@ export function WorkflowGraph({
                   }}
                 >
                   {card(step, index)}
-                  {(index < steps.length - 1 ||
-                    (!busy && !(drawn && closed(step)))) && (
+                  {(index < steps.length - 1 || (!busy && !closed(step))) && (
                     <button
                       type="button"
                       className="wf-graph-insert"
-                      data-last={
-                        (drawn
-                          ? index === steps.length - 2
-                          : index >= steps.length - 2) || undefined
-                      }
+                      data-last={index === steps.length - 2 || undefined}
                       aria-label={`Add step after ${step.name}`}
                       disabled={busy}
                       onClick={(event) =>
@@ -291,25 +265,24 @@ export function WorkflowGraph({
                 </li>
               ))}
             </ol>
-            {layout.outcomes.map(({ id, from, x, y, name, route }, at) => (
-              <button
-                key={`${steps[from]!.key}-${id}`}
-                type="button"
-                className="wf-graph-outcome"
-                style={{ left: x, top: y }}
-                data-centered={
-                  (drawn && Math.abs(x - layout.center) > STEP_WIDTH / 2) ||
-                  undefined
-                }
-                {...wayState(at)}
-                aria-label={outcomeLabel(name, route?.to.name)}
-                onClick={(event) =>
-                  onOutcome(steps[from]!, id, event.currentTarget)
-                }
-              >
-                <span>{name}</span>
-              </button>
-            ))}
+            {layout.outcomes.map(
+              ({ id, from, x, y, side, name, route }, at) => (
+                <button
+                  key={`${steps[from]!.key}-${id}`}
+                  type="button"
+                  className="wf-graph-outcome"
+                  data-side={side === "center" ? undefined : side}
+                  style={{ left: x, top: y }}
+                  {...wayState(at)}
+                  aria-label={outcomeLabel(name, route?.to.name)}
+                  onClick={(event) =>
+                    onOutcome(steps[from]!, id, event.currentTarget)
+                  }
+                >
+                  <span>{name}</span>
+                </button>
+              ),
+            )}
             {layout.pause && (
               <div
                 className="wf-graph-terminal"

@@ -5,11 +5,22 @@ does each step, fields, tags, instructions and Agents. In the builder's Chat you
 whole template as one JSON object and save it as the draft. It adds nothing to the
 Workspace; the person decides that.
 
+## Templates that ship
+
+Four come with ticketd: **Software Development** (develop features, fix bugs and verify each
+change), **Product Manager** (turn customer feedback into decisions and scope), **UI
+Designer** (explore a journey and hand off an approved version) and **Copywriter** (draft and
+fact-check copy before publication). `ticketd template list` says who each is for, its ticket
+types and its Agents, and `ticketd template preview built-in:copywriter` shows everything one
+would add. Only a person adds one. Each adds its own types beside the others; where the
+Workspace already has an Agent guide, the new types carry the template's words instead.
+
 ## Work
 
 1. `ticketd template draft show` prints the draft, its `revision` and what is `missing`.
 2. Change the template. Keep everything the person did not ask you to change.
-3. `ticketd template draft save --file - --revision N`, the whole JSON on standard input.
+3. `ticketd template draft save --file - --revision N`, the whole JSON on standard input, or
+   through the `ticketd_draft` tool when you have it.
    If it says the draft changed, run `show` again and redo your change on the new draft.
 4. Fix what `missing` lists, then say in a few plain sentences what you did and what you
    guessed. Ask one question at a time, as ordinary text, and wait for the answer.

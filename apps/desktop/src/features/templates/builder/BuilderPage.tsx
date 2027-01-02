@@ -17,11 +17,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { ColorIcon } from "@/features/workflow/StepPanels";
 import { WorkflowGraph } from "@/features/workflow/WorkflowGraph";
+import { workflowGraphLayout } from "@/features/workflow/workflow-graph-layout";
 import { WorkflowStepOwner } from "@/features/workflow/WorkflowStepOwner";
 import { moved } from "@/features/workflow/drag";
 import type { Step } from "@/features/workflow/steps";
 import { useGraphPane } from "@/features/workflow/use-graph-pane";
-import { drawnGraphLayout } from "@/features/workflow/drawn-graph-layout";
 import type { Project } from "@/lib/api/client";
 import {
   describeFailure,
@@ -586,7 +586,7 @@ function Canvas({
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const steps = editorSteps(workflow, draft.agents);
   const routes = editorRoutes(steps);
-  const layout = drawnGraphLayout(steps, routes);
+  const layout = workflowGraphLayout(steps, routes);
   const agents = editorAgents(draft.agents);
   const active = shown.kind === "step" ? shown.id : undefined;
   const selected = useRef(active);
@@ -655,7 +655,6 @@ function Canvas({
         layout={layout}
         paneWidth={paneWidth}
         paneHeight={paneHeight}
-        drawn
         activeStep={active}
         busy={false}
         card={card}

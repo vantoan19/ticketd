@@ -425,11 +425,14 @@ function RecoveredCreateTicketDialog({
   );
   // Which Workflow a ticket of the chosen type follows in a Project is core's
   // answer: a Project's own copy or choice wins over the type's Workflow.
-  function followedBy(projectId: string) {
+  function followedBy(
+    projectId: string,
+    typeId: string | null = chosenType?.id ?? null,
+  ) {
     return workflowRead.value?.follows?.find(
       (follow) =>
         follow.project_id === (projectId || null) &&
-        follow.ticket_type_id === (chosenType?.id ?? null),
+        follow.ticket_type_id === typeId,
     )?.workflow_id;
   }
   function workflowFor(projectId: string) {
@@ -879,7 +882,15 @@ function RecoveredCreateTicketDialog({
                 }
                 selected={chosenTypeId ?? ""}
                 disabled={fieldsLocked}
-                options={ticketTypeChoices(types)}
+                options={ticketTypeChoices(types).map((choice) => {
+                  // Says which Workflow the ticket would follow here.
+                  const meta = workflowRead.value?.workflows.find(
+                    ({ id }) =>
+                      id !== EVERYDAY_WORKFLOW_ID &&
+                      id === followedBy(draft.project, choice.value),
+                  )?.name;
+                  return meta ? { ...choice, meta } : choice;
+                })}
                 onSelect={(id) => {
                   if (id === (chosenTypeId ?? "")) return;
                   const next = types.find((type) => type.id === id);
@@ -1067,7 +1078,7 @@ function RecoveredCreateTicketDialog({
             ))}
           </div>
           {starter && starterName ? (
-            <p className="text-ui text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Follows {starter.workflow}. Starts at {starter.step}, where{" "}
               {starterName} starts by itself.
             </p>

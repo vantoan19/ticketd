@@ -2968,6 +2968,10 @@ fn a_duplicate_outcome_links_the_canonical_ticket_and_undo_restores_the_step() {
         )
         .unwrap();
     let canonical = workspace.create_ticket("First report").unwrap();
+    let earlier = workspace.create_ticket("The same link").unwrap().reference;
+    workspace
+        .mark_duplicate(&earlier, &fixing.reference, None)
+        .unwrap();
     let preview = workspace
         .preview_duplicate_dependencies(&fixing.reference, &canonical.reference)
         .unwrap();
@@ -3000,6 +3004,10 @@ fn a_duplicate_outcome_links_the_canonical_ticket_and_undo_restores_the_step() {
         decision.ticket.duplicate_of.as_deref(),
         Some(canonical.reference.as_str())
     );
+    let named_by = |workspace: &Workspace, reference: &str| {
+        workspace.show_ticket(reference).unwrap().duplicate_of
+    };
+    assert_eq!(named_by(&workspace, &earlier), Some(canonical.reference));
     let WriteResult::Ticket(undone) = workspace
         .write(
             Some("undo-duplicate"),
@@ -3020,6 +3028,7 @@ fn a_duplicate_outcome_links_the_canonical_ticket_and_undo_restores_the_step() {
         Some(verifying)
     );
     assert!(undone.duplicate_of.is_none());
+    assert_eq!(named_by(&workspace, &earlier), Some(fixing.reference));
     assert_eq!(undone.place.unwrap().visit, fixing.place.unwrap().visit);
 }
 

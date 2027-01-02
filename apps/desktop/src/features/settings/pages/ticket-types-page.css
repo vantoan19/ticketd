@@ -1,0 +1,65 @@
+/* A type's row: the Workflow it follows, its Agent and how many tickets have it,
+ * each in a column so the rows line up. */
+.ticket-types-detail {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+}
+.ticket-types-flow {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  /* Everyday's steps arrive after the type; the row must not grow then. */
+  min-block-size: 36px;
+}
+.ticket-types-flow > small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ticket-types-agent {
+  display: inline-flex;
+  inline-size: 20px;
+}
+.ticket-types-count {
+  min-inline-size: 64px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+@container cfg-column (width < 600px) {
+  /* The Workflow goes under the name; a row of three columns has no room. */
+  .ticket-types-row.ticket-types-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .ticket-types-row > .settings-list-row-detail {
+    grid-row: 2;
+    grid-column: 2 / -1;
+    min-inline-size: 0;
+  }
+  .ticket-types-detail {
+    inline-size: 100%;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+  }
+  .ticket-types-flow {
+    justify-items: start;
+    margin-inline-end: auto;
+  }
+}
+/* A link inside the sentence, not a control beside it. */
+.settings-page p.ticket-types-note .ui-button {
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.ticket-types-count,
+.settings-page p.ticket-types-note {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

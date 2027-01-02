@@ -1,4 +1,8 @@
-import { ProjectTypeWorkflowPicker } from "./ProjectTypeWorkflowPicker";
+import { ProjectTypeWorkflowSection } from "./ProjectTypeWorkflowPicker";
+import { StepStrip } from "@/features/workflow/WorkflowDirectory";
+import { statusesRead, visibleSteps } from "@/features/workflow/steps";
+import { useWorkflowCounts } from "@/lib/workspace-reads/workflow-setup";
+import "@/features/workflow/workflow.css";
 import type { Project } from "@/lib/api/client";
 import type {
   ProjectTypeChoice,
@@ -33,13 +37,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip } from "@/components/ui/tooltip";
 import { agentsRead } from "@/features/agents/reads";
 import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
-import {
-  Ellipsis,
-  Shapes,
-  Tag,
-  Trash2,
-  Workflow,
-} from "@/features/settings/icons";
+import { Ellipsis, Shapes, Tag, Trash2 } from "@/features/settings/icons";
 import { SettingsDrillIn } from "@/features/settings/layout/SettingsDrillIn";
 import {
   SettingsList,
@@ -224,6 +222,17 @@ export function TicketTypeDetails({
           steps.some(({ kind }) => kind === "Done"))),
   );
   const agents = useRead(agentsRead, null);
+  const statuses = useRead(statusesRead, null).value;
+  const counts = useWorkflowCounts(null).value;
+  const steps =
+    workflow && workflowId !== EVERYDAY_WORKFLOW_ID
+      ? workflow.steps.map((step) => ({
+          ...step,
+          tickets: counts?.steps[step.id] ?? 0,
+        }))
+      : statuses
+        ? visibleSteps(statuses)
+        : [];
   const look = useSaveAction(onSave);
   const fields = useRead(projectFieldsRead, null);
   const placements = useSaveAction(onSaveFields);
@@ -283,14 +292,41 @@ export function TicketTypeDetails({
         </DropdownMenu>
       }
     >
-      <SettingsSection title="Workflow">
-        <SettingsList>
-          <SettingsRow
-            leading={<Workflow />}
-            title={workflow?.name ?? "Everyday"}
-            description={workflow?.about}
-            trailing={
-              choices.length > 1 && (
+      <ProjectTypeWorkflowSection
+        projects={projects}
+        follows={follows}
+        workflows={workflows}
+        workspaceWorkflow={workflow?.name ?? "Everyday"}
+        onChange={onFollowInProject}
+        onOpenWorkflow={onOpenWorkflow}
+      >
+        <SettingsRow
+          title={workflow?.name ?? "Everyday"}
+          description={
+            <>
+              {workflow?.about}
+              <span className="ticket-type-steps">
+                <StepStrip
+                  name={workflow?.name ?? "Everyday"}
+                  steps={steps}
+                  counted
+                />
+              </span>
+            </>
+          }
+          trailing={
+            <>
+              {onOpenWorkflow && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Open Workflow"
+                  onClick={() => onOpenWorkflow(workflowId)}
+                >
+                  Open
+                </Button>
+              )}
+              {choices.length > 1 && (
                 <Select
                   value={workflowId}
                   onValueChange={(id) => {
@@ -314,25 +350,11 @@ export function TicketTypeDetails({
                     ))}
                   </SelectContent>
                 </Select>
-              )
-            }
-            {...(onOpenWorkflow && {
-              onOpen: () => onOpenWorkflow(workflowId),
-              openLabel: "Open Workflow",
-              openText: "Open",
-            })}
-          />
-          {onFollowInProject && (
-            <ProjectTypeWorkflowPicker
-              projects={projects}
-              follows={follows}
-              workflows={workflows}
-              workspaceWorkflow={workflow?.name ?? "Everyday"}
-              onChange={onFollowInProject}
-            />
-          )}
-        </SettingsList>
-      </SettingsSection>
+              )}
+            </>
+          }
+        />
+      </ProjectTypeWorkflowSection>
 
       <SettingsSection title={`New ${type.name} tickets`}>
         <SettingsList>

@@ -47,12 +47,17 @@ A template is a versioned file describing setup. A person reviews what will be
 added, reused or omitted, then adds the reviewed setup in one write. Agents can
 preview templates. Undo is available until an added part is used or changed.
 
+Four ship with ticketd: Software Development, Product Manager, UI Designer and
+Copywriter. `ticketd template list` names them.
+
 The app shows templates in Settings and offers them to an empty Workspace first.
 Before adding one it says what is new, what you already have and what can’t work
 yet. A ticket type of yours keeps its workflow unless you choose the new one.
 Two templates can be compared side by side before either is opened.
 A template's instructions about evidence, tickets or another topic become that
 topic's instructions; words already written there stay.
+A template's words for every ticket become the Agent guide where there is none.
+Otherwise your guide stays, and the template's new ticket types carry those words.
 
 A template’s Agents arrive reading only, with every start off, and an Agent of
 yours with the same name is used as it is. One question for each Workflow names

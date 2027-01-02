@@ -232,23 +232,13 @@ fn write_field(
         .iter()
         .map(|name| workspace.ticket_type(name).map(|kind| kind.id))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut fields = match project {
-        Some(project) => workspace.add_project_field(
-            project,
-            &field.name,
-            field.named.kind,
-            field.named.on_cards,
-            &ids,
-            None,
-        )?,
-        None => workspace.add_workspace_field(
-            &field.name,
-            field.named.kind,
-            field.named.on_cards,
-            &ids,
-            None,
-        )?,
-    };
+    let mut fields = workspace.add_template_field(
+        project,
+        &field.name,
+        field.named.kind,
+        field.named.on_cards,
+        &ids,
+    )?;
     let id = fields
         .iter()
         .find(|saved| workflows::name_key(&saved.name) == workflows::name_key(&field.name))

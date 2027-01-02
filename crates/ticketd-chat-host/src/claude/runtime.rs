@@ -551,6 +551,14 @@ impl Connection {
         // ask", none of their own settings, and no tool but the ticketd command line.
         if request.draft_only && request.unattended.is_none() {
             open["unattended"] = super::unattended_options(&crate::contract::draft_only_tools());
+            if let Some(cli) = &request.ticketd_cli {
+                open["draft_tool"] = json!({
+                    "cli": cli.to_string_lossy(),
+                    "verbs": crate::contract::DRAFT_VERBS,
+                    "refused_options": crate::contract::DRAFT_REFUSED_OPTIONS,
+                    "description": crate::contract::DRAFT_TOOL_DESCRIPTION,
+                });
+            }
         }
         // New Chat's picks, when the person made them, Full access among them. A Chat
         // taken over from a run is an ordinary Chat from here on (#387 M1, D11): what

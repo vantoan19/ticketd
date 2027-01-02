@@ -1804,3 +1804,29 @@ fn undo_follows_what_an_automation_refers_to_and_not_the_words_in_it() {
         assert!(workspace.ticket_type("Bug").is_ok());
     }
 }
+
+#[test]
+fn a_template_undone_in_one_place_can_be_added_in_another() {
+    for (first, second) in [(None, Some(())), (Some(()), None)] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let project = workspace
+            .create_project("Studio", folder.path().to_str().unwrap())
+            .unwrap();
+        let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
+        let place = |project_only: Option<()>| TemplateChoice {
+            project: project_only.map(|()| project.id.clone()),
+            ..Default::default()
+        };
+        let used = apply(&mut workspace, &template, &place(first), "first");
+        workspace.undo_template("undo", &used).unwrap();
+        apply(&mut workspace, &template, &place(second), "second");
+
+        // The removed field cannot come back beside the one that has its name now.
+        let restored = match second {
+            Some(()) => workspace.restore_workspace_field("Severity"),
+            None => workspace.restore_project_field(&project.id, "Severity"),
+        };
+        assert!(restored.unwrap_err().to_string().contains("already"));
+    }
+}

@@ -505,7 +505,13 @@ fn an_agent_before_whoever_has_the_ticket_picks_it_up_once_it_has_started() {
     ]}))
     .unwrap();
     f.workspace.change_setup("hand-over", &request).unwrap();
-    let (run, _) = f.running();
+    let (run, start) = f.running();
+    // Its Chat began at the step before, and is still the one of this work.
+    let states = f
+        .workspace
+        .step_states(std::slice::from_ref(&f.ticket))
+        .unwrap();
+    assert_eq!(states[0].chat_id.as_deref(), Some(start.chat_id.as_str()));
     assert_eq!(
         f.workspace
             .show_ticket(&f.ticket)
