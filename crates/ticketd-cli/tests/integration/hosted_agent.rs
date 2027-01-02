@@ -1971,6 +1971,7 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
             String::from_utf8_lossy(&started.stderr)
         );
     }
+    let event_head = workspace.workspace_event_head().unwrap();
     let first = in_chat(&finish);
     assert!(
         first.status.success(),
@@ -1997,6 +1998,11 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
     } else {
         assert_eq!(receipt["worker"]["kind"], "main");
     }
+    assert!(
+        workspace
+            .main_turn_has_ticket_work(&chat.id, "workflow-turn")
+            .unwrap()
+    );
     let duplicate = in_chat(&[
         "work",
         "finish",
@@ -2030,4 +2036,25 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
     assert_eq!(result["brief"], "The cache checks passed.");
     assert_eq!(result["origin"]["agent_id"], agent.id);
     assert_eq!(result["origin"]["outcome"]["name"], "Passed");
+    let origin_id = result["origin"]["id"].as_str().unwrap();
+    let portable = workspace
+        .export_sync_record(ticketd_core::SyncKind::RecordOrigin, origin_id)
+        .unwrap();
+    assert_eq!(
+        portable.fields.get("agent"),
+        Some(&ticketd_core::SyncValue::Text(agent.id))
+    );
+    let events = workspace.workspace_events_after(event_head, 10).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == ticketd_core::WorkspaceEventType::TicketStatusChanged)
+            .count(),
+        1
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.actor == ticketd_core::WorkspaceActor::Person)
+    );
 }

@@ -678,6 +678,11 @@ pub(super) fn order_steps(
 
 fn apply_step_owner(step: &mut WorkflowStep, entries: &StepEntries) -> Result<(), Error> {
     if let Some(who) = &entries.who {
+        if let StepWho::Agent { agent, .. } = who
+            && Uuid::parse_str(agent).is_err()
+        {
+            return Err(validation("choose a saved Agent"));
+        }
         if matches!(who, StepWho::Agent { .. })
             && !matches!(step.who, Some(StepWho::Agent { .. }))
             && entries.outcomes.is_none()

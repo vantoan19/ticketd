@@ -580,14 +580,16 @@ impl Workspace {
         })
     }
 
-    /// A main turn with explicit focus does not fall back to its linked ticket,
-    /// including when its interruption has been dismissed.
+    /// Explicit focus and a completed Workflow visit both suppress the linked-ticket
+    /// fallback. A Chat remains open after its work is finished.
     pub fn main_turn_has_ticket_work(&self, chat: &str, turn: &str) -> Result<bool, Error> {
         Ok(self
             .connection
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM ticket_work_attempts
-                    WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)",
+                    WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)
+                 OR EXISTS(SELECT 1 FROM workflow_chat_work
+                    WHERE chat_id = ?1 AND result_receipt IS NOT NULL)",
             )?
             .query_row(params![chat, turn], |row| row.get(0))?)
     }
@@ -608,7 +610,11 @@ impl Workspace {
              JOIN ticket_work_attempts w
                ON w.chat_id = json_extract(p.value, '$[0]')
               AND w.worker_key = 'main'
-              AND w.turn_id = json_extract(p.value, '$[1]')",
+              AND w.turn_id = json_extract(p.value, '$[1]')
+             UNION
+             SELECT w.chat_id FROM json_each(?1) p
+             JOIN workflow_chat_work w ON w.chat_id = json_extract(p.value, '$[0]')
+             WHERE w.result_receipt IS NOT NULL",
         )?;
         let rows = statement
             .query_map([&encoded], |row| row.get::<_, String>(0))?
