@@ -49,14 +49,26 @@ pub struct ChatAttachment {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 /// In-memory input to the shared attachment preview stages. PDF bytes travel separately.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatAttachmentPreview {
-    Image { src: String },
+    Image {
+        src: String,
+    },
     Pdf,
-    Html { text: String },
-    Svg { text: String },
-    Text { text: String },
+    Html {
+        text: String,
+    },
+    Svg {
+        text: String,
+    },
+    Text {
+        text: String,
+    },
+    View {
+        #[cfg_attr(feature = "desktop-bindings", ts(type = "unknown"))]
+        view: super::files::ChatLocalFilePreview,
+    },
     Unsupported,
 }
 
@@ -433,6 +445,23 @@ impl Workspace {
     ) -> Result<ChatAttachmentPreview, Error> {
         self.with_chat_attachment_blob(chat_id, id, |name, media_type, mut blob| {
             let size = blob.len();
+            let path = Path::new(&name);
+            let extension = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if matches!(
+                extension.as_str(),
+                "xlsx" | "xlsm" | "pptx" | "pptm" | "csv" | "tsv"
+            ) {
+                if size as u64 > super::files::local_preview_limit(path) {
+                    return Ok(ChatAttachmentPreview::Unsupported);
+                }
+                return Ok(ChatAttachmentPreview::View {
+                    view: super::files::preview_local_bytes(path, read_blob(blob)?),
+                });
+            }
             if size as u64 > attachment_previews::PDF_PREVIEW_BYTES {
                 return Ok(ChatAttachmentPreview::Unsupported);
             }

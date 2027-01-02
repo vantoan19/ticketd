@@ -168,6 +168,7 @@ pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
         "chat_has_local_file"
             | "chat_preview_local_file"
             | "chat_preview_clicked_file"
+            | "pick_file_preview"
             | "chat_refresh_file"
             | "chat_close_file_preview"
             | "chat_preview_archive_entry"

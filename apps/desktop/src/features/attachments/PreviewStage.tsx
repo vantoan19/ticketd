@@ -6,6 +6,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { lazyView } from "@/app/lazy-view";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,12 @@ import { formatProgress, formatSize } from "./format-size";
 import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 import type { MediaPlacing } from "@/features/discussions/media-player";
+
+const ManagedFileView = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.ManagedFileView,
+  ),
+);
 
 /** The largest file the app previews at all (100 MiB); a picture under it that is too large has too many pixels. */
 const PREVIEW_BYTES = 100 * 1024 * 1024;
@@ -263,6 +270,15 @@ export function PreviewStage({
         copy={preview.copy}
         family={type.family}
         label={`${label === "FILE" ? "DRIVE" : label} ↗`}
+        renderContent={(name, revision) => (
+          <ManagedFileView
+            key={`${previewKey}/${revision}`}
+            workspace={preview.workspace}
+            id={file.id}
+            title={name}
+            drive
+          />
+        )}
       />
     );
   else if (file?.purge_state === "purged")
@@ -497,7 +513,23 @@ export function PreviewStage({
         }
       />
     );
-  else if (info?.status === "invalid_html")
+  else if (
+    file &&
+    info &&
+    (info.status === "unsupported" || info.status === "available") &&
+    /\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm)$/i.test(
+      file.original_filename,
+    )
+  ) {
+    body = (
+      <ManagedFileView
+        key={previewKey}
+        workspace={preview.workspace}
+        id={file.id}
+        title={file.original_filename}
+      />
+    );
+  } else if (info?.status === "invalid_html")
     body = noPreview(info.message ?? "This HTML report couldn’t be previewed.");
   else if (info?.status === "invalid_archive")
     body = noPreview(info.message ?? "This ZIP archive couldn’t be previewed.");

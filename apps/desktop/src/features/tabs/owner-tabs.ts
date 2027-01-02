@@ -1,6 +1,6 @@
 import { g, type GuardLike } from "@/lib/wire-guard";
 import type { PreviewTarget } from "@/features/attachments/use-attachment-preview";
-import type { ChatAttachment } from "@/features/chats/client";
+import type { ChatAttachment, LocalFilePreview } from "@/features/chats/client";
 import { clearMainObjectViewMemory } from "./record-tab-navigation";
 import {
   attachmentTabSchema,
@@ -75,6 +75,10 @@ export type TabTarget = { title: string } & (
   | {
       kind: "file";
       [releaseFileTab]?: () => void;
+      [pickedFileTab]?: {
+        view: LocalFilePreview;
+        recording_url: string | null;
+      };
       path: string;
       line?: number | undefined;
       jumpId?: number | undefined;
@@ -86,6 +90,7 @@ export type TabTarget = { title: string } & (
 
 export type MainObjectRecordKind = RecordTabFields["recordKind"];
 
+export const pickedFileTab = Symbol("pickedFileTab");
 export const releaseFileTab = Symbol("releaseFileTab");
 
 export type OwnerTab = TabTarget & { key: string; preview: boolean };
@@ -459,7 +464,10 @@ function createOwnerTabs(
     );
 
   function persist(next: OwnerTabsSnapshot) {
-    const tabs = next.open.filter((tab) => tab.kind !== "pictures");
+    const tabs = next.open.filter(
+      (tab) =>
+        tab.kind !== "pictures" && !(tab.kind === "file" && tab[pickedFileTab]),
+    );
     writeMainObjectTabs(
       objectKey,
       {

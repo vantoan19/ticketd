@@ -493,11 +493,14 @@ test("Drive access refresh updates displayed metadata while preserving the autho
       size = 8;
       return { reference: metadata(), failure: null };
     }
+    if (command === "attachment_file_view")
+      return { kind: "text", text: "Drive file contents" };
     if (command === "open_attachment") return;
     throw new Error(`Unexpected command ${command}`);
   });
   render(<AttachmentPreview target={{ id: remote.id }} onClose={() => {}} />);
   await screen.findByText("Current source in Google Drive");
+  await screen.findByText("Drive file contents");
   await screen.findByText("Google Drive · External reference");
   expect(screen.queryByText(/read-only in ticketd/)).toBeNull();
   await screen.findByText("8 B");

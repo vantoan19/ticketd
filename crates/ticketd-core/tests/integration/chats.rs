@@ -7218,6 +7218,40 @@ fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership
 }
 
 #[test]
+fn a_sent_csv_previews_the_saved_bytes_after_the_original_changes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview, ChatLocalFilePreview};
+
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("roadmap.csv");
+    let original_text = "Milestone,Status\nDraft,Ready\n";
+    std::fs::write(&original, original_text).unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let encoded = STANDARD.encode(std::fs::read(&original).unwrap());
+    let snapshot = ChatAttachmentContent::from_data_url(
+        "roadmap.csv",
+        &format!("data:text/csv;base64,{encoded}"),
+        1024,
+    )
+    .unwrap();
+    let message = workspace
+        .save_chat_input_with_attachments(None, &chat.id, "Roadmap", &[snapshot])
+        .unwrap();
+    std::fs::write(&original, "Milestone,Status\nReview,Blocked\n").unwrap();
+    let id = &message.attachments[0].id;
+    assert_eq!(
+        workspace.chat_attachment_preview(&chat.id, id).unwrap(),
+        ChatAttachmentPreview::View {
+            view: ChatLocalFilePreview::Csv {
+                text: original_text.into()
+            },
+        },
+    );
+    let other = workspace.create_chat(None, new_chat()).unwrap();
+    assert!(workspace.chat_attachment_preview(&other.id, id).is_err());
+}
+
+#[test]
 fn a_chat_previews_only_svg_documents_as_images() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview};

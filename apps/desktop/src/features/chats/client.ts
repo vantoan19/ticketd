@@ -1086,6 +1086,7 @@ export const chatGitCommitResultSchema = z.object({
 export type ChatGitCommitResult = z.infer<typeof chatGitCommitResultSchema>;
 
 export const chatAttachmentPreviewSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("view"), view: localFilePreviewSchema }),
   z.object({ kind: z.literal("image"), src: chatImageSource }),
   z.object({ kind: z.literal("pdf") }),
   z.object({ kind: z.literal("html"), text: z.string() }),

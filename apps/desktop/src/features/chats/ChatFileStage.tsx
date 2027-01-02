@@ -2,6 +2,8 @@ import {
   useSaveAsArtifact,
   useSaveChatFile,
 } from "@/features/artifacts/save-as-artifact";
+import { invoke } from "@tauri-apps/api/core";
+import { sheetsOf } from "@/features/artifacts/sheet/sheet-model";
 import type { ChatArtifactFile } from "@/lib/api/artifacts";
 import { Sheets } from "@/features/artifacts/sheet/Sheets";
 import { Slides } from "@/features/artifacts/slides/Slides";
@@ -85,13 +87,14 @@ import { ExternalLink } from "@/features/markdown/MarkdownDocument";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { OutputBox } from "./OutputBox";
-import type { OwnerTab } from "@/features/tabs/owner-tabs";
+import { pickedFileTab, type OwnerTab } from "@/features/tabs/owner-tabs";
 import {
   ChatError,
   chatImageSource,
   useChatClient,
   type ChatAttachmentPreview,
   type ChatClient,
+  localFilePreviewSchema,
   type LocalFilePreview,
   type TranscriptItem,
 } from "./client";
@@ -466,7 +469,9 @@ function SnapshotStage({
   showEarlier,
 }: {
   title: string;
-  preview: ChatAttachmentPreview | Extract<LocalFilePreview, { kind: "log" }>;
+  preview:
+    | Exclude<ChatAttachmentPreview, { kind: "view" }>
+    | Exclude<LocalFilePreview, { kind: "recording" }>;
   attempt: number;
   retry: () => void;
   quickLook?: boolean | undefined;
@@ -516,6 +521,13 @@ function SnapshotStage({
   const file = { id: title, original_filename: title, display_name: title };
   const input = { file, attempt, onRetry: retry, scrollerRef, keysRef };
   const picture = preview.kind === "image" || preview.kind === "svg";
+  const sheets = useMemo(
+    () =>
+      preview.kind === "csv"
+        ? sheetsOf({ kind: "text", text: preview.text }, title)
+        : undefined,
+    [preview, title],
+  );
   const unusable = (reason: string) => (
     <FileUnavailable>{reason}</FileUnavailable>
   );
@@ -539,6 +551,32 @@ function SnapshotStage({
             workingFile={workingFile}
           />
         );
+      case "spreadsheet":
+        return preview.content.kind === "workbook" &&
+          preview.content.sheets.length ? (
+          <Sheets name={title} sheets={preview.content.sheets} />
+        ) : (
+          unusable(
+            preview.content.kind === "unreadable"
+              ? preview.content.reason
+              : "This workbook has no visible sheets.",
+          )
+        );
+      case "presentation":
+        return preview.content.kind === "deck" ? (
+          <Slides name={title} deck={preview.content.deck} />
+        ) : (
+          unusable(preview.content.reason)
+        );
+      case "word":
+        return <WordPage title={title} page={preview.page} />;
+      case "archive":
+        return unusable("Open the ZIP to view its entries.");
+      case "unreadable":
+        return unusable(preview.reason);
+      case "csv":
+        if (sheets?.length) return <Sheets name={title} sheets={sheets} />;
+        return unusable("This file can’t be shown as a table.");
       case "log":
       case "text": {
         const size =
@@ -585,7 +623,11 @@ function SnapshotStage({
       data-pdf={preview.kind === "pdf" ? "" : undefined}
       data-report={preview.kind === "html" ? "" : undefined}
       data-text={
-        preview.kind === "text" || preview.kind === "log" ? "" : undefined
+        preview.kind === "text" ||
+        preview.kind === "log" ||
+        preview.kind === "csv"
+          ? ""
+          : undefined
       }
     >
       <div className="attachment-preview-canvas">{body()}</div>
@@ -665,9 +707,11 @@ function SentStage({
       ) : "failure" in result ? (
         <FailureState failure={result.failure} onRetry={retry} />
       ) : (
-        <SnapshotStage
-          title={tab.title}
-          preview={result.value}
+        <SharedFilePreview
+          title={tab.file.name || tab.title}
+          preview={
+            result.value.kind === "view" ? result.value.view : result.value
+          }
           attempt={attempt}
           retry={retry}
           quickLook={quickLook}
@@ -1860,6 +1904,8 @@ export const ChatFileStage = memo(function ChatFileStage({
 }) {
   switch (tab.kind) {
     case "file":
+      if (tab[pickedFileTab])
+        return <PickedFileStage tab={tab} active={active} />;
       return (
         <WorkingFileStage
           key={JSON.stringify([
@@ -1984,3 +2030,155 @@ export const ChatFileStage = memo(function ChatFileStage({
       return null;
   }
 });
+
+export function PickedFileStage({
+  tab,
+  active,
+}: {
+  tab: Extract<OwnerTab, { kind: "file" }>;
+  active: boolean;
+}) {
+  const picked = tab[pickedFileTab];
+  const [failed, setFailed] = useState(false);
+  if (!picked) return null;
+  const { view, recording_url: url } = picked;
+  return (
+    <InsetStage path={tab.path}>
+      {view.kind === "recording" ? (
+        failed || !url ? (
+          <FileUnavailable>Couldn’t play this recording.</FileUnavailable>
+        ) : (
+          <Media
+            name={tab.title}
+            mime={view.media_type}
+            url={url}
+            onError={() => setFailed(true)}
+            active={active}
+            crossOrigin="anonymous"
+          />
+        )
+      ) : (
+        <SharedFilePreview
+          title={tab.title}
+          preview={view}
+          attempt={0}
+          retry={() => {}}
+        />
+      )}
+    </InsetStage>
+  );
+}
+
+function SharedFilePreview({
+  preview,
+  title,
+  ...props
+}: Omit<Parameters<typeof SnapshotStage>[0], "preview"> & {
+  preview: Exclude<ChatAttachmentPreview, { kind: "view" }> | LocalFilePreview;
+}) {
+  const [source, setSource] = useState(false);
+  const markdown = preview.kind === "text" && /\.(?:md|markdown)$/i.test(title);
+  const hasPage = markdown || preview.kind === "html";
+  const views = hasPage && (
+    <ViewBarGroup>
+      <Button
+        variant="ghost"
+        size="compact"
+        aria-pressed={!source}
+        onClick={() => setSource(false)}
+      >
+        Page
+      </Button>
+      <Button
+        variant="ghost"
+        size="compact"
+        aria-pressed={source}
+        onClick={() => setSource(true)}
+      >
+        Source
+      </Button>
+    </ViewBarGroup>
+  );
+  if (preview.kind === "recording") {
+    return <FileUnavailable>Open this recording in its app.</FileUnavailable>;
+  }
+  if (markdown && !source) {
+    return (
+      <div
+        className="attachment-preview-stage working-page"
+        role="region"
+        aria-label={title}
+        tabIndex={0}
+      >
+        <div className="markdown-document">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            components={{
+              a: ({ href, children }) =>
+                href && /^https?:\/\//i.test(href) ? (
+                  <ExternalLink href={href}>{children}</ExternalLink>
+                ) : (
+                  <span>{children}</span>
+                ),
+              img: ({ src, alt }) =>
+                src && /^https?:\/\//i.test(src) ? (
+                  <ExternalLink href={src}>{alt || src}</ExternalLink>
+                ) : (
+                  <span>{alt}</span>
+                ),
+            }}
+          >
+            {preview.text}
+          </ReactMarkdown>
+        </div>
+        <ViewBar label="View">{views}</ViewBar>
+      </div>
+    );
+  }
+  return (
+    <SnapshotStage
+      title={title}
+      preview={
+        preview.kind === "html" && source
+          ? { kind: "text", text: preview.text }
+          : preview
+      }
+      views={views}
+      language={languageOf(title)}
+      {...props}
+    />
+  );
+}
+
+export function ManagedFileView({
+  workspace,
+  id,
+  title,
+  drive = false,
+}: {
+  workspace: string;
+  id: string;
+  title: string;
+  drive?: boolean;
+}) {
+  const read = useCallback(
+    async () =>
+      localFilePreviewSchema.parse(
+        await invoke("attachment_file_view", { workspace, id, drive }),
+      ),
+    [workspace, id, drive],
+  );
+  const { result, attempt, retry } = useStageRead(read, "load the preview");
+  if (!result) return <PreviewLoading />;
+  if ("failure" in result)
+    return <FailureState failure={result.failure} onRetry={retry} />;
+  return (
+    <SharedFilePreview
+      key={attempt}
+      title={title}
+      preview={result.value}
+      attempt={attempt}
+      retry={retry}
+    />
+  );
+}
