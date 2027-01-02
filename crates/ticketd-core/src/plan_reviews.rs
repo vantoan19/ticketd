@@ -944,6 +944,17 @@ pub(crate) fn guard_join(
     Ok(())
 }
 
+/// The review as the Plan's page first draws it, for a Plan whose card shows: one
+/// reviewed once, or accepted. Any other Plan reads its choices and nothing more.
+pub(crate) fn for_page(connection: &Connection, plan: &str) -> Result<Option<PlanReview>, Error> {
+    let facts = facts(connection, plan)?;
+    let shows = choice(&facts).is_some_and(|(once, _)| once)
+        || facts
+            .iter()
+            .any(|stored| matches!(stored.fact, Fact::Accepted { .. }));
+    shows.then(|| view(connection, plan)).transpose()
+}
+
 fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
     plans::get(connection, plan)?;
     let facts = facts(connection, plan)?;

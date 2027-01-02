@@ -145,7 +145,8 @@ export function PlanDetailsSidebar({
     }
   };
 
-  const review = useRead(planReviewRead, plan.id).value;
+  // What came with the Plan stands until the review's own read answers.
+  const review = useRead(planReviewRead, plan.id).value ?? view?.review;
   const agents = useRead(agentsRead, null).value;
   const reviewState = yourReview(
     review,

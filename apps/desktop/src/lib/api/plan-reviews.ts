@@ -57,7 +57,7 @@ const reportSchema = g.object({
   asked: requestSchema.nullable(),
 });
 
-const reviewSchema = g.object({
+export const reviewSchema = g.object({
   plan_id: g.string(),
   once: g.boolean(),
   agent: g.string().nullable(),
