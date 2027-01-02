@@ -148,6 +148,29 @@ impl ChatFilePreviewReceipt {
         Ok((opened, current))
     }
 
+    /// Bind an authorized in-folder source to bytes already supplied by its owner.
+    pub fn capture_matching(folder: &Path, path: &Path, expected: &[u8]) -> Option<Self> {
+        if expected.is_empty() || expected.len() as u64 > super::LOCAL_IMAGE_BYTES {
+            return None;
+        }
+        let scoped = ScopedPath::new(folder, path).ok()?;
+        let path = scoped.root.join(scoped.path);
+        let opened = open_local(&scoped.root, &path, false, true).ok()?;
+        let mut receipt = Self::capture(&scoped.root, &path, &opened).ok()?;
+        let bytes = opened.read(expected.len() as u64).ok()?;
+        (bytes == expected && receipt.finish(&opened.file, &bytes)).then_some(receipt)
+    }
+
+    /// Read the same file and byte revision. A different revision ends the grant.
+    pub fn read_unchanged(&self) -> Option<Vec<u8>> {
+        let (opened, mut current) = self.reopen().ok()?;
+        if current.revision != self.revision {
+            return None;
+        }
+        let bytes = opened.read(self.revision.size).ok()?;
+        (current.finish(&opened.file, &bytes) && current.digest == self.digest).then_some(bytes)
+    }
+
     pub fn earlier_log(&self, before: u64) -> Result<ChatLogPage, ChatFileRefreshError> {
         use ChatFileRefreshError::{Changed, Unavailable};
         let (opened, current) = self.reopen()?;

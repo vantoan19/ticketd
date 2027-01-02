@@ -89,11 +89,17 @@ export function ChatPictureGallery({
   );
   const entry = entries[index];
   const strip = useRef<HTMLDivElement>(null);
+  const focusThumbnail = useRef(false);
   useLayoutEffect(() => {
     if (!active) return;
-    strip.current
-      ?.querySelector('[aria-pressed="true"]')
-      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const selected = strip.current?.querySelector<HTMLButtonElement>(
+      '[aria-pressed="true"]',
+    );
+    if (focusThumbnail.current) {
+      focusThumbnail.current = false;
+      selected?.focus({ preventScroll: true });
+    }
+    selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [active, index]);
   const start = Math.floor(index / pageSize) * pageSize;
   const move = (offset: number) => {
@@ -110,13 +116,17 @@ export function ChatPictureGallery({
       return;
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
+    const offset = event.key === "ArrowLeft" ? -1 : 1;
+    if (!entries[index + offset]) return;
+    focusThumbnail.current =
+      event.target instanceof Node && !!strip.current?.contains(event.target);
     if (
       event.target instanceof HTMLElement &&
       event.target.closest(".chat-picture-original")
     ) {
       region.current?.focus({ preventScroll: true });
     }
-    move(event.key === "ArrowLeft" ? -1 : 1);
+    move(offset);
   };
   if (!active) return null;
   if (!entry)
@@ -211,7 +221,7 @@ function GalleryOriginal({
   links: readonly LinkedRecord[];
   onShowInChat: () => void;
 }) {
-  const { picture, name, at } = entry;
+  const { picture, name, startedAt } = entry;
   const { source, problem, failed } = usePictureSource(chatId, picture, true);
   const client = useChatClient();
   const status = useStatusLine();
@@ -278,18 +288,31 @@ function GalleryOriginal({
   }
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
-  const timestamp = new Date(at);
+  const { viewport, captured_at_ms: capturedAt, theme } = picture.capture ?? {};
+  const at = capturedAt === undefined ? startedAt : capturedAt;
+  const timestamp = at === null ? null : new Date(at);
   return (
     <>
       <div className="chat-gallery-tools">
         <strong className="chat-gallery-name">{name}</strong>
         {picture.width && picture.height && (
           <span className="chat-fine">
-            {picture.width} × {picture.height} px
+            Image size {picture.width} × {picture.height} px
           </span>
         )}
-        {Number.isFinite(timestamp.getTime()) && (
-          <time className="chat-fine" dateTime={at}>
+        {viewport && (
+          <span className="chat-fine">
+            Viewport {viewport.width} × {viewport.height} CSS px
+          </span>
+        )}
+        {theme && (
+          <span className="chat-fine">
+            {theme === "dark" ? "Dark theme" : "Light theme"}
+          </span>
+        )}
+        {timestamp && Number.isFinite(timestamp.getTime()) && (
+          <time className="chat-fine" dateTime={timestamp.toISOString()}>
+            {capturedAt === undefined ? "Step started" : "Captured"}{" "}
             {clock.format(timestamp)}
           </time>
         )}

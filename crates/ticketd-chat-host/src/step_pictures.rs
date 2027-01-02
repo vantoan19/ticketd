@@ -1,7 +1,9 @@
-//! Owns the working bytes of inline Step pictures for live Harness sessions.
+//! Owns temporary Step pictures for live Harness sessions.
 
 use std::collections::VecDeque;
 use std::io::Cursor;
+use std::num::NonZeroU16;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine;
@@ -10,6 +12,7 @@ use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ticketd_core::ChatFilePreviewReceipt;
 use uuid::Uuid;
 
 const MAX_ENCODED_BYTES: usize = 4 * 1024 * 1024;
@@ -18,6 +21,7 @@ const MAX_CACHED_PICTURES: usize = 200;
 const MAX_RESULT_PICTURES: usize = 16;
 const MAX_DIMENSION: u32 = 4096;
 const MAX_PIXELS: u32 = 8 * 1024 * 1024;
+const MAX_CAPTURE_TIME_MS: u64 = 8_640_000_000_000_000;
 // At most twice the width of an ordinary inline tile for a typical wide screenshot.
 const THUMBNAIL_EDGE: u32 = 600;
 pub(crate) const DETAIL_FIELD: &str = "ticketd_step_pictures";
@@ -36,6 +40,7 @@ pub enum StepPictureKind {
 pub enum StepPictureSource {
     #[default]
     Inline,
+    VerifiedFile,
     UnverifiedFile,
 }
 
@@ -47,9 +52,34 @@ pub struct StepPicture {
     pub height: Option<u32>,
     #[serde(default)]
     pub source: StepPictureSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<StepPictureCapture>,
 }
 
-/// Saved records carry only the dimensions, kind and an opaque instance-local ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepPictureCapture {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    viewport: Option<StepPictureViewport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    captured_at_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theme: Option<StepPictureTheme>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct StepPictureViewport {
+    width: NonZeroU16,
+    height: NonZeroU16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StepPictureTheme {
+    Light,
+    Dark,
+}
+
+/// Saved records carry safe metadata and an opaque instance-local ID.
 pub fn read_step_pictures(input: &str) -> Vec<StepPicture> {
     if !input.contains(DETAIL_FIELD) {
         return Vec::new();
@@ -65,12 +95,27 @@ pub fn read_step_pictures(input: &str) -> Vec<StepPicture> {
                 .ticketd_step_pictures
                 .into_iter()
                 .take(MAX_RESULT_PICTURES)
-                .filter_map(|value| serde_json::from_value::<StepPicture>(value).ok())
+                .filter_map(|mut value| {
+                    let capture = value.as_object_mut()?.remove("capture");
+                    let mut picture: StepPicture = serde_json::from_value(value).ok()?;
+                    if picture.kind == StepPictureKind::Screenshot {
+                        picture.capture = capture
+                            .and_then(|value| {
+                                serde_json::from_value::<StepPictureCapture>(value).ok()
+                            })
+                            .filter(|capture| {
+                                capture
+                                    .captured_at_ms
+                                    .is_none_or(|ms| ms <= MAX_CAPTURE_TIME_MS)
+                            });
+                    }
+                    Some(picture)
+                })
                 .filter(|picture| {
                     Uuid::parse_str(&picture.id).is_ok_and(|id| id.to_string() == picture.id)
                         && match (picture.width, picture.height) {
                             (Some(width), Some(height)) => {
-                                picture.source == StepPictureSource::Inline
+                                picture.source != StepPictureSource::UnverifiedFile
                                     && (1..=MAX_DIMENSION).contains(&width)
                                     && (1..=MAX_DIMENSION).contains(&height)
                                     && width * height <= MAX_PIXELS
@@ -92,6 +137,7 @@ impl StepPicture {
             width: None,
             height: None,
             source: StepPictureSource::UnverifiedFile,
+            capture: None,
         }
     }
 }
@@ -115,13 +161,22 @@ struct Entry {
     session: Uuid,
     chat_id: String,
     id: String,
-    png: Vec<u8>,
-    thumbnail: Option<Vec<u8>>,
+    source: PictureContent,
+}
+
+enum PictureContent {
+    Inline(DecodedPicture),
+    Local(Arc<ChatFilePreviewReceipt>),
 }
 
 impl Entry {
     fn bytes(&self) -> usize {
-        self.png.len() + self.thumbnail.as_ref().map_or(0, Vec::len)
+        match &self.source {
+            PictureContent::Inline(decoded) => {
+                decoded.png.len() + decoded.thumbnail.as_ref().map_or(0, Vec::len)
+            }
+            PictureContent::Local(_) => 0,
+        }
     }
 }
 
@@ -129,6 +184,7 @@ pub(super) struct SessionPictures {
     pictures: Pictures,
     chat_id: String,
     session: Uuid,
+    execution_folder: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for SessionPictures {
@@ -143,31 +199,74 @@ impl Pictures {
             pictures: self.clone(),
             chat_id,
             session: Uuid::new_v4(),
+            execution_folder: None,
         }
     }
 
     pub(super) fn read(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
-        let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = cache
-            .items
-            .iter()
-            .find(|entry| entry.chat_id == chat_id && entry.id == id)?;
-        Some(if original {
-            entry.png.clone()
-        } else {
-            entry.thumbnail.as_ref().unwrap_or(&entry.png).clone()
-        })
+        let receipt = {
+            let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let entry = cache
+                .items
+                .iter()
+                .find(|entry| entry.chat_id == chat_id && entry.id == id)?;
+            match &entry.source {
+                PictureContent::Inline(decoded) => {
+                    return Some(if original {
+                        decoded.png.clone()
+                    } else {
+                        decoded.thumbnail.as_ref().unwrap_or(&decoded.png).clone()
+                    });
+                }
+                PictureContent::Local(receipt) => receipt.clone(),
+            }
+        };
+        let bytes = self.read_local(id, &receipt)?;
+        if original {
+            return Some(bytes);
+        }
+        let decoded = decode_png(bytes)?;
+        Some(decoded.thumbnail.unwrap_or(decoded.png))
     }
 
     pub(super) fn available(&self, chat_id: &str) -> Vec<String> {
-        self.0
+        let entries: Vec<_> = self
+            .0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .items
             .iter()
             .filter(|entry| entry.chat_id == chat_id)
-            .map(|entry| entry.id.clone())
+            .map(|entry| {
+                let receipt = match &entry.source {
+                    PictureContent::Inline(_) => None,
+                    PictureContent::Local(receipt) => Some(receipt.clone()),
+                };
+                (entry.id.clone(), receipt)
+            })
+            .collect();
+        entries
+            .into_iter()
+            .filter_map(|(id, receipt)| match receipt {
+                Some(receipt) => self.read_local(&id, &receipt).map(|_| id),
+                None => Some(id),
+            })
             .collect()
+    }
+
+    fn read_local(&self, id: &str, receipt: &ChatFilePreviewReceipt) -> Option<Vec<u8>> {
+        let bytes = receipt.read_unchanged();
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(bytes) = bytes else {
+            cache.items.retain(|entry| entry.id != id);
+            return None;
+        };
+        // Session shutdown or eviction can revoke the grant during the read.
+        cache
+            .items
+            .iter()
+            .any(|entry| entry.id == id)
+            .then_some(bytes)
     }
 }
 
@@ -178,6 +277,11 @@ impl Drop for SessionPictures {
 }
 
 impl SessionPictures {
+    pub(super) fn in_folder(mut self, folder: PathBuf) -> Self {
+        self.execution_folder = Some(folder);
+        self
+    }
+
     pub(super) fn clear(&self) {
         let mut cache = self
             .pictures
@@ -186,6 +290,68 @@ impl SessionPictures {
             .unwrap_or_else(PoisonError::into_inner);
         cache.items.retain(|entry| entry.session != self.session);
         cache.bytes = cache.items.iter().map(Entry::bytes).sum();
+    }
+
+    pub(super) fn record_native_file(
+        &self,
+        kind: StepPictureKind,
+        data: Option<&str>,
+        path: &Path,
+    ) -> Vec<StepPicture> {
+        let decoded = data
+            .filter(|data| data.len() <= MAX_ENCODED_BYTES)
+            .and_then(decode);
+        let Some(decoded) = decoded else {
+            return vec![StepPicture::unverified_file(kind)];
+        };
+        let id = Uuid::new_v4().to_string();
+        let (width, height) = decoded.dimensions;
+        let receipt = self
+            .execution_folder
+            .as_deref()
+            .filter(|_| path.is_absolute())
+            .and_then(|folder| {
+                ChatFilePreviewReceipt::capture_matching(folder, path, &decoded.png)
+            });
+        let (source, content) = match receipt {
+            Some(receipt) => (
+                StepPictureSource::VerifiedFile,
+                PictureContent::Local(Arc::new(receipt)),
+            ),
+            None => (StepPictureSource::Inline, PictureContent::Inline(decoded)),
+        };
+        self.store(id.clone(), content);
+        vec![StepPicture {
+            id,
+            kind,
+            width: Some(width),
+            height: Some(height),
+            source,
+            capture: None,
+        }]
+    }
+
+    fn store(&self, id: String, source: PictureContent) {
+        let entry = Entry {
+            session: self.session,
+            chat_id: self.chat_id.clone(),
+            id,
+            source,
+        };
+        let mut cache = self
+            .pictures
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let bytes = entry.bytes();
+        while cache.bytes + bytes > MAX_CACHED_BYTES || cache.items.len() >= MAX_CACHED_PICTURES {
+            let Some(oldest) = cache.items.pop_front() else {
+                return;
+            };
+            cache.bytes -= oldest.bytes();
+        }
+        cache.items.push_back(entry);
+        cache.bytes += bytes;
     }
 
     pub(super) fn record<'a>(
@@ -203,27 +369,9 @@ impl SessionPictures {
                 let dimensions = input.and_then(|data| {
                     remaining = remaining.checked_sub(data.len())?;
                     let decoded = decode(data)?;
-                    let entry = Entry {
-                        session: self.session,
-                        chat_id: self.chat_id.clone(),
-                        id: id.clone(),
-                        png: decoded.png,
-                        thumbnail: decoded.thumbnail,
-                    };
-                    let mut cache = self
-                        .pictures
-                        .0
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    let bytes = entry.bytes();
-                    while cache.bytes + bytes > MAX_CACHED_BYTES
-                        || cache.items.len() >= MAX_CACHED_PICTURES
-                    {
-                        cache.bytes -= cache.items.pop_front()?.bytes();
-                    }
-                    cache.items.push_back(entry);
-                    cache.bytes += bytes;
-                    Some(decoded.dimensions)
+                    let dimensions = decoded.dimensions;
+                    self.store(id.clone(), PictureContent::Inline(decoded));
+                    Some(dimensions)
                 });
                 StepPicture {
                     id,
@@ -231,6 +379,7 @@ impl SessionPictures {
                     width: dimensions.map(|(width, _)| width),
                     height: dimensions.map(|(_, height)| height),
                     source: StepPictureSource::Inline,
+                    capture: None,
                 }
             })
             .collect()
@@ -244,7 +393,10 @@ struct DecodedPicture {
 }
 
 fn decode(data: &str) -> Option<DecodedPicture> {
-    let png = STANDARD.decode(data).ok()?;
+    decode_png(STANDARD.decode(data).ok()?)
+}
+
+fn decode_png(png: Vec<u8>) -> Option<DecodedPicture> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
@@ -290,6 +442,34 @@ mod tests {
         assert_eq!(pictures.len(), 1);
         assert_eq!(pictures[0].id, id);
         assert_eq!(pictures[0].source, StepPictureSource::Inline);
+    }
+
+    #[test]
+    fn step_picture_capture_retains_only_typed_metadata() {
+        let first = "00000000-0000-4000-8000-000000000001";
+        let second = "00000000-0000-4000-8000-000000000002";
+        let record = serde_json::json!({
+            DETAIL_FIELD: [
+                {"id": first, "kind": "screenshot", "capture": {
+                    "viewport": {"width": 640, "height": 480}, "captured_at_ms": 123456789,
+                    "theme": "dark", "page": "https://example.invalid/?token=secret"
+                }},
+                {"id": second, "kind": "screenshot", "capture": {
+                    "viewport": {"width": 0, "height": 480},
+                    "captured_at_ms": "https://example.invalid/?token=secret"
+                }}
+            ]
+        });
+        let pictures = read_step_pictures(&record.to_string());
+        assert_eq!(pictures.len(), 2);
+        assert_eq!(
+            serde_json::to_value(&pictures[0]).unwrap()["capture"],
+            serde_json::json!({
+                "viewport": {"width": 640, "height": 480},
+                "captured_at_ms": 123456789, "theme": "dark"
+            })
+        );
+        assert!(pictures[1].capture.is_none());
     }
 
     #[test]

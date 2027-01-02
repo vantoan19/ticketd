@@ -11,7 +11,11 @@ import { afterEach, expect, test, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { attachments } from "@/lib/api/attachments";
 import { ChatPictureGallery } from "./ChatPictureGallery";
-import { ChatClientContext, type TranscriptItem } from "./client";
+import {
+  ChatClientContext,
+  transcriptItemSchema,
+  type TranscriptItem,
+} from "./client";
 import { createMockChatClient } from "./mock-client";
 
 afterEach(() => {
@@ -31,6 +35,7 @@ function steps(count: number): TranscriptItem[] {
       {
         kind: "other",
         target: `Page ${index + 1}`,
+        started_at: "2027-01-01T10:11:12Z",
         pictures: [
           {
             id: pictureId(index),
@@ -67,7 +72,10 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
   );
   const { rerender } = render(gallery(200));
   await screen.findByText("200 of 200");
-  expect(screen.getByText("1280 × 2708 px")).toBeTruthy();
+  expect(screen.getByText("Image size 1280 × 2708 px")).toBeTruthy();
+  expect(screen.getByText(/^Step started /).getAttribute("datetime")).toBe(
+    "2027-01-01T10:11:12.000Z",
+  );
   expect(read.mock.calls.filter((call) => call[2])).toEqual([
     ["chat-1", pictureId(199), true],
   ]);
@@ -121,6 +129,77 @@ test("keeps an expired screenshot at its saved position and disables making copi
   ).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("3 of 3")).toBeTruthy();
+});
+
+test("arrow keys keep focus on the selected thumbnail over both sides of a page boundary", async () => {
+  const client = createMockChatClient();
+  render(
+    <ChatClientContext value={client}>
+      <ChatPictureGallery
+        chatId="chat-1"
+        items={steps(10)}
+        requested={pictureId(7)}
+        links={[]}
+      />
+    </ChatClientContext>,
+  );
+  const eighth = screen.getByRole("button", { name: "Screenshot 8: Page 8" });
+  eighth.focus();
+  fireEvent.keyDown(eighth, { key: "ArrowRight" });
+  const ninth = screen.getByRole("button", { name: "Screenshot 9: Page 9" });
+  expect(document.activeElement).toBe(ninth);
+  fireEvent.keyDown(ninth, { key: "ArrowLeft" });
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Screenshot 8: Page 8" }),
+  );
+});
+
+test("shows capture metadata independently of the image size and Step timestamp", async () => {
+  const client = createMockChatClient();
+  const id = pictureId(0);
+  const shot = transcriptItemSchema.parse({
+    kind: "steps",
+    id: "step",
+    at: "2027-01-01T10:00:00Z",
+    steps: [
+      {
+        kind: "other",
+        target: "Screenshot",
+        started_at: "2027-01-01T11:00:00Z",
+        pictures: [
+          {
+            id,
+            kind: "screenshot",
+            width: 1280,
+            height: 2708,
+            capture: {
+              viewport: { width: 640, height: 480 },
+              captured_at_ms: Date.parse("2027-01-01T11:30:00Z"),
+              theme: "dark",
+              url: "https://private.example/?token=secret",
+            },
+          },
+        ],
+      },
+    ],
+  });
+  render(
+    <ChatClientContext value={client}>
+      <ChatPictureGallery
+        chatId="chat-1"
+        items={[shot]}
+        requested={id}
+        links={[]}
+      />
+    </ChatClientContext>,
+  );
+  expect(screen.getByText("Image size 1280 × 2708 px")).toBeTruthy();
+  expect(screen.getByText("Viewport 640 × 480 CSS px")).toBeTruthy();
+  expect(screen.getByText("Dark theme")).toBeTruthy();
+  expect(screen.getByText(/^Captured /).getAttribute("datetime")).toBe(
+    "2027-01-01T11:30:00.000Z",
+  );
+  expect(JSON.stringify(shot)).not.toContain("token=secret");
 });
 
 test("attaching rechecks the original when the preview is still on screen", async () => {
