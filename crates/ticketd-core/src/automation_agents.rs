@@ -281,6 +281,16 @@ pub(crate) fn insert(
     Ok(())
 }
 
+/// An Agent's saved tools and limits are what it is allowed to do.
+fn require_the_app(connection: &Connection) -> Result<(), Error> {
+    if crate::workflows::outcomes::by_the_app(connection)? {
+        return Ok(());
+    }
+    Err(Error::AutomationRun(
+        "only a person changes what an Agent may do, in the ticketd app".into(),
+    ))
+}
+
 impl Workspace {
     /// A new agent with the default settings, named "New agent", or "New agent 2"
     /// and on when that is taken, so two fresh agents can be told apart. Names
@@ -309,6 +319,7 @@ impl Workspace {
         &mut self,
         settings: AutomationAgentSettings,
     ) -> Result<AutomationAgent, Error> {
+        require_the_app(&self.connection)?;
         let agent = AutomationAgent {
             id: Uuid::new_v4().to_string(),
             settings: validated(settings, HARNESS_DESCRIPTORS)?,
@@ -323,6 +334,7 @@ impl Workspace {
         id: &str,
         settings: AutomationAgentSettings,
     ) -> Result<AutomationAgent, Error> {
+        require_the_app(&self.connection)?;
         let s = validated(settings, HARNESS_DESCRIPTORS)?;
         let update = |connection: &Connection| {
             let changed = connection.execute(
@@ -365,6 +377,7 @@ impl Workspace {
     /// Deletes the agent and everything it remembers. Refused while a step of any
     /// Automation runs it.
     pub fn delete_automation_agent(&mut self, id: &str) -> Result<(), Error> {
+        require_the_app(&self.connection)?;
         self.in_write_scope(|workspace| {
             let connection = &workspace.connection;
             if let Some(name) = crate::automations::using_agent(connection, id)?.first() {

@@ -23,6 +23,8 @@ use crate::embedded_attachments;
 pub(crate) const PULL_REQUEST_BACKGROUND_INTERVAL: TimeDelta = TimeDelta::minutes(5);
 const FOREGROUND_INTERVAL: TimeDelta = TimeDelta::minutes(1);
 
+use rusqlite::OptionalExtension;
+
 use crate::{
     Error, Evidence, Workspace,
     source::{
@@ -396,6 +398,29 @@ impl CachedWatch {
                 (TimeDelta::zero()..FOREGROUND_INTERVAL).contains(&(now - observed.last_checked_at))
             })
     }
+}
+
+/// The last commit of a pull request, as far as this computer has read it with any
+/// account.
+pub(crate) fn known_head(
+    workspace: &rusqlite::Connection,
+    key: &GithubPullRequest,
+) -> Result<Option<String>, Error> {
+    let Some(cache) = cache::open_existing(workspace)? else {
+        return Ok(None);
+    };
+    let observation: Option<String> = cache
+        .query_row(
+            "SELECT observation FROM pull_request_observations
+              WHERE repository = ?1 AND number = ?2 ORDER BY attempt_started DESC LIMIT 1",
+            rusqlite::params![key.repository, key.number],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(observation
+        .and_then(|json| serde_json::from_str::<GithubPullRequestObservation>(&json).ok())
+        .and_then(|observed| observed.checks)
+        .map(|checks| checks.head_sha))
 }
 
 pub(crate) struct TicketPullRequestScope {

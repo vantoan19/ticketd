@@ -3798,7 +3798,15 @@ fn apply_issue(
                 if status == Status::Duplicate {
                     duplicates::clear(connection, &id, Some(&identity.provider))?;
                 }
-                write_status(connection, &id, status, next, &identity.provider)?;
+                write_status(
+                    connection,
+                    &id,
+                    status,
+                    next,
+                    &identity.provider,
+                    &issue.updated_at,
+                    read,
+                )?;
                 changed = true;
             }
             // The source may name a different canonical issue, or withdraw it, while
@@ -4009,6 +4017,8 @@ fn write_status(
     from: Status,
     to: Status,
     provider: &str,
+    observed_at: &str,
+    read: Option<&super::Conversation>,
 ) -> Result<(), Error> {
     let (_, before) = statuses::of_ticket(connection, ticket_id)?;
     statuses::write_kind(connection, ticket_id, to)?;
@@ -4021,6 +4031,24 @@ fn write_status(
         provider,
     )?;
     history::set_status_ids(connection, ticket_id, before.as_deref(), after.as_deref())?;
+    // The event itself names the time, so computers that see the issue at different
+    // moments give the ticket the same visit. The stored conversation is older than
+    // the one read in this run.
+    let reopened = to == Status::Todo;
+    let read = read.and_then(|read| conversation::latest_event_time(read, reopened));
+    let occurred = match read {
+        Some(at) => Some(at),
+        None => conversation::latest_lifecycle(connection, ticket_id)?
+            .filter(|(_, kind, _)| reopened == (kind == "reopened"))
+            .map(|(_, _, at)| at),
+    }
+    .filter(|at| at.as_str() <= observed_at);
+    crate::workflows::outcomes::record_external_visit(
+        connection,
+        ticket_id,
+        to,
+        occurred.as_deref().unwrap_or(observed_at),
+    )?;
     crate::today::record_ticket_status(connection, ticket_id, from, to, false)
 }
 
@@ -4054,6 +4082,8 @@ pub(crate) fn map_closure(
         current,
         next,
         &issue.reference.identity.provider,
+        &issue.updated_at,
+        None,
     )?;
     if next == Status::Duplicate {
         set_duplicate_target(connection, ticket_id, issue)?;

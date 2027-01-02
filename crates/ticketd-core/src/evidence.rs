@@ -428,6 +428,57 @@ fn proof(connection: &Connection, ticket: &str) -> Result<Vec<Evidence>, Error> 
     Ok(stmt.query_map([ticket], row)?.collect::<Result<_, _>>()?)
 }
 
+/// Adds evidence to a ticket, or edits the oldest item the input replaces.
+pub(crate) fn record_in(
+    tx: &write_scope::WriteScope<'_>,
+    reference: &str,
+    input: &EvidenceInput,
+    force_new: bool,
+) -> Result<Evidence, Error> {
+    validate(input)?;
+    let ticket = tx.editable(reference)?;
+    if !force_new && let Some(old) = Owner::Ticket(&ticket).oldest(tx, input)? {
+        return edit(tx, &ticket, old, input);
+    }
+    let id = Uuid::new_v4().to_string();
+    let created_at = tx.query_row(
+        "INSERT INTO evidence (id,ticket_id,kind,name,value,editing_agent)
+         VALUES (?1,?2,?3,?4,?5,?6) RETURNING created_at",
+        params![
+            id,
+            ticket,
+            kind_string(input.kind),
+            input.name,
+            input.value,
+            crate::history::clean_agent(input.editing_agent.as_deref())
+        ],
+        |row| row.get(0),
+    )?;
+    let origin = crate::RecordOrigin::capture(
+        tx,
+        created_at,
+        input.editing_agent.as_deref(),
+        source(input).as_deref(),
+    )?;
+    provenance::save(tx, Kind::Evidence, &id, Some(&ticket), &origin, None)?;
+    history::record(
+        tx,
+        &ticket,
+        "evidence",
+        "",
+        &input.name,
+        input.editing_agent.as_deref(),
+    )?;
+    crate::chats::auto_link::record_ticket_write(
+        tx,
+        &ticket,
+        crate::chats::auto_link::AutoWriteOp::Evidence,
+        false,
+        None,
+    )?;
+    get(tx, &ticket, &id)
+}
+
 impl Workspace {
     pub fn add_evidence(
         &mut self,
@@ -443,49 +494,8 @@ impl Workspace {
         input: EvidenceInput,
         force_new: bool,
     ) -> Result<Evidence, Error> {
-        validate(&input)?;
         write_scope::run(&self.connection, |tx| {
-            let ticket = tx.editable(reference)?;
-            if !force_new && let Some(old) = Owner::Ticket(&ticket).oldest(tx, &input)? {
-                return edit(tx, &ticket, old, &input);
-            }
-            let id = Uuid::new_v4().to_string();
-            let created_at = tx.query_row(
-                "INSERT INTO evidence (id,ticket_id,kind,name,value,editing_agent)
-                 VALUES (?1,?2,?3,?4,?5,?6) RETURNING created_at",
-                params![
-                    id,
-                    ticket,
-                    kind_string(input.kind),
-                    input.name,
-                    input.value,
-                    crate::history::clean_agent(input.editing_agent.as_deref())
-                ],
-                |row| row.get(0),
-            )?;
-            let origin = crate::RecordOrigin::capture(
-                tx,
-                created_at,
-                input.editing_agent.as_deref(),
-                source(&input).as_deref(),
-            )?;
-            provenance::save(tx, Kind::Evidence, &id, Some(&ticket), &origin, None)?;
-            history::record(
-                tx,
-                &ticket,
-                "evidence",
-                "",
-                &input.name,
-                input.editing_agent.as_deref(),
-            )?;
-            crate::chats::auto_link::record_ticket_write(
-                tx,
-                &ticket,
-                crate::chats::auto_link::AutoWriteOp::Evidence,
-                false,
-                None,
-            )?;
-            get(tx, &ticket, &id)
+            record_in(tx, reference, &input, force_new)
         })
     }
     pub fn edit_evidence(

@@ -16,7 +16,9 @@ import {
 } from "./host-load.mjs";
 import { ALL_SCENES, runSceneByName } from "./scenes.mjs";
 
-export const DEFAULT_SCENES = ALL_SCENES.filter((s) => s !== "syncspin");
+export const DEFAULT_SCENES = ALL_SCENES.filter(
+  (s) => s !== "syncspin" && s !== "workflow-board",
+);
 
 export function parseArgs(argv) {
   const opts = {
@@ -131,7 +133,7 @@ function usage() {
     "  --b-name <label>          Label for build B (default: branch)",
     "  --b-exe <path>            Path to build B ticketd-desktop binary",
     "  --b-cli <path>            Path to build B ticketd CLI binary",
-    `  --scenes <list|all>       Comma-separated scenes (default: ${DEFAULT_SCENES.join(",")}; opt-in: syncspin)`,
+    `  --scenes <list|all>       Comma-separated scenes (default: ${DEFAULT_SCENES.join(",")}; opt-in: syncspin, workflow-board at scale 7)`,
     "  --rounds <N>              Number of alternating rounds (default: 3)",
     "  --scale <1|3>             Synthetic Workspace size multiplier (default: 1)",
     "  --seed <int>              PRNG seed for deterministic Workspace generation",

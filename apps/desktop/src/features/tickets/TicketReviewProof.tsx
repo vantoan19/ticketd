@@ -31,61 +31,15 @@ export function TicketReviewProof({
   openChecks: string[];
 }) {
   const { value } = useOpenTicket("evidence");
-  const [showAllChecks, setShowAllChecks] = useState(false);
-  const openCheckListId = useId();
   if (review) {
-    const uniqueOpenChecks = Array.from(new Set(openChecks));
-    const hiddenCheckCount = Math.max(
-      0,
-      uniqueOpenChecks.length - openCheckLimit,
-    );
-    const shownChecks = showAllChecks
-      ? uniqueOpenChecks
-      : uniqueOpenChecks.slice(0, openCheckLimit);
     const evidence = value?.total ? value : null;
-    if (!evidence && !uniqueOpenChecks.length) return null;
+    if (!evidence && !openChecks.length) return null;
     const summary = evidence?.proof.find(
       (item) => item.kind === "verification",
     );
     return (
       <div className="ticket-decision-row ticket-report-proof" data-review="">
-        {uniqueOpenChecks.length > 0 && (
-          <div className="ticket-open-checks grid gap-1.5">
-            <ul
-              id={openCheckListId}
-              className="grid min-w-0 gap-1.5"
-              aria-label="Open checks"
-            >
-              {shownChecks.map((check) => (
-                <li key={check}>
-                  <StatusDot tone="attention" size={6} />
-                  <span>{check}</span>
-                </li>
-              ))}
-            </ul>
-            {hiddenCheckCount > 0 && (
-              <div className="ticket-open-checks-toggle">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="quiet-disclosure"
-                  aria-expanded={showAllChecks}
-                  aria-controls={openCheckListId}
-                  onClick={() => setShowAllChecks((was) => !was)}
-                >
-                  {showAllChecks ? (
-                    <ChevronUp aria-hidden="true" />
-                  ) : (
-                    <ChevronDown aria-hidden="true" />
-                  )}
-                  {showAllChecks
-                    ? "Show fewer checks"
-                    : `+${plural(hiddenCheckCount, "more open check")}`}
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+        <OpenChecks checks={openChecks} />
         {evidence && (
           <ReviewEvidence evidence={evidence} onEvidence={onEvidence} />
         )}
@@ -115,6 +69,57 @@ export function TicketReviewProof({
         <Button variant="ghost" size="compact" onClick={onEvidence}>
           +{value.total} evidence
         </Button>
+      )}
+    </div>
+  );
+}
+
+export function OpenChecks({ checks }: { checks: string[] }) {
+  const [showAllChecks, setShowAllChecks] = useState(false);
+  const openCheckListId = useId();
+  const uniqueOpenChecks = Array.from(new Set(checks));
+  const hiddenCheckCount = Math.max(
+    0,
+    uniqueOpenChecks.length - openCheckLimit,
+  );
+  const shownChecks = showAllChecks
+    ? uniqueOpenChecks
+    : uniqueOpenChecks.slice(0, openCheckLimit);
+  if (!uniqueOpenChecks.length) return null;
+  return (
+    <div className="ticket-open-checks grid gap-1.5">
+      <ul
+        id={openCheckListId}
+        className="grid min-w-0 gap-1.5"
+        aria-label="Open checks"
+      >
+        {shownChecks.map((check) => (
+          <li key={check}>
+            <StatusDot tone="attention" size={6} />
+            <span>{check}</span>
+          </li>
+        ))}
+      </ul>
+      {hiddenCheckCount > 0 && (
+        <div className="ticket-open-checks-toggle">
+          <Button
+            type="button"
+            variant="ghost"
+            size="quiet-disclosure"
+            aria-expanded={showAllChecks}
+            aria-controls={openCheckListId}
+            onClick={() => setShowAllChecks((was) => !was)}
+          >
+            {showAllChecks ? (
+              <ChevronUp aria-hidden="true" />
+            ) : (
+              <ChevronDown aria-hidden="true" />
+            )}
+            {showAllChecks
+              ? "Show fewer checks"
+              : `+${plural(hiddenCheckCount, "more open check")}`}
+          </Button>
+        </div>
       )}
     </div>
   );
@@ -183,7 +188,7 @@ function shortValue(item: Evidence): string | undefined {
     : undefined;
 }
 
-function ReviewEvidence({
+export function ReviewEvidence({
   evidence,
   onEvidence,
 }: {

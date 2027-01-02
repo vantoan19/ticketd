@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { use, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem } from "@/components/ui/context-menu";
@@ -298,6 +299,31 @@ export function TodayAttention({
     <div className="today-attention mb-8" ref={section}>
       <ul aria-label="What needs you">
         {visible.map((row) => {
+          if (row.kind === "needs-info")
+            return (
+              <li key={row.key} className="flex items-center gap-3 py-2">
+                <StatusDot tone="attention" size={6} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">
+                    {row.question.title}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {row.question.asked_by && row.question.question
+                      ? `${row.question.asked_by}: ${row.question.question}`
+                      : (row.question.question ?? "Waits for your answer")}
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="compact"
+                  aria-label={`Answer ${row.question.reference}`}
+                  disabled={!onOpenTicket}
+                  onClick={() => onOpenTicket?.(row.question.reference)}
+                >
+                  Answer
+                </Button>
+              </li>
+            );
           const expanded = open?.key === row.key;
           if (expanded && row.kind === "review" && !members?.length)
             return null;
@@ -331,6 +357,8 @@ export function TodayAttention({
                   ({ reference }) => reference === review.reference,
                 ),
             )?.preview;
+          // A status of your own that is no review: nothing to accept, only to open.
+          const yourStep = review && review.to_value !== "In review";
           const detail =
             held.kind === "chat"
               ? answered
@@ -346,7 +374,9 @@ export function TodayAttention({
                 : (held.problem?.status.word ??
                   (held.entries.length > 1
                     ? `${held.entries.length} tickets waiting for your review`
-                    : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
+                    : yourStep
+                      ? `${review.editing_agent ?? "Command line"} moved it to ${review.to_project_status?.name ?? review.to_value}, waiting for you`
+                      : `${review?.editing_agent ?? "Command line"} is waiting for your review`));
           const references = [...attentionTickets(held)];
           const reference = references.length === 1 ? references[0] : undefined;
           const reminder = references
@@ -406,7 +436,9 @@ export function TodayAttention({
             !answered;
           const label =
             held.kind === "review"
-              ? "Review"
+              ? yourStep
+                ? "Open"
+                : "Review"
               : chat?.status.rank === "approval"
                 ? "Decide"
                 : chat?.status.rank === "question" && !chat.handoff_waits
@@ -458,11 +490,15 @@ export function TodayAttention({
             const turn = chat?.status.attention_turn ?? answered?.turn;
             perform(held, {
               message:
-                reviewIds.length === 1
-                  ? "Dismissed. The ticket stays In review"
-                  : reviewIds.length
-                    ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`
-                    : "Dismissed",
+                reviewIds.length &&
+                held.kind === "review" &&
+                held.entries.some(({ to_value }) => to_value !== "In review")
+                  ? "Dismissed. The ticket stays where it is"
+                  : reviewIds.length === 1
+                    ? "Dismissed. The ticket stays In review"
+                    : reviewIds.length
+                      ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`
+                      : "Dismissed",
               send: () =>
                 held.kind === "run"
                   ? automationsClient.dismissRun(held.entry.from_value, false)
@@ -633,7 +669,9 @@ export function TodayAttention({
                 }}
               >
                 <div className="today-row-main min-h-14">
-                  {chat ? (
+                  {review?.agent_id ? (
+                    <RecordAgentFace id={review.agent_id} />
+                  ) : chat ? (
                     <HarnessMark
                       harness={chat.harness_id ?? ""}
                       name={chat.harness_name}

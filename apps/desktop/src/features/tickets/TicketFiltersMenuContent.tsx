@@ -30,12 +30,15 @@ import {
   client,
   type ProjectField,
   type TicketTagGroupFilter,
+  type TicketTypeFilter,
 } from "@/lib/api/client";
+import { TypeFilterSub } from "./TypeFilterSub";
 import { FieldFilterSub } from "./FieldFilterSub";
 import type { FieldChoice, TicketFieldCondition } from "./field-views";
 import {
   builtInBoardColumns,
   columnById,
+  statusFilterOptions,
   type BoardColumnSpec,
 } from "./board-columns";
 import { statusCountKey } from "@/lib/statuses";
@@ -61,6 +64,7 @@ export function TicketFiltersMenuContent(
     plan: applied.plan,
     tags: applied.tags,
     tagGroups: applied.tagGroups,
+    typeFilter: applied.typeFilter,
     family: applied.family,
     fieldChoices: applied.fieldChoices,
   };
@@ -78,6 +82,8 @@ export function TicketFiltersMenuContent(
     if (draft.tags !== applied.tags) applied.setTags(draft.tags);
     if (draft.tagGroups !== applied.tagGroups)
       applied.setTagGroups(draft.tagGroups);
+    if (draft.typeFilter !== applied.typeFilter)
+      applied.setTypeFilter?.(draft.typeFilter);
     if (draft.family !== applied.family) applied.setFamily(draft.family);
     if (draft.fieldChoices !== applied.fieldChoices)
       applied.setFieldChoices(draft.fieldChoices);
@@ -112,6 +118,8 @@ export function TicketFiltersMenuContent(
     setPlan: (value: string) => stage("plan", value),
     setTags: (value: string) => stage("tags", value),
     setTagGroups: (value: TicketTagGroupFilter[]) => stage("tagGroups", value),
+    setTypeFilter: (value: TicketTypeFilter | undefined) =>
+      stage("typeFilter", value),
     setFamily: (value: string) => stage("family", value),
     setFieldChoices: (value: FieldChoice[]) => stage("fieldChoices", value),
     resetPaging: () => {},
@@ -157,7 +165,7 @@ export function TicketFiltersMenuContent(
   }, [menu.open, applied.tagVocabulary?.tags.length]);
   const ordinary = applied.tagVocabulary?.tags.length
     ? applied.tagVocabulary.tags
-        .filter((tag) => tag.group_id === null)
+        .filter((tag) => tag.group_id === null && !tag.converted_to_type)
         .map((tag) => tag.name)
     : fallbackTags;
   // A flat filter stays independently editable after the tag joins a group.
@@ -168,16 +176,41 @@ export function TicketFiltersMenuContent(
   const archivedPlans = p.plans.filter((item) => item.archived);
   // Per-status totals mean something only while no status narrows them.
   const source = p.columns ?? builtInBoardColumns;
+  const labelForStatus = (column: BoardColumnSpec) => {
+    const name = column.name.toLowerCase();
+    if (
+      column.id === column.kind &&
+      source.filterStatuses?.some((step) => step.name.toLowerCase() === name)
+    )
+      return `${column.name} (all statuses)`;
+    if (
+      !column.waiting &&
+      source.columns.some(
+        (step) => step.waiting && step.name.toLowerCase() === name,
+      )
+    )
+      return `${column.name} (workflow step)`;
+    return statusFilterLabel(column);
+  };
   const statusCount = (column: BoardColumnSpec) =>
     (p.status && !p.statusMissing) || !p.counts
       ? undefined
       : column.unmapped
         ? p.counts[statusCountKey[column.kind]]
-        : source.total(p.counts, column);
+        : column.matchingIds
+          ? p.counts.project_statuses &&
+            column.matchingIds.reduce(
+              (total, id) => total + (p.counts?.project_statuses?.[id] ?? 0),
+              0,
+            )
+          : column.id === column.kind ||
+              source.columns.some(({ id }) => id === column.id)
+            ? source.total(p.counts, column)
+            : p.counts.project_statuses?.[column.id];
   const chosen =
     p.status && !p.statusMissing ? columnById(source, p.status) : undefined;
   // Optional kinds stay hidden when their filters have no matches.
-  const statusOptions = source.columns.filter(
+  const statusOptions = statusFilterOptions(source).filter(
     (column) => !column.hideWhenEmpty || statusCount(column) !== 0,
   );
   const sub = (dimension: Dimension) => ({
@@ -212,7 +245,7 @@ export function TicketFiltersMenuContent(
             <StatusIcon status={chosen?.kind ?? "Todo"} decorative />
             Status
             {valueMeta(
-              chosen ? statusFilterLabel(chosen) : p.statusMissing?.reason,
+              chosen ? labelForStatus(chosen) : p.statusMissing?.reason,
             )}
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent
@@ -225,8 +258,12 @@ export function TicketFiltersMenuContent(
             >
               {statusOptions.map((column) => (
                 <DropdownMenuRadioItem key={column.id} value={column.id}>
-                  <StatusIcon status={column.kind} decorative />
-                  {statusFilterLabel(column)}
+                  <StatusIcon
+                    status={column.kind}
+                    color={column.color}
+                    decorative
+                  />
+                  {labelForStatus(column)}
                   <MenuCount value={statusCount(column)} />
                 </DropdownMenuRadioItem>
               ))}
@@ -339,13 +376,36 @@ export function TicketFiltersMenuContent(
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       )}
+      {Boolean(p.types?.length || p.typeFilter) && (
+        <TypeFilterSub
+          types={p.types}
+          filter={p.typeFilter}
+          onChange={p.setTypeFilter}
+          sub={sub("Type")}
+          meta={valueMeta(
+            p.typeFilter
+              ? String(
+                  p.typeFilter.ids.length + Number(p.typeFilter.include_empty),
+                )
+              : undefined,
+          )}
+          onFocusOutside={keepSubmenuOnParentFocus}
+        />
+      )}
       {p.tagVocabulary?.groups.map((group) => {
-        const tags =
-          p.tagVocabulary?.tags.filter((tag) => tag.group_id === group.id) ??
-          [];
+        const label =
+          group.name === "Type" && (p.types?.length || p.typeFilter)
+            ? "Type tags"
+            : group.name;
         const selected = p.tagGroups.find(
           ({ group_id }) => group_id === group.id,
         );
+        const tags =
+          p.tagVocabulary?.tags.filter(
+            (tag) =>
+              tag.group_id === group.id &&
+              (!tag.converted_to_type || selected?.tag_ids.includes(tag.id)),
+          ) ?? [];
         const count =
           (selected?.tag_ids.length ?? 0) +
           Number(selected?.include_empty ?? false);
@@ -372,11 +432,11 @@ export function TicketFiltersMenuContent(
           <DropdownMenuSub key={group.id} {...sub(groupDimension(group.id))}>
             <DropdownMenuSubTrigger>
               <Shapes aria-hidden="true" />
-              <span className="truncate">{group.name}</span>
+              <span className="truncate">{label}</span>
               {valueMeta(count ? String(count) : undefined)}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent
-              aria-label={group.name}
+              aria-label={label}
               className="max-h-80"
               onFocusOutside={keepSubmenuOnParentFocus}
             >

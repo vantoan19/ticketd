@@ -942,6 +942,47 @@ test("the tag count reveals hidden tags in appearance order and Escape keeps foc
   expect(screen.getByRole("dialog", { name: "More tags" })).toBeTruthy();
 });
 
+test("a ticket type discloses its description without opening the ticket", async () => {
+  const type = { id: "bug", name: "Bug", icon: "bug", color: "red" } as const;
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "workflow_setup") {
+      return {
+        ticket_types: [
+          {
+            ...type,
+            about: "A broken behavior",
+            description: "Starting description",
+            agent_id: null,
+            instructions: "",
+          },
+        ],
+      };
+    }
+    return { groups: [], tags: [], read_only: false };
+  });
+  const onOpen = vi.fn();
+  const user = userEvent.setup();
+  renderList(
+    [ticket({ title: "CSV splits multiline titles", ticket_type: type })],
+    {
+      onOpen,
+    },
+  );
+
+  const mark = await screen.findByRole("button", { name: "Ticket type, Bug" });
+  expect(mark.textContent).toBe("");
+  await user.tab();
+  await user.tab();
+  expect(document.activeElement).toBe(mark);
+  await user.keyboard("{Enter}");
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "A broken behavior",
+  );
+  expect(onOpen).not.toHaveBeenCalled();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 test("a compact tag icon discloses its name and description without opening its ticket", async () => {
   bridge.invoke.mockResolvedValue({
     groups: [{ id: "type", name: "Type" }],
@@ -1120,4 +1161,64 @@ test("moving selection with ArrowDown and ArrowUp in a 50-row list redraws only 
   expect(new Set(rowDraws)).toEqual(new Set(["T-KQ1", "T-KQ2"]));
   expect(counter.total()).toBeGreaterThan(0);
   expect(counter.total()).toBeLessThanOrEqual(15_000);
+});
+
+test("a type change updates only the affected row", () => {
+  const original = [
+    ticket({ id: "1", reference: "T-KQ1", title: "First" }),
+    ticket({ id: "2", reference: "T-KQ2", title: "Second" }),
+    ticket({ id: "3", reference: "T-KQ3", title: "Third" }),
+  ];
+  const changed = {
+    ...original[1]!,
+    ticket_type: { id: "bug", name: "Bug", color: "red", icon: "bug" } as const,
+  };
+  const menu = { projects: [], plans: [] };
+  const onOpen = vi.fn();
+  const onToggle = vi.fn();
+  const view = (tickets: Ticket[]) => (
+    <TestReads>
+      <TicketList
+        tickets={tickets}
+        selected={null}
+        onOpen={onOpen}
+        bulkSelection={[]}
+        onToggle={onToggle}
+        selectable={false}
+        menu={menu}
+        scope={scope}
+      />
+    </TestReads>
+  );
+  const { rerender } = render(view(original));
+  rowDraws.length = 0;
+  rerender(view([original[0]!, changed, original[2]!]));
+  expect(screen.getByRole("button", { name: /Second.*Bug/ })).toBeTruthy();
+  expect(new Set(rowDraws)).toEqual(new Set(["T-KQ2"]));
+});
+
+test("the type grouping shows whole-result counts, retains row statuses, and starts a ticket in its group", () => {
+  const bug = { id: "bug", name: "Bug", color: "red", icon: "Bug" } as const;
+  const onAdd = vi.fn();
+  renderList(
+    [ticket({ ticket_type: bug, status: "In review" }), inStatus(2, "Todo")],
+    {
+      typeGrouping: {
+        counts: [
+          { ticket_type: bug, count: 63 },
+          { ticket_type: null, count: 1 },
+        ],
+        onAdd,
+      },
+    },
+  );
+  expect(
+    screen
+      .getAllByRole("heading", { level: 2 })
+      .map((item) => item.textContent),
+  ).toEqual(["Bug", "No type"]);
+  expect(screen.getByText("63")).toBeTruthy();
+  expect(screen.getByRole("img", { name: "In review" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Add Bug ticket" }));
+  expect(onAdd).toHaveBeenCalledWith("bug", expect.any(HTMLButtonElement));
 });

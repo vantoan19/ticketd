@@ -34,8 +34,11 @@ export const directStatuses = ticketStatuses.filter(
 export function statusWord(ticket: {
   status: string;
   project_status?: { name: string } | null | undefined;
+  place?: { step: { name: string } } | null | undefined;
 }): string {
-  return ticket.project_status?.name ?? ticket.status;
+  return (
+    ticket.place?.step.name ?? ticket.project_status?.name ?? ticket.status
+  );
 }
 
 /** The field of the core's status counts that holds each status. */

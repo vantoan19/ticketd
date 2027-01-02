@@ -320,7 +320,7 @@ fn related(
     let sql = if has_project_statuses {
         let inner = sql.replacen(
             "t.trashed FROM",
-            "t.trashed, t.project_status_id, t.project_id, t.number FROM",
+            "t.trashed, t.project_status_id, t.project_id, t.type_id, t.number FROM",
             1,
         );
         format!(
@@ -364,7 +364,7 @@ fn related_checked(
     let sql = if has_project_statuses {
         let inner = sql.replacen(
             "t.trashed FROM",
-            "t.trashed, t.project_status_id, t.project_id, t.number, (t.id IS NULL) AS _missing FROM",
+            "t.trashed, t.project_status_id, t.project_id, t.type_id, t.number, (t.id IS NULL) AS _missing FROM",
             1,
         );
         format!(

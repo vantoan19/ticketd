@@ -24,11 +24,12 @@ fn export_all(workspace: &Workspace) -> Vec<(String, String)> {
     files
 }
 
-/// Applies files in the given order, then once more for records whose targets arrived later.
+/// A reversed import can wait first for a type, then for the ticket that names it.
 #[allow(clippy::unwrap_used)] // Test setup; a failure here fails the test.
 fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
-    for round in 0..2 {
-        let mut missing = Vec::new();
+    let mut missing = Vec::new();
+    for _ in 0..3 {
+        missing.clear();
         for (path, text) in files {
             let record = SyncRecord::parse(text).unwrap();
             missing.extend(
@@ -39,10 +40,11 @@ fn import_all(workspace: &mut Workspace, files: &[(String, String)]) {
                     .map(|target| (path.clone(), target)),
             );
         }
-        if round == 1 {
-            assert_eq!(missing, []);
+        if missing.is_empty() {
+            return;
         }
     }
+    assert_eq!(missing, []);
 }
 
 #[test]
@@ -222,13 +224,23 @@ fn populated(directory: &tempfile::TempDir) -> Workspace {
 #[test]
 fn every_record_kind_round_trips_into_an_empty_workspace() {
     let directory = tempfile::tempdir().unwrap();
-    let source = populated(&directory);
+    let mut source = populated(&directory);
+    super::ticket_type_sync::create_type(&mut source, "Bug", ticketd_core::TypeEntries::default());
+    source
+        .change_ticket(
+            "T-KQ1",
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let files = export_all(&source);
     assert_eq!(
         SyncKind::ALL.map(|kind| source.sync_record_ids(kind).unwrap().len()),
         // Vocabulary, Agents and Automations round-trip in their own integration tests.
         [
-            0, 0, 0, 0, 1, 0, 0, 0, 0, 3, 1, 0, 1, 1, 0, 4, 0, 0, 10, 0, 0, 0, 0
+            0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 3, 1, 0, 1, 1, 0, 0, 4, 0, 0, 10, 0, 0, 0, 0
         ]
     );
 
@@ -246,6 +258,7 @@ fn every_record_kind_round_trips_into_an_empty_workspace() {
     // The imported Workspace works through the ordinary interface.
     let ticket = reversed.show_ticket("T-KQ1").unwrap();
     assert_eq!(ticket.status, Status::InReview);
+    assert_eq!(ticket.ticket_type.unwrap().name, "Bug");
     assert_eq!(ticket.children[0].reference, "T-KQ4");
     assert_eq!(
         reversed.show_ticket("T-KQ2").unwrap().prerequisites.len(),
@@ -1074,6 +1087,9 @@ fn only_the_workspace_setting_guid_can_carry_the_guide_choice() {
         file,
         format!("---\nkind: workspace_instructions\nformat: 6\nid: \"{fixed_id}\"\n---\n")
     );
+    let invalid = file.replacen("\n---\n", "\nguide: not-a-guid\n---\n", 1);
+    let error = SyncRecord::parse(&invalid).unwrap_err().to_string();
+    assert!(error.contains("an Agent guide GUID"), "{error}");
     let mut wrong_id = setting;
     wrong_id.id = "0c0ffee0-0000-4000-8000-000000000001".to_owned();
     assert!(SyncRecord::parse(&wrong_id.to_markdown()).is_err());
@@ -1098,4 +1114,196 @@ fn managed_attachment_tags_normalize_names_like_other_sync_records() {
         record.fields["tags"],
         SyncValue::Set(["review".to_owned()].into_iter().collect())
     );
+}
+
+#[test]
+fn format_25_reader_keeps_workflow_fields_when_it_edits_existing_records() {
+    use std::io::Cursor;
+
+    use ticketd_core::{
+        ActivityPatch, ProjectStatusEdit, TicketTagColor,
+        sync::remote::{RemoteKey, RemoteKind, RemoteStorage},
+    };
+
+    let mut devices = crate::support::sync_desks::Devices::new(&["Writer", "Reader"]);
+    let checkout = tempfile::tempdir().unwrap();
+    let path = checkout.path().to_str().unwrap();
+    let writer = &mut devices.workspaces[0];
+    let project = writer.create_project("Website", path).unwrap();
+    let ticket = writer.create_ticket("Fix sign-in").unwrap();
+    let activity = writer
+        .add_activity_with_details(&ticket.reference, "Working", Some("Triage"), None, None)
+        .unwrap();
+    let origin = activity.origin.unwrap();
+    let statuses = writer
+        .add_workspace_status("Fixing", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let step = statuses
+        .statuses
+        .iter()
+        .find(|step| step.name == "Fixing")
+        .unwrap()
+        .id
+        .clone()
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let chosen = super::ticket_type_sync::create_type(
+        &mut devices.workspaces[0],
+        "Bug",
+        ticketd_core::TypeEntries::default(),
+    );
+    devices.sync(0);
+    let outcome = "00000000-0000-4000-8000-000000000002";
+    let extensions = [
+        (
+            RemoteKind::Ticket,
+            ticket.id,
+            format!("type: \"{chosen}\"\n"),
+        ),
+        (
+            RemoteKind::Project,
+            project.id.clone(),
+            "typed_tickets: types\n".into(),
+        ),
+        (
+            RemoteKind::ProjectStatus,
+            step.clone(),
+            format!(
+                "start: true\nabout: \"Investigate the issue\"\nsays: \"Check the reproduction\"\nonly_outcomes: true\nalways_asks: true\nwho: {{agent: \"{chosen}\", starts: by_hand, access: read_only}}\noutcome_{outcome}: {{name: Confirmed, target: \"{step}\", position: 20}}\n"
+            ),
+        ),
+        (
+            RemoteKind::RecordOrigin,
+            origin.id,
+            format!(
+                "work_action: stop\nagent: \"{chosen}\"\noutcome: {{id: \"{outcome}\", name: Confirmed}}\nrevision: \"build-44\"\nlooked_at: [build-43, build-44]\nwaited_for: [\"{chosen}\"]\n"
+            ),
+        ),
+    ];
+    let mut expected = Vec::new();
+    for (kind, id, entries) in extensions {
+        let key = RemoteKey::new(kind, id);
+        let (version, bytes) = devices.desks.file(&key);
+        let original = String::from_utf8(bytes).unwrap();
+        let (header, rest) = original
+            .strip_prefix("---\n")
+            .unwrap()
+            .split_once("\n---\n")
+            .unwrap();
+        let header = header
+            .lines()
+            .filter(|line| !line.starts_with("format: "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let file = format!("---\n{header}\nformat: 25\n{entries}---\n{rest}");
+        let record = SyncRecord::parse(&file).unwrap();
+        assert_eq!(SyncRecord::parse(&record.to_markdown()).unwrap(), record);
+        devices
+            .remote
+            .write(
+                &devices.folder,
+                &key,
+                "Newer record.md",
+                Some(&version),
+                &mut Cursor::new(file.as_bytes()),
+            )
+            .unwrap();
+        expected.push((key, record));
+    }
+
+    let read = devices.sync(1);
+    assert_eq!((read.uploaded, read.skipped), (0, 0));
+    let reader = &mut devices.workspaces[1];
+    reader
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Restore sign-in".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_activity(
+            &ticket.reference,
+            &activity.id,
+            ActivityPatch {
+                brief: Some("Work stopped".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_workspace_status(
+            &step,
+            ProjectStatusEdit {
+                name: Some("Repairing".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    reader
+        .edit_project(&project.id, "Storefront", path)
+        .unwrap();
+    let written = devices.sync(1);
+    assert_eq!(
+        (written.uploaded, written.skipped, written.conflicts),
+        (3, 0, 0)
+    );
+    for (key, mut expected) in expected {
+        let actual = String::from_utf8(devices.desks.file(&key).1).unwrap();
+        assert!(actual.contains("\nformat: 25\n"), "{actual}");
+        match key.kind {
+            RemoteKind::Ticket => {
+                expected
+                    .fields
+                    .insert("title".into(), SyncValue::Text("Restore sign-in".into()));
+                let updated = SyncRecord::parse(&actual).unwrap();
+                assert_eq!(
+                    updated.parts[0].fields["body"],
+                    SyncValue::Text("Work stopped".into())
+                );
+                // Editing the brief legitimately updates its text and timestamp.
+                expected.parts = updated.parts;
+            }
+            RemoteKind::Project => {
+                expected
+                    .fields
+                    .insert("name".into(), SyncValue::Text("Storefront".into()));
+            }
+            RemoteKind::ProjectStatus => {
+                expected
+                    .fields
+                    .insert("name".into(), SyncValue::Text("Repairing".into()));
+            }
+            RemoteKind::RecordOrigin => {}
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(SyncRecord::parse(&actual).unwrap(), expected, "{actual}");
+    }
+    let settled = devices.sync(1);
+    assert_eq!((settled.uploaded, settled.skipped), (0, 0));
+}
+
+#[test]
+fn format_25_recognizes_ticket_type_definitions() {
+    let file = "\
+---
+kind: ticket_type
+format: 25
+id: 9b039683-8cdf-569c-be97-460352feba4b
+key: bug
+name: Bug
+color: neutral
+position: \"0\"
+---
+";
+    let definition = SyncRecord::parse(file).unwrap();
+    assert_eq!(
+        SyncRecord::parse(&definition.to_markdown()).unwrap(),
+        definition
+    );
+    assert!(definition.to_markdown().contains("format: 25"));
 }

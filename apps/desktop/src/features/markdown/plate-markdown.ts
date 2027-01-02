@@ -361,11 +361,13 @@ function convert(
           ? {}
           : { checked: node.checked }),
         ...(node.spread ? { spread: true } : {}),
-        children: node.children.map((child) =>
-          child.type === "paragraph"
-            ? { type: "lic", children: inline(child.children, source) }
-            : convert(child, source),
-        ),
+        children: node.children.length
+          ? node.children.map((child) =>
+              child.type === "paragraph"
+                ? { type: "lic", children: inline(child.children, source) }
+                : convert(child, source),
+            )
+          : [{ type: "lic", children: [{ text: "" }] }],
       };
     case "table":
       return {

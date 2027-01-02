@@ -109,13 +109,13 @@ export function TagIconPicker({
   onPick,
   onUpload,
 }: {
-  tag: TicketTag;
+  tag: Pick<TicketTag, "color" | "icon">;
   disabled: boolean;
   /** Saving: looks disabled but keeps focus, so a pick never drops it. */
   busy: boolean;
   /** A glyph name, or null for No icon. */
   onPick: (glyph: string | null) => void;
-  onUpload: () => void;
+  onUpload?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -174,7 +174,7 @@ export function TagIconPicker({
         className="w-80"
         aria-label="Icon"
         onCloseAutoFocus={() => {
-          if (!uploadAfterClose.current) return;
+          if (!uploadAfterClose.current || !onUpload) return;
           uploadAfterClose.current = false;
           // Radix focuses the trigger right after this handler returns.
           setTimeout(onUpload, 0);
@@ -244,16 +244,18 @@ export function TagIconPicker({
             No icon
             {tag.icon === null && <Check aria-hidden className="ml-auto" />}
           </PopoverFooterRow>
-          <PopoverFooterRow
-            action
-            onClick={() => {
-              uploadAfterClose.current = true;
-              setOpen(false);
-            }}
-          >
-            <Upload aria-hidden className="text-muted-foreground" />
-            {tag.icon?.kind === "image" ? "Replace image…" : "Upload image…"}
-          </PopoverFooterRow>
+          {onUpload && (
+            <PopoverFooterRow
+              action
+              onClick={() => {
+                uploadAfterClose.current = true;
+                setOpen(false);
+              }}
+            >
+              <Upload aria-hidden className="text-muted-foreground" />
+              {tag.icon?.kind === "image" ? "Replace image…" : "Upload image…"}
+            </PopoverFooterRow>
+          )}
         </PopoverFooter>
       </PopoverContent>
     </Popover>

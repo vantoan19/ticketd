@@ -32,6 +32,7 @@ import { freezeMotionClock, frames } from "@/test/motion-clock";
 import { DraftRecoveryProvider } from "@/lib/draft-recovery";
 import type { DraftRetention } from "@/lib/api/attachments";
 import { isMacPlatform } from "@/lib/platform";
+import { deferred } from "@/lib/workspace-reads/test-support";
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -775,10 +776,16 @@ test("Ask for a change from the board peek posts the reason and keeps the decisi
   vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(1000);
   const review = ticket(2, "In review");
   saved = [review];
+  const destination = deferred<string>();
   const fallback = bridge.invoke.getMockImplementation()!;
   bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "send_back_destination") return destination.promise;
     if (command === "send_back") {
-      const sent = { ...review, status: "In progress" };
+      const sent = {
+        ...review,
+        status: "In progress",
+        project_status: { id: "fixing", name: "Fixing", color: "teal" },
+      };
       saved = [sent];
       return sent;
     }
@@ -801,7 +808,17 @@ test("Ask for a change from the board peek posts the reason and keeps the decisi
       target: { value: reason },
     },
   );
-  fireEvent.click(card.getByRole("button", { name: "Ask for a change" }));
+  expect(card.getByText("Loading the return status…")).toBeTruthy();
+  expect(card.getByRole("button", { name: "Ask for a change" })).toHaveProperty(
+    "disabled",
+    true,
+  );
+  destination.resolve("Fixing");
+  await settle();
+  expect(card.getByText("Moves the ticket to Fixing")).toBeTruthy();
+  fireEvent.click(
+    card.getByRole("button", { name: "Ask for a change · Fixing" }),
+  );
   await settle();
 
   expect(bridge.invoke).toHaveBeenCalledWith("send_back", {
@@ -813,6 +830,7 @@ test("Ask for a change from the board peek posts the reason and keeps the decisi
   const decision = within(
     screen.getByRole("region", { name: "Change requested" }),
   );
+  expect(decision.getByText("Change requested · Fixing")).toBeTruthy();
   expect(decision.getByText(reason)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Open ticket" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();

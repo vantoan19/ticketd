@@ -133,7 +133,11 @@ export type TicketWorkspaceViewProps = {
   /** Clears the one-shot cold-start skeleton flag once initial load or navigation settles. */
   onColdStartSkeletonDone?: () => void;
   inboxTarget: { reference: string; id: string; key: number } | null;
-  onCreate: (trigger: HTMLButtonElement, status?: string) => void;
+  onCreate: (
+    trigger: HTMLButtonElement,
+    status?: string,
+    type?: string | null,
+  ) => void;
   /**
    * The Inbox, when it is the view: it takes the list pane's place and opens
    * entries in the detail pane beside it, a triage split (S6).
@@ -622,13 +626,12 @@ function TicketOnlyWorkspaceView({
                 }}
                 onClose={() => triage.choose(null)}
                 focusRequest={!chatBeside}
-                onRequestsAnswered={() =>
+                onRequestsAnswered={() => {
+                  // The answered row can leave before or after the reply arrives.
                   workspaceRef.current
-                    ?.querySelector<HTMLElement>(
-                      '.inbox-entry[aria-current="true"] .inbox-ticket',
-                    )
-                    ?.focus({ preventScroll: true })
-                }
+                    ?.querySelector<HTMLElement>("#inbox-heading")
+                    ?.focus({ preventScroll: true });
+                }}
               />
             </Suspense>
           </div>

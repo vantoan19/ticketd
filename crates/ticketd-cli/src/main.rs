@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod builder_gate;
 mod connector;
 mod design;
 mod instructions;
@@ -30,6 +31,8 @@ mod plugin;
 mod retry;
 mod skills;
 mod source_refresh;
+mod template;
+mod ticket_types;
 mod today;
 
 use output::{bare, ok};
@@ -1063,6 +1066,24 @@ enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
+    /// Save, preview or add a template
+    Template(template::ArgsForTemplate),
+    /// List Workspace ticket types or read one with `types show NAME`
+    Types {
+        /// Read the type’s effective Workflow in this Project
+        #[arg(long, global = true)]
+        project: Option<String>,
+        #[command(subcommand)]
+        command: Option<TypesCommand>,
+    },
+    /// List Workflows or read one with `workflows show NAME`
+    Workflows {
+        /// Scope the list to this Project
+        #[arg(long, global = true)]
+        project: Option<String>,
+        #[command(subcommand)]
+        command: Option<WorkflowsCommand>,
+    },
     /// Create a ticket with a title
     Create {
         title: String,
@@ -1072,6 +1093,9 @@ enum Command {
         /// Add the new ticket to this Plan ID
         #[arg(long)]
         plan: Option<String>,
+        /// A Workspace ticket type by name or ID. Use `ticketd types` to see the choices
+        #[arg(long = "type", value_name = "TYPE")]
+        ticket_type: Option<String>,
         /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
         /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
@@ -1089,6 +1113,9 @@ enum Command {
         /// A status of the ticket's Project by name, or a kind such as "In progress"
         #[arg(long)]
         status: Option<String>,
+        /// Choose a named result at the ticket's current step.
+        #[arg(long, conflicts_with_all = ["status", "project", "clear_project", "ticket_type", "clear_type"])]
+        outcome: Option<String>,
         #[arg(long)]
         agent: Option<String>,
         /// Link the ticket to this project ID
@@ -1101,6 +1128,12 @@ enum Command {
         assigned_agent: Option<String>,
         #[arg(long)]
         clear_assigned_agent: bool,
+        /// A Workspace ticket type by name or ID. Use `ticketd types` to see the choices
+        #[arg(long = "type", value_name = "TYPE", conflicts_with = "clear_type")]
+        ticket_type: Option<String>,
+        /// Remove the ticket's type
+        #[arg(long)]
+        clear_type: bool,
         /// Set a field of the ticket's Project, as NAME=VALUE; repeatable. Repeat a multiple
         /// choice field once per option
         #[arg(long = "field", value_name = "NAME=VALUE", allow_hyphen_values = true)]
@@ -1327,8 +1360,13 @@ enum Command {
         #[command(subcommand)]
         command: Option<WorkspaceCommand>,
     },
-    /// Show a ticket by its reference
-    Show { reference: String },
+    /// Show a ticket by its reference, including instructions for its ticket type
+    Show {
+        reference: String,
+        /// Print the description and ticket type instructions as plain text
+        #[arg(long)]
+        text: bool,
+    },
     /// Connect and configure ticket sources
     #[command(
         after_help = "Use 'ticketd source CONNECTION --help' to see operations on an existing connection."
@@ -1745,6 +1783,12 @@ struct FindArgs {
     /// Include tickets with no assigned Agent
     #[arg(long)]
     no_assigned_agent: bool,
+    /// Match any of these ticket types by name or ID
+    #[arg(long = "type", value_name = "NAME_OR_ID")]
+    ticket_types: Vec<String>,
+    /// Include tickets without a type
+    #[arg(long)]
+    no_type: bool,
     /// Order by updated, created or a field. Times start with the latest, fields with the
     /// first value, and tickets without one come last
     #[arg(long, value_name = "NAME")]
@@ -1784,6 +1828,19 @@ impl FindArgs {
             .tag_filter
             .tag_group_filters(workspace, TagCollection::Tickets)?;
         let status = self.status;
+        let ticket_types = if !self.ticket_types.is_empty() || self.no_type {
+            let ids = self
+                .ticket_types
+                .iter()
+                .map(|name| workspace.ticket_type(name).map(|kind| kind.id))
+                .collect::<Result<Vec<_>, _>>()?;
+            Some(ticketd_core::TicketTypeFilter {
+                ids,
+                include_empty: self.no_type,
+            })
+        } else {
+            None
+        };
         let mut filter = TicketFilter {
             query,
             project: self.project,
@@ -1791,6 +1848,7 @@ impl FindArgs {
             plan: self.plan,
             tags: self.tag_filter.tag,
             tag_groups,
+            ticket_types,
             availability: self.availability.map(|a| match a {
                 AvailabilityArg::Ready => Availability::Ready,
                 AvailabilityArg::Blocked => Availability::Blocked,
@@ -1861,6 +1919,21 @@ enum PlanCommand {
     },
     /// Show a Plan with its tickets
     Show { id: String },
+    /// Show how a Plan is reviewed, its report and what changed since (choosing is done in the app)
+    Review { id: String },
+    /// Give the report of a Plan that is reviewed once. Only the Agent ticketd started for it does
+    Report {
+        id: String,
+        /// The result in one line, then what proves it
+        #[arg(long)]
+        brief: String,
+        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the last part is a ticket or file:ID, and may be left out)
+        #[arg(long, value_parser = report_point)]
+        point: Vec<ticketd_core::ReportPoint>,
+        /// Something you did not try
+        #[arg(long)]
+        not_tried: Vec<String>,
+    },
     /// Rename a Plan
     Rename { id: String, name: String },
     /// Set a Plan's purpose text
@@ -1972,6 +2045,18 @@ enum ProposalCommand {
 }
 
 #[derive(Subcommand)]
+enum TypesCommand {
+    /// Show a ticket type by name or ID, including its description and instructions
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
+enum WorkflowsCommand {
+    /// Show a Workflow by name or ID, including its statuses and start
+    Show { name: String },
+}
+
+#[derive(Subcommand)]
 enum ProjectCommand {
     /// List the statuses a project uses, in order
     Statuses { project: String },
@@ -1996,7 +2081,7 @@ enum ProjectCommand {
     Create {
         /// The project's name
         name: String,
-        /// The repository folder
+        /// The folder
         path: String,
         /// Use this Project remote (host/owner/name)
         #[arg(long, conflicts_with = "no_remote")]
@@ -2010,7 +2095,7 @@ enum ProjectCommand {
         id: String,
         /// The project's new name
         name: String,
-        /// The repository folder
+        /// The folder
         path: String,
         /// Set the Project remote (host/owner/name)
         #[arg(long, conflicts_with = "clear_remote")]
@@ -2244,7 +2329,7 @@ struct FieldAdd {
     /// Show it on the project's cards. A new agent field always starts shown
     #[arg(long)]
     on_cards: bool,
-    /// Limit it to these ticket types, tags of the Type group
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',')]
     types: Vec<String>,
     /// Put it before this field
@@ -2264,7 +2349,7 @@ struct FieldEdit {
     /// Whether cards show it
     #[arg(long)]
     on_cards: Option<bool>,
-    /// Limit it to these ticket types
+    /// Show it for these ticket type names or IDs. Existing tags of the Type group also work
     #[arg(long, value_delimiter = ',', conflicts_with = "all_types")]
     types: Vec<String>,
     /// Show it on tickets of every type
@@ -2575,6 +2660,9 @@ struct WorkTicket {
     /// Repeating this ID with the same input returns the first receipt
     #[arg(long)]
     request_id: Option<String>,
+    /// Accepted and ignored: the Chat says who works. Agents add it, as on other writes.
+    #[arg(long = "agent", hide = true)]
+    _agent: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -2599,9 +2687,15 @@ enum WorkCommand {
     Finish {
         #[command(flatten)]
         ticket: WorkTicket,
+        /// Give a named result for the visit this Workflow Chat started on
+        #[arg(long)]
+        outcome: Option<String>,
         /// The result and any remaining checks, in Markdown
         #[arg(long, allow_hyphen_values = true)]
         brief: String,
+        /// Something you did not try; repeatable. Listed under "Open checks" after the brief
+        #[arg(long, allow_hyphen_values = true)]
+        open_check: Vec<String>,
     },
 }
 
@@ -2756,6 +2850,20 @@ fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> 
         read_text_file(path)
     }
 }
+/// The brief with its open checks as a Markdown list. Claude Code refuses a command
+/// with a line that starts with `#` inside quotes, so an Agent can't write the heading.
+fn with_open_checks(mut brief: String, checks: &[String]) -> String {
+    if !checks.is_empty() {
+        brief.push_str("\n\n## Open checks\n");
+        for check in checks {
+            let words: Vec<_> = check.split_whitespace().collect();
+            brief.push_str("\n- [ ] ");
+            brief.push_str(&words.join(" "));
+        }
+    }
+    brief
+}
+
 /// An Activity brief read from a file or stdin, without the newline that ends the
 /// file, so it matches the same text given with `--brief` or in a write request.
 fn read_brief(
@@ -3121,6 +3229,8 @@ impl Command {
             self,
             Self::List { .. }
                 | Self::Show { .. }
+                | Self::Types { .. }
+                | Self::Workflows { .. }
                 | Self::Search { .. }
                 | Self::Context { .. }
                 | Self::Graph { .. }
@@ -3142,6 +3252,7 @@ impl Command {
                 | Self::Plan {
                     command: PlanCommand::List { .. }
                         | PlanCommand::Show { .. }
+                        | PlanCommand::Review { .. }
                         | PlanCommand::Context { .. },
                 }
                 | Self::Document {
@@ -3314,6 +3425,7 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
     let mut title = None;
     let mut project = None;
     let mut plan = None;
+    let mut ticket_type = None;
     let mut fields = Vec::new();
     let mut i = 0;
     while i < rest.len() {
@@ -3332,6 +3444,10 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     set_once(&mut plan, val.to_owned())?;
                 }
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut ticket_type, val.to_owned())?;
+                }
                 "--field" => {
                     let val = take_opt_value(inline, rest, &mut i, true)?;
                     fields.push(val.to_owned());
@@ -3346,6 +3462,7 @@ fn parse_hot_create(rest: &[&str]) -> Option<Command> {
         title: title?,
         project,
         plan,
+        ticket_type,
         fields,
     })
 }
@@ -3417,6 +3534,8 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
     let mut plan = None;
     let mut status = None;
     let mut tag = Vec::new();
+    let mut ticket_types = Vec::new();
+    let mut no_type = false;
     let mut availability = None;
     let mut family = None;
     let mut source = None;
@@ -3451,6 +3570,11 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     tag.push(val.to_owned());
                 }
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    ticket_types.push(val.to_owned());
+                }
+                "--no-type" => set_flag_once(&mut no_type, inline)?,
                 "--availability" => {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     let parsed = match val {
@@ -3518,6 +3642,8 @@ fn parse_hot_find(rest: &[&str], expect_query: bool) -> Option<Command> {
         no_field_value: Vec::new(),
         assigned_agent: Vec::new(),
         no_assigned_agent: false,
+        ticket_types,
+        no_type,
         sort,
         reverse,
         limit: limit.unwrap_or(50),
@@ -3654,11 +3780,14 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
     let mut body = None;
     let mut body_file = None;
     let mut status = None;
+    let mut outcome = None;
     let mut agent = None;
     let mut project = None;
     let mut clear_project = false;
     let mut assigned_agent = None;
     let mut clear_assigned_agent = false;
+    let mut ticket_type = None;
+    let mut clear_type = false;
     let mut fields = Vec::new();
     let mut clear_fields = Vec::new();
     let mut i = 0;
@@ -3686,6 +3815,10 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     set_once(&mut status, val.to_owned())?;
                 }
+                "--outcome" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut outcome, val.to_owned())?;
+                }
                 "--agent" => {
                     let val = take_opt_value(inline, rest, &mut i, false)?;
                     set_once(&mut agent, val.to_owned())?;
@@ -3700,6 +3833,11 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
                     set_once(&mut assigned_agent, val.to_owned())?;
                 }
                 "--clear-assigned-agent" => set_flag_once(&mut clear_assigned_agent, inline)?,
+                "--type" => {
+                    let val = take_opt_value(inline, rest, &mut i, false)?;
+                    set_once(&mut ticket_type, val.to_owned())?;
+                }
+                "--clear-type" => set_flag_once(&mut clear_type, inline)?,
                 "--field" => {
                     let val = take_opt_value(inline, rest, &mut i, true)?;
                     fields.push(val.to_owned());
@@ -3717,6 +3855,13 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
     if (body.is_some() && body_file.is_some())
         || (project.is_some() && clear_project)
         || (assigned_agent.is_some() && clear_assigned_agent)
+        || (ticket_type.is_some() && clear_type)
+        || (outcome.is_some()
+            && (status.is_some()
+                || project.is_some()
+                || clear_project
+                || ticket_type.is_some()
+                || clear_type))
     {
         return None;
     }
@@ -3726,11 +3871,14 @@ fn parse_hot_change(rest: &[&str]) -> Option<Command> {
         body,
         body_file,
         status,
+        outcome,
         agent,
         project,
         clear_project,
         assigned_agent,
         clear_assigned_agent,
+        ticket_type,
+        clear_type,
         fields,
         clear_fields,
     })
@@ -3874,6 +4022,7 @@ fn try_parse_hot_command(raw_args: &[OsString]) -> Option<CliCommand> {
             }
             Command::Show {
                 reference: (*reference).to_owned(),
+                text: false,
             }
         }
         "batch" => {
@@ -3925,11 +4074,16 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .command
         }
     };
+    let mut builder = false;
     let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
         let path = match ticketd_core::test_workspace_env() {
             Some(path) => path,
             None => ticketd_core::default_workspace_path()?,
         };
+        if path.try_exists()? && Workspace::is_template_builder_chat_in_file(&path, chat)? {
+            builder_gate::check(&raw_args)?;
+            builder = true;
+        }
         if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
             let workspace = Workspace::open_existing(path)?;
             let claim =
@@ -3957,6 +4111,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     if planning.is_some() {
         let allowed = match &cli_command {
+            CliCommand::Workspace(Command::Template(template::ArgsForTemplate {
+                command: template::Command::Preview { .. },
+                ..
+            })) => conversation,
             CliCommand::Workspace(Command::Today(args)) => {
                 conversation || args.is_planning_output()
             }
@@ -3971,6 +4129,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 | Command::Change { .. }
                 | Command::List { .. }
                 | Command::Search { .. }
+                | Command::Types { .. }
+                | Command::Workflows { .. }
                 | Command::Show { .. },
             ) => conversation,
             _ => false,
@@ -4097,6 +4257,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return Ok(());
     }
     if let Command::RestoreWorkspace { path, target } = &command {
+        ticketd_core::restore_access(
+            origin.chat_id.as_deref(),
+            origin.automation_run_id.as_deref(),
+        )?;
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
@@ -4126,7 +4290,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         )?;
         return Ok(());
     }
-    let may_write = command.may_write();
+    if let Command::Template(args) = command {
+        return template::run(args, origin, output);
+    }
+    // A builder's Chat always says who it is, so that core closes the Workspace to it.
+    let may_write = command.may_write() || builder;
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
         if may_write || planning.is_some() {
@@ -4138,8 +4306,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     workspace.act_for_planning_turn(chat, claim)?;
                 }
             }
-            if origin.automation_run_id.is_some() && planning.is_none() {
-                workspace.act_for_automation()?;
+            if let Some(run) = &origin.automation_run_id
+                && planning.is_none()
+            {
+                workspace.act_for_run(run)?;
             }
         }
         Ok(workspace)
@@ -4910,10 +5080,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             title,
             project,
             plan,
+            ticket_type,
             fields,
         } => {
             let fields = field_values(fields, Vec::new())?;
             let ticket = if let Some((chat, claim)) = origin.chat_id.as_deref().zip(planning.as_deref()) {
+                if ticket_type.is_some() {
+                    return Err("Choosing a type at creation is unavailable in a planning conversation.".into());
+                }
                 workspace.planning_ticket_write(
                     chat,
                     claim,
@@ -4933,7 +5107,20 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 let project = project
                     .as_deref()
                     .or_else(|| inferred.as_ref().map(|project| project.id.as_str()));
-                workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
+                if let Some(ticket_type) = ticket_type {
+                    workspace.create_ticket_with_patch(
+                        &title,
+                        project,
+                        plan.as_deref(),
+                        TicketPatch {
+                            fields,
+                            ticket_type: Some(Some(ticket_type)),
+                            ..TicketPatch::default()
+                        },
+                    )?
+                } else {
+                    workspace.create_ticket_with_fields(&title, project, plan.as_deref(), fields)?
+                }
             };
             return output::write_json(output, &ticket);
         }
@@ -4943,11 +5130,14 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             body,
             body_file,
             status,
+            outcome,
             agent,
             project,
             clear_project,
             assigned_agent,
             clear_assigned_agent,
+            ticket_type,
+            clear_type,
             fields,
             clear_fields,
         } => {
@@ -4964,6 +5154,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 title,
                 body,
                 project_status: status,
+                outcome: outcome.map(|outcome| ticketd_core::TakeWorkflowOutcome {
+                    outcome: Some(outcome),
+                    ..Default::default()
+                }),
                 fields: field_values(fields, clear_fields)?,
                 editing_agent: agent,
                 plan_id: None,
@@ -4976,6 +5170,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     Some(None)
                 } else {
                     assigned_agent.map(Some)
+                },
+                ticket_type: if clear_type {
+                    Some(None)
+                } else {
+                    ticket_type.map(Some)
                 },
                 // The CLI never guards on a base revision: its change always applies.
                 ..TicketPatch::default()
@@ -5055,10 +5254,15 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
         },
         Command::Work { command } => {
-            let (ticket, action, text) = match command {
-                WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task),
-                WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief),
-                WorkCommand::Finish { ticket, brief } => (ticket, TicketWorkAction::Finish, brief),
+            let (ticket, action, text, outcome) = match command {
+                WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task, None),
+                WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief, None),
+                WorkCommand::Finish {
+                    ticket,
+                    brief,
+                    outcome,
+                    open_check,
+                } => (ticket, TicketWorkAction::Finish, with_open_checks(brief, &open_check), outcome),
             };
             let request_id = ticket.request_id.as_deref();
             let receipt = retry::on_workspace_lock(request_id, "record work", || {
@@ -5070,7 +5274,11 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
-                workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+                if let Some(outcome) = outcome.as_deref() {
+                    workspace.finish_workflow_work(&ticket.reference, outcome, &text, request_id)
+                } else {
+                    workspace.record_ticket_work(&ticket.reference, action, &text, request_id)
+                }
             })?;
             serde_json::to_string(&receipt)?
         }
@@ -5365,6 +5573,22 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             PlanCommand::Create { name } => serde_json::to_string(&workspace.create_plan(&name)?)?,
             PlanCommand::List { all } => serde_json::to_string(&workspace.list_plans(all)?)?,
             PlanCommand::Show { id } => serde_json::to_string(&workspace.show_plan(&id)?)?,
+            PlanCommand::Review { id } => serde_json::to_string(&workspace.plan_review(&id)?)?,
+            PlanCommand::Report {
+                id,
+                brief,
+                point,
+                not_tried,
+            } => serde_json::to_string(&workspace.report_plan_review(
+                &uuid::Uuid::new_v4().to_string(),
+                &id,
+                &brief,
+                ticketd_core::ReportProof {
+                    points: point,
+                    not_tried,
+                },
+                None,
+            )?)?,
             PlanCommand::Rename { id, name } => {
                 serde_json::to_string(&workspace.change_plan(&id, Some(&name), None)?)?
             }
@@ -5608,8 +5832,19 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
             None => return Err("workspace status was not printed".into()),
         },
-        Command::Show { reference } => {
-            return output::write_json(output, &workspace.show_ticket(&reference)?);
+        Command::Template(_) => return Err("template command was not handled".into()),
+        Command::Types { project, command } => {
+            return ticket_types::run(command, &workspace, project.as_deref(), output);
+        }
+        Command::Workflows { project, command } => {
+            return ticket_types::workflows(command, &workspace, project.as_deref(), output);
+        }
+        Command::Show { reference, text } => {
+            let ticket = workspace.show_ticket(&reference)?;
+            if text {
+                return ticket_types::write_ticket_text(output, &ticket);
+            }
+            return output::write_json(output, &ticket);
         }
         Command::Source {
             command: SourceCommand::ReconcileGithub { reference, issue },
@@ -6370,6 +6605,32 @@ fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
         Some(path) => Workspace::open(path),
         None => Workspace::open_default(),
     }
+}
+
+fn report_point(text: &str) -> Result<ticketd_core::ReportPoint, String> {
+    let mut parts = text.splitn(4, '|').map(str::trim);
+    let met = match parts.next() {
+        Some("met") => ticketd_core::PointMet::Met,
+        Some("failed") => ticketd_core::PointMet::Failed,
+        Some("not_tried") => ticketd_core::PointMet::NotTried,
+        _ => return Err("begin with met, failed or not_tried".into()),
+    };
+    let Some(asked) = parts.next().filter(|asked| !asked.is_empty()) else {
+        return Err("say what was asked after the first |".into());
+    };
+    let proof = parts.next().unwrap_or_default().to_owned();
+    let last = parts.next().filter(|last| !last.is_empty());
+    Ok(ticketd_core::ReportPoint {
+        met,
+        asked: asked.to_owned(),
+        proof,
+        ticket: last
+            .filter(|last| !last.starts_with("file:"))
+            .map(str::to_owned),
+        file: last
+            .and_then(|last| last.strip_prefix("file:"))
+            .map(str::to_owned),
+    })
 }
 
 fn main() {

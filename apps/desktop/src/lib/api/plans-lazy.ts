@@ -1,3 +1,4 @@
+import { reviewSchema } from "./plan-reviews";
 import { projectStatusRefSchema } from "@/lib/api/project-status-ref";
 import { invoke } from "@/lib/api/bridge-failure";
 import { ticketStatuses } from "@/lib/statuses";
@@ -125,6 +126,8 @@ const viewSchema = g.object({
     .nullable()
     .default(null),
   work_summary: workSummarySchema.nullable().default(null),
+  /** Sent with the Overview of a Plan that has a review card. */
+  review: reviewSchema.optional(),
   members: g.array(
     g.object({
       id: ticketSchema.shape.id.optional(),
@@ -381,5 +384,8 @@ export const plansLazyClient = {
   },
   async markUpdatesRead(planId: string, through: string): Promise<void> {
     await invoke("mark_plan_updates_read", { planId, through });
+  },
+  async markUpdatesUnread(planId: string, from: string): Promise<void> {
+    await invoke("mark_plan_updates_unread", { planId, from });
   },
 };

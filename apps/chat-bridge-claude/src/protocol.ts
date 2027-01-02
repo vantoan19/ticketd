@@ -40,16 +40,16 @@ const attachment = z.discriminatedUnion("type", [
   }),
 ]);
 /**
- * The tool a person's own Chat has for the Design commands (ADR 0081): the ticketd CLI
- * it runs, the commands it takes and what the Agent is told it is for.
+ * A tool for one family of ticketd commands: the ticketd CLI it runs, the commands it
+ * takes and what the Agent is told it is for.
  */
-const designTool = z.strictObject({
+const commandTool = z.strictObject({
   cli: absolutePath,
   verbs: z.array(z.string().min(1)).min(1),
   refused_options: z.array(z.string().min(1)).min(1),
   description: z.string().min(1),
 });
-export type DesignTool = z.infer<typeof designTool>;
+export type CommandTool = z.infer<typeof commandTool>;
 
 /**
  * The modes a person's Chat can be in. `bypassPermissions` is Full access: Claude
@@ -109,7 +109,12 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       /** The Agent's scratchpad, which exists: writing there needs no approval. */
       scratchpad: z.string().min(1).optional(),
       /** Set for a person's own lead Chat: never with `unattended`. */
-      design_tool: designTool.optional(),
+      design_tool: commandTool.optional(),
+      /**
+       * Set for the Chat that builds a template, which is always `unattended`: reading
+       * and saving its own draft (ADR 0119).
+       */
+      draft_tool: commandTool.optional(),
       /**
        * Set for the Chat of an Automation run, where nobody can approve. The session
        * runs in the "don't ask" permission mode: a tool on `allowed_tools` runs and
@@ -135,6 +140,10 @@ export const commandSchema = z.discriminatedUnion("cmd", [
       ({ resume_session_id, branch_from_session_id }) =>
         !(resume_session_id && branch_from_session_id),
       "resume_session_id cannot be combined with branch_from_session_id",
+    )
+    .refine(
+      ({ draft_tool, unattended }) => !draft_tool || Boolean(unattended),
+      "draft_tool needs unattended",
     ),
   // Lists the models Claude Code offers without a session: no prompt is sent.
   z.strictObject({

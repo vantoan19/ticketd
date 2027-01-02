@@ -10,7 +10,12 @@ import {
 export function TicketSendBackForm({
   field,
   brief,
+  label = "Ask for a change",
+  changed = false,
+  instead = false,
   sourceName,
+  destination,
+  retryDestination,
   meta,
   pending,
   disabled,
@@ -20,7 +25,12 @@ export function TicketSendBackForm({
 }: {
   field: Ref<HTMLTextAreaElement>;
   brief: string;
+  label?: string;
+  changed?: boolean;
+  instead?: boolean;
   sourceName: string | undefined;
+  destination: string | undefined;
+  retryDestination?: (() => void) | undefined;
   meta?: ReactNode;
   pending: boolean;
   disabled: boolean;
@@ -58,12 +68,34 @@ export function TicketSendBackForm({
         readOnly={pending}
         onChange={(event) => onChange(event.target.value)}
       />
+      {changed && (
+        <p className="ticket-decision-byline" role="status">
+          The outcome changed. Review where it leads before sending.
+        </p>
+      )}
       <div className="ticket-decision-row ticket-review-form-actions">
         <div className="ticket-review-form-leading">
           {meta && <div className="ticket-review-meta">{meta}</div>}
-          <span className="ticket-decision-byline">
-            Moves the ticket to In progress
-          </span>
+          {destination ? (
+            <span className="ticket-decision-byline">
+              {instead
+                ? `The saved step was removed. Moves to ${destination} instead.`
+                : `Moves the ticket to ${destination}`}
+            </span>
+          ) : retryDestination ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="compact"
+              onClick={retryDestination}
+            >
+              Retry loading the return status
+            </Button>
+          ) : (
+            <span className="ticket-decision-byline" role="status">
+              Loading the return status…
+            </span>
+          )}
           {sourceName && (
             <span className="ticket-decision-byline">
               Not posted to {sourceName}
@@ -84,13 +116,13 @@ export function TicketSendBackForm({
           <Button
             type="submit"
             size="compact"
-            disabled={disabled || !brief.trim()}
+            disabled={disabled || !destination || !brief.trim()}
             busy={pending}
             aria-keyshortcuts={ariaKeyShortcuts(
               "ticket-review-send-back-submit",
             )}
           >
-            Ask for a change
+            {destination ? `${label} · ${destination}` : label}
             <ButtonKeyHint>
               {shortcutLabel("ticket-review-send-back-submit")}
             </ButtonKeyHint>

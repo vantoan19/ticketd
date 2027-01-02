@@ -786,3 +786,1003 @@
 .wf-panel-add > .ui-button:hover {
   color: var(--foreground);
 }
+
+/* Settings directory. The step strip wraps under the name in a narrow pane. */
+.wf-directory {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 768px;
+  margin-inline: auto;
+  padding: 24px 32px 48px;
+}
+.wf-directory-note {
+  margin: 0 0 16px;
+  color: var(--muted-foreground);
+}
+.wf-directory-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+}
+.wf-step-strip {
+  display: flex;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow-x: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-step-strip-cell {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  flex: none;
+  min-inline-size: 24px;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+  font-variant-numeric: tabular-nums;
+}
+.wf-step-strip-line {
+  position: relative;
+  flex: 0 0 0;
+}
+.wf-step-strip-line::before {
+  content: "";
+  position: absolute;
+  inset: 7px auto auto -4px;
+  inline-size: 8px;
+  border-block-start: 1px solid var(--control-boundary);
+}
+.wf-step-strip-cell > span:first-child {
+  display: flex;
+}
+.wf-directory-total {
+  min-inline-size: 64px;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@container cfg-column (width < 600px) {
+  .wf-directory {
+    padding-inline: 0;
+    padding-block-start: 16px;
+  }
+  .wf-directory .wf-directory-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .wf-directory-row > .settings-list-row-main {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .wf-directory-row > .settings-list-row-trailing {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .wf-directory-row > .settings-list-row-detail {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    min-inline-size: 0;
+  }
+}
+
+.wf-flow[data-view="list"] {
+  --wf-gap: 20px;
+  --wf-tall: 1;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--wf-gap);
+  inline-size: 100%;
+  max-inline-size: 768px;
+  margin-inline: auto;
+}
+.wf-flow[data-view="list"] .wf-step {
+  display: block;
+}
+.wf-flow[data-view="list"] .wf-shift {
+  display: flex;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 12px;
+  transform: translateY(var(--wf-shift, 0));
+}
+.wf-flow[data-view="list"] .wf-card {
+  flex: 1 1 180px;
+  inline-size: auto;
+}
+.wf-flow[data-view="list"] .wf-line {
+  inset: calc(-1 * var(--wf-gap)) auto auto 0;
+  inline-size: 100%;
+  block-size: var(--wf-gap);
+  justify-items: start;
+  padding-inline-start: 24px;
+}
+.wf-flow[data-view="list"] .wf-line::before {
+  inset: 0 auto 0 36px;
+  border-block-start: 0;
+  border-inline-start: 1px solid var(--control-boundary);
+}
+.wf-flow[data-view="list"] .wf-add {
+  justify-self: start;
+}
+.wf-flow[data-view="list"] .wf-land {
+  inset: 24px 24px auto;
+  inline-size: auto;
+  block-size: var(--wf-own);
+  transform: translateY(var(--wf-at));
+}
+.wf-flow[data-view="list"] .wf-end {
+  inline-size: auto;
+  block-size: auto;
+  place-items: start;
+  padding-inline-start: 20px;
+}
+.wf-flow[data-view="list"] .wf-end::before {
+  inset: calc(-1 * var(--wf-gap)) auto auto 36px;
+  inline-size: 0;
+  block-size: var(--wf-gap);
+  border-block-start: 0;
+  border-inline-start: 1px dashed var(--input);
+}
+.wf-flow[data-view="list"] .wf-here {
+  flex-flow: row wrap;
+  min-block-size: 0;
+  padding: 0;
+}
+.wf-flow[data-view="list"] .wf-here::before {
+  display: none;
+}
+
+.wf-directory > .settings-list + .settings-list {
+  margin-block-start: 16px;
+}
+.wf-named-overview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px 24px;
+}
+.wf-named-overview > p {
+  margin: 0;
+  color: var(--muted-foreground);
+}
+.wf-named-overview > button:last-child {
+  margin-inline-start: auto;
+}
+@media (max-width: 767px) {
+  .wf-named-overview {
+    padding: 6px 16px;
+  }
+}
+.wf-mappings {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+.wf-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 11.5rem);
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+}
+.wf-mapping-row + .wf-mapping-row {
+  border-block-start: 1px solid var(--border);
+}
+.wf-mapping-source {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.wf-mapping-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  text-align: end;
+}
+
+.wf-mapping-row > [data-slot="select-trigger"] {
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: var(--control-height);
+  text-align: start;
+}
+.wf-mapping-row > [data-slot="select-trigger"] > [data-slot="select-value"] {
+  min-inline-size: 0;
+  overflow: visible;
+  white-space: normal;
+}
+.wf-mapping-choice {
+  min-inline-size: 0;
+  white-space: normal;
+}
+.wf-mapping-choice > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.wf-title-name {
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.wf-title-name:hover {
+  text-decoration: underline;
+}
+.wf-title-name:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .wf-settings[data-directory] .settings-shell .settings-page-column {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 479px) {
+  .wf-mapping-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .wf-mapping-row > svg {
+    display: none;
+  }
+  .wf-mapping-row > [data-slot="select-trigger"] {
+    grid-column: 1 / -1;
+  }
+  .wf-settings[data-directory] .settings-panel-bar {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  .wf-settings[data-directory] .settings-panel-bar > nav {
+    grid-area: 1 / 2;
+  }
+  .wf-settings[data-directory] .settings-panel-bar > [data-wf-scope-trigger] {
+    grid-area: 1 / 3;
+    justify-self: start;
+    max-inline-size: 100%;
+  }
+  .wf-settings[data-directory]
+    .settings-panel-bar
+    > [data-slot="segmented-control"] {
+    grid-area: 2 / 1 / 2 / 4;
+    justify-self: start;
+  }
+  .wf-settings[data-directory] .settings-panel-bar-end {
+    grid-area: 2 / 4;
+  }
+}
+
+.wf-usage {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+}
+.wf-usage h3,
+.wf-usage p {
+  margin: 0;
+}
+.wf-usage h3 {
+  margin-block-end: 4px;
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+.wf-usage-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.wf-usage-projects {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-usage-projects > li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wf-usage-projects > li > span:last-child {
+  white-space: nowrap;
+  color: var(--muted-foreground);
+}
+
+.wf-directory-agents {
+  flex: none;
+  inline-size: 50px;
+}
+.wf-directory-faces {
+  display: inline-flex;
+  align-items: center;
+}
+.wf-directory-faces > .agent-face + .agent-face {
+  margin-inline-start: -5px;
+}
+
+.wf-outcomes {
+  container: wf-outcomes / inline-size;
+}
+.wf-outcomes > h3 {
+  color: var(--muted-foreground);
+}
+.wf-outcomes > .wf-switch {
+  margin-block-start: 4px;
+}
+
+.wf-outcome-rows {
+  display: grid;
+  gap: calc(var(--spacing) * 2);
+}
+
+.wf-outcome-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.35fr) auto;
+  align-items: center;
+  gap: var(--spacing);
+}
+
+.wf-outcome-row > [data-slot="input"]:not(:focus) {
+  text-overflow: ellipsis;
+}
+.wf-outcome-row > [data-slot="select-trigger"] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  block-size: auto;
+  gap: 4px;
+  padding-block: 4px;
+  text-align: start;
+}
+.wf-outcome-row > [data-slot="select-trigger"] > [data-slot="select-value"] {
+  gap: 4px;
+}
+.wf-outcome-row > [data-slot="select-trigger"] > [data-slot="select-value"],
+[data-outcome-choices] [data-slot="select-item"] > span:last-child {
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.wf-outcome-destination {
+  min-inline-size: 0;
+}
+[data-outcome-choices] {
+  max-inline-size: min(32rem, var(--radix-select-content-available-width));
+}
+.wf-outcome-row > .flow-panel-note {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+@container wf-outcomes (width < 300px) {
+  .wf-outcome-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .wf-outcome-row > [data-slot="input"] {
+    grid-column: 1 / 3;
+  }
+  .wf-outcome-row > [data-slot="dropdown-menu-trigger"] {
+    grid-area: 1 / 3;
+  }
+  .wf-outcome-row > .wf-outcome-arrow {
+    grid-area: 2 / 1;
+  }
+  .wf-outcome-row > [data-slot="select-trigger"] {
+    grid-column: 2 / -1;
+    grid-row: 2;
+  }
+  .wf-outcome-row > .flow-panel-note {
+    grid-row: 3;
+  }
+}
+
+.wf-outcome-summary li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--spacing) * 1);
+}
+
+/* The graph owns its scroll area so zooming never shifts the Settings header. */
+.wf-graph {
+  position: relative;
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+.wf-graph-scroll {
+  position: absolute;
+  inset: 0 0 56px;
+  display: flex;
+  overflow: auto;
+}
+.wf-graph-room {
+  margin: auto;
+}
+.wf-named-editor {
+  --wf-editor-height: calc(100dvh - 100px);
+  block-size: var(--wf-editor-height);
+  min-block-size: min(66vh, 440px);
+}
+.wf-named-editor > .flow-body[data-step-inspector] {
+  grid-template-columns: minmax(0, 1fr) 372px;
+}
+.wf-named-editor [data-step-inspector] > .flow-panel {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+.wf-named-editor [data-step-inspector] .flow-panel-head {
+  flex: none;
+  min-block-size: 48px;
+  margin: 0;
+  padding-inline: 16px 12px;
+  border-block-end: 1px solid var(--hairline);
+}
+.wf-step-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-block-size: 0;
+  padding: 12px 16px 24px;
+  overflow-y: auto;
+}
+.wf-step-inspector-body > * {
+  flex: none;
+}
+.wf-step-inspector-body > * + * {
+  border-block-start: 1px solid var(--hairline);
+  padding-block-start: 12px;
+}
+.wf-step-inspector-body > .flow-panel-note:first-child {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A step's description heads its first row, with no line between them. */
+.wf-step-inspector-body > .flow-panel-note:first-child + * {
+  margin-block-start: -8px;
+  border: 0;
+  padding: 0;
+}
+.wf-step-inspector-body > [data-slot="disclosure"] > .ui-disclosure-trigger,
+.wf-step-inspector-body
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  inline-size: 100%;
+}
+.wf-step-inspector-body
+  > [data-slot="disclosure"]
+  > .ui-disclosure-trigger
+  > svg {
+  order: 1;
+}
+.wf-step-inspector-body > [data-slot="disclosure"] .ui-disclosure-body {
+  display: grid;
+  gap: 12px;
+  padding: 8px 0 2px;
+}
+/* The panel beside the graph, as design version 9 draws it: outcomes are rows
+   without boxes, and a step's start and access have their labels beside them. */
+.wf-step-inspector-body .wf-outcome-rows {
+  gap: 2px;
+  margin-inline: -8px;
+}
+.wf-step-inspector-body .wf-outcome-row {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) 16px 184px;
+  padding: 2px;
+}
+.wf-step-inspector-body .wf-outcome-row > [data-slot="input"],
+.wf-step-inspector-body .wf-outcome-row > [data-slot="select-trigger"] {
+  block-size: 28px;
+  min-block-size: 28px;
+  background: none;
+}
+.wf-step-inspector-body .wf-outcome-row > [data-slot="input"] {
+  padding-inline: 6px;
+}
+/* A row's menu shows on its corner, for the pointer and the keyboard. */
+.wf-step-inspector-body .wf-outcome-row > [data-slot="dropdown-menu-trigger"] {
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline-end: -8px;
+  inline-size: 18px;
+  min-inline-size: 0;
+  block-size: 18px;
+  min-block-size: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+  opacity: 0;
+}
+.wf-step-inspector-body
+  .wf-outcome-row:is(:hover, :focus-within)
+  > [data-slot="dropdown-menu-trigger"],
+.wf-step-inspector-body
+  .wf-outcome-row
+  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
+  opacity: 1;
+}
+.wf-step-inspector-body .wf-who-row {
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+@container cfg-column (width < 680px) {
+  .wf-named-editor > .flow-body[data-step-inspector] {
+    flex: 1;
+    block-size: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(96px, 2fr) minmax(0, 3fr);
+  }
+  .wf-named-editor > .flow-body[data-trial] {
+    block-size: calc(100dvh - 108px);
+    grid-template-rows: minmax(92px, 1fr) minmax(306px, 66%);
+  }
+}
+.wf-graph-room,
+.wf-graph-paper {
+  position: relative;
+  flex: none;
+}
+.wf-graph-paper {
+  transform: scale(var(--wf-graph-zoom));
+  transform-origin: top left;
+}
+.wf-graph-lines,
+.wf-graph-step,
+.wf-graph-outcome,
+.wf-graph-terminal {
+  position: absolute;
+}
+.wf-graph-lines {
+  inset: 0;
+  pointer-events: none;
+  fill: none;
+  overflow: visible;
+  stroke: var(--control-boundary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+}
+.wf-graph-lines [data-way="pause"] {
+  stroke-dasharray: 4 4;
+}
+.wf-graph marker path {
+  fill: none;
+  stroke: var(--control-boundary);
+}
+.wf-graph :is(.wf-graph-lines, marker) [data-strong] {
+  stroke: var(--foreground);
+}
+.wf-graph-lines [data-quiet] {
+  opacity: 0.4;
+}
+.wf-graph-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wf-graph-step .wf-card {
+  cursor: grab;
+  flex: none;
+  justify-content: center;
+  gap: 4px;
+  inline-size: 100%;
+  block-size: 64px;
+  min-block-size: 64px;
+  padding: 0 10px;
+}
+.wf-graph :is(.wf-card-kind, .wf-graph-detail) {
+  gap: 8px;
+  block-size: calc(18px * var(--flow-label-scale));
+  white-space: nowrap;
+}
+.wf-graph .wf-card-kind > :first-child {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 1px;
+}
+.wf-graph .wf-card-name {
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  display: block;
+  font-size: var(--text-drawn);
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+  text-overflow: ellipsis;
+}
+.wf-graph
+  :is(.wf-graph-detail, .wf-graph-start, .wf-graph-starts, .wf-graph-outcome) {
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
+  line-height: calc(var(--text-caption-line) * var(--flow-label-scale));
+}
+.wf-graph-title {
+  color: var(--foreground);
+}
+.wf-graph-title .wf-count,
+.wf-graph-detail {
+  color: var(--muted-foreground);
+}
+.wf-graph-detail {
+  display: flex;
+  align-items: center;
+}
+.wf-graph-detail > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 1px;
+}
+.wf-graph-start {
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+.wf-graph-step :is([aria-pressed="true"], [aria-current="step"]),
+.wf-graph-terminal[aria-current="step"] {
+  box-shadow: 0 0 0 1.6px var(--foreground);
+}
+.wf-graph-step[data-drop-target] .wf-card {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-graph-step .wf-graph-insert {
+  position: absolute;
+  top: calc(100% + 12px);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  background: var(--popover);
+  inline-size: 24px;
+  block-size: 24px;
+  transform: translateX(-50%);
+  z-index: 1;
+  opacity: 0;
+}
+.wf-graph-step .wf-graph-insert:is(:focus-visible, :hover, [data-last]),
+.wf-graph-step:hover .wf-graph-insert {
+  opacity: 1;
+}
+.wf-graph-insert:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.wf-graph-outcome {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  block-size: 22px;
+  max-inline-size: 228px;
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  color: var(--muted-foreground);
+  background: var(--background);
+  white-space: nowrap;
+  transform: translateY(-50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  z-index: 1;
+}
+/* A way beside the cards is named on the middle of its line. */
+.wf-graph-outcome[data-side] {
+  justify-content: center;
+  max-inline-size: 158px;
+  transform: translate(-50%, -50%);
+}
+.wf-graph .wf-graph-outcome {
+  line-height: 22px;
+}
+.wf-graph-outcome[data-strong] {
+  color: var(--foreground);
+}
+.wf-graph-terminal {
+  inline-size: 168px;
+  block-size: 56px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--input);
+  color: var(--foreground);
+}
+.wf-graph-terminal strong {
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
+  font-weight: 500;
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+  white-space: nowrap;
+}
+.wf-graph-terminal small,
+.wf-trace-intro p,
+.wf-trace-now p,
+.wf-trace-next p,
+.wf-focus p {
+  color: var(--muted-foreground);
+  margin: 0;
+}
+/* The second line steps aside once the graph has shrunk. */
+.wf-graph-terminal small {
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
+  display: block;
+  overflow: hidden;
+  max-block-size: calc((1.15 - var(--flow-label-scale)) * 999px);
+  font-size: var(--text-drawn);
+  white-space: nowrap;
+}
+.wf-graph
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-card-name, strong) {
+  color: var(--muted-foreground);
+}
+.wf-graph
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-tone, .agent-face, .wf-graph-detail > svg, .wf-graph-starts > svg) {
+  opacity: 0.45;
+}
+.wf-graph-zoom {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: 16px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  block-size: 36px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
+  background: var(--popover);
+  box-shadow: var(--shadow-menu);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
+  font-variant-numeric: tabular-nums;
+}
+.wf-graph-zoom > button {
+  inline-size: 28px;
+  block-size: 28px;
+}
+.wf-graph-zoom > span {
+  inline-size: 44px;
+  color: var(--foreground);
+  text-align: center;
+}
+.wf-graph-zoom > :last-child {
+  position: relative;
+  margin-inline-start: 8px;
+}
+.wf-graph-zoom > :last-child::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -6px;
+  inline-size: 1px;
+  background: var(--border);
+}
+.wf-graph-outcome:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.wf-graph-outcome:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.wf-graph-outcome > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-focus {
+  padding: 16px;
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+.wf-focus-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  margin-block-end: 24px;
+}
+.wf-focus-navigation [aria-current] {
+  background: var(--muted);
+}
+.wf-focus-stories {
+  display: grid;
+  gap: 16px;
+  max-inline-size: 500px;
+  margin-inline: auto;
+}
+.wf-focus-stories > section > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wf-focus-stories section,
+.wf-trace-next {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.wf-focus-stories h3,
+.wf-focus-stories h4,
+.wf-trace-past h4,
+.wf-trace-now h4,
+.wf-trace-next h4 {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.wf-focus-step {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.wf-focus-stories section button,
+.wf-trace-next > button {
+  height: auto;
+  min-block-size: 28px;
+  padding-block: 4px;
+  text-align: start;
+  white-space: normal;
+  justify-content: space-between;
+}
+.wf-focus-stories :is(h3, h4),
+.wf-trace-now strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-trace-past ol {
+  padding: 0;
+  list-style: none;
+}
+.wf-trace-past li {
+  min-block-size: 28px;
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  align-items: center;
+  gap: 8px;
+}
+.wf-trace-past li > :last-child,
+.wf-trace-next button > :last-child {
+  color: var(--muted-foreground);
+}
+
+.wf-trace-intro,
+.wf-trace-past,
+.wf-trace-now,
+.wf-trace-next {
+  padding-block: 0;
+  gap: 5px;
+}
+.wf-trace-intro strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.wf-named-editor [data-trial] > .flow-panel {
+  gap: 10px;
+}
+.wf-column:empty {
+  display: none;
+}
+.wf-focus-stories .wf-focus-step button {
+  align-self: start;
+}
+.wf-focus-stories .wf-column {
+  display: flex;
+}
+.wf-focus-stories .wf-column:empty {
+  display: none;
+}
+.wf-focus-navigation button {
+  min-inline-size: 30px;
+}
+.wf-focus-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.wf-graph-starts {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.wf-graph-detail > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Who works at a step: a short label beside each choice. */
+/* Label above its choice, as the panel's other fields: beside it, the longest
+   access choice is cut off in the app's panel. */
+.wf-who-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.wf-who-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  white-space: normal;
+}
+.wf-who-choice > svg {
+  margin: 2px 3px 0;
+}
+.wf-who-choice > span {
+  display: grid;
+  min-width: 0;
+  max-width: 226px;
+}
+.wf-who-choice small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.wf-who-stuck {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--foreground);
+}
+.wf-who-stuck > :first-child {
+  margin-block-start: 5px;
+}
+/* The settings page pads every button; this one is a word in a sentence. */
+.wf-who .wf-who-stuck .ui-button.ui-button {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  font: inherit;
+}
+.wf-who-says {
+  display: grid;
+  gap: 6px;
+  margin-block-start: 4px;
+}
+
+.wf-agents-wait {
+  margin: 0 24px 8px;
+}
+.wf-none-starts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-block-end: 8px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+.wf-directory-note,
+.wf-directory-total {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}

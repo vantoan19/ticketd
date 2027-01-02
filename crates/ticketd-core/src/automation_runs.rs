@@ -1,11 +1,12 @@
-//! Automation runs: one record per firing of an Automation, local to this device.
+//! Runs of Automations, Workflow steps, and Plans, local to this device.
 //! This module queues runs from the Workspace event log and starts them in event
 //! order; `automation_advance` moves a started run along, and `automation_endings`
 //! decides how it ends.
 
-use crate::format::{ChangeToken::Moves, Storage, Table};
+use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 
-pub(crate) const STORAGE: Storage = Storage::baseline(&[
+pub(crate) const STORAGE: Storage = Storage {
+    baseline: &[
     Table::exported(
         "automation_run_steps",
         "run_id, position, step_id, status, reason, chat_id, started_at, ended_at",
@@ -16,7 +17,18 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[
         "id, automation_id, event_id, event, ticket_id, definition, status, reason, attention_cleared, created_at, started_at, ended_at",
         Moves,
     ).legacy_export_order(71),
-]);
+    ],
+    migrations: &[Migration {
+        id: "automation-run-ownership",
+        requires: &[],
+        apply: migrate_ownership,
+        tables: &[Table::exported(
+            "automation_runs",
+            "id, automation_id, event_id, event, ticket_id, definition, status, reason, attention_cleared, created_at, started_at, ended_at, step_id, plan_id, owner_name, by_hand, began_visit, visit, not_before, asked, outcome, looked_at",
+            Moves,
+        )],
+    }],
+};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -26,7 +38,7 @@ use crate::automation_endings::{Cause, end, end_each};
 use crate::automation_matching::{LOCAL_SOURCE, TicketFacts, event_kind, matches_trigger};
 use crate::automation_schedule::due;
 use crate::automations::{AutomationDefinition, Step, Trigger};
-use crate::events::WorkspaceEvent;
+use crate::events::{WorkspaceEvent, WorkspaceEventType};
 use crate::{Error, Workspace};
 
 const RETENTION_DAYS: i64 = 90;
@@ -45,6 +57,7 @@ pub enum AutomationRunAgain {
 }
 
 pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const OWNER_NAME: &str = "COALESCE(a.name, r.owner_name, p.name, 'Workflow step')";
 /// A run needs the person from when it ends as Needs attention until they run it
 /// again, take it over or dismiss it. Opening it changes nothing.
 pub(crate) const NEEDS_YOU: &str = "status = 'needs_attention' AND attention_cleared = 0";
@@ -126,6 +139,7 @@ pub struct AutomationRunTicket {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationRun {
     pub id: String,
+    // Empty for a Workflow step or Plan.
     pub automation_id: String,
     /// The Automation as it is called now, deleted or not.
     pub automation_name: String,
@@ -161,6 +175,7 @@ pub struct AutomationRun {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AutomationRunSummary {
     pub id: String,
+    // Empty for a Workflow step or Plan.
     pub automation_id: String,
     /// The Automation as it is called now.
     pub automation_name: String,
@@ -201,8 +216,18 @@ pub enum AutomationRunScope {
     /// Queued and running runs, for Working now.
     Active,
     Automation(String),
+    /// The runs of the Agent at the Workflow step with this ID.
+    Step(String),
     /// The runs that acted on the ticket with this reference.
     Ticket(String),
+}
+
+/// The record that owns a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutomationRunOwner {
+    Automation(String),
+    Step(String),
+    Plan(String),
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -260,6 +285,57 @@ pub(crate) fn migrate_attention(connection: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
+fn migrate_ownership(transaction: &rusqlite::Transaction<'_>) -> Result<(), Error> {
+    // Keep rowids, which break ties in the queue and determine the history order.
+    // The old table keeps its name until it is dropped so the steps' FK stays valid.
+    transaction.execute_batch(&format!(
+        "CREATE TABLE owned_automation_runs (
+            id TEXT PRIMARY KEY,
+            automation_id TEXT REFERENCES automations(id),
+            event_id INTEGER NOT NULL,
+            event TEXT NOT NULL,
+            ticket_id TEXT REFERENCES tickets(id),
+            definition TEXT NOT NULL,
+            status TEXT NOT NULL,
+            reason TEXT,
+            attention_cleared INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL DEFAULT ({NOW}),
+            started_at TEXT,
+            ended_at TEXT,
+            step_id TEXT,
+            plan_id TEXT REFERENCES plans(id),
+            owner_name TEXT,
+            by_hand INTEGER NOT NULL DEFAULT 0,
+            began_visit TEXT,
+            visit TEXT,
+            not_before TEXT,
+            asked INTEGER NOT NULL DEFAULT 0,
+            outcome TEXT,
+            looked_at TEXT,
+            CHECK ((automation_id IS NOT NULL) + (step_id IS NOT NULL) + (plan_id IS NOT NULL) = 1)
+         );
+         INSERT INTO owned_automation_runs
+            (rowid, id, automation_id, event_id, event, ticket_id, definition, status, reason,
+             attention_cleared, created_at, started_at, ended_at)
+         SELECT rowid, id, automation_id, event_id, event, ticket_id, definition, status, reason,
+                attention_cleared, created_at, started_at, ended_at
+           FROM automation_runs;
+         DROP TABLE automation_runs;
+         ALTER TABLE owned_automation_runs RENAME TO automation_runs;
+         CREATE UNIQUE INDEX automation_runs_active ON automation_runs(automation_id, ticket_id)
+           WHERE status IN ('queued', 'running');
+         CREATE INDEX automation_runs_automation ON automation_runs(automation_id);
+         CREATE INDEX automation_runs_ticket ON automation_runs(ticket_id);
+         CREATE INDEX automation_runs_plan ON automation_runs(plan_id) WHERE plan_id IS NOT NULL;
+         CREATE UNIQUE INDEX automation_runs_automatic_visit ON automation_runs(began_visit)
+           WHERE step_id IS NOT NULL AND by_hand = 0;
+         CREATE INDEX request_outcomes_run_prompts
+           ON request_outcomes (json_extract(request, '$.chat_id'), json_extract(outcome, '$'))
+           WHERE json_extract(request, '$.input_source') = 'run_prompt';"
+    ))?;
+    Ok(())
+}
+
 /// Adds an Attention inbox entry for each run in `run_ids` that needs the person
 /// and has none yet. Called wherever runs end as Needs attention.
 pub(crate) fn announce_runs(connection: &Connection, run_ids: &[String]) -> Result<(), Error> {
@@ -270,8 +346,9 @@ pub(crate) fn announce_runs(connection: &Connection, run_ids: &[String]) -> Resu
     connection
         .prepare_cached(&format!(
             "INSERT INTO inbox_entries (person, ticket_id, kind, from_value, to_value, timestamp, editing_agent)
-             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), a.name
-             FROM automation_runs r JOIN automations a ON a.id = r.automation_id
+             SELECT ?1, r.ticket_id, 'automation_run', r.id, COALESCE(r.reason, ''), COALESCE(r.ended_at, r.created_at), {OWNER_NAME}
+             FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+             LEFT JOIN plans p ON p.id = r.plan_id
              WHERE r.id IN (SELECT value FROM json_each(?2))
                AND r.{NEEDS_YOU}
                AND NOT EXISTS (SELECT 1 FROM inbox_entries i WHERE i.kind = 'automation_run' AND i.from_value = r.id)"
@@ -314,9 +391,12 @@ pub(crate) fn named<T: serde::de::DeserializeOwned>(text: String) -> Result<T, E
 
 fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<AutomationRun>, Error> {
     let mut statement = connection.prepare(&format!(
-        "SELECT r.id, r.automation_id, r.event, r.definition, r.status, r.reason, r.created_at, r.started_at, r.ended_at, t.id, t.reference, t.title, r.{NEEDS_YOU}, a.name,
-           CASE WHEN r.status = 'needs_attention' THEN r.attention_cleared ELSE 0 END, a.trashed
-         FROM automation_runs r JOIN automations a ON a.id = r.automation_id LEFT JOIN tickets t ON t.id = r.ticket_id WHERE {filter} ORDER BY r.rowid DESC"
+        "SELECT r.id, COALESCE(r.automation_id, ''), r.event, r.definition, r.status, r.reason,
+           r.created_at, r.started_at, r.ended_at, t.id, t.reference, t.title, r.{NEEDS_YOU}, {OWNER_NAME},
+           CASE WHEN r.status = 'needs_attention' THEN r.attention_cleared ELSE 0 END, COALESCE(a.trashed, 0)
+         FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+         LEFT JOIN plans p ON p.id = r.plan_id LEFT JOIN tickets t ON t.id = r.ticket_id
+         WHERE {filter} ORDER BY r.rowid DESC"
     ))?;
     let rows = statement
         .query_map([value], |row| {
@@ -359,7 +439,7 @@ fn read(connection: &Connection, filter: &str, value: &str) -> Result<Vec<Automa
             "SELECT s.run_id, s.step_id, s.status, s.reason, s.chat_id, s.started_at, s.ended_at,
                     c.id IS NOT NULL
                FROM automation_run_steps s
-               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id IS NOT NULL
+               LEFT JOIN chats c ON c.id = s.chat_id AND c.automation_run_id = s.run_id
               WHERE s.run_id IN (SELECT value FROM json_each(?1))
               ORDER BY s.run_id, s.position",
         )?;
@@ -442,16 +522,23 @@ pub(crate) fn one(connection: &Connection, id: &str) -> Result<AutomationRun, Er
 }
 
 fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error> {
-    let project_id = connection
-        .prepare_cached("SELECT project_id FROM tickets WHERE id = ?1")?
-        .query_row([ticket_id], |row| row.get(0))
+    let (project_id, ticket_type): (Option<String>, Option<String>) = connection
+        .prepare_cached("SELECT project_id, type_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?
-        .flatten();
+        .unwrap_or_default();
     let mut statement =
         connection.prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
-    let tags = statement
+    let mut tags = statement
         .query_map([ticket_id], |row| row.get(0))?
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<Vec<String>, _>>()?;
+    if let Some(id) = ticket_type.as_ref() {
+        tags.extend(
+            crate::workflows::tag_conversion::aliases(connection)?
+                .into_iter()
+                .filter_map(|(name, target)| (&target == id).then_some(name)),
+        );
+    }
     // The same rule as the ticket list's source filter: a ticket whose ownership was
     // taken back is local.
     let source = connection
@@ -464,6 +551,7 @@ fn facts(connection: &Connection, ticket_id: &str) -> Result<TicketFacts, Error>
         .unwrap_or_else(|| LOCAL_SOURCE.to_owned());
     Ok(TicketFacts {
         project_id,
+        ticket_type,
         source,
         tags,
     })
@@ -533,6 +621,15 @@ pub(crate) fn expire(
         ),
         params![cutoff, pending_chats],
     )?;
+    // Chats of Workflow steps and Plans outlive their run history.
+    transaction.execute(
+        "UPDATE chats SET automation_run_id = NULL
+         WHERE automation_run_id IN (
+             SELECT r.id FROM automation_runs r JOIN expired_runs e ON e.id = r.id
+             WHERE r.automation_id IS NULL
+         )",
+        [],
+    )?;
     crate::chats::delete_where(
         &transaction,
         "automation_run_id IN (SELECT id FROM expired_runs)",
@@ -553,8 +650,11 @@ pub(crate) fn expire(
 
 // Repeat the automation_runs_active predicate so SQLite can skip finished runs.
 const QUEUED_RUNS: &str =
-    "SELECT r.id FROM automation_runs r JOIN automations a ON a.id = r.automation_id
-     WHERE r.status IN ('queued', 'running') AND r.status = 'queued' AND a.trashed = 0";
+    "SELECT r.id FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+     WHERE r.status IN ('queued', 'running') AND r.status = 'queued'
+       AND COALESCE(a.trashed, 0) = 0
+       AND (r.not_before IS NULL
+            OR r.not_before <= COALESCE(?1, strftime('%Y-%m-%dT%H:%M:%fZ','now')))";
 
 fn running_count(connection: &Connection) -> Result<usize, Error> {
     Ok(connection
@@ -643,7 +743,12 @@ pub(crate) fn take_over_chat(
     if !replied && status != AutomationRunStatus::Running {
         return Ok(None);
     }
-    crate::chats::set_aside_taken_over_prompt(connection, chat_id)?;
+    crate::chats::set_aside_run_prompts(
+        connection,
+        chat_id,
+        &run_id,
+        Some("You took this run over."),
+    )?;
     connection.execute(
         "UPDATE chats SET automation_run_id = NULL, queue_paused = queue_paused OR NOT ?2
          WHERE id = ?1",
@@ -662,6 +767,18 @@ pub(crate) fn take_over_chat(
     Ok(Some(run))
 }
 
+fn alias_for_trigger(
+    connection: &Connection,
+    trigger: Option<&Trigger>,
+) -> Result<Option<String>, Error> {
+    match trigger {
+        Some(Trigger::TagAdded { tag } | Trigger::TagRemoved { tag }) if !tag.is_empty() => {
+            crate::workflows::tag_conversion::alias(connection, tag)
+        }
+        _ => Ok(None),
+    }
+}
+
 fn match_and_queue_events(
     transaction: &Connection,
     automation_id: &str,
@@ -671,9 +788,10 @@ fn match_and_queue_events(
     snapshot: &mut Option<String>,
 ) -> Result<usize, Error> {
     let trigger = definition.trigger.as_ref();
+    let alias = alias_for_trigger(transaction, trigger)?;
     let mut created = 0;
     for event in events {
-        if !matches_trigger(trigger, event) {
+        if !matches_trigger(trigger, event, alias.as_deref()) {
             continue;
         }
         if !definition.conditions.is_empty() {
@@ -772,7 +890,9 @@ impl Workspace {
                         Err(Error::InvalidAutomation(_)) => continue,
                         Err(error) => return Err(error),
                     };
-                    automations.push((automation_id, cursor, definition));
+                    if !crate::automations::has_unavailable_type(transaction, &definition)? {
+                        automations.push((automation_id, cursor, definition));
+                    }
                 }
             }
             let Some(min_cursor) = automations.iter().map(|(_, cursor, _)| *cursor).min() else {
@@ -817,9 +937,19 @@ impl Workspace {
                 let trigger = definition.trigger.as_ref();
                 let scan_all = cursor < scanned_after;
                 scanned_after = scanned_after.min(cursor);
-                let last_candidate = event_kind(trigger)
+                let legacy_candidate = event_kind(trigger)
                     .and_then(|kind| last_by_kind.get(&kind).copied())
                     .unwrap_or(0);
+                let last_candidate = if alias_for_trigger(transaction, trigger)?.is_some() {
+                    legacy_candidate.max(
+                        last_by_kind
+                            .get(&WorkspaceEventType::TicketUpdated)
+                            .copied()
+                            .unwrap_or(0),
+                    )
+                } else {
+                    legacy_candidate
+                };
                 let mut snapshot = None;
                 while scan_all || cursor < last_candidate {
                     let events = crate::events::after(transaction, cursor, EVENT_BATCH)?;
@@ -933,26 +1063,55 @@ impl Workspace {
     /// runs are Running. Returns the ones it started. The runs of a deleted
     /// Automation never start.
     pub fn start_automation_runs(&mut self, limit: usize) -> Result<Vec<AutomationRun>, Error> {
+        self.start_automation_runs_at(limit, None)
+    }
+
+    /// The same at the time `now`, the database clock when omitted.
+    pub fn start_automation_runs_at(
+        &mut self,
+        limit: usize,
+        now: Option<&str>,
+    ) -> Result<Vec<AutomationRun>, Error> {
         // Read first: with every slot taken or nothing queued, nothing is written.
-        if limit == 0
-            || running_count(&self.connection)? >= limit
-            || !self.connection.prepare_cached(QUEUED_RUNS)?.exists([])?
-        {
+        // One the person started never waits for a place, but takes one.
+        let full = limit == 0 || running_count(&self.connection)? >= limit;
+        // Agents at steps also wait for their blockers and for whoever works there.
+        let ready = format!(
+            "{QUEUED_RUNS} AND NOT ({})",
+            crate::workflow_runs::blocked_sql()
+        );
+        let by_hand = format!("{ready} AND r.by_hand = 1");
+        let waiting = if full { &by_hand } else { &ready };
+        if !self.connection.prepare_cached(waiting)?.exists([now])? {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let slots = limit.saturating_sub(running_count(transaction)?);
-            if slots == 0 {
-                return Ok(Vec::new());
+            let mut ids = Vec::new();
+            for hand in [1, 0] {
+                ids.extend(
+                    transaction
+                        .prepare_cached(&format!(
+                            "{ready} AND r.by_hand = ?2 ORDER BY r.event_id, r.rowid"
+                        ))?
+                        .query_map(params![now, hand], |row| {
+                            Ok((row.get::<_, String>(0)?, hand == 1))
+                        })?
+                        .collect::<Result<Vec<_>, _>>()?,
+                );
             }
-            let ids = transaction
-                .prepare_cached(&format!(
-                    "{QUEUED_RUNS} ORDER BY r.event_id, r.rowid LIMIT ?1"
-                ))?
-                .query_map([slots], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
             let mut started = Vec::new();
-            for id in ids {
+            for (id, by_hand) in ids {
+                // One the person started never waits for a place, but takes one.
+                if !by_hand && running_count(transaction)? >= limit {
+                    break;
+                }
+                // Asked again: one started a moment ago may be at work on its ticket.
+                if !transaction
+                    .prepare_cached(&format!("{ready} AND r.id = ?2"))?
+                    .exists(params![now, id])?
+                {
+                    continue;
+                }
                 transaction.execute(
                     &format!("UPDATE automation_runs SET status = 'running', started_at = {NOW} WHERE id = ?1"),
                     [&id],
@@ -1120,6 +1279,11 @@ impl Workspace {
             if connector_effects != reviewed {
                 return Ok(AutomationRunAgain::Review { connector_effects });
             }
+            if run.automation_id.is_empty() {
+                return Err(Error::AutomationRun(
+                    "restart this run from its Workflow step or Plan".into(),
+                ));
+            }
             let automation = crate::automations::one(transaction, &run.automation_id)?;
             // As for Run now and switching on: one that is unfinished cannot run.
             if let Some(problem) = automation.problems.first() {
@@ -1189,7 +1353,8 @@ impl Workspace {
                 let restored = transaction.execute(
                     "UPDATE automation_runs AS run SET attention_cleared = 0 WHERE id = ?1
                      AND NOT EXISTS (SELECT 1 FROM automation_runs newer
-                         WHERE newer.automation_id = run.automation_id
+                         WHERE newer.automation_id IS run.automation_id
+                           AND newer.step_id IS run.step_id AND newer.plan_id IS run.plan_id
                            AND newer.ticket_id IS run.ticket_id AND newer.rowid > run.rowid)",
                     [run_id],
                 )?;
@@ -1268,6 +1433,32 @@ impl Workspace {
         self.read(|_| one(&self.connection, id))
     }
 
+    /// The record that owns this run, regardless of where the run appears.
+    pub fn automation_run_owner(&self, run_id: &str) -> Result<AutomationRunOwner, Error> {
+        let (automation, step, plan) = self
+            .connection
+            .prepare_cached(
+                "SELECT automation_id, step_id, plan_id FROM automation_runs WHERE id = ?1",
+            )?
+            .query_row([run_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?
+            .ok_or_else(|| Error::AutomationRunNotFound(run_id.to_owned()))?;
+        match (automation, step, plan) {
+            (Some(id), None, None) => Ok(AutomationRunOwner::Automation(id)),
+            (None, Some(id), None) => Ok(AutomationRunOwner::Step(id)),
+            (None, None, Some(id)) => Ok(AutomationRunOwner::Plan(id)),
+            _ => Err(Error::AutomationRun(
+                "the run must have exactly one owner".into(),
+            )),
+        }
+    }
+
     /// An Automation's runs, newest first.
     // ponytail: unpaged. Page it when one Automation
     // makes thousands of runs in that time.
@@ -1300,16 +1491,18 @@ impl Workspace {
                 "",
             ),
             AutomationRunScope::Automation(id) => ("r.automation_id = ?1", id.as_str()),
+            AutomationRunScope::Step(id) => ("r.step_id = ?1", id.as_str()),
             AutomationRunScope::Ticket(reference) => (
                 "r.ticket_id = (SELECT id FROM tickets WHERE reference = ?1)",
                 reference.as_str(),
             ),
         };
         let mut statement = self.connection.prepare_cached(&format!(
-            "SELECT r.id, r.automation_id, a.name, r.status, r.reason, r.{NEEDS_YOU},
-               CASE WHEN r.status = 'needs_attention' THEN r.attention_cleared ELSE 0 END, a.trashed,
+            "SELECT r.id, COALESCE(r.automation_id, ''), {OWNER_NAME}, r.status, r.reason, r.{NEEDS_YOU},
+               CASE WHEN r.status = 'needs_attention' THEN r.attention_cleared ELSE 0 END, COALESCE(a.trashed, 0),
                t.id, t.reference, t.title, r.created_at
-             FROM automation_runs r JOIN automations a ON a.id = r.automation_id LEFT JOIN tickets t ON t.id = r.ticket_id
+             FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
+             LEFT JOIN plans p ON p.id = r.plan_id LEFT JOIN tickets t ON t.id = r.ticket_id
              WHERE {filter} ORDER BY r.rowid DESC LIMIT ?2 OFFSET ?3"
         ))?;
         let rows = statement

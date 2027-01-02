@@ -7,6 +7,7 @@ import {
 } from "@/features/automations/client";
 import { providerName, type SourceEntry } from "@/lib/api/sources";
 import type { Project, ProjectStatusColumn } from "@/lib/api/client";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import type { TicketStatus } from "@/lib/statuses";
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
@@ -27,6 +28,7 @@ export function statusText(
   id: string | undefined,
   projects?: readonly Project[],
   workspaceStatuses?: readonly ProjectStatusColumn[],
+  deletedStatuses?: Readonly<Record<string, string>>,
 ): string {
   if (!id) return kind;
   const found =
@@ -35,6 +37,11 @@ export function statusText(
       ?.flatMap((project) => project.statuses ?? [])
       .find((status) => status.id === id);
   if (found) return found.name;
+  const deleted =
+    deletedStatuses && Object.hasOwn(deletedStatuses, id)
+      ? deletedStatuses[id]
+      : undefined;
+  if (deleted) return `${deleted}, deleted`;
   for (const { retained_status_names: names } of projects ?? []) {
     const retained = names && Object.hasOwn(names, id) ? names[id] : undefined;
     if (retained) return retained;
@@ -42,6 +49,14 @@ export function statusText(
   return projects?.length || workspaceStatuses?.length
     ? "a deleted status"
     : "a named status";
+}
+
+export function typeText(id: string | null, setup?: WorkflowSetup) {
+  if (!id) return "Choose a ticket type";
+  const live = setup?.ticket_types.find((type) => type.id === id);
+  if (live) return live.name;
+  const deleted = setup?.deleted_ticket_types?.find((type) => type.id === id);
+  return deleted ? `${deleted.name}, deleted` : "Unavailable ticket type";
 }
 
 export const STATUS_GROUPS = [
@@ -161,6 +176,7 @@ export function conditionsLine(
   conditions: AutomationCondition[],
   projects: Project[],
   sources: readonly SourceEntry[] = [],
+  setup?: WorkflowSetup,
 ): string | undefined {
   const parts = conditions.flatMap((condition) => {
     if (condition.kind === "tag")
@@ -168,6 +184,10 @@ export function conditionsLine(
         ? [`${condition.has ? "with" : "without"} ${condition.tag.trim()}`]
         : [];
     if (condition.any_of.length === 0) return [];
+    if (condition.kind === "ticket_type")
+      return [
+        `tickets of type ${OR.format(condition.any_of.map((id) => typeText(id, setup)))}`,
+      ];
     if (condition.kind === "project")
       return [
         `in ${OR.format(condition.any_of.map((id) => projectName(id, projects)))}`,

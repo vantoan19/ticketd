@@ -77,6 +77,8 @@ pub struct AutomationRunner {
     /// The kind of the failure last logged, while passes keep failing: a failing pass is
     /// tried again every few seconds, and says so once.
     failing: Arc<Mutex<Option<&'static str>>>,
+    /// The same for the Storage cleanup, which fails and recovers on its own.
+    tidy_failing: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl AutomationRunner {
@@ -87,6 +89,7 @@ impl AutomationRunner {
             notifier,
             runner: Arc::default(),
             failing: Arc::default(),
+            tidy_failing: Arc::default(),
         }
     }
 
@@ -143,6 +146,7 @@ impl AutomationRunner {
     /// Workspace is busy or unreadable) is tried again at the next tick, which also
     /// ends any run the failure left Running. Blocking.
     fn pass(&self) -> bool {
+        self.tidy_storage();
         let mut failing = self.failing.lock().unwrap_or_else(PoisonError::into_inner);
         match self.get().and_then(|runner| runner.tick()) {
             Ok(busy) => {
@@ -159,6 +163,32 @@ impl AutomationRunner {
                 }
                 *failing = Some(kind);
                 true
+            }
+        }
+    }
+
+    /// Logged like the Automation pass: when a failure starts or its kind changes,
+    /// and when a cleanup next runs. A tick between hourly passes says nothing.
+    fn tidy_storage(&self) {
+        let tidied = (self.open_workspace)()
+            .and_then(|mut workspace| workspace.tidy_storage(chrono::Utc::now()));
+        let mut failing = self
+            .tidy_failing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match tidied {
+            Ok(true) => {
+                if failing.take().is_some() {
+                    tracing::info!("Storage cleanup works again");
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                let kind = error.kind().code();
+                if *failing != Some(kind) {
+                    tracing::warn!(error_kind = kind, %error, "Storage cleanup failed");
+                }
+                *failing = Some(kind);
             }
         }
     }

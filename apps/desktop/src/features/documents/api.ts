@@ -149,7 +149,7 @@ const currentWorkSchema = z.object({
       documents: z.array(summary),
     }),
   ),
-  /** Live workflow guides and topic instructions, after the open-ticket group. */
+  /** Live agent guides and topic instructions, after the open-ticket group. */
   instructions: z.array(summary).optional(),
   /** Linked Documents with no Active Plan and no open ticket; read them with `finished`. */
   finished: z.number(),

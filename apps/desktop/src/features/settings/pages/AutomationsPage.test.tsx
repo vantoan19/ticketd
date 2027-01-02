@@ -9,6 +9,7 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { AutomationsPage } from "@/features/settings/pages/AutomationsPage";
+import { TestReads } from "@/lib/workspace-reads/testing";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -16,6 +17,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 let startsAtLogin = false;
 let refuse = "";
 let automations: unknown[] = [];
+let steps: Record<string, unknown>[] = [];
 
 const automation = (
   id: string,
@@ -42,6 +44,7 @@ beforeEach(() => {
   startsAtLogin = false;
   refuse = "";
   automations = [];
+  steps = [];
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const { enabled } = (args ?? {}) as { enabled?: boolean };
     if (command === refuse) throw new Error("not allowed here");
@@ -53,6 +56,18 @@ beforeEach(() => {
         return null;
       case "automation_list":
         return automations;
+      case "step_automations":
+        return steps;
+      case "switch_steps":
+        steps = steps.map((step) => ({ ...step, on: true }));
+        return null;
+      case "agent_list":
+      case "list_projects":
+        return [];
+      case "workflow_setup":
+        return { ticket_types: [] };
+      case "workspace_change_token":
+        return 1;
       default:
         throw new Error(`unexpected command ${command}`);
     }
@@ -62,7 +77,12 @@ afterEach(cleanup);
 
 const loginSwitch = () =>
   screen.getByRole("switch", { name: "Start ticketd when you sign in" });
-const page = () => render(<AutomationsPage onOpenAutomations={() => {}} />);
+const page = (onOpenAutomations: () => void = () => {}) =>
+  render(
+    <TestReads>
+      <AutomationsPage onOpenAutomations={onOpenAutomations} />
+    </TestReads>,
+  );
 
 test("the page is the sign-in switch, off, and the way to Automations; nothing sets runs at once", async () => {
   page();
@@ -86,7 +106,7 @@ test("the page is the sign-in switch, off, and the way to Automations; nothing s
 
 test("the Open Automations row opens the Automations view, from the row or its chevron", async () => {
   const open = vi.fn();
-  render(<AutomationsPage onOpenAutomations={open} />);
+  page(open);
   await waitFor(() => expect(loginSwitch()).toHaveProperty("disabled", false));
 
   fireEvent.click(screen.getByRole("button", { name: "Open Automations" }));
@@ -151,4 +171,32 @@ test("the switch starts ticketd at sign-in and says so when the system refuses",
   fireEvent.click(screen.getByRole("button", { name: "Details" }));
   expect(screen.getByText("not allowed here")).toBeTruthy();
   expect(loginSwitch().getAttribute("aria-checked")).toBe("true");
+});
+
+test("the starts from workflows are closed at first, and switch the step", async () => {
+  steps = [
+    {
+      step_id: "s-1",
+      step: "Needs triage",
+      workflow_id: "w-1",
+      workflow: "Bug Fixing",
+      agent: "tess",
+      access: "read",
+      on: false,
+      others: [],
+    },
+  ];
+  page();
+  const heading = await screen.findByRole("button", { name: /From workflows/ });
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(heading);
+  fireEvent.click(
+    screen.getByRole("switch", { name: "Bug Fixing: Needs triage" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("switch_steps", {
+      steps: ["s-1"],
+      on: true,
+    }),
+  );
 });

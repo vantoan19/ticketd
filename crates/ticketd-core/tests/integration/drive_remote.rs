@@ -16,6 +16,36 @@ const CONNECTION: &str = "6a0b8b0e-93a5-4d6c-9a43-0d3f5f1f2c11";
 const FOLDER: &str = "0c0ffee0-0000-4000-8000-000000000001";
 const RATE_LIMITED: &str = r#"{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"#;
 
+const KIND_FOLDERS: &[&str] = &[
+    "tickets",
+    "attachments",
+    "documents",
+    "workspace_instructions",
+    "plans",
+    "plan_reviews",
+    "projects",
+    "project_statuses",
+    "ticket_types",
+    "workflows",
+    "ticket_fields",
+    "ticket_field_options",
+    "project_fields",
+    "automations",
+    "automation_agents",
+    "agent_memories",
+    "ticket_tag_layouts",
+    "ticket_tag_appearances",
+    "attachment_tags",
+    "record_origins",
+    "boards",
+    "notes",
+    "artifacts",
+    "discussions",
+    "today_todos",
+    "today_ticks",
+    "inbox_review_decisions",
+];
+
 fn remote(sim: &DriveSim) -> DriveRemote<'_> {
     DriveRemote::new(CONNECTION, &Vault, sim).with_pause(|_| panic!("this scenario must not wait"))
 }
@@ -72,6 +102,17 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
         )
         .unwrap();
 
+    let workflow = RemoteKey::new(RemoteKind::Workflow, "3f2c9a1e-0000-4000-8000-00000000000c");
+    remote
+        .write(
+            FOLDER,
+            &workflow,
+            "Fixing.md",
+            None,
+            &mut Cursor::new(b"# Fixing"),
+        )
+        .unwrap();
+
     let items = sim.items();
     let named = |name: &str| {
         items
@@ -105,39 +146,20 @@ fn files_live_in_a_visible_folder_identified_by_properties_with_readable_names()
     let blob = named("diagram.png");
     assert_eq!(blob["parents"], json!([attachments["id"]]));
     assert_eq!(blob["appProperties"]["ticketdKind"], "attachment");
-    let kind_folders = [
-        "tickets",
-        "attachments",
-        "documents",
-        "workspace_instructions",
-        "plans",
-        "projects",
-        "project_statuses",
-        "ticket_fields",
-        "ticket_field_options",
-        "project_fields",
-        "automations",
-        "automation_agents",
-        "agent_memories",
-        "ticket_tag_layouts",
-        "ticket_tag_appearances",
-        "attachment_tags",
-        "record_origins",
-        "boards",
-        "notes",
-        "artifacts",
-        "discussions",
-        "today_todos",
-        "today_ticks",
-        "inbox_review_decisions",
-    ];
-    for name in kind_folders {
+    let workflow_file = named("Fixing.md");
+    assert_eq!(workflow_file["parents"], json!([named("workflows")["id"]]));
+    assert_eq!(workflow_file["mimeType"], "text/markdown");
+    assert_eq!(
+        workflow_file["appProperties"],
+        json!({"ticketdKind": "workflow", "ticketdId": workflow.id})
+    );
+    for name in KIND_FOLDERS {
         assert_eq!(named(name)["parents"], json!([root["id"]]));
     }
     assert_eq!(
         items.len(),
-        kind_folders.len() + 3,
-        "one Workspace folder, the kind folders, and two files"
+        KIND_FOLDERS.len() + 4,
+        "one Workspace folder, the kind folders, and three files"
     );
 }
 
@@ -180,6 +202,7 @@ fn listings_and_revisions_follow_every_page() {
         put(&remote, &key(id), None, id.as_bytes()).unwrap();
     }
     sim.page_size(2);
+    let before_listing = sim.requests().len();
     let mut listed: Vec<String> = remote
         .list(FOLDER)
         .unwrap()
@@ -188,11 +211,26 @@ fn listings_and_revisions_follow_every_page() {
         .collect();
     listed.sort();
     assert_eq!(listed, ["b", "c", "d", "e", "paged"]);
-    assert_eq!(
-        sim.count("GET", "pageToken="),
-        26,
-        "follow continuation pages for the kind folders and ticket files"
-    );
+    let mut folder_pages = Vec::new();
+    let mut item_pages = Vec::new();
+    for (method, address) in sim.requests().into_iter().skip(before_listing) {
+        assert_eq!(method, "GET");
+        let url = url::Url::parse(&address).unwrap();
+        let query: std::collections::HashMap<_, _> = url.query_pairs().collect();
+        let Some(page) = query.get("pageToken") else {
+            continue;
+        };
+        let offset = page.parse::<usize>().unwrap();
+        if query["q"].contains("ticketdSync") {
+            folder_pages.push(offset);
+        } else {
+            assert!(query["q"].contains(" in parents"));
+            item_pages.push(offset);
+        }
+    }
+    let continuations = |count| (2..count).step_by(2).collect::<Vec<_>>();
+    assert_eq!(folder_pages, continuations(KIND_FOLDERS.len() + 1));
+    assert_eq!(item_pages, continuations(KIND_FOLDERS.len() + listed.len()));
     let revisions = remote.revisions(FOLDER, &ticket).unwrap();
     assert_eq!(revisions.len(), 5);
     assert_eq!(revisions[4].version, version);

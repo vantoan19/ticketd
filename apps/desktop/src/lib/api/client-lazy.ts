@@ -20,7 +20,7 @@ import {
   type FindFilter,
 } from "./client";
 
-const reviewDeliverySchema = lazySchema(() =>
+export const reviewDeliverySchema = lazySchema(() =>
   g.object({
     status: g
       .union([

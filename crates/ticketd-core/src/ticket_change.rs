@@ -83,14 +83,16 @@ impl WriteScope<'_> {
         &self,
         reference: &str,
         needs_body: bool,
-    ) -> Result<(Ticket, Option<String>), Error> {
+    ) -> Result<(Ticket, Option<String>, Option<String>), Error> {
         let sql = if needs_body {
-            "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number, project_status_id FROM tickets WHERE reference = ?1"
+            "SELECT id, reference, title, status, body, project_id, plan_id, trashed, number AS local_number, project_status_id, type_id FROM tickets WHERE reference = ?1"
         } else {
-            "SELECT id, reference, title, status, '' AS body, project_id, plan_id, trashed, number AS local_number, project_status_id FROM tickets WHERE reference = ?1"
+            "SELECT id, reference, title, status, '' AS body, project_id, plan_id, trashed, number AS local_number, project_status_id, type_id FROM tickets WHERE reference = ?1"
         };
         self.prepare_cached(sql)?
-            .query_row([reference], |row| Ok((ticket_from_row(row)?, row.get(9)?)))
+            .query_row([reference], |row| {
+                Ok((ticket_from_row(row)?, row.get(9)?, row.get(10)?))
+            })
             .optional()?
             .ok_or_else(|| Error::NotFound(reference.to_owned()))
     }
@@ -157,6 +159,14 @@ pub(crate) enum Mode {
     Single,
     /// A batch, and so the combined single-ticket change: refuses.
     Bulk,
+    UndoDecision,
+    /// The result of a step. `check_counts` says whether a check looked at all the
+    /// linked work, where the Chat that gave it recorded what it saw.
+    FinishWorkflowWork {
+        check_counts: Option<bool>,
+    },
+    /// A person sends the ticket back to its check, whatever the step's outcomes are.
+    CheckAgain,
 }
 
 /// How long a batch may take. It is one of the bounds on a request that came with batches
@@ -299,6 +309,9 @@ pub(crate) fn create(
         status: Status::Todo,
         project_status,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
+        place: None,
         fields: Vec::new(),
         status_history_number: None,
         body: String::new(),
@@ -332,6 +345,7 @@ pub(crate) struct BatchContext {
     status_rows: HashMap<Option<String>, Vec<statuses::Row>>,
     field_defs: HashMap<Option<String>, Vec<fields::Def>>,
     known_empty_fields: HashSet<String>,
+    new_tickets_with_type: HashSet<String>,
     has_external_tickets: Option<bool>,
     from_command_line: Option<bool>,
     body_links_empty: Option<bool>,
@@ -487,6 +501,9 @@ pub(crate) fn create_in_batch(
         status: Status::Todo,
         project_status,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
+        place: None,
         fields: Vec::new(),
         status_history_number: None,
         body: String::new(),
@@ -513,6 +530,7 @@ pub(crate) struct PatchAutoLinkDelta {
     pub(crate) status_changed: bool,
     pub(crate) other_ticket_field_changed: bool,
     pub(crate) added_to_plan: Option<String>,
+    pub(crate) decision_activity: Option<Activity>,
 }
 
 /// Change a ticket's content, status, project or Plan.
@@ -534,8 +552,96 @@ fn edit_returning_id(
 ) -> Result<(String, PatchAutoLinkDelta), Error> {
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
     let needs_body = patch.body.is_some() || patch.expected_body.is_some();
-    let (found, stored_status_id) = scope.ticket_for_edit(reference, needs_body)?;
-    let asked = asked_status(scope, &found, patch, ctx.as_deref_mut())?;
+    let (found, stored_status_id, stored_type_id) = scope.ticket_for_edit(reference, needs_body)?;
+    if !matches!(mode, Mode::FinishWorkflowWork { .. })
+        && (patch.outcome.is_some()
+            || patch.status.is_some()
+            || patch.project_status.is_some()
+            || patch.ticket_type.is_some()
+            || patch.project_id.is_some()
+            || patch.plan_id.is_some())
+    {
+        crate::workflow_runs::guard_direct_move(scope, &found.id)?;
+    }
+    let type_id = crate::workflows::target_type(scope, stored_type_id.as_deref(), patch)?;
+    let decision = if let Some(choice) = &patch.outcome {
+        if patch.status.is_some()
+            || patch.project_status.is_some()
+            || patch.project_id.is_some()
+            || patch.ticket_type.is_some()
+            || patch.plan_id.is_some()
+        {
+            return Err(Error::ProjectStatus(
+                "Choose one outcome or status change.".into(),
+            ));
+        }
+        let latest = read_ticket(scope, reference)?;
+        if latest.status == Status::InReview {
+            crate::workflows::outcomes::guard_review(
+                scope,
+                &latest.id,
+                reference,
+                patch.editing_agent.as_deref(),
+            )?;
+        }
+        if latest
+            .project_status
+            .as_ref()
+            .is_some_and(|status| status.id == statuses::NEEDS_INFO_STATUS_ID)
+            && !crate::workflows::outcomes::person_decides(scope, patch.editing_agent.as_deref())?
+        {
+            return Err(Error::ProjectStatus(format!(
+                "{reference} waits for a person's answer"
+            )));
+        }
+        let mut selected = crate::workflows::outcomes::choose(scope, &latest, choice)?;
+        crate::plan_reviews::past_review(
+            scope,
+            &latest,
+            patch.editing_agent.as_deref(),
+            match mode {
+                Mode::FinishWorkflowWork { check_counts } => check_counts,
+                _ => None,
+            },
+            &mut selected.destination,
+        )?;
+        Some(selected)
+    } else {
+        None
+    };
+    let asked = if let Some(decision) = &decision {
+        Some(Asked {
+            kind: decision.destination.kind,
+            id: (!decision.destination.id.starts_with("builtin-"))
+                .then(|| decision.destination.id.clone()),
+        })
+    } else if mode == Mode::UndoDecision
+        && patch.project_status.as_deref() == Some(statuses::NEEDS_INFO_STATUS_ID)
+    {
+        Some(Asked {
+            kind: Status::Todo,
+            id: patch.project_status.clone(),
+        })
+    } else {
+        asked_status(scope, &found, patch, type_id.as_deref(), ctx.as_deref_mut())?
+    };
+    // An Agent stops at Needs info with its question, or not at all.
+    if mode != Mode::UndoDecision
+        && asked.as_ref().and_then(|asked| asked.id.as_deref())
+            == Some(statuses::NEEDS_INFO_STATUS_ID)
+        && stored_status_id.as_deref() != Some(statuses::NEEDS_INFO_STATUS_ID)
+        && patch
+            .outcome
+            .as_ref()
+            .and_then(|outcome| outcome.words.as_deref())
+            .is_none_or(|words| words.trim().is_empty())
+        && !crate::workflows::outcomes::person_decides(scope, patch.editing_agent.as_deref())?
+    {
+        return Err(Error::ProjectStatus(format!(
+            "{reference} needs a question to wait at Needs info. Give it with your step's result: \
+             ticketd work finish {reference} --outcome \"NAME\" --brief \"Your question\""
+        )));
+    }
     if mode == Mode::Bulk {
         refuse_leaving_duplicate(scope, &found, asked.as_ref().map(|asked| asked.kind))?;
     }
@@ -543,19 +649,26 @@ fn edit_returning_id(
         return Err(Error::Trashed(found.reference));
     }
     let ticket = found;
+    let original_status_id = stored_status_id.clone();
     // A refusal below rolls this back with the rest of the write.
     let reassigned = assigned_agent::change(scope, &ticket.id, reference, patch)?;
+    let type_changed = type_id != stored_type_id;
     let initial_status = if asked.is_some()
         && (patch.project_id.is_none() || patch.expected_project_status.is_some())
     {
         let shown = match &stored_status_id {
             Some(id) => Some(id.clone()),
             None => match ctx.as_deref_mut() {
-                Some(ctx) => statuses::default_id_in(
+                Some(ctx) if stored_type_id.is_none() => statuses::default_id_in(
                     ctx.status_rows(scope, ticket.project_id.as_deref())?,
                     ticket.status,
                 ),
-                None => statuses::default_of(scope, ticket.project_id.as_deref(), ticket.status)?,
+                _ => statuses::default_status_for_type(
+                    scope,
+                    ticket.project_id.as_deref(),
+                    stored_type_id.as_deref(),
+                    ticket.status,
+                )?,
             },
         };
         Some((stored_status_id, shown))
@@ -592,6 +705,28 @@ fn edit_returning_id(
     {
         return Err(Error::TicketChanged(reference.to_owned()));
     }
+    let changing_home = type_changed
+        || patch
+            .project_id
+            .as_ref()
+            .is_some_and(|id| id != &ticket.project_id);
+    if (ticket.status == Status::InReview
+        && asked.as_ref().is_some_and(|asked| {
+            asked.kind != ticket.status || asked.id.as_ref().is_some_and(|id| Some(id) != shown)
+        }))
+        || changing_home
+        || patch
+            .plan_id
+            .as_ref()
+            .is_some_and(|plan| plan != &ticket.plan_id)
+    {
+        crate::workflows::outcomes::guard_review(
+            scope,
+            &ticket.id,
+            reference,
+            patch.editing_agent.as_deref(),
+        )?;
+    }
     let check_source = match ctx.as_deref_mut() {
         Some(ctx) => ctx.has_external_tickets(scope)?,
         None => true,
@@ -605,6 +740,11 @@ fn edit_returning_id(
             asked.as_ref().map_or(ticket.status, |asked| asked.kind),
         )?;
     }
+    if let Some(Some(plan)) = &patch.plan_id
+        && ticket.plan_id.as_deref() != Some(plan)
+    {
+        crate::plan_reviews::guard_join(scope, plan, patch.editing_agent.as_deref())?;
+    }
     if let Some(ref plan_id) = patch.plan_id {
         set_plan(
             scope,
@@ -614,16 +754,82 @@ fn edit_returning_id(
             ctx.as_deref_mut(),
         )?;
     }
-    if let Some(ref project_id) = patch.project_id {
-        set_project_with_ctx(
-            scope,
-            &ticket.id,
-            ticket.project_id.as_deref(),
-            project_id.as_deref(),
-            patch.editing_agent.as_deref(),
-            ctx.as_deref_mut(),
-        )?;
+    if let Some(Some(project)) = &patch.project_id
+        && ticket.project_id.as_deref() != Some(project)
+    {
+        match ctx.as_deref_mut() {
+            Some(ctx) => ctx.ensure_active_project(scope, project)?,
+            None => projects::ensure_active_id(scope, project)?,
+        }
     }
+    if changing_home
+        && let Some(target) = &asked
+        && target.kind != ticket.status
+    {
+        if target.kind == Status::Duplicate {
+            return Err(Error::DuplicateNeedsCanonical);
+        }
+        if ticket.status == Status::Duplicate {
+            duplicates::clear(scope, &ticket.id, patch.editing_agent.as_deref())?;
+        }
+    }
+    if mode != Mode::UndoDecision
+        && mode != Mode::CheckAgain
+        && let Some(next) = &asked
+        && decision.is_none()
+        && crate::workflows::outcomes::status_is_configured(
+            scope,
+            &ticket,
+            original_status_id.as_deref(),
+            stored_type_id.as_deref(),
+        )?
+    {
+        let ticket = read_ticket(scope, reference)?;
+        if let Some(place) = &ticket.place {
+            let next_id = if let Some(id) = &next.id {
+                id.clone()
+            } else if next.kind == ticket.status {
+                place.step.id.clone()
+            } else {
+                let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
+                statuses::default_status_for_type(
+                    scope,
+                    project.as_deref(),
+                    type_id.as_deref(),
+                    next.kind,
+                )?
+                .unwrap_or_else(|| crate::workflows::builtin_status_id(next.kind))
+            };
+            let next_kind = statuses::kind_of(scope, &next_id)?.unwrap_or(next.kind);
+            let leaving = next_kind != ticket.status || next_id != place.step.id;
+            let waiting = place.step.id == statuses::NEEDS_INFO_STATUS_ID;
+            let allowed = next.kind == Status::Canceled
+                || (!waiting && place.ways.iter().any(|way| way.to.id == next_id));
+            if leaving && (waiting || place.step.only_outcomes) && !allowed {
+                if waiting {
+                    return Err(Error::ProjectStatus(format!(
+                        "{} is waiting for an answer",
+                        ticket.reference
+                    )));
+                }
+                return Err(crate::workflows::outcomes::refused(&ticket, &place.ways));
+            }
+        }
+    }
+    let home_move = if patch.project_id.is_some() || patch.ticket_type.is_some() {
+        crate::workflows::change_home(
+            scope,
+            &ticket,
+            patch,
+            type_id.clone(),
+            asked
+                .as_ref()
+                .map(|asked| (asked.kind, asked.id.as_deref())),
+        )?
+    } else {
+        None
+    };
+    let home_moved = home_move.unwrap_or_default();
     // Re-read only after a Project move, which can give the ticket a status of its own.
     struct StatusWrite {
         stored: Option<String>,
@@ -633,7 +839,7 @@ fn edit_returning_id(
     let project = patch.project_id.as_ref().unwrap_or(&ticket.project_id);
     let mut status = ticket.status;
     let mut status_write: Option<StatusWrite> = None;
-    let moved = if let Some(asked) = asked {
+    let moved = if let Some(asked) = asked.filter(|_| home_move.is_none()) {
         let (mut stored, before) = if patch.project_id.is_some() {
             statuses::of_ticket(scope, &ticket.id)?
         } else {
@@ -647,15 +853,25 @@ fn edit_returning_id(
             stored = match asked.id {
                 Some(id) => Some(id),
                 None => match ctx.as_deref_mut() {
-                    Some(ctx) => statuses::default_id_in(
+                    Some(ctx) if type_id.is_none() => statuses::default_id_in(
                         ctx.status_rows(scope, project.as_deref())?,
                         asked.kind,
                     ),
-                    None => statuses::default_of(scope, project.as_deref(), asked.kind)?,
+                    _ => statuses::default_status_for_type(
+                        scope,
+                        project.as_deref(),
+                        type_id.as_deref(),
+                        asked.kind,
+                    )?,
                 },
             };
             after = stored.clone();
-            status = asked.kind;
+            status = match &stored {
+                Some(id) if asked.kind == Status::Todo => {
+                    statuses::kind_of(scope, id)?.unwrap_or(asked.kind)
+                }
+                _ => asked.kind,
+            };
         }
         let moved = status != ticket.status || after != before;
         status_write = Some(StatusWrite {
@@ -697,10 +913,13 @@ fn edit_returning_id(
             patch.editing_agent.as_deref(),
         )?
     };
-    let delta = PatchAutoLinkDelta {
-        status_changed: moved,
+    let mut delta = PatchAutoLinkDelta {
+        decision_activity: None,
+        status_changed: moved || home_moved,
         other_ticket_field_changed: values_changed
             || reassigned
+            || type_changed
+            || (patch.ticket_type.is_some() && home_move.is_some())
             || title.is_some_and(|new| new != ticket.title)
             || patch.body.as_deref().is_some_and(|new| new != ticket.body)
             || patch
@@ -723,9 +942,22 @@ fn edit_returning_id(
             duplicates::clear(scope, &ticket.id, patch.editing_agent.as_deref())?;
         }
     }
-    let review_notification = (status != ticket.status && status == Status::InReview)
-        .then(|| inbox::ReviewNotificationBoundary::capture(scope))
-        .transpose()?;
+    let review_notification = if status != ticket.status && status == Status::InReview {
+        let to = status_write
+            .as_ref()
+            .and_then(|write| write.after.as_deref());
+        let person = scope
+            .prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM workflow_steps s WHERE s.status_id = ?1
+             AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))",
+            )?
+            .query_row([to], |row| row.get::<_, bool>(0))?;
+        person
+            .then(|| inbox::ReviewNotificationBoundary::capture(scope))
+            .transpose()?
+    } else {
+        None
+    };
     if let Some(write) = &status_write {
         statuses::write(
             scope,
@@ -794,6 +1026,52 @@ fn edit_returning_id(
         let local_person = patch.editing_agent.is_none() && inbox::is_acting_local_person(scope)?;
         crate::today::record_ticket_status(scope, &ticket.id, ticket.status, status, local_person)?;
     }
+    // A move back to waiting (`CheckAgain`) follows a blocker that opened, whatever it became.
+    if moved
+        && mode != Mode::CheckAgain
+        && mode != Mode::UndoDecision
+        && let Some(step) = status_ids.1
+    {
+        crate::workflow_runs::guard_waiting(
+            scope,
+            (&ticket.id, reference),
+            step,
+            patch.editing_agent.as_deref(),
+        )?;
+    }
+    if let Some(choice) = &patch.outcome {
+        if !moved {
+            return Err(Error::ProjectStatus(
+                "An outcome must move the ticket to another status.".into(),
+            ));
+        }
+        if let Some(words) = choice
+            .words
+            .as_deref()
+            .filter(|words| !words.trim().is_empty())
+        {
+            delta.decision_activity = Some(post_update_by_id(
+                scope,
+                &ticket.id,
+                words,
+                patch.editing_agent.as_deref(),
+            )?);
+        }
+        if let Some(result) = decision
+            .as_ref()
+            .and_then(|decision| decision.named.as_ref())
+        {
+            crate::provenance::record_workflow_result(
+                scope,
+                &ticket.id,
+                delta.decision_activity.as_ref(),
+                result,
+            )?;
+            if let Some(activity) = &delta.decision_activity {
+                delta.decision_activity = Some(activities::get(scope, &ticket.id, &activity.id)?);
+            }
+        }
+    }
     Ok((ticket.id, delta))
 }
 
@@ -808,6 +1086,7 @@ fn asked_status(
     scope: &WriteScope<'_>,
     ticket: &Ticket,
     patch: &TicketPatch,
+    type_id: Option<&str>,
     mut ctx: Option<&mut BatchContext>,
 ) -> Result<Option<Asked>, Error> {
     let project = patch
@@ -817,9 +1096,9 @@ fn asked_status(
         .as_deref();
     let kind = match patch.project_status.as_deref() {
         Some(text) => {
-            let resolved = match ctx.as_deref_mut() {
-                Some(ctx) => statuses::resolve_in(ctx.status_rows(scope, project)?, text)?,
-                None => statuses::resolve(scope, project, text)?,
+            let resolved = match (type_id, ctx.as_deref_mut()) {
+                (None, Some(ctx)) => statuses::resolve_in(ctx.status_rows(scope, project)?, text)?,
+                _ => statuses::resolve_for_type(scope, project, type_id, text)?,
             };
             match resolved {
                 statuses::Named::Status { id, kind } => {
@@ -853,9 +1132,11 @@ fn asked_status(
             .optional()?
             .flatten();
         if let Some(left) = left {
-            let valid = match ctx.as_deref_mut() {
-                Some(ctx) => statuses::belongs_in(ctx.status_rows(scope, project)?, &left, kind),
-                None => statuses::belongs(scope, &left, project, kind)?,
+            let valid = match (type_id, ctx.as_deref_mut()) {
+                (None, Some(ctx)) => {
+                    statuses::belongs_in(ctx.status_rows(scope, project)?, &left, kind)
+                }
+                _ => statuses::belongs_for_type(scope, &left, project, type_id, kind)?,
             };
             if valid {
                 id = Some(left);
@@ -869,11 +1150,14 @@ fn asked_status(
             None => provenance::from_command_line(scope)?,
         };
         if from_cli {
-            id = match ctx {
-                Some(ctx) => {
+            id = match (type_id, ctx) {
+                (None, Some(ctx)) => {
                     statuses::named_in(ctx.status_rows(scope, project)?, &kind.to_string())?
                 }
-                None => statuses::named(scope, project, &kind.to_string())?,
+                _ => statuses::named_in(
+                    &statuses::rows_for_type(scope, project, type_id)?,
+                    &kind.to_string(),
+                )?,
             };
         }
     }
@@ -981,6 +1265,8 @@ pub(crate) fn move_plan_tickets(
                         plan_validated = true;
                     }
                     if to_plan_id != plan_id.as_deref() {
+                        crate::workflow_runs::guard_direct_move(scope, id)?;
+                        crate::workflows::outcomes::guard_review(scope, id, &reference, None)?;
                         *plan_id = to_plan_id.map(str::to_owned);
                         updated_ids.push(id.clone());
                     }
@@ -1150,10 +1436,10 @@ fn post_update_by_id_with_inbox(
 pub struct SendBackOutcome {
     pub ticket: Ticket,
     pub activity: Activity,
-    status_history_number: Option<i64>,
+    pub(crate) status_history_number: Option<i64>,
 }
 
-fn last_status_change(scope: &WriteScope<'_>, id: &str) -> Result<Option<i64>, Error> {
+pub(crate) fn last_status_change(scope: &WriteScope<'_>, id: &str) -> Result<Option<i64>, Error> {
     Ok(scope
         .prepare_cached(
             "SELECT MAX(number) FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'",
@@ -1168,6 +1454,16 @@ pub(crate) fn send_back(
     expected_status_history_number: i64,
 ) -> Result<SendBackOutcome, Error> {
     write_scope::run(connection, |scope| {
+        let current = read_ticket(scope, reference)?;
+        if current
+            .place
+            .as_ref()
+            .is_some_and(|place| !place.step.outcomes.is_empty())
+        {
+            return Err(Error::ProjectStatus(
+                "Use the outcomes from this person's review.".into(),
+            ));
+        }
         let _ = edit(
             scope,
             reference,
@@ -1209,6 +1505,32 @@ pub(crate) fn saved_send_back(
         return Ok((sent, review_number));
     }
     Err(Error::TicketChanged(reference.to_owned()))
+}
+
+pub(crate) fn saved_review_handoff_decision(
+    connection: &Connection,
+    reference: &str,
+    send_request_id: &str,
+) -> Result<(SendBackOutcome, i64), Error> {
+    if let Ok(sent) = saved_send_back(connection, reference, send_request_id) {
+        return Ok(sent);
+    }
+    if let Ok(result) =
+        crate::workflows::outcomes::saved_decision(connection, reference, send_request_id)
+        && result.hands_off_review()
+        && let (Some(activity), Some(review_number)) =
+            (result.activity, result.previous_status_number)
+    {
+        return Ok((
+            SendBackOutcome {
+                ticket: result.ticket,
+                activity,
+                status_history_number: result.status_history_number,
+            },
+            review_number,
+        ));
+    }
+    Err(Error::TicketChanged(reference.into()))
 }
 
 pub(crate) fn send_back_is_current(
@@ -1262,7 +1584,23 @@ pub(crate) fn apply_edits(
     ctx: &mut BatchContext,
 ) -> Result<(String, PatchAutoLinkDelta), Error> {
     let agent = change.patch.editing_agent.as_deref();
-    let (id, delta) = edit_returning_id(scope, reference, &change.patch, Mode::Bulk, Some(ctx))?;
+    let mut defaults;
+    let patch = if let Some(name) = change
+        .patch
+        .ticket_type
+        .as_ref()
+        .and_then(|value| value.as_deref())
+        && names.values().any(|created| created == reference)
+        && ctx.new_tickets_with_type.insert(reference.to_owned())
+    {
+        defaults = change.patch.clone();
+        let created = read_ticket(scope, reference)?;
+        crate::workflows::apply_type_defaults(scope, name, &created, &mut defaults)?;
+        &defaults
+    } else {
+        &change.patch
+    };
+    let (id, delta) = edit_returning_id(scope, reference, patch, Mode::Bulk, Some(ctx))?;
     if !change.activities.is_empty() {
         let record_inbox = ctx.has_ticket_follows(scope)?;
         for note in &change.activities {
@@ -1371,6 +1709,18 @@ pub(crate) fn record_patch_auto_link(
 }
 
 impl Workspace {
+    /// The current destination of a review's Send back action.
+    pub fn send_back_destination(&self, reference: &str) -> Result<String, Error> {
+        crate::read_scope::run(&self.connection, |connection| {
+            let ticket = read_ticket(connection, reference)?;
+            let kind = Status::InProgress;
+            Ok(
+                statuses::default_ref_of(connection, ticket.project_id.as_deref(), kind)?
+                    .map_or_else(|| kind.to_string(), |status| status.name),
+            )
+        })
+    }
+
     /// Change one ticket with every edit of a [`TicketChange`], atomically. It is a batch
     /// of one: it has a batch's limits and refuses to leave Duplicate.
     pub fn apply_ticket_change(
@@ -1416,17 +1766,50 @@ impl Workspace {
         plan_id: Option<&str>,
         fields: std::collections::BTreeMap<String, serde_json::Value>,
     ) -> Result<Ticket, Error> {
-        non_empty_title(title)?;
-        write_scope::run(&self.connection, |scope| {
-            let mut ticket = create(scope, title, project_id, plan_id)?;
-            if !fields.is_empty() {
-                let patch = TicketPatch {
+        if !fields.is_empty() {
+            return self.create_ticket_with_patch(
+                title,
+                project_id,
+                plan_id,
+                TicketPatch {
                     fields,
                     ..TicketPatch::default()
-                };
-                let _ = edit(scope, &ticket.reference, &patch, Mode::Single)?;
-                ticket = read_ticket(scope, &ticket.reference)?;
+                },
+            );
+        }
+        let title = non_empty_title(title)?;
+        write_scope::run(&self.connection, |scope| {
+            let ticket = create(scope, title, project_id, plan_id)?;
+            crate::chats::auto_link::record_write(
+                scope,
+                crate::ChatLinkKind::Ticket,
+                &ticket.id,
+                Some(&ticket.reference),
+                crate::chats::auto_link::AutoWriteOp::Any,
+                plan_id.is_some(),
+                plan_id,
+            )?;
+            Ok(ticket)
+        })
+    }
+
+    /// Create a ticket with typed defaults and edits in a single transaction.
+    pub fn create_ticket_with_patch(
+        &mut self,
+        title: &str,
+        project_id: Option<&str>,
+        plan_id: Option<&str>,
+        mut patch: TicketPatch,
+    ) -> Result<Ticket, Error> {
+        let title = non_empty_title(title)?;
+        patch.title.as_deref().map(non_empty_title).transpose()?;
+        write_scope::run(&self.connection, |scope| {
+            let created = create(scope, title, project_id, plan_id)?;
+            if let Some(name) = patch.ticket_type.clone().flatten() {
+                crate::workflows::apply_type_defaults(scope, &name, &created, &mut patch)?;
             }
+            edit(scope, &created.reference, &patch, Mode::Single)?;
+            let ticket = read_ticket(scope, &created.reference)?;
             crate::chats::auto_link::record_write(
                 scope,
                 crate::ChatLinkKind::Ticket,

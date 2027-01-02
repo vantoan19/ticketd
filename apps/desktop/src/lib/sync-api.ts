@@ -19,8 +19,11 @@ const SYNC_RECORD_KINDS = [
   "note",
   "workspace_instructions",
   "plan",
+  "plan_review",
   "project",
   "project_status",
+  "workflow",
+  "ticket_type",
   "automation_agent",
   "agent_memory",
   "ticket_field",
@@ -217,7 +220,7 @@ export type SyncSettings = Infer<typeof settingsSchema>;
 export type SyncSettingsChange = Omit<SyncSettings, "device_code">;
 
 /** One computer of the device list: this one, or another that joined the same Workspace. */
-const deviceSchema = g.object({
+export const syncDeviceSchema = g.object({
   id: g.string(),
   /** How the computer is named; this one's name is the one in force now. */
   name: g.string(),
@@ -228,7 +231,7 @@ const deviceSchema = g.object({
   /** The computer the list is read on. */
   this: g.boolean(),
 });
-export type SyncDevice = Infer<typeof deviceSchema>;
+export type SyncDevice = Infer<typeof syncDeviceSchema>;
 
 const exitReportSchema = g.object({
   /** What still had not uploaded when the flush ended; empty when everything did. */
@@ -321,7 +324,7 @@ export const syncApi = {
    * from this computer's copy of the device registry: no sign-in, no network.
    */
   async devices(): Promise<SyncDevice[]> {
-    return g.array(deviceSchema).parse(await invoke("sync_devices"));
+    return g.array(syncDeviceSchema).parse(await invoke("sync_devices"));
   },
 
   /** `set_sync_settings`: rejects a poll interval under `SYNC_MIN_POLL_SECS`. */

@@ -241,6 +241,7 @@ fn hinted_sync_kind(field: &str) -> Option<SyncKind> {
     let field = field.rsplit_once(':').map_or(field, |(_, name)| name);
     match field {
         "project" => Some(SyncKind::Project),
+        "workflow" | "copy_of" => Some(SyncKind::Workflow),
         "parent" | "duplicate_of" | "blocked_by" | "blocks" | "related" | "discovered"
         | "ticket_id" | "tickets" => Some(SyncKind::Ticket),
         "plan" => Some(SyncKind::Plan),
@@ -736,6 +737,11 @@ fn conflict(
                             (SyncKind::Document, "instruction_mode", None) => "Add to Workspace".into(),
                             (SyncKind::Ticket, "status", Some(SyncValue::Set(values))) => {
                                 names.status_name(values)
+                            }
+                            (SyncKind::TicketType, "workflow", None) => "Everyday".into(),
+                            (SyncKind::Ticket, "type", None) => "No ticket type".into(),
+                            (SyncKind::Ticket, "type", Some(SyncValue::Text(id))) => {
+                                names.named(id, Some(SyncKind::TicketType))
                             }
                             _ => names.display(&field.field, value),
                         },

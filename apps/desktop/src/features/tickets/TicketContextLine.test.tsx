@@ -11,7 +11,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { StatusLineRegion } from "@/components/ui/status-line";
-import type { Project, Ticket } from "@/lib/api/client";
+import { client, type Project, type Ticket } from "@/lib/api/client";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
+import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { Plan } from "@/lib/api/plans";
 import { TestOpenTicket } from "./open-ticket/testing";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -25,7 +28,14 @@ window.ResizeObserver ??= class {
 };
 Element.prototype.scrollIntoView ??= () => {};
 
-afterEach(cleanup);
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  invoke.mockReset();
+});
 
 function makeTicket(overrides: Partial<Ticket> = {}): Ticket {
   return {
@@ -72,6 +82,61 @@ const projects: Project[] = [
 const plans: Plan[] = [
   { id: "pl1", name: "Q3", archived: false } as unknown as Plan,
 ];
+
+test("a projectless ticket can clear its type without replacing its description", async () => {
+  const bug = { id: "bug", name: "Bug", icon: "bug", color: "red" } as const;
+  const original = makeTicket({ ticket_type: bug, body: "My own description" });
+  const cleared = makeTicket({ body: original.body });
+  let current = original;
+  vi.spyOn(client, "showTicket").mockImplementation(async () => current);
+  invoke.mockImplementation(async (command) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              ...bug,
+              about: "",
+              description: "Steps to reproduce",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+        }
+      : null,
+  );
+  const change = vi
+    .spyOn(ticketTypesClient, "moveTickets")
+    .mockImplementation(async () => {
+      current = cleared;
+      return { kind: "applied", change: "type-change", tickets: [cleared] };
+    });
+  render(
+    <TestOpenTicket ticket={original}>
+      <TicketMoveProvider>
+        <StatusLineRegion>
+          <TicketContextLine
+            projects={[]}
+            plans={[]}
+            work={makeWork(original)}
+            select={vi.fn()}
+            onOpenSubtickets={vi.fn()}
+          />
+        </StatusLineRegion>
+      </TicketMoveProvider>
+    </TestOpenTicket>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "Type: Bug" }));
+  fireEvent.click(await screen.findByRole("option", { name: "No type" }));
+  expect(
+    await screen.findByRole("button", { name: "Type: No type" }),
+  ).toBeTruthy();
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+    tickets: [original.reference],
+    to: { kind: "type", id: null },
+  });
+  expect(current.body).toBe("My own description");
+});
 
 test("Add ticket property menu gives every row a leading icon and uses DropdownMenuShortcut instead of raw Kbd", async () => {
   const openLink = vi.fn();
@@ -336,4 +401,40 @@ test("the Agent row shows an assigned Agent, and an unassigned ticket offers it 
   vi.useRealTimers();
   expect(screen.getByRole("button", { name: "Agent: Empty" })).toBeTruthy();
   expect(screen.getByRole("dialog", { name: "Agent" })).toBeTruthy();
+});
+
+test("a ticket opens the current step in its resolved workflow and Project", () => {
+  const open = vi.fn();
+  const ticket = makeTicket({
+    project_id: "p1",
+    place: {
+      workflow: { id: "bugs", name: "Bug Fixing" },
+      step: {
+        id: "fix",
+        name: "Fixing",
+        kind: "In progress",
+        color: "teal",
+        default: true,
+        start: false,
+      },
+      ticket_type: null,
+    },
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <WorkflowNavigation.Provider value={open}>
+        <TicketContextLine
+          projects={projects}
+          plans={plans}
+          work={makeWork(ticket)}
+          select={vi.fn()}
+          onOpenSubtickets={vi.fn()}
+        />
+      </WorkflowNavigation.Provider>
+    </TestOpenTicket>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Bug Fixing" }));
+  expect(open).toHaveBeenCalledWith({
+    destination: { id: "bugs", step: "fix", projectId: "p1" },
+  });
 });

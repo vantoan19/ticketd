@@ -8,6 +8,8 @@ import type { RelatedTicket } from "./RelatedTicket";
 import type { ReportedUpdate } from "./ReportedUpdate";
 import type { Status } from "./Status";
 import type { TicketFieldValue } from "./TicketFieldValue";
+import type { TicketPlace } from "./TicketPlace";
+import type { TicketTypeRef } from "./TicketTypeRef";
 
 export type Ticket = { id: string,
 /**
@@ -22,7 +24,11 @@ project_status?: ProjectStatusRef,
 /**
  * The Agent assigned to it. Assigning starts no work by itself.
  */
-assigned_agent?: AssignedAgent,
+assigned_agent?: AssignedAgent, ticket_type?: TicketTypeRef, type_instructions?: string,
+/**
+ * The named Workflow and current status for a ticket with Workflow-owned steps.
+ */
+place?: TicketPlace,
 /**
  * The values of its fields, left out when it has none.
  */

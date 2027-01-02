@@ -1,6 +1,9 @@
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import {
   memo,
+  type ComponentProps,
   use,
   useCallback,
   useEffect,
@@ -72,6 +75,7 @@ import {
 import {
   scheduleText,
   statusText,
+  typeText,
 } from "@/features/automations/automation-text";
 import { WorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import {
@@ -80,6 +84,13 @@ import {
   type ProjectStatusColumn,
 } from "@/lib/api/client";
 import { AllRunsList } from "@/features/automations/RunsList";
+import {
+  StepStartPane,
+  StepStartsList,
+} from "@/features/automations/StepStarts";
+import { stepStartId } from "@/features/automations/step-names";
+import { useStepAutomations } from "@/features/workflow/step-starts";
+import { useStepSwitch } from "@/features/workflow/use-step-switch";
 import { LoadingRows } from "@/components/ui/loading-rows";
 import { RunNavigation } from "@/features/automations/navigation";
 import { RunView } from "@/features/automations/RunView";
@@ -135,10 +146,12 @@ const PANEL_STYLE = {
 
 /** What starts an Automation, as its list row says it. */
 function startedBy(
-  trigger: Automation["trigger"],
+  automation: Automation,
   projects: Project[],
   workspaceStatuses: readonly ProjectStatusColumn[] | undefined,
+  workflow: WorkflowSetup | undefined,
 ) {
+  const { trigger } = automation;
   if (!trigger) return "no trigger yet";
   if (trigger.kind === "tag_added" || trigger.kind === "tag_removed") {
     const tag = trigger.tag.trim();
@@ -149,8 +162,12 @@ function startedBy(
   if (trigger.kind === "by_hand") return "By hand";
   if (trigger.kind === "status_changed")
     return trigger.to
-      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses)}`
+      ? `Status → ${statusText(trigger.to, trigger.to_project_status, projects, workspaceStatuses, automation.deleted_statuses)}`
       : "no status yet";
+  if (trigger.kind === "ticket_type_changed")
+    return trigger.to
+      ? `Type → ${typeText(trigger.to, workflow)}`
+      : "no ticket type yet";
   return ROW_TRIGGERS[trigger.kind];
 }
 
@@ -213,6 +230,7 @@ const AutomationRow = memo(function AutomationRow({
   selected,
   projects,
   workspaceStatuses,
+  workflow,
   roving,
   onOpen,
   onSetEnabled,
@@ -226,6 +244,7 @@ const AutomationRow = memo(function AutomationRow({
   selected: boolean;
   projects: Project[];
   workspaceStatuses: readonly ProjectStatusColumn[] | undefined;
+  workflow: WorkflowSetup | undefined;
   roving: GroupedListItemProps;
   onOpen: (id: string) => void;
   onSetEnabled: (automation: Automation, enabled: boolean) => void;
@@ -293,7 +312,7 @@ const AutomationRow = memo(function AutomationRow({
             </span>
             <span className="chat-row-sub">
               <span>
-                {startedBy(automation.trigger, projects, workspaceStatuses)}
+                {startedBy(automation, projects, workspaceStatuses, workflow)}
               </span>
               {problem ? (
                 <Tooltip overflowOnly content={problem}>
@@ -315,12 +334,21 @@ const AutomationRow = memo(function AutomationRow({
  * switches between Automations, Agents and Runs. An Automation or an agent
  * opens beside the list and is edited in place; a run opens on its own view.
  */
+export function WorkspaceAutomationsView(
+  props: Omit<ComponentProps<typeof AutomationsView>, "workflow">,
+) {
+  const workflow = useWorkflowSetup().value;
+  return <AutomationsView {...props} workflow={workflow} />;
+}
+
 export function AutomationsView({
+  workflow,
   openRun,
   onRunOpened,
   openAutomation: asking,
   onAutomationOpened,
 }: {
+  workflow?: WorkflowSetup | undefined;
   /** An Automation to open, asked for from a status it starts at. */
   openAutomation?: { id: string; key: number } | null;
   onAutomationOpened?: () => void;
@@ -333,6 +361,11 @@ export function AutomationsView({
   onRunOpened?: () => void;
 }) {
   const harnessCatalog = useHarnessCatalog();
+  const stepRead = useStepAutomations();
+  const stepStarts = stepRead.value ?? [];
+  const stepSwitch = useStepSwitch();
+  /** The steps' heading is closed until the person opens it. */
+  const [stepsOpen, setStepsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>("automations");
   /** The run open in place of its Automation. */
   const [run, setRun] = useState<string | null>(null);
@@ -491,6 +524,7 @@ export function AutomationsView({
     setExpanded(false);
     setRun(null);
     setOpenIds((current) => ({ ...current, automations: asking.id }));
+    if (asking.id.startsWith("step:")) setStepsOpen(true);
   }
   const automationOpened = useEffectEvent(() => onAutomationOpened?.());
   useEffect(() => {
@@ -551,6 +585,10 @@ export function AutomationsView({
   const openAutomation =
     tab === "automations"
       ? automations?.find((a) => a.id === openId)
+      : undefined;
+  const openStep =
+    tab === "automations"
+      ? stepStarts.find((step) => stepStartId(step) === openId)
       : undefined;
   const listedRun = tab === "runs" ? openId : null;
   const returningToRun = useRef<string | null>(null);
@@ -732,7 +770,14 @@ export function AutomationsView({
       failed(kind === "delete" ? "delete" : "switch", "That did not work."),
     );
 
-  const count = { automations, agents, runs }[tab]?.length;
+  // The steps that start by themselves are listed with the Automations, so the
+  // page is not empty, or counted, before both are known.
+  const listed =
+    automations &&
+    (automations.length > 0 || stepRead.value || stepRead.failure)
+      ? automations.length + stepStarts.length
+      : undefined;
+  const count = tab === "automations" ? listed : { agents, runs }[tab]?.length;
   const empty = count === 0;
   const needsYou = runs?.some((run) => run.needs_you);
   const copy = emptyCopy(tab === "runs" ? "automation-runs" : tab);
@@ -807,6 +852,7 @@ export function AutomationsView({
         selected={automation.id === openId}
         projects={projects}
         workspaceStatuses={workspaceStatuses}
+        workflow={workflow}
         roving={automationFocus.item(automation.id)}
         onOpen={onOpenRow}
         onSetEnabled={onSetRowEnabled}
@@ -957,6 +1003,13 @@ export function AutomationsView({
                 ))
               : automations?.map(automationRow)}
           </ul>
+          <StepStartsList
+            steps={stepStarts}
+            selected={openId}
+            onOpen={setOpenId}
+            open={stepsOpen}
+            onOpenChange={setStepsOpen}
+          />
         </>
       ) : (
         <>
@@ -1013,6 +1066,7 @@ export function AutomationsView({
     />
   ) : openAutomation ? (
     <AutomationEditor
+      workflow={workflow}
       key={openAutomation.id}
       automation={openAutomation}
       agents={agents ?? []}
@@ -1036,8 +1090,17 @@ export function AutomationsView({
       onFail={fail}
       onRead={read}
     />
+  ) : openStep ? (
+    <StepStartPane
+      key={openStep.step_id}
+      step={openStep}
+      busy={stepSwitch.busy}
+      onSwitch={(on) => stepSwitch.set([openStep], on)}
+      onClose={close}
+    />
   ) : listedRun ? (
     <RunView
+      workflow={workflow}
       key={listedRun}
       id={listedRun}
       automationName={
@@ -1092,9 +1155,10 @@ export function AutomationsView({
       )}
     </section>
   );
-  const open = openAgent ?? openAutomation ?? listedRun;
+  const open = openAgent ?? openAutomation ?? openStep ?? listedRun;
   return (
     <div ref={workspaceRef} className="plan-workspace" data-own-entrance="">
+      {stepSwitch.question}
       <AutomationRowDialogs
         dialog={rowDialog}
         onChange={setRowDialog}

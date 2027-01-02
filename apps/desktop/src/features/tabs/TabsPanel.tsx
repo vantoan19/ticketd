@@ -42,6 +42,8 @@ export type TabsPanelItem = {
   title: string;
   preview: boolean;
   icon?: ReactNode;
+  /** Announce a named icon (such as a ticket status) as part of the tab description. */
+  describeIcon?: boolean;
   tooltip?: string;
   /** Something in this tab waits for the person, even while another tab is open. */
   mark?: "asks" | "unsaved" | undefined;
@@ -485,6 +487,15 @@ export function TabsPanel({
             const hasOthers = tabs.length > 1;
             const hasRight = index < tabs.length - 1;
             const previewHelp = tab.preview && presentation === "chat";
+            const iconDescriptionId = tab.describeIcon
+              ? `${baseId}-icon-${tab.key}`
+              : undefined;
+            const descriptionIds = [
+              iconDescriptionId,
+              tab.preview ? `${baseId}-preview` : undefined,
+            ]
+              .filter(Boolean)
+              .join(" ");
             const fullTitle = tab.tooltip ?? tab.title;
             // Keeping a Chat preview changes the tooltip but keeps the focused trigger.
             const tooltip = previewHelp ? (
@@ -505,7 +516,8 @@ export function TabsPanel({
                 tabIndex={isActive ? 0 : -1}
                 aria-selected={isActive}
                 aria-controls={panelBodyId}
-                aria-describedby={tab.preview ? `${baseId}-preview` : undefined}
+                aria-label={tab.describeIcon ? tab.title : undefined}
+                aria-describedby={descriptionIds || undefined}
                 aria-description={tab.mark && MARK_DESCRIPTION[tab.mark]}
                 className="tabs-tab-trigger"
                 onClick={(event) => {
@@ -549,7 +561,7 @@ export function TabsPanel({
                 }}
               >
                 {tab.icon && (
-                  <span className="tabs-tab-icon" aria-hidden="true">
+                  <span id={iconDescriptionId} className="tabs-tab-icon">
                     {tab.icon}
                   </span>
                 )}
@@ -654,9 +666,7 @@ export function TabsPanel({
                 >
                   {tabs.map((tab) => (
                     <DropdownMenuRadioItem key={tab.key} value={tab.key}>
-                      <span className="tabs-list-icon" aria-hidden="true">
-                        {tab.icon}
-                      </span>
+                      <span className="tabs-list-icon">{tab.icon}</span>
                       <span className="tabs-list-name">
                         {tab.listName ?? tab.title}
                       </span>

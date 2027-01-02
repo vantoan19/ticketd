@@ -23,3 +23,6 @@ apps/desktop/src/lib/api/bindings/
 # Written by Rust tests (TICKETD_UPDATE_VIEW_FIXTURES=1) and compared byte for byte.
 apps/desktop/src/features/chats/claude-restart*-view.json
 crates/ticketd-chat-host/tests/fixtures/claude/sub_agent_restart*.stored.json
+
+# Built-in templates: the owner approved these files; they stay as written.
+crates/ticketd-core/src/templates/built-in/

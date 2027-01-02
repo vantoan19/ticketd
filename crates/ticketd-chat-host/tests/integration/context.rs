@@ -89,9 +89,10 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         "Run it by that name, never by a path",
         "`ticketd skills get chat`",
         "Read the linked records before starting",
-        "Follow the Chat's workflow guide",
+        "Follow the Chat's agent guide",
         "`--agent codex`",
         "- Ticket T-KQ1 \"First title\": `ticketd show T-KQ1`",
+        "Before working on a ticket, read its current `type_instructions` in `ticketd show` when present.",
         &format!(
             "- Document \"Design notes\": `ticketd document show {}`",
             document.id
@@ -236,7 +237,7 @@ fn linked_project_topic_commands_refresh_with_the_scope() {
 fn a_chat_without_links_still_gets_the_operating_guidance() {
     let block = context::agent_context(&cli(), "claude-code", &[]);
     assert!(block.contains("`ticketd skills get chat`"), "{block}");
-    assert!(block.contains("Follow the Chat's workflow guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
+    assert!(block.contains("Follow the Chat's agent guide and the current topic instructions for tracking work, reporting and updating tickets."), "{block}");
     assert!(block.contains("`--agent claude-code`"), "{block}");
     assert!(
         block.contains("Before working on tickets, updates, Documents, files, evidence, Plans or Whiteboards, run `ticketd instructions <topic> --workspace`."),

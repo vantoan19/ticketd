@@ -5,11 +5,13 @@ use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
     AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
-    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, Error, MOST_AUTOMATION_RUNS_AT_ONCE,
+    StartStep, StepAutomation, StepStarted, StepState, Workspace,
 };
 
 use crate::automation_runner::AutomationRunner;
 use crate::chat_commands::ChatBridge;
+use crate::chats::StartTicketInput;
 
 /// The workspace, once the start-up pass has ended the runs the previous process
 /// left Running, so no page shows them as still going.
@@ -240,6 +242,16 @@ pub fn automation_run_list(
     run_page(AutomationRunScope::Automation(automation_id), limit, offset)
 }
 
+/// The runs of the Agent at one Workflow step on this device, newest first.
+#[tauri::command]
+pub fn automation_run_list_for_step(
+    step_id: String,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<Vec<ListedRun>, String> {
+    run_page(AutomationRunScope::Step(step_id), limit, offset)
+}
+
 /// The runs of every Automation on this device, optionally restricted to active runs.
 #[tauri::command]
 pub fn automation_run_list_all(
@@ -438,6 +450,96 @@ pub fn set_start_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// What goes on at the step of each of these tickets, on this computer.
+#[tauri::command]
+pub fn step_states(
+    bridge: State<'_, ChatBridge>,
+    references: Vec<String>,
+) -> Result<Vec<StepState>, String> {
+    let chats = bridge.chats();
+    open_workspace()
+        .and_then(|workspace| {
+            workspace.step_states_with(&references, &|app| chats.agent_app_ready(app))
+        })
+        .map_err(|error| error.to_string())
+}
+
+/// The steps set to start their Agent by itself, for Settings → Automations.
+#[tauri::command]
+pub fn step_automations() -> Result<Vec<StepAutomation>, String> {
+    open_workspace()
+        .and_then(|workspace| workspace.step_automations())
+        .map_err(|error| error.to_string())
+}
+
+/// On or off on this computer, for the Agent and access each step has now.
+#[tauri::command]
+pub fn switch_steps(steps: Vec<String>, on: bool) -> Result<(), String> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.switch_steps(&steps, on))
+        .map_err(|error| error.to_string())
+}
+
+/// The person's Start of the Agent at a ticket's step. An Agent that works alone
+/// starts after five seconds. For one that cannot, this opens the Chat the person
+/// drives, so the page never has to know the difference.
+#[tauri::command]
+pub async fn start_step(
+    bridge: State<'_, ChatBridge>,
+    request_id: String,
+    start: StartStep,
+) -> Result<StepStarted, String> {
+    start_or_open(bridge, start, move |workspace, start| {
+        workspace.start_step(&request_id, start)
+    })
+    .await
+}
+
+/// The person's "Check again": the ticket goes back to its check, which starts.
+#[tauri::command]
+pub async fn check_again(
+    bridge: State<'_, ChatBridge>,
+    request_id: String,
+    start: StartStep,
+) -> Result<StepStarted, String> {
+    start_or_open(bridge, start, move |workspace, start| {
+        workspace.check_again(&request_id, start)
+    })
+    .await
+}
+
+async fn start_or_open(
+    bridge: State<'_, ChatBridge>,
+    start: StartStep,
+    write: impl FnOnce(&mut Workspace, &StartStep) -> Result<StepStarted, Error> + Send + 'static,
+) -> Result<StepStarted, String> {
+    let reference = start.reference.clone();
+    let started = crate::command_dispatch::blocking(move || {
+        open_workspace().and_then(|mut workspace| write(&mut workspace, &start))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    let StepStarted::YoursToDrive { agent, .. } = started else {
+        return Ok(started);
+    };
+    let created = bridge
+        .chats()
+        .start_driven_step(StartTicketInput {
+            reference,
+            agent_id: agent.clone(),
+        })
+        .await
+        .map_err(|failure| failure.message)?;
+    match created.send_error {
+        Some(error) => Err(error),
+        None => Ok(StepStarted::YoursToDrive {
+            agent,
+            chat_id: Some(created.chat_id),
+        }),
+    }
+}
+
 command_family![
     automation_agent_list: blocking,
     automation_agent_defaults,
@@ -462,7 +564,13 @@ command_family![
     automation_run_now: blocking,
     automation_run_dismiss: blocking,
     automation_run_taken_over_in: blocking,
+    automation_run_list_for_step: blocking,
     automation_run_list_for_ticket: blocking,
+    step_states: blocking,
+    step_automations: blocking,
+    switch_steps: blocking,
+    start_step,
+    check_again,
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,

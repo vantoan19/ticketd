@@ -161,6 +161,69 @@ fn removal_keeps_the_branch_and_retires_the_checkout_from_storage() {
     );
 }
 
+#[test]
+fn retrying_a_checkout_restores_its_branch_tip_after_storage_or_manual_removal() {
+    for storage_removal in [true, false] {
+        let temp = TempDir::new().unwrap();
+        let (mut workspace, source, checkout) = removal_fixture(&temp);
+        std::fs::write(checkout.path.join("tracked.txt"), "later").unwrap();
+        git(
+            &checkout.path,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.test",
+                "commit",
+                "--no-gpg-sign",
+                "-am",
+                "later",
+            ],
+        );
+        let commit = git(&checkout.path, &["rev-parse", "HEAD"]);
+        if storage_removal {
+            let review = workspace
+                .preview_managed_worktree_removal(checkout.id)
+                .unwrap()
+                .review
+                .unwrap();
+            assert!(matches!(
+                workspace
+                    .remove_managed_worktree(checkout.id, &review, false)
+                    .unwrap(),
+                WorktreeRemovalOutcome::Removed { .. }
+            ));
+        } else {
+            std::fs::remove_dir_all(&checkout.path).unwrap();
+        }
+        assert!(!checkout.path.exists());
+        drop(workspace);
+
+        let mut reopened = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
+        let restored = reopened
+            .create_managed_worktree(
+                checkout.id,
+                &source,
+                checkout.ticket_id.as_deref(),
+                &NewManagedWorktree {
+                    base_ref: "main".into(),
+                    branch: checkout.branch.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(restored, checkout);
+        assert_eq!(
+            git(&restored.path, &["branch", "--show-current"]),
+            checkout.branch
+        );
+        assert_eq!(git(&restored.path, &["rev-parse", "HEAD"]), commit);
+        assert_eq!(
+            std::fs::read_to_string(restored.path.join("tracked.txt")).unwrap(),
+            "later"
+        );
+    }
+}
+
 fn chat_in_worktree(workspace: &mut Workspace, checkout: &ManagedWorktree) -> ticketd_core::Chat {
     let chat = workspace
         .create_chat_for_first_message_in_worktree(
@@ -190,8 +253,27 @@ fn chat_folder_recovery_rejects_a_replaced_original_worktree() {
     let (mut workspace, source, checkout) = removal_fixture(&temp);
     let chat = chat_in_worktree(&mut workspace, &checkout);
     let moved = temp.path().join("retained-checkout");
+    let can_start = || {
+        (
+            workspace.chat_can_request_execution_folder(&chat).unwrap(),
+            workspace
+                .chat_can_request_execution_folder_batch(std::slice::from_ref(&chat))
+                .unwrap()[&chat.id],
+        )
+    };
+    assert_eq!(can_start(), (true, true));
     std::fs::rename(&checkout.path, &moved).unwrap();
+    assert_eq!(can_start(), (true, true));
+
     std::fs::create_dir(&checkout.path).unwrap();
+    let replacement = checkout.path.join("keep.txt");
+    std::fs::write(&replacement, "unrelated data").unwrap();
+    assert_eq!(can_start(), (false, false));
+    assert!(workspace.prepare_chat_execution_folder(&chat).is_err());
+    assert_eq!(
+        std::fs::read_to_string(replacement).unwrap(),
+        "unrelated data"
+    );
     let recovered = workspace
         .set_chat_execution_folder(&chat.id, source.to_str().unwrap(), false)
         .unwrap();
@@ -397,7 +479,7 @@ fn removal_recovers_after_git_succeeds_before_the_receipt_is_saved() {
     );
 }
 
-fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
+pub(super) fn removal_fixture(temp: &TempDir) -> (Workspace, std::path::PathBuf, ManagedWorktree) {
     let source = temp.path().join("removal-source");
     repository(&source);
     let mut workspace = Workspace::open(temp.path().join("removal.sqlite3")).unwrap();
@@ -1132,4 +1214,320 @@ fn removal_blocks_a_checkout_with_a_git_submodule_entry() {
     );
     assert!(preview.review.is_none());
     assert!(checkout.path.exists());
+}
+
+#[test]
+fn recovery_names_a_missing_branch_another_checkout_and_an_occupied_path() {
+    for blocker in ["branch", "branch moved", "other checkout", "occupied path"] {
+        let temp = TempDir::new().unwrap();
+        let (mut workspace, source, checkout) = removal_fixture(&temp);
+        let commit = git(&checkout.path, &["rev-parse", "HEAD"]);
+        let preview = workspace
+            .preview_managed_worktree_removal(checkout.id)
+            .unwrap();
+        workspace
+            .remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+            .unwrap();
+        let other = temp.path().join("other-checkout");
+        match blocker {
+            "branch" => {
+                git(&source, &["branch", "-D", &checkout.branch]);
+            }
+            "branch moved" => {
+                git(
+                    &source,
+                    &[
+                        "-c",
+                        "user.name=Fixture",
+                        "-c",
+                        "user.email=fixture@example.test",
+                        "commit",
+                        "--allow-empty",
+                        "--no-gpg-sign",
+                        "-m",
+                        "advanced",
+                    ],
+                );
+                git(&source, &["branch", "-f", &checkout.branch, "main"]);
+            }
+            "other checkout" => {
+                git(
+                    &source,
+                    &["worktree", "add", other.to_str().unwrap(), &checkout.branch],
+                );
+            }
+            "occupied path" => {
+                std::fs::create_dir(&checkout.path).unwrap();
+                std::fs::write(checkout.path.join("local.txt"), "keep").unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let message = workspace
+            .restore_managed_worktree(checkout.id)
+            .unwrap_err()
+            .to_string();
+        match blocker {
+            "branch" => {
+                assert!(
+                    message.contains(&checkout.branch) && message.contains("gone"),
+                    "{message}"
+                );
+                assert!(!checkout.path.exists());
+                git(&source, &["branch", &checkout.branch, &commit]);
+            }
+            "branch moved" => {
+                assert!(message.contains("different commit"), "{message}");
+                assert!(!checkout.path.exists());
+                assert_eq!(
+                    git(&source, &["rev-parse", &checkout.branch]),
+                    git(&source, &["rev-parse", "main"]),
+                );
+                git(&source, &["branch", "-f", &checkout.branch, &commit]);
+            }
+            "other checkout" => {
+                assert!(
+                    message.contains("already checked out") && message.contains("other-checkout"),
+                    "{message}"
+                );
+                assert!(!checkout.path.exists());
+                assert_eq!(git(&other, &["rev-parse", "HEAD"]), commit);
+                git(&source, &["worktree", "remove", other.to_str().unwrap()]);
+            }
+            "occupied path" => {
+                assert!(message.contains("is taken"), "{message}");
+                assert_eq!(
+                    std::fs::read_to_string(checkout.path.join("local.txt")).unwrap(),
+                    "keep"
+                );
+                std::fs::remove_dir_all(&checkout.path).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let restored = workspace.restore_managed_worktree(checkout.id).unwrap();
+        assert_eq!(restored, checkout);
+        assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
+    }
+}
+
+#[test]
+fn an_interrupted_restore_finishes_missing_files_without_discarding_new_data() {
+    let temp = TempDir::new().unwrap();
+    let (workspace, _, checkout) = removal_fixture(&temp);
+    let commit = git(&checkout.path, &["rev-parse", "HEAD"]);
+    std::fs::remove_dir_all(&checkout.path).unwrap();
+    let db = temp.path().join("removal.sqlite3");
+    let fault = rusqlite::Connection::open(&db).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER refuse_final_restore BEFORE UPDATE OF creation ON managed_worktrees
+         WHEN json_extract(OLD.creation, '$.restoring') IS NOT NULL
+          AND json_extract(NEW.creation, '$.restoring') IS NULL
+         BEGIN SELECT RAISE(ABORT, 'interrupted recovery'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .restore_managed_worktree(checkout.id)
+            .unwrap_err()
+            .to_string()
+            .contains("interrupted recovery")
+    );
+    assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
+    std::fs::remove_file(checkout.path.join("tracked.txt")).unwrap();
+    std::fs::write(checkout.path.join("new.txt"), "keep").unwrap();
+    fault
+        .execute_batch("DROP TRIGGER refuse_final_restore")
+        .unwrap();
+    drop(workspace);
+
+    let reopened = Workspace::open(&db).unwrap();
+    assert!(reopened.restore_managed_worktree(checkout.id).is_err());
+    assert_eq!(
+        std::fs::read_to_string(checkout.path.join("new.txt")).unwrap(),
+        "keep"
+    );
+    assert!(!checkout.path.join("tracked.txt").exists());
+    std::fs::remove_file(checkout.path.join("new.txt")).unwrap();
+
+    let restored = reopened.restore_managed_worktree(checkout.id).unwrap();
+    assert_eq!(restored, checkout);
+    assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
+    assert_eq!(
+        std::fs::read_to_string(checkout.path.join("tracked.txt")).unwrap(),
+        "first"
+    );
+}
+
+#[test]
+fn opening_a_worktree_backup_under_another_workspace_cannot_recreate_the_original_folder() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let chat = chat_in_worktree(&mut workspace, &checkout);
+    let commit = git(&checkout.path, &["rev-parse", "HEAD"]);
+    let preview = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap();
+    workspace
+        .remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+        .unwrap();
+    let backup = temp.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+
+    let renamed_workspace = temp.path().join("other.sqlite3");
+    Workspace::restore(&renamed_workspace, &backup).unwrap();
+    let other = Workspace::open(&renamed_workspace).unwrap();
+    let copied = other.chat(&chat.id).unwrap();
+    assert_eq!(
+        other.chat_worktree_id(&copied.id).unwrap(),
+        Some(checkout.id)
+    );
+    assert!(!other.chat_can_request_execution_folder(&copied).unwrap());
+    assert!(
+        other
+            .prepare_chat_execution_folder(&copied)
+            .unwrap_err()
+            .to_string()
+            .contains("different Workspace")
+    );
+    assert!(!checkout.path.exists());
+    assert_eq!(git(&source, &["rev-parse", &checkout.branch]), commit);
+
+    workspace.prepare_chat_execution_folder(&chat).unwrap();
+    assert!(workspace.chat_execution_folder_available(&chat).unwrap());
+    assert!(!other.chat_can_request_execution_folder(&copied).unwrap());
+}
+
+#[test]
+fn existing_worktree_ownership_follows_the_original_chat_after_upgrade() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, _, checkout) = removal_fixture(&temp);
+    let chat = chat_in_worktree(&mut workspace, &checkout);
+    let db = temp.path().join("removal.sqlite3");
+    let commit = git(&checkout.path, &["rev-parse", "HEAD"]);
+    drop(workspace);
+    let legacy = rusqlite::Connection::open(&db).unwrap();
+    legacy
+        .execute_batch(
+            "DROP VIEW disk_storage_worktree_policy;
+         DROP TRIGGER disk_storage_ticket_created;
+         DROP TRIGGER disk_storage_ticket_transition;
+         DROP TRIGGER disk_storage_plan_created;
+         DROP TRIGGER disk_storage_plan_archive;
+         DROP TABLE disk_storage_ticket_times;
+         DROP TABLE disk_storage_plan_times;
+         DROP TABLE disk_storage_worktree_preferences;
+         DROP TABLE disk_storage_cleanup_pass;
+         DROP INDEX managed_worktrees_storage_inventory;
+         DROP INDEX chats_storage_managed_folder;
+         DROP TABLE disk_storage_measurements;
+         DROP INDEX managed_worktrees_single_owner;
+         ALTER TABLE managed_worktrees DROP COLUMN owner_id;
+         ALTER TABLE managed_worktrees DROP COLUMN owner_kind;
+         ALTER TABLE managed_worktrees DROP COLUMN owner_root;
+         DELETE FROM workspace_migrations
+           WHERE id IN ('managed-worktrees-owners', 'disk-storage-inventory', 'disk-storage-cleanup');",
+        )
+        .unwrap();
+    drop(legacy);
+
+    let upgraded = Workspace::open(&db).unwrap();
+    assert_eq!(
+        upgraded.managed_worktree_owner(checkout.id).unwrap(),
+        Some(ticketd_core::WorktreeOwner::Chat(chat.id.clone())),
+    );
+    assert_eq!(
+        upgraded.chat_worktree_id(&chat.id).unwrap(),
+        Some(checkout.id)
+    );
+    assert_eq!(
+        upgraded.managed_worktrees().unwrap(),
+        std::slice::from_ref(&checkout)
+    );
+    let inventory = upgraded.storage().unwrap();
+    assert_eq!(
+        inventory.rows[0].item,
+        ticketd_core::StorageItem::Worktree(checkout.id)
+    );
+    assert_eq!(
+        Some(inventory.rows[0].owner.as_str()),
+        chat.title.as_deref()
+    );
+    assert_eq!(git(&checkout.path, &["rev-parse", "HEAD"]), commit);
+}
+
+#[test]
+fn recovery_finishes_a_git_registration_interrupted_before_head_was_written() {
+    let temp = TempDir::new().unwrap();
+    let (mut workspace, source, checkout) = removal_fixture(&temp);
+    let review = workspace
+        .preview_managed_worktree_removal(checkout.id)
+        .unwrap();
+    workspace
+        .remove_managed_worktree(checkout.id, &review.review.unwrap(), false)
+        .unwrap();
+    let db = temp.path().join("removal.sqlite3");
+    let fault = rusqlite::Connection::open(&db).unwrap();
+    fault
+        .execute_batch(
+            "CREATE TRIGGER refuse_git_registration BEFORE UPDATE OF creation ON managed_worktrees
+         WHEN json_extract(OLD.creation, '$.restoring.admin') IS NULL
+          AND json_extract(NEW.creation, '$.restoring.admin') IS NOT NULL
+         BEGIN SELECT RAISE(ABORT, 'interrupted Git registration'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .restore_managed_worktree(checkout.id)
+            .unwrap_err()
+            .to_string()
+            .contains("interrupted Git registration")
+    );
+    let admin = git(&checkout.path, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::remove_file(Path::new(&admin).join("HEAD")).unwrap();
+    fault
+        .execute_batch("DROP TRIGGER refuse_git_registration")
+        .unwrap();
+    drop(workspace);
+
+    let reopened = Workspace::open(&db).unwrap();
+    reopened.finish_interrupted_worktree_operations().unwrap();
+    assert_eq!(
+        reopened.managed_worktree(checkout.id).unwrap(),
+        Some(checkout.clone())
+    );
+    assert_eq!(
+        git(&checkout.path, &["branch", "--show-current"]),
+        checkout.branch
+    );
+    assert_eq!(
+        git(&checkout.path, &["rev-parse", "HEAD"]),
+        git(&source, &["rev-parse", "main"])
+    );
+    assert_eq!(
+        git(&source, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn recovery_keeps_a_manually_deleted_worktrees_staged_index() {
+    let temp = TempDir::new().unwrap();
+    let (workspace, _, checkout) = removal_fixture(&temp);
+    let admin = git(&checkout.path, &["rev-parse", "--absolute-git-dir"]);
+    std::fs::write(checkout.path.join("tracked.txt"), "staged work").unwrap();
+    git(&checkout.path, &["add", "tracked.txt"]);
+    let index = Path::new(&admin).join("index");
+    let before = std::fs::read(&index).unwrap();
+    std::fs::remove_dir_all(&checkout.path).unwrap();
+
+    let report = workspace
+        .restore_managed_worktree(checkout.id)
+        .unwrap_err()
+        .to_string();
+    assert!(report.contains("staged changes"), "{report}");
+    assert!(!checkout.path.exists());
+    assert_eq!(std::fs::read(index).unwrap(), before);
 }

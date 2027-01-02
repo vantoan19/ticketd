@@ -1,3 +1,4 @@
+import { NEEDS_INFO_STATUS_ID } from "@/lib/api/workflow-contract";
 import { useEffect, useRef, useState } from "react";
 import type { TicketStatus } from "@/lib/statuses";
 import { client, type BrowseTicket, type Ticket } from "@/lib/api/client";
@@ -182,6 +183,7 @@ export function useBoardStatus(workspace: {
         !replaced &&
         (previous !== now || left?.id !== current.project_status?.id) &&
         column(previous).kind !== "Duplicate" &&
+        left?.id !== NEEDS_INFO_STATUS_ID &&
         current.status !== "Duplicate";
       setNotice({
         scope: board.key,
@@ -293,6 +295,8 @@ export function useBoardStatus(workspace: {
     if (
       busy.current.has(reference) ||
       review?.ticket.reference === reference ||
+      status === NEEDS_INFO_STATUS_ID ||
+      own?.id === NEEDS_INFO_STATUS_ID ||
       already(ticket)
     )
       return;

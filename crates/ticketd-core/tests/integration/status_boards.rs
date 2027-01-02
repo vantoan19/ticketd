@@ -677,6 +677,8 @@ fn a_new_ticket_can_start_in_a_status_and_an_unchanged_request_reads_as_before()
     let mut world = world();
     let scheduled = world.add("Scheduled", Status::InProgress);
     let request = |project_status: Option<String>| WriteRequest::CreateTicketWithContent {
+        ticket_type: None,
+        fields: Default::default(),
         title: "Plan the sale".into(),
         body: String::new(),
         status: Status::InProgress,
@@ -1055,6 +1057,22 @@ fn a_multi_project_board_uses_the_shared_statuses_until_a_project_chooses_its_ow
         BoardStatusScope::Kinds
     );
     assert!(world.workspace.count_board(&all).unwrap().1.is_empty());
+    world.workspace.add_tag(&first, "newsletter").unwrap();
+    let tagged = TicketFilter {
+        tags: vec!["newsletter".to_owned()],
+        ..all.clone()
+    };
+    assert_eq!(
+        world.workspace.board_status_layout(&tagged).unwrap().scope,
+        BoardStatusScope::Workspace
+    );
+    assert_eq!(world.workspace.count_board(&tagged).unwrap().1[&next], 1);
+    world.workspace.add_tag(&second, "newsletter").unwrap();
+    assert_eq!(
+        world.workspace.board_status_layout(&tagged).unwrap().scope,
+        BoardStatusScope::Kinds
+    );
+
     assert_eq!(
         world.workspace.board_status_layout(&project).unwrap().scope,
         BoardStatusScope::Workspace
@@ -1190,5 +1208,42 @@ fn a_plan_chooses_its_layout_from_every_non_trashed_member_even_off_the_page() {
     assert_eq!(
         world.workspace.find_ticket_rows(&filter).unwrap()[0].reference,
         shared
+    );
+}
+
+#[test]
+fn a_tag_that_isolates_a_private_project_uses_its_board_columns() {
+    use ticketd_core::BoardStatusScope;
+
+    let mut world = world();
+    let drafting = world.add("Drafting", Status::InProgress);
+    let ticket = world.create("Press notes", true);
+    world.set(
+        &ticket,
+        TicketPatch {
+            project_status: Some("Drafting".into()),
+            ..Default::default()
+        },
+    );
+    world.workspace.add_tag(&ticket, "newsletter").unwrap();
+    let filter = TicketFilter {
+        tags: vec!["newsletter".to_owned()],
+        ..Default::default()
+    };
+    let summary = world.workspace.count_board_with_layout(&filter).unwrap();
+    assert_eq!(summary.layout.scope, BoardStatusScope::Project);
+    assert_eq!(summary.project_statuses[&drafting], 1);
+    assert_eq!(summary.unmapped_statuses.in_progress, 0);
+    let unmapped = TicketFilter {
+        status: Some(Status::InProgress),
+        board_unmapped_status: true,
+        ..filter
+    };
+    assert!(
+        world
+            .workspace
+            .find_ticket_rows(&unmapped)
+            .unwrap()
+            .is_empty()
     );
 }

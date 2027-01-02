@@ -95,6 +95,10 @@ const triggerSchema = z.union([
     to_project_status: z.string().optional(),
     from_project_status: z.string().optional(),
   }),
+  z.object({
+    kind: z.literal("ticket_type_changed"),
+    to: z.string().nullable(),
+  }),
   z.object({ kind: z.enum(["tag_added", "tag_removed"]), tag: z.string() }),
   z.object({ kind: z.literal("schedule"), schedule: scheduleSchema }),
   /** Only when the person presses Run now. */
@@ -105,7 +109,7 @@ export type AutomationTrigger = z.infer<typeof triggerSchema>;
 /** `source` holds provider ids ("github") and "local". */
 const conditionSchema = z.union([
   z.object({
-    kind: z.enum(["project", "source"]),
+    kind: z.enum(["project", "source", "ticket_type"]),
     any_of: z.array(z.string()),
   }),
   z.object({ kind: z.literal("tag"), tag: z.string(), has: z.boolean() }),
@@ -121,6 +125,11 @@ const checkSchema = z.union([
     kind: z.literal("status"),
     status: statusSchema.nullable(),
     project_status: z.string().optional(),
+    is: z.boolean(),
+  }),
+  z.object({
+    kind: z.literal("ticket_type"),
+    ticket_type: z.string().nullable(),
     is: z.boolean(),
   }),
   z.object({
@@ -149,6 +158,10 @@ const stepSchema = z.union([
           action: z.literal("set_status"),
           status: statusSchema,
           project_status: z.string().optional(),
+        }),
+        z.object({
+          action: z.literal("set_ticket_type"),
+          ticket_type: z.string(),
         }),
         /** `text` may hold field references; see `automation-text.ts`. */
         z.object({ action: z.literal("post_update"), text: z.string() }),
@@ -193,6 +206,7 @@ const automationSchema = automationDefinitionSchema.extend({
   enabled: z.boolean(),
   /** It was synced from another desktop and has not been turned on here since. */
   arrived_off: z.boolean(),
+  deleted_statuses: z.record(z.string(), z.string()).optional(),
   /**
    * Why it cannot be switched on yet, in the order the steps run. `step_id` is
    * the unfinished step, "trigger", or null for the Automation as a whole.
@@ -536,6 +550,12 @@ export const automationsClient = {
     return z
       .array(listedRunSchema)
       .parse(await invoke("automation_run_list_all"));
+  },
+  /** The runs of the Agent at one Workflow step on this desktop, newest first. */
+  async stepRuns(stepId: string): Promise<ListedRun[]> {
+    return z
+      .array(listedRunSchema)
+      .parse(await invoke("automation_run_list_for_step", { stepId }));
   },
   /** Queued and running Automations on this desktop. */
   async activeRuns(): Promise<ListedRun[]> {

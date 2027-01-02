@@ -1,0 +1,233 @@
+{
+ "ticketd": "template",
+ "format": 1,
+ "name": "UI Designer",
+ "version": 1,
+ "author": "ticketd",
+ "for": "Explore a journey and hand off an approved version.",
+ "category": "design",
+ "color": "teal",
+ "search": [
+  "ui",
+  "ux",
+  "designer",
+  "design",
+  "screen",
+  "journey",
+  "flow",
+  "prototype",
+  "wireframe",
+  "mockup",
+  "figma",
+  "handoff"
+ ],
+ "types": [
+  {
+   "name": "Journey",
+   "about": "A path somebody takes through the product.",
+   "icon": "palette",
+   "color": "red",
+   "workflow": "Journey Design",
+   "agent": "Rae",
+   "fields": [
+    "Design",
+    "Platform"
+   ],
+   "starting_description": "## Who goes through it, and why\n\n## Where it starts and where it ends\n\n## What must stay as it is\n"
+  }
+ ],
+ "workflows": [
+  {
+   "name": "Journey Design",
+   "about": "Brief, directions, the full journey, an Agent checks, you approve a version.",
+   "steps": [
+    {
+     "name": "Brief",
+     "kind": "Todo",
+     "start": true,
+     "color": "neutral",
+     "about": "Say who goes through it and why.",
+     "who": "you",
+     "on": {
+      "Ready to explore": "Exploring"
+     }
+    },
+    {
+     "name": "Exploring",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "A few directions, roughly.",
+     "who": {
+      "agent": "Rae",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Draw two or three clearly different directions for the main path, roughly. Say what each one costs the person."
+     },
+     "on": {
+      "Directions ready": "Choose a direction"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Choose a direction",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Pick one before it is drawn in full.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Chosen": "Designing"
+     },
+     "back": {
+      "Try again": "Exploring"
+     }
+    },
+    {
+     "name": "Designing",
+     "kind": "In progress",
+     "color": "yellow",
+     "about": "Every screen and state of the chosen direction.",
+     "who": {
+      "agent": "Rae",
+      "starts": "automatic",
+      "access": "edit",
+      "says": "Draw every screen of the chosen direction, wide and narrow, with empty, waiting and error states and the keyboard path. Add notes a developer can build from."
+     },
+     "on": {
+      "Submitted": "Design check"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Design check",
+     "kind": "In progress",
+     "color": "teal",
+     "about": "An Agent that did not draw it walks through it.",
+     "who": {
+      "agent": "Noor",
+      "starts": "automatic",
+      "access": "read",
+      "says": "Walk the journey from start to end against the brief. Check states, contrast, keyboard order and words."
+     },
+     "only_outcomes": true,
+     "on": {
+      "Passed": "Needs your review"
+     },
+     "back": {
+      "Changes requested": "Designing"
+     },
+     "pause": {
+      "Missing info": "Needs info"
+     }
+    },
+    {
+     "name": "Needs your review",
+     "kind": "In review",
+     "color": "purple",
+     "about": "Approve this exact version for building.",
+     "who": "you",
+     "always_asks": true,
+     "on": {
+      "Accepted": "Done"
+     },
+     "back": {
+      "Changes requested": "Designing"
+     }
+    },
+    {
+     "name": "Done",
+     "kind": "Done",
+     "color": "green",
+     "about": "Approved. Build from the version named here.",
+     "who": "nobody"
+    }
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "name": "Design",
+   "type": "link"
+  },
+  {
+   "name": "Platform",
+   "type": "single",
+   "options": {
+    "Web": "teal",
+    "Desktop": "purple",
+    "Phone": "orange"
+   }
+  }
+ ],
+ "tags": [
+  {
+   "name": "accessibility",
+   "color": "purple"
+  },
+  {
+   "name": "new pattern",
+   "color": "yellow"
+  }
+ ],
+ "instructions": [
+  {
+   "name": "Agent guide",
+   "read_for": "every ticket",
+   "body": "Draw with the parts the product already has. A new pattern needs a reason.\n\n## Before you hand it on\n\nName the version to review and what is still open. Only a person approves it."
+  },
+  {
+   "name": "Journey",
+   "read_for": "Journey",
+   "body": "Use real words and real amounts of content, never filler.\n\nSave the design as files or link it, and pin the version you submit."
+  },
+  {
+   "name": "Evidence",
+   "read_for": "every ticket",
+   "body": "Name the build or version, the checks you ran, what you expected and what you saw.\n\nLink each failure to the ticket that tracks it. Say what nobody checked."
+  }
+ ],
+ "agents": [
+  {
+   "name": "Rae",
+   "role": "Designer",
+   "picture": "fox",
+   "runs_with": "claude-code",
+   "instructions": "Show the whole interaction with the parts the app already has.\n\nInclude the empty, waiting and error states, and the way through with the keyboard."
+  },
+  {
+   "name": "Noor",
+   "role": "Design reviewer",
+   "picture": "owl",
+   "runs_with": "claude-code",
+   "instructions": "Review designs you did not draw. Try to finish the task with only what is on the screen.\n\nName the screen and the step where you got stuck."
+  }
+ ],
+ "examples": [
+  {
+   "type": "Journey",
+   "title": "Invite a teammate",
+   "ask": "An owner wants to add a colleague. The colleague gets a link and joins in one go.",
+   "fields": {
+    "Platform": "Web"
+   },
+   "tags": [],
+   "says": [
+    "",
+    "Two directions: invite by email, or share a link. The link is faster and harder to take back.",
+    "",
+    "Email invite, drawn in 9 screens, with an expired link and an address already in use.",
+    "I walked it from the owner and from the colleague. The expired link offers a new one."
+   ],
+   "result": {
+    "lead": "A colleague joins from one email in three steps.",
+    "text": "Expired and repeated invites are drawn.",
+    "proof": "Version 4 of the design",
+    "open": "Wording of the email"
+   }
+  }
+ ]
+}

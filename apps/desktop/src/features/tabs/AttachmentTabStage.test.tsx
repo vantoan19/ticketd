@@ -539,3 +539,121 @@ test("switching from a live tab to a kept-version tab while the live response re
 
   await expectOpenAndExport(KEPT_TARGET, "report-v1.txt");
 });
+
+test("a Plan's file tab compares its kept and current versions without closing the tab", async () => {
+  const currentId = "rev-current";
+  const previousFile = {
+    ...currentFile,
+    original_filename: "report-v15.txt",
+    locator: `${FILE_ID}/bytes/report-v15.txt`,
+  };
+  let latestFile = previousFile;
+  let latestId = "rev-previous";
+  const before = "# print --color\nred blue";
+  const now = "# print --plain\nblue red";
+  const nowPreview = deferred<PreviewInfo>();
+  const comparablePreview = (file: Attachment): PreviewInfo => ({
+    ...textPreview(file, ""),
+    text: { total_bytes: 16, shown_bytes: 16, partial: false },
+  });
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const id = (args as { id?: string } | undefined)?.id;
+    if (command === "attachment_workspace_id") return WORKSPACE_ID;
+    if (command === "resolve_attachment_uri") return latestFile;
+    if (command === "attachment_history" && id === FILE_ID)
+      return [
+        {
+          ...keptRevision,
+          id: latestId,
+          label: latestId === currentId ? "Latest report" : null,
+          current: true,
+          filename: latestFile.original_filename,
+        },
+        keptRevision,
+      ];
+    if (command === "attachment_preview") {
+      if (id === `${FILE_ID}~${currentId}`) return nowPreview.promise;
+      const payload = id === KEPT_TARGET ? keptSnapshot : latestFile;
+      return comparablePreview(payload);
+    }
+    if (command === "attachment_text")
+      return new TextEncoder().encode(id === KEPT_TARGET ? before : now);
+    if (command === "open_attachment")
+      throw new Error("No default application");
+    if (command === "export_attachment") return null;
+    return bridgeDefault(command, args as { id?: string });
+  });
+  const { store, signal } = renderPanel({ kind: "plan", id: "plan-compare" });
+  act(() => {
+    store.open({
+      kind: "attachment",
+      title: "Live report",
+      target: { uri: LIVE_URI },
+    });
+  });
+  const history = await within(activePane()).findByRole(
+    "button",
+    { name: "History" },
+    { timeout: 1500 },
+  );
+  fireEvent.click(history);
+  fireEvent.click(
+    await within(activePane()).findByRole("button", { name: /Report 1/ }),
+  );
+  await within(activePane()).findByRole("button", { name: "Compare" });
+  latestFile = currentFile;
+  latestId = currentId;
+  await act(async () => signal.change());
+  await within(activePane()).findByRole("button", { name: /Latest report/ });
+  const compare = await within(activePane()).findByRole("button", {
+    name: "Compare",
+  });
+  fireEvent.click(compare);
+  const group = await within(activePane()).findByRole("group", {
+    name: "File comparison",
+  });
+  expect(
+    within(activePane()).getByRole<HTMLButtonElement>("button", {
+      name: "Open externally",
+    }).disabled,
+  ).toBe(true);
+  expect(
+    within(activePane()).getByRole<HTMLButtonElement>("button", {
+      name: "Export…",
+    }).disabled,
+  ).toBe(true);
+  await act(async () => nowPreview.resolve(comparablePreview(currentFile)));
+  const beforeText = await within(group).findByRole("region", {
+    name: "Before text",
+  });
+  const nowText = within(group).getByRole("region", { name: "Now text" });
+  expect(beforeText.textContent).toBe(before.replace("\n", ""));
+  expect(beforeText.querySelector("del")?.textContent).toBe("--color");
+  expect(nowText.textContent).toBe(now.replace("\n", ""));
+  expect(nowText.querySelector("ins")?.textContent).toBe("--plain");
+  expect(beforeText.querySelectorAll("del")[1]?.textContent).toBe("red ");
+  expect(nowText.querySelectorAll("ins")[1]?.textContent).toBe(" red");
+  expect(invoke).toHaveBeenCalledWith("attachment_text", {
+    workspace: WORKSPACE_ID,
+    id: `${FILE_ID}~${currentId}`,
+  });
+  expect(document.activeElement).toBe(group);
+  fireEvent.click(
+    within(activePane()).getByRole("button", { name: "Open externally" }),
+  );
+  await within(group).findByText("Couldn't open the file");
+  fireEvent.click(
+    within(activePane()).getByRole("button", { name: "Export…" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("export_attachment", {
+      id: `${FILE_ID}~${currentId}`,
+      destination: `/exports/${currentFile.original_filename}`,
+    }),
+  );
+  fireEvent.keyDown(group, { key: "Escape" });
+  expect(
+    within(activePane()).queryByRole("group", { name: "File comparison" }),
+  ).toBeNull();
+  expect(document.activeElement).toBe(compare);
+});

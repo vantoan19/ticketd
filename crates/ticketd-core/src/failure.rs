@@ -20,6 +20,8 @@ pub enum FailureKind {
     InstalledWorkspaceUnavailable,
     /// The disk holding the workspace or a remote storage is full.
     DiskFull,
+    /// The worktree volume is below the admission threshold after cleanup.
+    DiskNearlyFull,
     /// The named record or file does not exist.
     NotFound,
     /// The change would make a ticket depend on, duplicate or contain itself.
@@ -51,6 +53,7 @@ impl FailureKind {
             Self::WorkspaceLocked => "workspace_locked",
             Self::InstalledWorkspaceUnavailable => "installed_workspace_unavailable",
             Self::DiskFull => "disk_full",
+            Self::DiskNearlyFull => "disk_nearly_full",
             Self::NotFound => "not_found",
             Self::Cycle => "cycle",
             Self::Conflict => "conflict",
@@ -234,11 +237,13 @@ impl Error {
             Self::SourceAvailable { .. } => "source_available",
             Self::SourceRepositoryNotListed(_) => "source_repository_not_listed",
             Self::Sync(_) => "sync",
-            Self::SyncFile(_) => "sync_file",
+            Self::SyncFile(_) | Self::SyncFileFromNewer(_) => "sync_file",
             Self::SyncFileIdentityCollision => "sync_file_identity_collision",
             Self::SyncReviewChanged => "sync_review_changed",
             Self::TagBecameGroupChoice => "tag_became_group_choice",
             Self::TicketChanged(_) => "ticket_changed",
+            Self::TicketType(_) => "ticket_type",
+            Self::Template(_) => "template",
             Self::TicketTagGroupNameTaken(_) => "ticket_tag_group_name_taken",
             Self::TicketTagGroupNotFound => "ticket_tag_group_not_found",
             Self::TicketTagGroupOrderChanged => "ticket_tag_group_order_changed",
@@ -260,6 +265,7 @@ impl Error {
             Self::UploadLock { .. } => "upload_lock",
             Self::WorkspaceUnavailable { .. } => "workspace_unavailable",
             Self::Worktree(_) => "worktree",
+            Self::WorktreeDiskNearlyFull { .. } => "disk_nearly_full",
             Self::WorktreeSelectionRequired => "worktree_selection_required",
         }
     }
@@ -267,6 +273,9 @@ impl Error {
     /// The stable failure code sent to the desktop interface.
     pub fn bridge_code(&self) -> &'static str {
         match self {
+            Self::TicketType(_) => "ticket_type",
+            Self::Template(_) => "template",
+            Self::TicketField(_) => "invalid_ticket_field",
             Self::BatchOperation { .. } => "batch_operation",
             Self::DependencyReviewChanged
             | Self::SyncReviewChanged
@@ -348,6 +357,7 @@ impl Error {
             Self::DamagedUpload { .. } => FailureKind::DamagedUpload,
             Self::ProjectArchived(_) => FailureKind::ProjectArchived,
             Self::WorktreeSelectionRequired => FailureKind::WorktreeSelectionRequired,
+            Self::WorktreeDiskNearlyFull { .. } => FailureKind::DiskNearlyFull,
             Self::TicketChanged(_)
             | Self::TicketTagGroupValueChanged(_)
             | Self::TagBecameGroupChoice
@@ -469,6 +479,8 @@ impl Error {
             | Self::InvalidTicketTagImage
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
+            | Self::TicketType(_)
+            | Self::Template(_)
             | Self::InvalidTicketTagMoveChoices
             | Self::InvalidTicketTagMove
             | Self::InvalidToday(_)
@@ -502,6 +514,7 @@ impl Error {
             | Self::NoCheckoutFolder(_)
             | Self::Path(_)
             | Self::SyncFile(_)
+            | Self::SyncFileFromNewer(_)
             | Self::SyncFileIdentityCollision
             | Self::Sync(_)
             | Self::NewerSchema(_)

@@ -54,6 +54,9 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::AutomationAgent => "automation_agents",
         RemoteKind::AgentMemory => "agent_memories",
         RemoteKind::ProjectStatus => "project_statuses",
+        RemoteKind::TicketType => "ticket_types",
+        RemoteKind::Workflow => "workflows",
+        RemoteKind::PlanReview => "plan_reviews",
         RemoteKind::TicketField => "ticket_fields",
         RemoteKind::TicketFieldOption => "ticket_field_options",
         RemoteKind::ProjectField => "project_fields",
@@ -87,6 +90,8 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::AutomationAgent
         | RemoteKind::AgentMemory
         | RemoteKind::ProjectStatus
+        | RemoteKind::Workflow
+        | RemoteKind::TicketType
         | RemoteKind::TicketField
         | RemoteKind::TicketFieldOption
         | RemoteKind::ProjectField
@@ -98,6 +103,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::TodayTodo
         | RemoteKind::TodayTick
         | RemoteKind::ReviewDecision
+        | RemoteKind::PlanReview
         | RemoteKind::TicketTagAppearance => ".md",
     }
 }
@@ -117,6 +123,8 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::AutomationAgent
         | RemoteKind::AgentMemory
         | RemoteKind::ProjectStatus
+        | RemoteKind::Workflow
+        | RemoteKind::TicketType
         | RemoteKind::TicketField
         | RemoteKind::TicketFieldOption
         | RemoteKind::ProjectField
@@ -128,6 +136,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::TodayTodo
         | RemoteKind::TodayTick
         | RemoteKind::ReviewDecision
+        | RemoteKind::PlanReview
         | RemoteKind::TicketTagAppearance => "text/markdown",
     }
 }

@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Spinner } from "@/components/ui/spinner";
 import { useChatRequests } from "@/features/chats/chat-contexts";
+import type { Ticket } from "@/lib/api/client";
 import {
   useStartAgent,
   useStarting,
@@ -17,7 +18,7 @@ export function AgentStart({
   agent,
   rail,
 }: {
-  ticket: { id: string; reference: string };
+  ticket: Pick<Ticket, "id" | "reference" | "place">;
   agent: StartedAgent;
   rail: boolean;
 }) {
@@ -43,7 +44,7 @@ export function AgentStart({
       onClick={() => {
         if (working)
           requestChat(openAgentChat(agentTarget(working), reference));
-        else void start(reference, agent);
+        else void start(reference, agent, ticket.place);
       }}
     >
       {running ? (

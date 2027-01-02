@@ -15,9 +15,16 @@ family, source, and availability. Use `--unlinked` for tickets with no project.
 Neither command infers a project from the working directory. Search is a literal
 substring over saved ticket titles, bodies, and authored Activities, with ASCII
 case-insensitive matching. An empty query applies only the filters, like `list`.
+Repeat `--type NAME_OR_ID` to include any of those ticket types. Add `--no-type`
+to include tickets without a type as well. Each other filter still applies.
 Normal results exclude trash. Use `--limit` from 1 to 100 (default 50). Values
 outside that range fail argument validation. For the next page, advance
 `--offset` by the number returned. Stop when a page is empty.
+
+After a Type tag is converted in Settings, `--tag` finds tickets of that
+type. `add-tag` assigns it and `remove-tag` clears it when it matches the
+ticket's current type. The type appears in `ticket_type` in the ticket JSON.
+Documents and Files keep their own tag assignments.
 
 `--field NAME=VALUE` filters by a Project's field and `--no-field-value NAME`
 includes tickets without a value; `--assigned-agent AGENT` and
@@ -132,6 +139,77 @@ handle or ID, and `--clear-assigned-agent` removes it. JSON writes take
 with the Agent's name and whether it is still available. Assigning starts no
 work by itself: `--agent` still names who makes the change.
 
+## Ticket types
+
+```sh
+ticketd types
+ticketd types show Bug
+ticketd create "Fix the sign-in error" --type Bug
+ticketd change T-KQ1 --type Bug
+ticketd change T-KQ1 --clear-type
+```
+
+Choose a Workspace ticket type by name or ID. Add and edit definitions in
+Settings → Ticket types. A type may supply the starting description and default
+Agent on creation. Assigning an Agent starts no work. An unknown type name lists
+the choices.
+
+Before working on a typed ticket, read `type_instructions` from
+`ticketd show T-KQ1`. The JSON also includes `ticket_type` when the ticket has
+one. For plain text, use `ticketd show T-KQ1 --text`.
+
+## Workflows
+
+```sh
+ticketd workflows
+ticketd workflows show "Bug Fixing"
+ticketd workflows --project PROJECT_ID
+ticketd change T-KQ1 --status "Fixing"
+```
+
+Everyday contains the Workspace's original statuses. A type can follow a named
+Workflow. A Project that keeps private or built-in statuses uses those first.
+Create and edit named Workflows in Settings → Workflow. The list command names
+known computers that need an update before you create a named Workflow.
+
+After changing a type or Project, read the returned ticket's status. Commands
+pick the closest suitable status. For a ticket following a named Workflow the
+JSON includes `place.workflow` and `place.step`. A command setting In review
+still works in a Workflow without a status of that kind.
+
+## Templates
+
+Anyone can run `ticketd template preview FILE`. It shows what is new, what is
+already there, conflicts, and available defaults. A person can then run
+`ticketd template apply FILE --basis BASIS` with the basis from that preview.
+If the Workspace changed, review the returned preview first. Both commands
+take the same options:
+
+- `--project PROJECT_ID` to review changes for one Project.
+- `--without PART` to leave out a section, such as `fields` or `workflows`.
+- `--rename-field OLD=NEW` to give a conflicting field another name.
+- `--take TYPE` to let an existing type follow its included Workflow.
+
+Use `ticketd template undo ID` with the ID from apply while the added parts
+are unchanged and unused. Agent and Chat commands can preview and leave the
+results for a person to review.
+
+Added Agents can only read and start nothing. `ticketd template questions` says,
+for each Workflow, who would get which access; only a person lets them start, in
+the ticketd app. The preview's `needs` lists services that aren't connected;
+`checked: false` means this command could not tell.
+
+A person can write their setup to a file with `ticketd template save FILE`:
+everything, `--type TYPE` or `--project PROJECT_ID`, with `--name`, `--for` and
+`--author`. Links, folders, addresses and keys are left out and listed; each
+`--keep TEXT` puts one back. ticketd can miss some, so read the file before it
+is shared.
+
+An Agent hands a template over as a draft, which adds nothing:
+`ticketd template draft save --file -`, then `ticketd template draft show` for
+its revision, which saving over it needs (`--revision`). A builder's Chat has
+one draft of its own; elsewhere name it with `--id`.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects
@@ -219,10 +297,12 @@ In `write` and `batch` JSON, `"fields": {"Budget": 1200, "Publish date": null}`
 sets and empties values by field name or ID, and `expected_fields` of the same
 shape refuses a change based on older values. A date is a calendar day as
 `YYYY-MM-DD`, a link is `http`, `https` or `ticketd://`, a number has at most 15
-significant digits, and a checkbox takes `true` or `false`. `--types` names tags
-of the Type group; it says where the app offers the field and never blocks a
-value. A value stays when the ticket's type or Project changes. `delete` prints
-how many tickets use the field, keeps their values and `restore` brings them back.
+significant digits, and a checkbox takes `true` or `false`. For `--types`, use a
+ticket type name or ID. Existing tags of the Type group also work. If a tag and
+a type share a name, use the type's ID. This choice controls where the app
+offers the field. A value stays when the ticket's type or Project changes.
+`delete` prints how many tickets use the field and keeps their values.
+`restore` brings them back.
 A choice takes an option's name or ID. Repeat `--field` once per option of a
 multiple choice; in JSON give a list. Output has `{id, name, color}`. Projects
 that use one field share its options: add it to another project by leaving out

@@ -367,6 +367,18 @@ impl ClaudeAdapter {
     }
 }
 
+const NOT_FOR_STEPS: [&str; 9] = [
+    "Workflow",
+    "Monitor",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "SendMessage",
+    "PublishPlugin",
+    "ScheduleWakeup",
+    "RemoteTrigger",
+];
+
 /// What the bridge is told for an unattended session. Claude Code runs in its
 /// "don't ask" permission mode: a tool on `allowed_tools` runs, anything else is
 /// denied without a prompt. The bridge loads none of the person's own Claude Code
@@ -415,6 +427,11 @@ pub(super) fn unattended_options(unattended: &Unattended) -> Value {
     // rule removes the tool, and Claude Code applies it inside sub-agents too. Runs
     // end at the first turn end, which would cut a background sub-agent off.
     disallowed.push("Agent".to_owned());
+    // A step's access names the tools: nothing that starts other work, waits in the
+    // background, writes to another session or publishes.
+    if unattended.for_step {
+        disallowed.extend(NOT_FOR_STEPS.map(str::to_owned));
+    }
     const SHELLS: [&str; 2] = ["Bash", "PowerShell"];
     // The ticketd CLI is always allowed, by its name, with or without `.exe`.
     for command in ["ticketd", "ticketd.exe"] {

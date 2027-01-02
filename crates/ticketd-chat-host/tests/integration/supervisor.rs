@@ -149,6 +149,7 @@ impl Fixture {
                 model: None,
                 tools,
                 turn_limit: 2,
+                for_step: false,
             },
         )
     }
@@ -3326,6 +3327,7 @@ async fn a_planning_turn_reaches_its_agent_with_no_run_behind_it() {
                         use_web: false,
                     },
                     turn_limit: 12,
+                    for_step: false,
                 };
                 host.run_unattended(
                     &chat,
@@ -3440,7 +3442,7 @@ async fn an_automation_chat_keeps_the_guide_sent_with_its_prompt() {
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -3907,7 +3909,7 @@ async fn a_guide_read_failure_settles_the_attempt_and_stops_the_runtime() {
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -4490,7 +4492,7 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     let update = |core: &mut Workspace, title: &str, body: &str| {
         core.change_document(
@@ -4564,7 +4566,7 @@ async fn a_chat_without_links_sends_its_frozen_guide_instead_of_the_current_docu
     assert!(!step.input.contains("Guide text at the first send."));
     assert_eq!(
         step.output.as_deref(),
-        Some("Workflow guide: Everyday workflow")
+        Some("Agent guide: Everyday workflow")
     );
 }
 
@@ -4599,7 +4601,7 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
     .unwrap();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     core.change_document(
         &guide.id,
@@ -6101,7 +6103,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     let mut core = f.core();
     let WriteResult::Document(guide) = core.write(None, WriteRequest::CreateWorkflowGuide).unwrap()
     else {
-        panic!("expected a workflow guide");
+        panic!("expected an agent guide");
     };
     let update_guide = |core: &mut Workspace, title: &str, body: &str| {
         core.change_document(
@@ -6213,7 +6215,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     assert!(step.input.is_empty());
     assert_eq!(
         step.output.as_deref(),
-        Some("Workflow guide: Everyday workflow")
+        Some("Agent guide: Everyday workflow")
     );
 
     update_guide(&mut core, "Renamed workflow", "Edited guide text.");
@@ -9446,6 +9448,84 @@ async fn native_only_recovery_opens_an_empty_session_when_native_history_is_miss
 }
 
 #[tokio::test(start_paused = true)]
+async fn sending_in_an_existing_chat_recreates_its_removed_worktree() {
+    for storage_removed in [true, false] {
+        let f = Fixture::new(FakeAdapter::codex());
+        let mut core = f.core();
+        let checkout = managed_checkout(&mut core, f._dir.path());
+        let chat = core
+            .create_chat_for_first_message_in_worktree(
+                "recovery-chat",
+                ticketd_core::NewChat {
+                    title: Some("Continue where I worked".into()),
+                    harness: "codex".into(),
+                    execution_folder: checkout.path.to_str().unwrap().into(),
+                    folder_managed: false,
+                    links: vec![],
+                },
+                ticketd_core::ChatStartPicks::default(),
+                "First message",
+                &[],
+                checkout.id,
+            )
+            .unwrap();
+        f.host
+            .send(&chat.id, None, "First message", SendMode::Auto)
+            .await
+            .unwrap();
+        f.wait_for_submissions(1).await;
+        f.emit(EventKind::SessionIdentified {
+            native_session: NativeSessionId::new("recovery-session"),
+        })
+        .await;
+        f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        f.fake.lose_process().await;
+        eventually(|| !core.managed_worktree_in_use(checkout.id).unwrap()).await;
+        let commit = worktree_git::git(&checkout.path, &["rev-parse", "HEAD"]);
+        if storage_removed {
+            let preview = core.preview_managed_worktree_removal(checkout.id).unwrap();
+            core.remove_managed_worktree(checkout.id, &preview.review.unwrap(), false)
+                .unwrap();
+        } else {
+            std::fs::remove_dir_all(&checkout.path).unwrap();
+        }
+        assert!(!checkout.path.exists());
+        assert!(core.chat_can_request_execution_folder(&chat).unwrap());
+
+        f.host
+            .send(
+                &chat.id,
+                None,
+                "Continue in the same folder",
+                SendMode::Auto,
+            )
+            .await
+            .unwrap();
+        let submitted = f.wait_for_submissions(2).await;
+        assert_eq!(submitted[1].text, "Continue in the same folder");
+        let opened = f.fake.opens();
+        assert_eq!(opened[1].chat_id, chat.id);
+        assert_eq!(
+            opened[1].session,
+            SessionStart::Resume(NativeSessionId::new("recovery-session"))
+        );
+        assert_eq!(
+            opened[1].working_directory.canonicalize().unwrap(),
+            checkout.path
+        );
+        assert_eq!(
+            worktree_git::git(&checkout.path, &["rev-parse", "HEAD"]),
+            commit
+        );
+        assert_eq!(
+            worktree_git::git(&checkout.path, &["branch", "--show-current"]),
+            checkout.branch
+        );
+        assert!(core.chat_execution_folder_available(&chat).unwrap());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_worktree_stop_warning_clears_when_the_harness_exits_in_the_background() {
     let f = Fixture::new(FakeAdapter::codex());
     let mut core = f.core();
@@ -11533,4 +11613,184 @@ async fn an_ordinary_chat_sends_without_reading_any_agent() {
     f.send("hello").await;
 
     assert_eq!(f.wait_for_submissions(1).await[0].text, "hello");
+}
+
+/// A step's Chat the person wrote in keeps their session open. The run that comes back
+/// to it starts its own, and one that finds them busy says so.
+#[tokio::test(start_paused = true)]
+async fn a_numbered_prompt_takes_over_the_idle_session_the_person_left() {
+    for busy in [false, true] {
+        let f = Fixture::new(FakeAdapter::codex());
+        let (run_chat, unattended) = f.automation_chat();
+        f.send("What did you change?").await;
+        f.emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+        if !busy {
+            f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        }
+        let db = rusqlite::Connection::open(&f.path).unwrap();
+        db.execute(
+            "UPDATE chats SET automation_run_id = NULL WHERE id = ?1",
+            [&run_chat],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE chats SET automation_run_id = ?2 WHERE id = ?1",
+            [&f.chat.id, &unattended.run_id],
+        )
+        .unwrap();
+
+        let run = tokio::spawn({
+            let host = f.host.clone();
+            let chat_id = f.chat.id.clone();
+            async move {
+                host.run_unattended_prompt(
+                    &chat_id,
+                    1,
+                    "Do the work",
+                    unattended,
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await
+            }
+        });
+        settle(&f.host).await;
+
+        if busy {
+            let refused = run.await.unwrap();
+            assert!(matches!(refused, Err(HostError::Working)), "{refused:?}");
+        } else {
+            assert_eq!(f.wait_for_submissions(2).await[1].text, "Do the work");
+            run.abort();
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_run_sends_each_numbered_prompt_once_even_if_the_second_save_fails() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let (chat_id, unattended) = f.automation_chat();
+    let native_session = NativeSessionId::new("step-chat");
+    let prompts = [(1, "Do the work"), (2, "Report the result")];
+    let saved_prompts = || {
+        f.core()
+            .chat_snapshot(&chat_id, 100)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                ChatItem::Message(message) if message.role == ChatRole::User => Some(message.text),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    for (number, text) in prompts {
+        let (_, _watching) = f.host.attach(&chat_id).await.unwrap();
+        if number == 2 {
+            let db = rusqlite::Connection::open(&f.path).unwrap();
+            db.execute_batch(
+                "CREATE TRIGGER reject_prompt_save BEFORE INSERT ON chat_messages
+                 BEGIN SELECT RAISE(ABORT, 'prompt save interrupted'); END;",
+            )
+            .unwrap();
+            let failed = f
+                .host
+                .run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended.clone(),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await;
+            assert!(
+                matches!(
+                    failed,
+                    Err(HostError::StorageFailed(ref detail))
+                        if detail.contains("prompt save interrupted")
+                ),
+                "{failed:?}"
+            );
+            assert_eq!(f.submits().len(), 1);
+            assert_eq!(saved_prompts(), ["Do the work"]);
+            db.execute_batch("DROP TRIGGER reject_prompt_save").unwrap();
+        }
+        f.fake.script_submit(SubmitReply::Timeout);
+        let (began, mut started) = tokio::sync::oneshot::channel();
+        let run = tokio::spawn({
+            let host = f.host.clone();
+            let chat_id = chat_id.clone();
+            let unattended = unattended.clone();
+            async move {
+                host.run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended,
+                    Duration::from_secs(60),
+                    Some(began),
+                )
+                .await
+            }
+        });
+        settle(&f.host).await;
+        let submits = f.submits();
+        assert_eq!(submits.len(), number as usize);
+        assert_eq!(submits.last().unwrap().text, text);
+        if number == 1 {
+            f.emit(EventKind::SessionIdentified {
+                native_session: native_session.clone(),
+            })
+            .await;
+        } else {
+            assert_eq!(
+                f.fake.opens()[1].session,
+                SessionStart::Resume(native_session.clone())
+            );
+        }
+        assert!(matches!(
+            started.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        f.emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+        let turn_id = started.await.unwrap();
+        assert!(matches!(
+            f.core().chat_history_item(&chat_id, &turn_id).unwrap(),
+            Some(ChatItem::Turn(_))
+        ));
+        f.emit(EventKind::TurnEnded {
+            turn: turn_1(),
+            outcome: TurnOutcome::Completed,
+            submissions: vec![submits.last().unwrap().submission.clone()],
+        })
+        .await;
+        assert_eq!(run.await.unwrap().unwrap(), TurnEnd::Finished);
+    }
+    for (number, text) in prompts {
+        assert_eq!(
+            f.host
+                .run_unattended_prompt(
+                    &chat_id,
+                    number,
+                    text,
+                    unattended.clone(),
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await
+                .unwrap(),
+            TurnEnd::Finished
+        );
+    }
+    assert_eq!(f.submits().len(), 2);
+    assert_eq!(saved_prompts(), ["Do the work", "Report the result"]);
 }

@@ -1,7 +1,6 @@
 /** The statuses as steps on a line, their tickets under them, and every rule of the line. */
 import { LayoutGroup, m } from "motion/react";
 import {
-  memo,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -27,16 +26,9 @@ import { Tooltip } from "@/components/ui/tooltip";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { StepPanel } from "@/features/automations/StepPanel";
 import "@/features/automations/automations.css";
-import { StatusIcon } from "@/features/tickets/StatusIcon";
-import "@/features/tickets/status-glyph.css";
 import type { Automation } from "@/features/automations/client";
 import { toFailure } from "@/lib/api/bridge-failure";
-import {
-  client as ticketClient,
-  type BrowseTicket,
-  type FindFilter,
-  type Project,
-} from "@/lib/api/client";
+import type { Project } from "@/lib/api/client";
 import {
   projectStatusSourceClient,
   type ProjectStatusSource,
@@ -54,10 +46,16 @@ import type { TicketTagColor } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
 import { enterTransition, exitTransition, spring } from "@/lib/motion-tokens";
 import type { TicketStatus } from "@/lib/statuses";
-import { fillRead, read, skip } from "@/lib/workspace-reads";
+import { fillRead } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { aside, dragFrom, landing, moved } from "./drag";
+import { WorkflowGraph } from "./WorkflowGraph";
+import { WorkflowFocus } from "./WorkflowFocus";
+import { WorkflowTrace } from "./WorkflowTrace";
+import { MIN_GRAPH_ZOOM, workflowGraphLayout } from "./workflow-graph-layout";
+import { useGraphPane } from "./use-graph-pane";
+import { WorkflowColumn } from "./WorkflowColumn";
 import "./workflow.css";
 import { NameInput } from "./NameInput";
 import {
@@ -70,7 +68,13 @@ import { statusesRead, useSteps, type Step } from "./steps";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { useStartActions, useStarts, type Does } from "./use-starts";
 import { startsAt } from "./starts-at";
+import { EVERYDAY_WORKFLOW_ID } from "@/lib/api/workflow-contract";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { WorkflowSetupReview } from "./WorkflowSetupReview";
+import { useWorkflowChange } from "./use-workflow-change";
+import { StepOutcomeList, StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
+import { StepWhoSettings } from "./StepWhoSettings";
 import {
   WorkspaceStatusReview,
   type StatusReview,
@@ -78,18 +82,8 @@ import {
 
 /** Colors a new status takes, calm ones first. */
 const NEXT: TicketTagColor[] = ["teal", "orange", "purple", "green", "yellow"];
-/** How many of a step's tickets show under it. */
-const SHOWN = 6;
-const EMPTY_TICKETS: readonly BrowseTicket[] = [];
 const EMPTY_STEP_STARTS: readonly Automation[] = [];
 const EMPTY_PROJECT_NAMES: ReadonlyMap<string, string> = new Map();
-
-const statusColumnPreviewRead = read({
-  key: "workflow-status-preview",
-  call: ({ filter }: { name: string; filter: FindFilter }) =>
-    ticketClient.findTicketRowPage(filter).then((page) => page.rows),
-  failure: ({ name }) => `load ${name} tickets`,
-});
 
 /** A new status that has no name yet; it is not saved. */
 type Draft = {
@@ -113,6 +107,8 @@ type Drag = {
 };
 type PendingIntent = { intent: StatusFlowIntent; copied: boolean };
 
+export type WorkflowView = "graph" | "focus" | "list" | "board";
+
 export function StatusFlow({
   project,
   projects,
@@ -120,16 +116,20 @@ export function StatusFlow({
   initialIntent,
   onIntentConsumed,
   showOwnership = false,
+  view = "board",
   onWorkspaceStatuses,
+  onGraphFit,
 }: {
   project?: Project | undefined;
   projects?: readonly Project[];
   /** The status to show open, asked for from its Board column. */
   opened?: string | undefined;
   showOwnership?: boolean;
+  view?: WorkflowView;
   initialIntent?: StatusFlowIntent | undefined;
   onIntentConsumed?: (() => void) | undefined;
   onWorkspaceStatuses?: (intent?: StatusFlowIntent) => void;
+  onGraphFit?: (fits: boolean) => void;
 }) {
   const line = useStatusLine();
   const wrote = useWrote();
@@ -154,6 +154,41 @@ export function StatusFlow({
   const [override, setOverride] = useState<Step[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [selected, setSelected] = useState<string | null>(opened ?? null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [chosenOutcome, setChosenOutcome] = useState<{ id: string }>();
+  const [trial, setTrial] = useState(false);
+  const tryButton = useRef<HTMLButtonElement>(null);
+  const outcomeOpener = useRef<HTMLButtonElement>(null);
+  const { canvas, paneWidth, paneHeight } = useGraphPane();
+  const reportedSource = sourceOverride?.source ?? project?.status_source;
+  const sharesWorkspace =
+    reportedSource === "workspace" && !statuses.value?.own;
+  const outcomeSetup = useWorkflowSetup(
+    selected !== null || view !== "board",
+  ).value;
+  const outcomeChange = useWorkflowChange();
+  const owner = projectId ?? EVERYDAY_WORKFLOW_ID;
+  const outcomeSteps =
+    projectId && !sharesWorkspace
+      ? outcomeSetup?.project_steps?.[projectId]
+      : outcomeSetup?.workflows.find(({ id }) => id === EVERYDAY_WORKFLOW_ID)
+          ?.steps;
+  const routes = outcomeSetup?.routes ?? {};
+  const trialStart = outcomeSteps?.find(({ start }) => start);
+  const outcomeData = new Map(outcomeSteps?.map((step) => [step.id, step]));
+  function withOutcomes(step: Step) {
+    const entry = step.id ? outcomeData.get(step.id) : undefined;
+    return entry
+      ? {
+          ...step,
+          who: entry.who,
+          says: entry.says,
+          outcomes: entry.outcomes,
+          only_outcomes: entry.only_outcomes,
+          always_asks: entry.always_asks,
+        }
+      : step;
+  }
   const { automations, agents } = useStarts();
   const { add, setOn } = useStartActions({ projectId });
   const [review, setReview] = useState<{
@@ -207,9 +242,6 @@ export function StatusFlow({
 
   if (sourceOverride && sourceOverride.previous !== project?.status_source)
     setSourceOverride(undefined);
-  const reportedSource = sourceOverride?.source ?? project?.status_source;
-  const sharesWorkspace =
-    reportedSource === "workspace" && !statuses.value?.own;
   const needsOwnStatuses = sharesWorkspace || reportedSource === "built_in";
   const sharesNamedStatuses =
     sharesWorkspace && statuses.value?.statuses.some(({ id }) => id !== null);
@@ -239,6 +271,27 @@ export function StatusFlow({
   }
   const steps = readOnly ? saved : (drag?.steps ?? withDraft);
   const step = steps.find(({ key }) => key === selected);
+  const graphSteps = steps.map(withOutcomes);
+  const focusStep =
+    graphSteps.find(({ key }) => key === (focused ?? selected)) ??
+    graphSteps[0];
+  const layout = workflowGraphLayout(graphSteps, routes);
+  useLayoutEffect(() => {
+    if (onGraphFit && paneWidth > 0 && !selected && !trial)
+      onGraphFit(
+        layout.width * MIN_GRAPH_ZOOM <= paneWidth &&
+          (paneHeight <= 56 ||
+            layout.height * MIN_GRAPH_ZOOM <= paneHeight - 56),
+      );
+  }, [
+    layout.height,
+    layout.width,
+    onGraphFit,
+    paneHeight,
+    paneWidth,
+    selected,
+    trial,
+  ]);
   // Another writer can take away a status that is open or about to be deleted.
   const going =
     leaving &&
@@ -277,13 +330,13 @@ export function StatusFlow({
         : undefined,
     [projectId, projects],
   );
-  const startsByStep = useMemo(() => {
-    const map = new Map<string, readonly Automation[]>();
+  const startsByStep = new Map<string, readonly Automation[]>();
+  {
     for (const item of steps) {
       if (item.key === draft?.key) {
-        map.set(item.key, EMPTY_STEP_STARTS);
+        startsByStep.set(item.key, EMPTY_STEP_STARTS);
       } else {
-        map.set(
+        startsByStep.set(
           item.key,
           startsAt(automations, {
             projectId,
@@ -294,8 +347,7 @@ export function StatusFlow({
         );
       }
     }
-    return map;
-  }, [steps, draft?.key, automations, projectId, sharingProjectIds]);
+  }
   const startsOf = (item: Step) =>
     startsByStep.get(item.key) ?? EMPTY_STEP_STARTS;
   /** A status as the core knows it: by ID, or by name while it is built in. */
@@ -574,7 +626,15 @@ export function StatusFlow({
     } else if (typing && typing.key !== key && !saving.current.has(typing.key))
       stopNaming();
     setSelected(key);
+    if (key !== null) setFocused(key);
     setLeaving(null);
+  }
+
+  function editGraphOutcome(item: Step, id: string, opener: HTMLButtonElement) {
+    setTrial(false);
+    outcomeOpener.current = opener;
+    setChosenOutcome({ id });
+    select(item.key);
   }
 
   function insert(index: number) {
@@ -849,7 +909,7 @@ export function StatusFlow({
   return (
     <div
       className="flow-body"
-      data-panel={step ? undefined : "none"}
+      data-panel={step || trial ? undefined : "none"}
       onClickCapture={(event) => {
         // The first click opens the panel and everything moves over, so a second one belongs to the step that was clicked first.
         if (event.detail === 1)
@@ -866,7 +926,8 @@ export function StatusFlow({
       }}
     >
       <div
-        className="wf-canvas"
+        ref={canvas}
+        className="wf-canvas q-scroll"
         onClick={(event) => {
           const on = event.target as HTMLElement;
           if (
@@ -952,180 +1013,282 @@ export function StatusFlow({
               ))}
           </div>
         )}
-        <LayoutGroup>
-          <ol
-            ref={flow}
-            className="wf-flow"
-            style={{ "--wf-steps": steps.length } as CSSProperties}
-            data-dragging={drag ? "" : undefined}
-            aria-label={
-              project
-                ? `Statuses of ${project.name}, in order`
-                : "Workspace statuses"
-            }
-          >
-            <Presence mode="popLayout" initial={false}>
-              {steps.map((item, index) => {
-                const isLeaving = going?.key === item.key;
-                const isTarget = going?.to === item.key;
-                const before = steps[index - 1];
-                const name = nameOf(item);
-                const shift = drag
-                  ? ({
-                      "--wf-shift": `${drag.key === item.key ? drag.by : aside(index, drag.from, drag.to, drag.size)}px`,
-                    } as CSSProperties)
-                  : undefined;
-                return (
-                  <m.li
-                    key={item.key}
-                    layout="position"
-                    layoutDependency={glide}
-                    data-step=""
-                    className="wf-step"
-                    data-selected={selected === item.key || undefined}
-                    data-lifted={drag?.key === item.key || undefined}
-                    data-leaving={isLeaving || undefined}
-                    data-target={isTarget || undefined}
-                    initial={{ opacity: 0, scale: 0.96 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{
-                      opacity: 0,
-                      scale: 0.96,
-                      transition: exitTransition(),
-                    }}
-                    transition={{
-                      ...enterTransition(),
-                      layout: spring("glide"),
-                    }}
-                  >
-                    <div
-                      className="wf-shift"
-                      data-settling={drag?.settling || undefined}
-                      style={shift}
+        {trialStart && view !== "board" && (
+          <div className="wf-named-overview">
+            <Button
+              ref={tryButton}
+              variant="outline"
+              size="sm"
+              aria-pressed={trial}
+              onClick={() => setTrial(!trial)}
+            >
+              <DesktopIcon name="Play" size={14} /> Try it
+            </Button>
+          </div>
+        )}
+        {view === "graph" && !naming && !going ? (
+          <WorkflowGraph
+            name={scopeName}
+            steps={graphSteps}
+            layout={layout}
+            paneWidth={paneWidth}
+            paneHeight={paneHeight}
+            busy={readOnly}
+            onInsert={(index) => insert(index)}
+            onMove={(from, to) => {
+              if (!readOnly && from !== to) place(steps, from, to);
+            }}
+            onOutcome={editGraphOutcome}
+            card={(item, index) => (
+              <button
+                type="button"
+                className="wf-card"
+                data-card={item.key}
+                aria-pressed={selected === item.key}
+                aria-label={`${item.name}, ${item.kind}, ${plural(item.tickets, "ticket")}, step ${index + 1} of ${steps.length}`}
+                onClick={() => {
+                  if (!readOnly) {
+                    setTrial(false);
+                    select(item.key);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (readOnly) return;
+                  if (event.key === "F2") {
+                    event.preventDefault();
+                    rename(item);
+                  }
+                  if (event.key === "Delete") {
+                    event.preventDefault();
+                    askDelete(item);
+                  }
+                  if (
+                    !event.altKey ||
+                    ![
+                      "ArrowLeft",
+                      "ArrowRight",
+                      "ArrowUp",
+                      "ArrowDown",
+                    ].includes(event.key)
+                  )
+                    return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const to =
+                    index +
+                    (event.key === "ArrowLeft" || event.key === "ArrowUp"
+                      ? -1
+                      : 1);
+                  if (to >= 0 && to < steps.length) place(steps, index, to);
+                }}
+              >
+                <KindLine item={item} count={item.tickets} />
+                <span className="wf-card-name">{item.name}</span>
+              </button>
+            )}
+          />
+        ) : view === "focus" && focusStep && !naming && !going ? (
+          <WorkflowFocus
+            item={focusStep}
+            steps={graphSteps}
+            routes={routes}
+            agents={agents}
+            project={projectId}
+            projectNames={projectNameById}
+            onSelect={(item) => setFocused(item.key)}
+            onEdit={() => {
+              setTrial(false);
+              select(focusStep.key);
+            }}
+            onOutcome={editGraphOutcome}
+          />
+        ) : (
+          <LayoutGroup>
+            <ol
+              ref={flow}
+              className="wf-flow"
+              style={{ "--wf-steps": steps.length } as CSSProperties}
+              data-dragging={drag ? "" : undefined}
+              data-view={view}
+              aria-label={
+                project
+                  ? `Statuses of ${project.name}, in order`
+                  : "Workspace statuses"
+              }
+            >
+              <Presence mode="popLayout" initial={false}>
+                {steps.map((item, index) => {
+                  const isLeaving = going?.key === item.key;
+                  const isTarget = going?.to === item.key;
+                  const before = steps[index - 1];
+                  const name = nameOf(item);
+                  const shift = drag
+                    ? ({
+                        "--wf-shift": `${drag.key === item.key ? drag.by : aside(index, drag.from, drag.to, drag.size)}px`,
+                      } as CSSProperties)
+                    : undefined;
+                  return (
+                    <m.li
+                      key={item.key}
+                      layout="position"
+                      layoutDependency={glide}
+                      data-step=""
+                      className="wf-step"
+                      data-selected={selected === item.key || undefined}
+                      data-lifted={drag?.key === item.key || undefined}
+                      data-leaving={isLeaving || undefined}
+                      data-target={isTarget || undefined}
+                      initial={{ opacity: 0, scale: 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{
+                        opacity: 0,
+                        scale: 0.96,
+                        transition: exitTransition(),
+                      }}
+                      transition={{
+                        ...enterTransition(),
+                        layout: spring("glide"),
+                      }}
                     >
-                      {before && !readOnly && (
-                        <span className="wf-line">
-                          <Tooltip content="Add a status here">
-                            <button
-                              type="button"
-                              className="wf-add"
-                              data-add-after={before.key}
-                              aria-label={`Add a status between ${nameOf(before) || "the new status"} and ${name || "the new status"}`}
-                              onClick={() => insert(index)}
-                            >
-                              <DesktopIcon name="Plus" size={14} />
-                            </button>
-                          </Tooltip>
-                        </span>
-                      )}
-                      {!readOnly && !needsOwnStatuses && naming === item.key ? (
-                        <div className="wf-card" data-naming="">
-                          <KindLine item={item} count={item.tickets} />
-                          <NameInput
-                            value={name}
-                            invalid={refused?.key === item.key}
-                            onText={(text) => {
-                              setTyping({ key: item.key, text });
-                              setRefused(null);
+                      <div
+                        className="wf-shift"
+                        data-settling={drag?.settling || undefined}
+                        style={shift}
+                      >
+                        {before && !readOnly && (
+                          <span className="wf-line">
+                            <Tooltip content="Add a status here">
+                              <button
+                                type="button"
+                                className="wf-add"
+                                data-add-after={before.key}
+                                aria-label={`Add a status between ${nameOf(before) || "the new status"} and ${name || "the new status"}`}
+                                onClick={() => insert(index)}
+                              >
+                                <DesktopIcon name="Plus" size={14} />
+                              </button>
+                            </Tooltip>
+                          </span>
+                        )}
+                        {!readOnly &&
+                        !needsOwnStatuses &&
+                        naming === item.key ? (
+                          <div className="wf-card" data-naming="">
+                            <KindLine item={item} count={item.tickets} />
+                            <NameInput
+                              value={name}
+                              invalid={refused?.key === item.key}
+                              onText={(text) => {
+                                setTyping({ key: item.key, text });
+                                setRefused(null);
+                              }}
+                              onEnter={() => commit(item.key, "enter")}
+                              onLeave={() => commit(item.key, "leave")}
+                              onEscape={() => cancelNaming(item.key)}
+                            />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="wf-card"
+                            data-card={item.key}
+                            aria-pressed={selected === item.key}
+                            aria-disabled={readOnly || undefined}
+                            aria-label={`${name || "New status"}, ${item.kind}${isDefault(item) ? ", default" : ""}, ${plural(item.tickets, "ticket")}, step ${index + 1} of ${steps.length}`}
+                            onPointerDown={(event) => grab(event, item, index)}
+                            onClick={() => {
+                              if (readOnly) return;
+                              if (item.key === draft?.key && !name) {
+                                setSelected(item.key);
+                                setNaming(item.key);
+                              } else if (going && !isLeaving)
+                                setLeaving({ ...going, to: item.key });
+                              else
+                                select(selected === item.key ? null : item.key);
                             }}
-                            onEnter={() => commit(item.key, "enter")}
-                            onLeave={() => commit(item.key, "leave")}
-                            onEscape={() => cancelNaming(item.key)}
+                            onKeyDown={(event) => cardKey(event, item, index)}
+                          >
+                            <KindLine
+                              item={item}
+                              isDefault={isDefault(item)}
+                              count={
+                                isTarget
+                                  ? `${item.tickets} + ${going.count}`
+                                  : item.tickets
+                              }
+                            />
+                            <Tooltip content={name} overflowOnly>
+                              <span className="wf-card-name">
+                                {name || <i>Name</i>}
+                              </span>
+                            </Tooltip>
+                          </button>
+                        )}
+                        {view === "list" && (
+                          <StepOutcomeList
+                            item={withOutcomes(item)}
+                            steps={steps}
                           />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="wf-card"
-                          data-card={item.key}
-                          aria-pressed={selected === item.key}
-                          aria-disabled={readOnly || undefined}
-                          aria-label={`${name || "New status"}, ${item.kind}${isDefault(item) ? ", default" : ""}, ${plural(item.tickets, "ticket")}, step ${index + 1} of ${steps.length}`}
-                          onPointerDown={(event) => grab(event, item, index)}
-                          onClick={() => {
-                            if (readOnly) return;
-                            if (item.key === draft?.key && !name) {
-                              setSelected(item.key);
-                              setNaming(item.key);
-                            } else if (going && !isLeaving)
-                              setLeaving({ ...going, to: item.key });
-                            else
-                              select(selected === item.key ? null : item.key);
-                          }}
-                          onKeyDown={(event) => cardKey(event, item, index)}
-                        >
-                          <KindLine
-                            item={item}
-                            isDefault={isDefault(item)}
-                            count={
+                        )}
+                        <StatusStarts
+                          name={name}
+                          automations={startsOf(item)}
+                          agents={agents}
+                          {...(!readOnly &&
+                            !sharesWorkspace &&
+                            (projectId !== null || item.id) && {
+                              onAdd: (does) => start(item, does),
+                            })}
+                        />
+                        {view === "board" && (
+                          <WorkflowColumn
+                            project={projectId}
+                            projectNameById={projectNameById}
+                            step={item.key === draft?.key ? null : item}
+                            arriving={
                               isTarget
-                                ? `${item.tickets} + ${going.count}`
-                                : item.tickets
+                                ? steps.find(({ key }) => key === going.key)!
+                                : null
                             }
+                            gone={isLeaving}
+                            glide={glide}
                           />
-                          <Tooltip content={name} overflowOnly>
-                            <span className="wf-card-name">
-                              {name || <i>Name</i>}
-                            </span>
-                          </Tooltip>
-                        </button>
-                      )}
-                      <StatusStarts
-                        name={name}
-                        automations={startsOf(item)}
-                        agents={agents}
-                        {...(!readOnly &&
-                          !sharesWorkspace &&
-                          (projectId !== null || item.id) && {
-                            onAdd: (does) => start(item, does),
-                          })}
-                      />
-                      <Column
-                        project={projectId}
-                        projectNameById={projectNameById}
-                        step={item.key === draft?.key ? null : item}
-                        arriving={
-                          isTarget
-                            ? steps.find(({ key }) => key === going.key)!
-                            : null
-                        }
-                        gone={isLeaving}
-                        glide={glide}
-                      />
-                    </div>
-                  </m.li>
-                );
-              })}
-            </Presence>
-            {drag && (
-              <li
-                className="wf-land"
-                aria-hidden="true"
-                style={
-                  {
-                    "--wf-at": `${drag.at}px`,
-                    "--wf-own": `${drag.own}px`,
-                  } as CSSProperties
-                }
-              />
-            )}
-            {!readOnly && steps.length > 0 && (
-              <li className="wf-end">
-                <Tooltip content="Add status">
-                  <button
-                    type="button"
-                    className="wf-add-end"
-                    data-add-after={steps.at(-1)!.key}
-                    aria-label="Add a status at the end"
-                    onClick={() => insert(steps.length)}
-                  >
-                    <DesktopIcon name="Plus" size={16} />
-                  </button>
-                </Tooltip>
-              </li>
-            )}
-          </ol>
-        </LayoutGroup>
+                        )}
+                      </div>
+                    </m.li>
+                  );
+                })}
+              </Presence>
+              {drag && (
+                <li
+                  className="wf-land"
+                  aria-hidden="true"
+                  style={
+                    {
+                      "--wf-at": `${drag.at}px`,
+                      "--wf-own": `${drag.own}px`,
+                    } as CSSProperties
+                  }
+                />
+              )}
+              {!readOnly && steps.length > 0 && (
+                <li className="wf-end">
+                  <Tooltip content="Add status">
+                    <button
+                      type="button"
+                      className="wf-add-end"
+                      data-add-after={steps.at(-1)!.key}
+                      aria-label="Add a status at the end"
+                      onClick={() => insert(steps.length)}
+                    >
+                      <DesktopIcon name="Plus" size={16} />
+                    </button>
+                  </Tooltip>
+                </li>
+              )}
+            </ol>
+          </LayoutGroup>
+        )}
         {!sharesNamedStatuses && (
           <p className="wf-foot">
             {readOnly ? (
@@ -1145,7 +1308,23 @@ export function StatusFlow({
           {said}
         </p>
       </div>
+      {trial && trialStart && (
+        <WorkflowTrace
+          key={trialStart.id}
+          name={scopeName}
+          start={trialStart}
+          routes={routes}
+          steps={outcomeSteps ?? []}
+          agents={agents}
+          type={undefined}
+          onClose={() => {
+            setTrial(false);
+            tryButton.current?.focus();
+          }}
+        />
+      )}
       {step &&
+        !trial &&
         !readOnly &&
         (going ? (
           <StepPanel
@@ -1180,7 +1359,11 @@ export function StatusFlow({
             onClose={() => {
               // A new status that never got a name goes, card and all.
               select(null);
-              if (step.key !== draft?.key)
+              setChosenOutcome(undefined);
+              const route = outcomeOpener.current;
+              outcomeOpener.current = null;
+              if (route?.isConnected) route.focus();
+              else if (step.key !== draft?.key)
                 focusAfter.current = `[data-card="${step.key}"]`;
             }}
             onDelete={() => askDelete(step)}
@@ -1209,6 +1392,18 @@ export function StatusFlow({
                     Delete status…
                   </Button>
                 </div>
+                {sharesWorkspace && step.id && outcomeData.has(step.id) && (
+                  <div className="flow-panel-section">
+                    <StepOutcomeList item={withOutcomes(step)} steps={steps} />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => chooseScope({ action: "open", step })}
+                    >
+                      Edit outcomes…
+                    </Button>
+                  </div>
+                )}
                 {startsOf(step).length > 0 && (
                   <PanelStarts
                     name={step.name}
@@ -1244,6 +1439,65 @@ export function StatusFlow({
                 }
                 onChange={(edit) => patch(step, edit)}
                 onDelete={() => askDelete(step)}
+                who={
+                  step.id &&
+                  outcomeData.has(step.id) && (
+                    <StepWhoSettings
+                      key={step.key}
+                      step={withOutcomes(step)}
+                      busy={outcomeChange.busy}
+                      project={project}
+                      save={(entries, saved) =>
+                        void outcomeChange.apply({
+                          request: {
+                            changes: [
+                              {
+                                kind: "save_step",
+                                workflow: owner,
+                                id: step.id,
+                                entries,
+                              },
+                            ],
+                          },
+                          title: `Change who has ${step.name}?`,
+                          label: "Apply change",
+                          message: `Updated ${step.name}`,
+                          onApplied: saved,
+                        })
+                      }
+                    />
+                  )
+                }
+                outcomes={
+                  step.id &&
+                  outcomeData.has(step.id) && (
+                    <StepOutcomes
+                      reviewsOnce={outcomeSetup?.plans_review_once}
+                      item={withOutcomes(step)}
+                      steps={steps}
+                      busy={outcomeChange.busy}
+                      focusOutcome={chosenOutcome}
+                      save={(entries, saved) =>
+                        void outcomeChange.apply({
+                          request: {
+                            changes: [
+                              {
+                                kind: "save_step",
+                                workflow: owner,
+                                id: step.id,
+                                entries,
+                              },
+                            ],
+                          },
+                          title: `Change outcomes for ${step.name}?`,
+                          label: "Apply change",
+                          message: `Updated outcomes for ${step.name}`,
+                          onApplied: saved,
+                        })
+                      }
+                    />
+                  )
+                }
                 starts={
                   nameOf(step) &&
                   (projectId !== null ||
@@ -1264,6 +1518,23 @@ export function StatusFlow({
             )}
           </StepPanel>
         ))}
+      {outcomeChange.review && (
+        <WorkflowSetupReview
+          key={outcomeChange.review.preview.basis}
+          review={outcomeChange.review}
+          busy={outcomeChange.busy}
+          failure={outcomeChange.failure}
+          onClose={outcomeChange.cancelReview}
+          onSubmit={(moves) => {
+            const review = outcomeChange.review;
+            if (review)
+              void outcomeChange.apply(review, {
+                basis: review.preview.basis,
+                moves,
+              });
+          }}
+        />
+      )}
       {review && (
         <WorkspaceStatusReview
           item={review.item}
@@ -1334,95 +1605,3 @@ const KindLine = ({
     <span className="wf-count">{count}</span>
   </span>
 );
-
-/** A step's first tickets, read with a small preview limit. */
-const Column = memo(function Column({
-  project,
-  projectNameById,
-  step,
-  arriving,
-  gone,
-  glide,
-}: {
-  project: string | null;
-  projectNameById: ReadonlyMap<string, string>;
-  step: Step | null;
-  /** A status about to be deleted whose tickets would come here. */
-  arriving: Step | null;
-  /** This status is about to be deleted: its tickets show where they would go. */
-  gone: boolean;
-  glide: number;
-}) {
-  const own = useColumnTickets(project, step);
-  const coming = useColumnTickets(project, arriving);
-  const rows = gone
-    ? []
-    : [
-        ...own.map((ticket) => ({ ticket, moving: false })),
-        ...coming.map((ticket) => ({ ticket, moving: true })),
-      ];
-  const total = gone ? 0 : (step?.tickets ?? 0) + (arriving?.tickets ?? 0);
-  return (
-    <div className="wf-column" aria-hidden="true">
-      {rows.slice(0, SHOWN).map(({ ticket, moving }) => (
-        <m.div
-          key={ticket.reference}
-          layoutId={`wf-${ticket.reference}`}
-          layoutDependency={`${moving}${glide}`}
-          transition={spring("glide")}
-          className="wf-ticket"
-          data-moving={moving || undefined}
-        >
-          <span>
-            <StatusIcon
-              status={(step ?? arriving)!.kind}
-              size={14}
-              decorative
-            />
-            {ticket.reference}
-            {project === null && ticket.project_id && (
-              <span className="truncate">
-                {projectNameById.get(ticket.project_id)}
-              </span>
-            )}
-          </span>
-          {ticket.title}
-        </m.div>
-      ))}
-      {total > SHOWN && <span className="wf-more">{total - SHOWN} more</span>}
-    </div>
-  );
-});
-
-function useColumnTickets(project: string | null, step: Step | null) {
-  const board: FindFilter = {
-    query: "",
-    project,
-    unlinked: false,
-    plan: null,
-    status: null,
-    tags: [],
-    availability: null,
-    family: null,
-    order: "Workflow",
-    limit: SHOWN,
-    offset: 0,
-  };
-  return (
-    useRead(
-      statusColumnPreviewRead,
-      step
-        ? {
-            name: step.name,
-            filter: step.id
-              ? { ...board, project_statuses: [step.id] }
-              : {
-                  ...board,
-                  status: step.kind,
-                  ...(project === null && { workspace_status_scope: true }),
-                },
-          }
-        : skip,
-    ).value ?? EMPTY_TICKETS
-  );
-}

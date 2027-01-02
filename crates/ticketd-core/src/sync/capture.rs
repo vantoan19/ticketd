@@ -32,8 +32,11 @@ pub enum RecordKind {
     Note,
     WorkspaceInstructions,
     Plan,
+    PlanReview,
     Project,
     ProjectStatus,
+    Workflow,
+    TicketType,
     Attachment,
     Automation,
     AutomationAgent,
@@ -63,6 +66,8 @@ impl RecordKind {
             Self::Plan => "plan",
             Self::Project => "project",
             Self::ProjectStatus => "project_status",
+            Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::Attachment => "attachment",
             Self::Automation => "automation",
             Self::AutomationAgent => "automation_agent",
@@ -75,6 +80,7 @@ impl RecordKind {
             Self::TodayTodo => "today_todo",
             Self::TodayTick => "today_tick",
             Self::ReviewDecision => "review_decision",
+            Self::PlanReview => "plan_review",
         }
     }
 }
@@ -98,6 +104,8 @@ impl FromSql for RecordKind {
             "automation_agent" => Ok(Self::AutomationAgent),
             "agent_memory" => Ok(Self::AgentMemory),
             "project_status" => Ok(Self::ProjectStatus),
+            "ticket_type" => Ok(Self::TicketType),
+            "workflow" => Ok(Self::Workflow),
             "ticket_field" => Ok(Self::TicketField),
             "ticket_field_option" => Ok(Self::TicketFieldOption),
             "project_field" => Ok(Self::ProjectField),
@@ -106,6 +114,7 @@ impl FromSql for RecordKind {
             "today_todo" => Ok(Self::TodayTodo),
             "today_tick" => Ok(Self::TodayTick),
             "review_decision" => Ok(Self::ReviewDecision),
+            "plan_review" => Ok(Self::PlanReview),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -360,6 +369,66 @@ pub(crate) fn migrate_project_status_capture(connection: &Connection) -> Result<
     Ok(())
 }
 
+/// Type definitions travel separately. Only the explicit choice on a ticket travels.
+pub(crate) fn migrate_workflow_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_type_choices(connection)?;
+    }
+    migrate_unchanged_tickets(connection)?;
+    capture_ticket_types(connection)
+}
+
+pub(crate) fn capture_ticket_types(connection: &Connection) -> Result<(), Error> {
+    let mut sql = String::new();
+    append_capture_table_sql(&mut sql, "ticket_types", RecordKind::TicketType, "id");
+    if crate::format::defer_fresh_triggers_active_on(connection)? {
+        crate::format::defer_sync_capture_ddl(connection, "ticket_types", &sql)?;
+        return Ok(());
+    }
+    connection.execute_batch(&sql)?;
+    Ok(())
+}
+
+pub(crate) fn migrate_plan_review_capture(connection: &Connection) -> Result<(), Error> {
+    capture_tables(
+        connection,
+        &[("plan_review_facts", RecordKind::PlanReview, "id")],
+    )
+}
+
+/// Workflows travel separately; start choices belong to their status files.
+pub(crate) fn migrate_workflow_setup_capture(
+    transaction: &rusqlite::Transaction<'_>,
+) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(transaction)? {
+        super::engine::adopt_workflow_setup(transaction)?;
+    }
+    capture_tables(
+        transaction,
+        &[
+            ("workflows", RecordKind::Workflow, "id"),
+            ("workflow_steps", RecordKind::ProjectStatus, "status_id"),
+        ],
+    )
+}
+
+pub(crate) fn migrate_workflow_outcome_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_outcomes(connection)?;
+    }
+    capture_tables(
+        connection,
+        &[("workflow_outcomes", RecordKind::ProjectStatus, "status_id")],
+    )
+}
+
+pub(crate) fn migrate_workflow_chat_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_chat_fields(connection)?;
+    }
+    Ok(())
+}
+
 /// Fields are never deleted, only trashed. A value has no file of its own: it travels in
 /// its ticket's.
 pub(crate) fn migrate_field_capture(connection: &Connection) -> Result<(), Error> {
@@ -433,6 +502,7 @@ pub(crate) fn migrate_unchanged_tickets(connection: &Connection) -> Result<(), E
     let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
     let changed = statement
         .query_map([], |row| row.get::<_, String>(0))?
+        .filter(|column| !matches!(column, Ok(column) if column == "type_id"))
         .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
         .collect::<Result<Vec<_>, _>>()?
         .join(" OR ");
@@ -489,6 +559,7 @@ pub(crate) fn append_deferred_sql(
         let mut statement = connection.prepare("SELECT name FROM pragma_table_info('tickets')")?;
         let changed = statement
             .query_map([], |row| row.get::<_, String>(0))?
+            .filter(|column| !matches!(column, Ok(column) if column == "type_id"))
             .map(|column| column.map(|column| format!("OLD.\"{column}\" IS NOT NEW.\"{column}\"")))
             .collect::<Result<Vec<_>, _>>()?
             .join(" OR ");

@@ -46,8 +46,10 @@ pub enum SyncKind {
     /// Before the records that can link to an Artifact.
     Artifact,
     Project,
+    Workflow,
     /// Before the tickets that show it.
     ProjectStatus,
+    TicketType,
     TicketField,
     TicketFieldOption,
     ProjectField,
@@ -57,6 +59,7 @@ pub enum SyncKind {
     Note,
     WorkspaceInstructions,
     Plan,
+    PlanReview,
     /// Before the tickets assigned to one, which may name it, and before
     /// Automations, whose steps name agents.
     AutomationAgent,
@@ -71,13 +74,15 @@ pub enum SyncKind {
 }
 
 impl SyncKind {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
         Self::Artifact,
         Self::Project,
+        Self::Workflow,
         Self::ProjectStatus,
+        Self::TicketType,
         Self::TicketField,
         Self::TicketFieldOption,
         Self::ProjectField,
@@ -86,6 +91,7 @@ impl SyncKind {
         Self::Note,
         Self::WorkspaceInstructions,
         Self::Plan,
+        Self::PlanReview,
         Self::AutomationAgent,
         Self::Ticket,
         Self::Automation,
@@ -102,6 +108,8 @@ impl SyncKind {
         match self {
             Self::Project => "project",
             Self::ProjectStatus => "project_status",
+            Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::TicketField => "ticket_field",
             Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",
@@ -114,6 +122,7 @@ impl SyncKind {
             Self::Note => "note",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plan",
+            Self::PlanReview => "plan_review",
             Self::Ticket => "ticket",
             Self::AutomationAgent => "automation_agent",
             Self::Automation => "automation",
@@ -135,6 +144,8 @@ impl SyncKind {
         match self {
             Self::Project => "projects",
             Self::ProjectStatus => "project_statuses",
+            Self::TicketType => "ticket_types",
+            Self::Workflow => "workflows",
             Self::TicketField => "ticket_fields",
             Self::TicketFieldOption => "ticket_field_options",
             Self::ProjectField => "project_fields",
@@ -147,6 +158,7 @@ impl SyncKind {
             Self::Note => "notes",
             Self::WorkspaceInstructions => "workspace_instructions",
             Self::Plan => "plans",
+            Self::PlanReview => "plan_review_facts",
             Self::Ticket => "tickets",
             Self::AutomationAgent => "automation_agents",
             Self::Automation => "automations",
@@ -161,6 +173,10 @@ impl SyncKind {
 
     pub(crate) fn scan_table(self) -> &'static str {
         match self {
+            // The shared Needs info status is installed locally and has no definition file.
+            Self::ProjectStatus => {
+                "(SELECT id FROM project_statuses WHERE project_id IS NOT char(1))"
+            }
             Self::RecordOrigin => "portable_record_origins",
             Self::ReviewDecision => "synced_review_decisions",
             _ => self.table(),
@@ -219,11 +235,14 @@ const FILE_FORMAT_WITH_STATUS_DAY: i64 = 23;
 const FILE_FORMAT_WITH_AUTOMATION_CONNECTORS: i64 = 24;
 /// The highest format this version reads. A file that says a higher number
 /// is left alone until this desktop runs a ticketd that reads it.
-const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_AUTOMATION_CONNECTORS;
+pub(crate) const LATEST_FILE_FORMAT: i64 = FILE_FORMAT_WITH_WORKFLOWS;
+/// Ticket Types, Workflow steps, results and work origins share one format fence.
+pub(crate) const FILE_FORMAT_WITH_WORKFLOWS: i64 = 25;
 
 pub(crate) const PROJECT_STATUS_SOURCE: &str = "status_source";
 pub(crate) const PROJECT_STATUS: &str = "project_status";
 pub(crate) const DUPLICATE_RESTORE_PROJECT_STATUS: &str = "duplicate_restore_project_status";
+pub(crate) const TICKET_TYPE: &str = "type";
 const ASSIGNED_AGENT: &str = "assigned_agent";
 /// The header entry that holds the field values. A record holds each one on its
 /// own, as `field_<field id>`, so that they merge one by one.
@@ -236,11 +255,11 @@ fn field_id(name: &str) -> Option<&str> {
     name.strip_prefix(FIELD_PREFIX).filter(|id| is_guid(id))
 }
 
-/// The entries a ticket's file says format 20 for.
+/// The entries a ticket's file protects from older readers.
 fn is_ticket_entry(name: &str) -> bool {
     matches!(
         name,
-        PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT
+        PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT | TICKET_TYPE
     ) || field_id(name).is_some()
 }
 
@@ -403,6 +422,8 @@ enum Type {
     ProjectGuide,
     /// A mapping of field ids to values.
     FieldValues,
+    /// Structured workflow data kept as canonical JSON text in the merge base.
+    WorkflowData,
 }
 
 /// Name, type, and whether the field is required.
@@ -420,11 +441,6 @@ const RECORD_ORIGIN: &[Field] = &[
     ("source_label", Type::OriginLabel, false),
     ("from_status", Type::Status, false),
     ("to_status", Type::Status, false),
-    (
-        "work_action",
-        Type::Choice(crate::TicketWorkAction::KEYS),
-        false,
-    ),
 ];
 
 const TICKET: &[Field] = &[
@@ -721,6 +737,33 @@ const ORIGIN_STATUS_IDS: &[Field] = &[
     ("from_status_id", Type::Id, false),
     ("to_status_id", Type::Id, false),
 ];
+const WORKFLOW_RECORD: &[Field] = &[
+    ("name", Type::Name, true),
+    ("about", Type::Text, false),
+    ("project", Type::Id, false),
+    ("copy_of", Type::Id, false),
+    ("position", Type::Text, false),
+    ("trashed", Type::Flag, false),
+];
+const TICKET_TYPE_RECORD: &[Field] = &[
+    ("key", Type::Name, true),
+    ("name", Type::Name, true),
+    ("about", Type::Text, false),
+    ("icon", Type::Text, false),
+    (
+        "color",
+        Type::Choice(&[
+            "neutral", "red", "orange", "yellow", "green", "teal", "purple",
+        ]),
+        true,
+    ),
+    ("position", Type::Text, true),
+    ("description", Type::Text, false),
+    ("agent", Type::Id, false),
+    ("instructions", Type::Text, false),
+    ("trashed", Type::Flag, false),
+    ("took_tags", Type::Tags, false),
+];
 const TICKET_FIELD: &[Field] = &[
     ("name", Type::Name, true),
     (
@@ -851,6 +894,12 @@ const PLAN_EVENT: &[Field] = &[
 /// The whole record or passage is one field, so competing relocations are one review.
 /// `pinned` and `original_pin` place it in a File. They are carried as stored: a new
 /// kind of location needs nothing here.
+/// One fact of a Plan's review, written once.
+const PLAN_REVIEW: &[Field] = &[
+    ("plan", Type::Id, true),
+    ("created_at", Type::Time, true),
+    ("fact", Type::Text, true),
+];
 const REVIEW_DECISION: &[Field] = &[
     ("dismissed", Type::Flag, true),
     ("changed_at", Type::Time, true),
@@ -934,6 +983,68 @@ impl Block {
     }
 }
 
+/// Format-25 entries without Workspace columns in the reader release.
+fn workflow_field(block: Block, name: &str) -> Option<Type> {
+    match (block, name) {
+        (Block::Record(SyncKind::RecordOrigin), "agent") => Some(Type::Id),
+        (Block::Record(SyncKind::ProjectStatus), "about" | "says")
+        | (Block::Record(SyncKind::RecordOrigin), "revision") => Some(Type::Text),
+        (Block::Record(SyncKind::ProjectStatus), "only_outcomes" | "always_asks") => {
+            Some(Type::Flag)
+        }
+        (Block::Record(SyncKind::ProjectStatus), "who")
+        | (Block::Record(SyncKind::RecordOrigin), "outcome" | "looked_at") => {
+            Some(Type::WorkflowData)
+        }
+        (Block::Record(SyncKind::ProjectStatus), name)
+            if name.strip_prefix("outcome_").is_some_and(is_guid) =>
+        {
+            Some(Type::WorkflowData)
+        }
+        (Block::Record(SyncKind::RecordOrigin), "waited_for") => Some(Type::Ids),
+        _ => None,
+    }
+}
+
+fn step_outcome_field(name: &str) -> bool {
+    name == "only_outcomes" || name.strip_prefix("outcome_").is_some_and(is_guid)
+}
+
+fn project_workflow_field(block: Block, name: &str) -> Option<Type> {
+    match (block, name) {
+        (Block::Record(SyncKind::TicketType), name)
+            if name.strip_prefix("in_").is_some_and(is_guid) =>
+        {
+            Some(Type::Name)
+        }
+        (Block::Record(SyncKind::TicketType), name)
+            if name.strip_prefix("says_").is_some_and(is_guid) =>
+        {
+            Some(Type::Text)
+        }
+        (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
+        _ => None,
+    }
+}
+
+fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
+    workflow_field(block, name).or_else(|| project_workflow_field(block, name))
+}
+
+fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
+    if matches!(block, Block::Record(SyncKind::ProjectStatus))
+        && (step_outcome_field(name) || matches!(name, "about" | "who" | "says" | "always_asks"))
+        || matches!(block, Block::Record(SyncKind::RecordOrigin))
+            && matches!(name, "outcome" | "agent")
+    {
+        return false;
+    }
+    workflow_field(block, name).is_some()
+        || matches!(block, Block::Record(SyncKind::RecordOrigin))
+            && name == "work_action"
+            && matches!(value, SyncValue::Text(action) if action == "stop")
+}
+
 /// The header fields of a block, and whether Markdown text follows its header.
 fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + Clone, bool) {
     let (fields, has_body): (&[Field], bool) = match block {
@@ -945,6 +1056,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Document) => (DOCUMENT, true),
         Block::Record(SyncKind::WorkspaceInstructions) => (WORKSPACE_INSTRUCTIONS, false),
         Block::Record(SyncKind::Plan) => (PLAN, true),
+        Block::Record(SyncKind::PlanReview) => (PLAN_REVIEW, false),
         Block::Record(SyncKind::TicketTagLayout) => (&[] as &[Field], true),
         Block::Record(SyncKind::TicketTagAppearance) => (TICKET_TAG_APPEARANCE, false),
         Block::Record(SyncKind::AttachmentTags) => (&[("tags", Type::Tags, false)], false),
@@ -952,6 +1064,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Record(SyncKind::Board) => (BOARD, false),
         Block::Record(SyncKind::Note) => (NOTE, true),
         Block::Record(SyncKind::ProjectStatus) => (PROJECT_STATUS_RECORD, false),
+        Block::Record(SyncKind::TicketType) => (TICKET_TYPE_RECORD, false),
+        Block::Record(SyncKind::Workflow) => (WORKFLOW_RECORD, false),
         Block::Record(SyncKind::TicketField) => (TICKET_FIELD, false),
         Block::Record(SyncKind::TicketFieldOption) => (TICKET_FIELD_OPTION, false),
         Block::Record(SyncKind::ProjectField) => (PROJECT_FIELD, false),
@@ -972,6 +1086,19 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         Block::Part(SyncPartKind::ArtifactAcceptance) => (ARTIFACT_ACCEPTANCE, false),
         Block::Part(SyncPartKind::ArtifactGrouping) => (ARTIFACT_GROUPING, false),
         Block::Part(SyncPartKind::ArtifactRelease) => (ARTIFACT_RELEASE, false),
+    };
+    let work_action: &[Field] = match block {
+        Block::Record(SyncKind::RecordOrigin) if format >= FILE_FORMAT_WITH_WORKFLOWS => &[(
+            "work_action",
+            Type::Choice(&["start", "progress", "finish", "stop"]),
+            false,
+        )],
+        Block::Record(SyncKind::RecordOrigin) => &[(
+            "work_action",
+            Type::Choice(crate::TicketWorkAction::KEYS),
+            false,
+        )],
+        _ => &[],
     };
     let versioned_fields: &[Field] = match block {
         Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKSPACE_STATUS => {
@@ -1053,6 +1180,18 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
         }
         _ => &[],
     };
+    let workflow_setup: &[Field] = match block {
+        Block::Record(SyncKind::Ticket) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
+            &[(TICKET_TYPE, Type::Name, false)]
+        }
+        Block::Record(SyncKind::TicketType) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
+            &[("workflow", Type::Id, false)]
+        }
+        Block::Record(SyncKind::ProjectStatus) if format >= FILE_FORMAT_WITH_WORKFLOWS => {
+            &[("workflow", Type::Id, false), ("start", Type::Flag, false)]
+        }
+        _ => &[],
+    };
     let evidence_versions: &[Field] = match block {
         Block::Part(SyncPartKind::Evidence) if format >= FILE_FORMAT_WITH_EVIDENCE_VERSIONS => {
             &[("versions", Type::Texts, false)]
@@ -1082,6 +1221,7 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
     (
         fields
             .iter()
+            .chain(work_action)
             .chain(agent_profile)
             .chain(agent_advisers)
             .chain(agent_connectors)
@@ -1092,7 +1232,8 @@ fn shape(block: Block, format: i64) -> (impl Iterator<Item = &'static Field> + C
             .chain(status_source)
             .chain(group_values)
             .chain(plan_records)
-            .chain(evidence_versions),
+            .chain(evidence_versions)
+            .chain(workflow_setup),
         has_body,
     )
 }
@@ -1277,7 +1418,7 @@ fn set(fields: &Fields, name: &str) -> BTreeSet<String> {
 /// A field's value with the spellings of "nothing" folded together.
 fn present<'a>(fields: &'a Fields, name: &str) -> Option<&'a SyncValue> {
     match fields.get(name) {
-        Some(SyncValue::Flag(false)) => None,
+        Some(SyncValue::Flag(false)) if name != "start" => None,
         Some(SyncValue::Set(members)) if members.is_empty() => None,
         value => value,
     }
@@ -1323,6 +1464,7 @@ fn removal_number(item: &str) -> bool {
 fn expected(kind: Type) -> String {
     match kind {
         Type::Text => "text; put the value in quotes".into(),
+        Type::WorkflowData => "a workflow value representable in JSON".into(),
         Type::OriginLabel => "a short origin label with no path separators".into(),
         Type::OriginKind => "an attributable record kind".into(),
         Type::Name => "text that is not blank".into(),
@@ -1348,8 +1490,8 @@ fn expected(kind: Type) -> String {
         Type::FieldValues => {
             "fields by id or name with values: text in quotes, a number of at most 15 significant digits, true, or a list of options".into()
         }
-        Type::Guide => "a workflow guide GUID or \"trashed <GUID>\"".into(),
-        Type::ProjectGuide => "a workflow guide GUID, \"none\" or \"trashed <GUID>\"".into(),
+        Type::Guide => "an Agent guide GUID or \"trashed <GUID>\"".into(),
+        Type::ProjectGuide => "an Agent guide GUID, \"none\" or \"trashed <GUID>\"".into(),
         Type::DocumentRole => "workflow_guide, tickets, updates, documents, files, evidence, plans, whiteboards or today".into(),
         Type::AutomationHarness => {
             let options: Vec<_> = HARNESS_DESCRIPTORS
@@ -1389,6 +1531,9 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
         | (Type::FieldValues, _) => false,
         (Type::Count, SyncValue::Text(text)) => text.parse::<u32>().is_ok_and(|count| count > 0),
         (Type::Text, SyncValue::Text(_)) => true,
+        (Type::WorkflowData, SyncValue::Text(text)) => {
+            serde_json::from_str::<serde_json::Value>(text).is_ok()
+        }
         (Type::Pixels, SyncValue::Text(text)) => text.parse::<i32>().is_ok(),
         (Type::OriginLabel, SyncValue::Text(text)) => {
             provenance::label(text).as_deref() == Some(text)
@@ -1422,15 +1567,15 @@ fn check(name: &str, kind: Type, value: &SyncValue) -> Result<(), Error> {
 fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), Error> {
     let (mut schema, has_body) = shape(block, format);
     let grouped = reads_group_values(block, format);
-    let block = block.name();
+    let block_name = block.name();
     if !is_guid(id) {
         return Err(bad(format!(
-            "field 'id' of a {block} must be {}",
+            "field 'id' of a {block_name} must be {}",
             expected(Type::Id)
         )));
     }
     for (name, value) in fields {
-        if matches!(block, "ticket")
+        if block_name == "ticket"
             && format >= FILE_FORMAT_WITH_SCOPED_TAGS
             && name == ticket_tags::SCOPED_TICKET
         {
@@ -1442,7 +1587,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             continue;
         }
         // A ticket's file may name these; `resolve_ticket_names` turns names into ids.
-        if block == "ticket"
+        if block_name == "ticket"
             && matches!(
                 name.as_str(),
                 "status" | PROJECT_STATUS | DUPLICATE_RESTORE_PROJECT_STATUS | ASSIGNED_AGENT
@@ -1451,7 +1596,7 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
         {
             continue;
         }
-        if block == "ticket" && name.starts_with(FIELD_PREFIX) {
+        if block_name == "ticket" && name.starts_with(FIELD_PREFIX) {
             let valid = match value {
                 SyncValue::Text(_) | SyncValue::Flag(true) => true,
                 SyncValue::Number(number) => number
@@ -1476,14 +1621,19 @@ fn validate(block: Block, format: i64, id: &str, fields: &Fields) -> Result<(), 
             schema
                 .clone()
                 .find(|field| field.0 == name)
-                .ok_or_else(|| bad(format!("unknown field '{name}' in a {block}")))?
-                .1
+                .map(|field| field.1)
+                .or_else(|| {
+                    (format >= FILE_FORMAT_WITH_WORKFLOWS)
+                        .then(|| workflow_wire_field(block, name))
+                        .flatten()
+                })
+                .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?
         };
         check(name, kind, value)?;
     }
     match schema.find(|field| field.2 && !fields.contains_key(field.0)) {
         Some(field) => Err(bad(format!(
-            "a {block} is missing its required field '{}'",
+            "a {block_name} is missing its required field '{}'",
             field.0
         ))),
         None => Ok(()),
@@ -1579,8 +1729,15 @@ fn workspace_status_fence(kind: SyncKind, fields: &Fields) -> bool {
 }
 
 fn status_owner(fields: &Fields) -> Option<&str> {
-    (!workspace_status_fence(SyncKind::ProjectStatus, fields))
-        .then(|| text(fields, "project").unwrap_or_default())
+    if workspace_status_fence(SyncKind::ProjectStatus, fields) {
+        None
+    } else {
+        Some(
+            text(fields, "workflow")
+                .or_else(|| text(fields, "project"))
+                .unwrap_or_default(),
+        )
+    }
 }
 
 fn write_block(
@@ -1596,10 +1753,46 @@ fn write_block(
             .keys()
             .any(|field| ticket_tags::group_id(field).is_some());
     let format = match block {
+        Block::Record(SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview) => {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        Block::Record(SyncKind::ProjectStatus)
+            if fields.contains_key("workflow")
+                || fields.contains_key("start")
+                || fields.contains_key("who")
+                || fields.contains_key("says")
+                || fields.contains_key("about")
+                || fields.contains_key("always_asks")
+                || fields.keys().any(|name| step_outcome_field(name)) =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        Block::Record(SyncKind::RecordOrigin)
+            if fields.contains_key("outcome") || fields.contains_key("agent") =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        Block::Record(SyncKind::Ticket) if fields.contains_key(TICKET_TYPE) => {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        Block::Record(SyncKind::Automation)
+            if crate::automations::requires_workflow_format(text(fields, "body").unwrap_or("")) =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
+        _ if fields
+            .iter()
+            .any(|(name, value)| unprojected_workflow_field(block, name, value)) =>
+        {
+            FILE_FORMAT_WITH_WORKFLOWS
+        }
         Block::Record(SyncKind::TicketField | SyncKind::TicketFieldOption)
             if present(fields, FIELD_PROMOTION_FENCE).is_some() =>
         {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
+        }
+        Block::Record(SyncKind::Project) if fields.contains_key("typed_tickets") => {
+            FILE_FORMAT_WITH_WORKFLOWS
         }
         Block::Record(SyncKind::Project) if fields.contains_key(PROJECT_STATUS_SOURCE) => {
             FILE_FORMAT_WITH_WORKSPACE_STATUS
@@ -1716,8 +1909,16 @@ fn write_block(
     out.push_str("id: ");
     write_quoted_labeled(out, id, labels);
     out.push('\n');
-    for (name, kind, _) in schema {
-        if *name == ticket_tags::GROUP_VALUES {
+    let workflow_fields = fields.keys().filter_map(|name| {
+        (format >= FILE_FORMAT_WITH_WORKFLOWS)
+            .then(|| workflow_wire_field(block, name).map(|kind| (name.as_str(), kind)))
+            .flatten()
+    });
+    for (name, kind) in schema
+        .map(|&(name, kind, _)| (name, kind))
+        .chain(workflow_fields)
+    {
+        if name == ticket_tags::GROUP_VALUES {
             // A Project topic Document needs format 11 even with no grouped tags,
             // and a ticket with entries needs format 20 even with none.
             if marks_group_values_by_presence(block, format) && !grouped {
@@ -1736,13 +1937,15 @@ fn write_block(
             }
             continue;
         }
-        if *name == FIELDS {
+        if name == FIELDS {
             write_field_values(out, fields, labels);
             continue;
         }
-        match fields.get(*name) {
+        match fields.get(name) {
             // Checked to be digits when the record was read.
-            Some(SyncValue::Text(text)) if matches!(kind, Type::Count | Type::Pixels) => {
+            Some(SyncValue::Text(text))
+                if matches!(kind, Type::Count | Type::Pixels | Type::WorkflowData) =>
+            {
                 let _ = writeln!(out, "{name}: {text}");
             }
             Some(SyncValue::Text(text)) => {
@@ -1767,7 +1970,7 @@ fn write_block(
             Some(SyncValue::Number(number)) => {
                 let _ = writeln!(out, "{name}: {number}");
             }
-            None if matches!(kind, Type::Flag) => {
+            None if matches!(kind, Type::Flag) && name != "start" => {
                 let _ = writeln!(out, "{name}: false");
             }
             None => {}
@@ -1903,6 +2106,30 @@ fn raw(node: &Yaml<'_>) -> Raw {
     }
 }
 
+impl Raw {
+    fn workflow_json(self) -> Option<serde_json::Value> {
+        use serde_json::{Number, Value};
+        match self {
+            Self::Null => Some(Value::Null),
+            Self::Flag(flag) => Some(Value::Bool(flag)),
+            Self::Integer(integer) => Some(Value::Number(integer.into())),
+            Self::Decimal(decimal) => Number::from_f64(decimal).map(Value::Number),
+            Self::Text(text) => Some(Value::String(text)),
+            Self::List(items) => items
+                .into_iter()
+                .map(Self::workflow_json)
+                .collect::<Option<_>>()
+                .map(Value::Array),
+            Self::Map(entries) => entries
+                .into_iter()
+                .map(|(name, value)| Some((name, value.workflow_json()?)))
+                .collect::<Option<_>>()
+                .map(Value::Object),
+            Self::Other => None,
+        }
+    }
+}
+
 /// Split a block into its header entries and the text after the header.
 fn read_block(block: &str) -> Result<(Vec<(String, Raw)>, String), Error> {
     let is_rule = |line: &str| line.trim_end_matches(['\r', '\n']) == "---";
@@ -1982,7 +2209,7 @@ fn typed(
     body: String,
 ) -> Result<(String, Fields), Error> {
     let (schema, has_body) = shape(block, format);
-    let block = block.name();
+    let block_name = block.name();
     let mut id = None;
     let mut fields = Fields::new();
     for (name, value) in entries {
@@ -1995,11 +2222,19 @@ fn typed(
         let kind = schema
             .clone()
             .find(|field| field.0 == name)
-            .ok_or_else(|| bad(format!("unknown field '{name}' in a {block}")))?
-            .1;
+            .map(|field| field.1)
+            .or_else(|| {
+                (format >= FILE_FORMAT_WITH_WORKFLOWS)
+                    .then(|| workflow_wire_field(block, &name))
+                    .flatten()
+            })
+            .ok_or_else(|| bad(format!("unknown field '{name}' in a {block_name}")))?;
         let invalid = || bad(format!("field '{name}' must be {}", expected(kind)));
         let value = match (kind, value) {
             (_, Raw::Null) => continue,
+            (Type::WorkflowData, value) => {
+                SyncValue::Text(value.workflow_json().ok_or_else(invalid)?.to_string())
+            }
             (Type::FieldValues, Raw::Map(values)) => {
                 for (field, value) in values {
                     let value = field_value(value).ok_or_else(|| {
@@ -2065,7 +2300,7 @@ fn typed(
         fields.insert(name, value);
     }
     for (name, kind, _) in schema {
-        if matches!(kind, Type::Flag) {
+        if matches!(kind, Type::Flag) && *name != "start" {
             fields
                 .entry((*name).to_owned())
                 .or_insert(SyncValue::Flag(false));
@@ -2079,9 +2314,9 @@ fn typed(
     if has_body {
         fields.insert("body".into(), SyncValue::Text(body));
     } else if !body.trim().is_empty() {
-        return Err(bad(format!("a {block} has no text after its header")));
+        return Err(bad(format!("a {block_name} has no text after its header")));
     }
-    let id = id.ok_or_else(|| bad(format!("a {block} is missing its required field 'id'")))?;
+    let id = id.ok_or_else(|| bad(format!("a {block_name} is missing its required field 'id'")))?;
     Ok((id, fields))
 }
 
@@ -2250,6 +2485,152 @@ fn readable_name(title: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// A chosen type waits for its definition. A tombstone is a known definition:
+/// it keeps the chosen ID portable while the Ticket displays no type.
+pub(crate) fn missing_ticket_type<'a>(
+    connection: &Connection,
+    record: &'a SyncRecord,
+) -> Result<Option<std::borrow::Cow<'a, str>>, Error> {
+    if record.kind == SyncKind::Automation {
+        return crate::automations::missing_type_definition(
+            connection,
+            text(&record.fields, "body").unwrap_or(""),
+        )
+        .map(|missing| missing.map(std::borrow::Cow::Owned));
+    }
+    if record.kind == SyncKind::Ticket
+        && let Some(id) = text(&record.fields, TICKET_TYPE)
+        && !connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM ticket_types WHERE id = ?1)")?
+            .query_row([id], |row| row.get::<_, bool>(0))?
+    {
+        return Ok(Some(std::borrow::Cow::Borrowed(id)));
+    }
+    Ok(None)
+}
+
+/// The effective type a file chooses. A tombstone keeps its choice but has no type.
+pub(crate) fn effective_file_type(
+    connection: &Connection,
+    fields: &Fields,
+) -> Result<Option<String>, Error> {
+    if let Some(id) = text(fields, TICKET_TYPE)
+        && let Some(live) = connection
+            .prepare_cached("SELECT id FROM ticket_types WHERE id = ?1 AND trashed = 0")?
+            .query_row([id], |row| row.get(0))
+            .optional()?
+    {
+        return Ok(Some(live));
+    }
+    let mut names = set(fields, "tags");
+    names.extend(fields.iter().filter_map(|(field, value)| match value {
+        SyncValue::Text(tag) if ticket_tags::group_id(field).is_some() => Some(tag.clone()),
+        _ => None,
+    }));
+    Ok(
+        crate::workflows::tag_conversion::take_incoming_alias(connection, &mut names)?
+            .map(|(_, destination)| destination),
+    )
+}
+
+/// A definition that must be present before a record with a new Workflow can be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum SetupDependencyKind {
+    Workflow,
+    TicketType,
+    Step,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SetupDependency {
+    kind: SetupDependencyKind,
+    id: String,
+}
+
+impl SetupDependency {
+    pub(crate) fn ready(&self, connection: &Connection) -> Result<bool, Error> {
+        let table = match self.kind {
+            SetupDependencyKind::Workflow => "workflows",
+            SetupDependencyKind::TicketType => "ticket_types",
+            SetupDependencyKind::Step => "project_statuses",
+        };
+        exists(connection, table, &self.id)
+    }
+
+    fn field(&self) -> &'static str {
+        match self.kind {
+            SetupDependencyKind::Workflow => "workflow",
+            SetupDependencyKind::TicketType => TICKET_TYPE,
+            SetupDependencyKind::Step => PROJECT_STATUS,
+        }
+    }
+
+    pub(crate) fn description(&self) -> &'static str {
+        match self.kind {
+            SetupDependencyKind::Workflow => "Waiting for the Workflow definition.",
+            SetupDependencyKind::TicketType => "Waiting for the ticket's type definition.",
+            SetupDependencyKind::Step => "Waiting for the ticket's step definition.",
+        }
+    }
+}
+
+pub(crate) fn missing_setup_definition(
+    connection: &Connection,
+    record: &SyncRecord,
+) -> Result<Option<SetupDependency>, Error> {
+    let missing = |kind, id: &str| -> Result<Option<SetupDependency>, Error> {
+        let dependency = SetupDependency {
+            kind,
+            id: id.to_owned(),
+        };
+        Ok((!dependency.ready(connection)?).then_some(dependency))
+    };
+    let owner = (record.kind == SyncKind::ProjectStatus)
+        .then(|| text(&record.fields, "workflow"))
+        .flatten();
+    if (record.kind == SyncKind::Workflow || owner.is_some())
+        && !connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflows')")?
+            .query_row([], |row| row.get::<_, bool>(0))?
+    {
+        return Err(Error::SyncFileFromNewer(
+            "this record needs support for named Workflows".into(),
+        ));
+    }
+    if record.kind == SyncKind::ProjectStatus {
+        return match owner {
+            Some(id) => missing(SetupDependencyKind::Workflow, id),
+            None => Ok(None),
+        };
+    }
+    if let Some(id) = missing_ticket_type(connection, record)? {
+        return Ok(Some(SetupDependency {
+            kind: SetupDependencyKind::TicketType,
+            id: id.into_owned(),
+        }));
+    }
+    if record.kind != SyncKind::Ticket {
+        return Ok(None);
+    }
+    let Some(chosen) = text(&record.fields, TICKET_TYPE) else {
+        return Ok(None);
+    };
+    let workflow: Option<String> = connection
+        .prepare_cached("SELECT workflow_id FROM ticket_types WHERE id = ?1 AND trashed = 0")?
+        .query_row([chosen], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if let Some(id) = workflow
+        && let Some(dependency) = missing(SetupDependencyKind::Workflow, &id)?
+    {
+        return Ok(Some(dependency));
+    }
+    match text(&record.fields, PROJECT_STATUS).filter(|id| is_guid(id)) {
+        Some(id) => missing(SetupDependencyKind::Step, id),
+        None => Ok(None),
+    }
+}
+
 impl SyncRecord {
     /// A path for the record's file that never changes, by kind and GUID. The
     /// storage does not use it: there a file carries a readable name
@@ -2267,9 +2648,50 @@ impl SyncRecord {
                 }))
     }
 
+    /// Keep format-25 fields beside the current database projection. There is
+    /// no local change to these fields until a release stores them in the Workspace.
+    pub(crate) fn retain_workflow_entries(&mut self, base: &Self) {
+        let block = Block::Record(self.kind);
+        self.fields.extend(
+            base.fields
+                .iter()
+                .filter(|(name, value)| unprojected_workflow_field(block, name, value))
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+    }
+
+    pub(crate) fn has_different_unstored_workflow_entries(&self, other: &Self) -> bool {
+        fn entries(record: &SyncRecord) -> impl Iterator<Item = (&String, &SyncValue)> {
+            record.fields.iter().filter(|(name, value)| {
+                unprojected_workflow_field(Block::Record(record.kind), name, value)
+            })
+        }
+        entries(self).ne(entries(other))
+    }
+
+    pub(crate) fn without_unstored_workflow_entries(&self) -> std::borrow::Cow<'_, Self> {
+        let block = Block::Record(self.kind);
+        if self
+            .fields
+            .iter()
+            .any(|(name, value)| unprojected_workflow_field(block, name, value))
+        {
+            let mut projected = self.clone();
+            projected
+                .fields
+                .retain(|name, value| !unprojected_workflow_field(block, name, value));
+            std::borrow::Cow::Owned(projected)
+        } else {
+            std::borrow::Cow::Borrowed(self)
+        }
+    }
+
     pub(crate) fn ticket_entries_format(&self) -> Option<i64> {
         if self.kind != SyncKind::Ticket {
             return None;
+        }
+        if self.fields.contains_key(TICKET_TYPE) {
+            return Some(FILE_FORMAT_WITH_WORKFLOWS);
         }
         if workspace_status_fence(self.kind, &self.fields) {
             return Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
@@ -2334,10 +2756,13 @@ impl SyncRecord {
             SyncKind::TodayTodo => format!("To-do {}", self.id),
             SyncKind::TodayTick => format!("To-do tick {}", self.id),
             SyncKind::ReviewDecision => format!("Review decision {}", self.id),
+            SyncKind::PlanReview => format!("Plan review {}", self.id),
             SyncKind::Plan
             | SyncKind::Project
             | SyncKind::Board
             | SyncKind::ProjectStatus
+            | SyncKind::Workflow
+            | SyncKind::TicketType
             | SyncKind::AutomationAgent
             | SyncKind::Automation => field("name").to_owned(),
         };
@@ -2401,6 +2826,13 @@ impl SyncRecord {
                     {
                         return Err(bad("workspace_instructions requires format 6 or later"));
                     }
+                    if matches!(
+                        kind,
+                        SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview
+                    ) && format < FILE_FORMAT_WITH_WORKFLOWS
+                    {
+                        return Err(bad(format!("{} requires format 25 or later", kind.name())));
+                    }
                     let block = Block::Record(kind);
                     let marked_scoped = kind == SyncKind::Ticket
                         && format >= FILE_FORMAT_WITH_TICKET_ENTRIES
@@ -2416,6 +2848,21 @@ impl SyncRecord {
                         format
                     };
                     let (id, mut fields) = typed(block, schema_format, entries, body)?;
+                    if kind == SyncKind::TicketType {
+                        for field in ["about", "icon", "description", "instructions"] {
+                            if text(&fields, field) == Some("") {
+                                fields.remove(field);
+                            }
+                        }
+                    }
+                    if kind == SyncKind::Workflow {
+                        if text(&fields, "about") == Some("") {
+                            fields.remove("about");
+                        }
+                        if text(&fields, "position") == Some("0") {
+                            fields.remove("position");
+                        }
+                    }
                     if kind == SyncKind::ProjectStatus
                         && fields.get(WORKSPACE_STATUS_OWNER) == Some(&SyncValue::Flag(false))
                     {
@@ -2567,6 +3014,50 @@ impl SyncRecord {
 
     /// Check a record built or merged in code the way a parsed file is checked.
     pub fn validate(&self) -> Result<(), Error> {
+        if self.kind == SyncKind::TicketType {
+            let key = text(&self.fields, "key").unwrap_or_default();
+            let valid_name = |name: &str| {
+                !name.is_empty()
+                    && name.trim() == name
+                    && name.chars().count() <= 80
+                    && !name.chars().any(char::is_control)
+            };
+            let converted_tag = set(&self.fields, "took_tags").contains(key)
+                && crate::ticket_tag_groups::id_for_name(key) == self.id;
+            if key.is_empty()
+                || key.chars().any(char::is_control)
+                || crate::workflows::name_key(key) != key
+                || (!converted_tag && crate::workflows::type_id(key) != self.id)
+            {
+                return Err(bad(
+                    "a ticket type's id must match its original lowercase name",
+                ));
+            }
+            if !text(&self.fields, "name").is_some_and(valid_name) {
+                return Err(bad(
+                    "a ticket type's name must be 1 to 80 characters on one line",
+                ));
+            }
+            if let Some(icon) = text(&self.fields, "icon").filter(|icon| !icon.is_empty()) {
+                crate::TicketTagGlyph::new(icon).map_err(|error| bad(error.to_string()))?;
+            }
+            if self.fields.keys().any(|field| {
+                (matches!(field.as_str(), "about" | "description" | "instructions")
+                    || field.starts_with("says_"))
+                    && text(&self.fields, field).is_some_and(|value| value.len() > 64 * 1024)
+            }) {
+                return Err(bad("ticket type text must be at most 64 KiB"));
+            }
+            if self.fields.iter().any(|(field, value)| {
+                field.starts_with("in_")
+                    && !matches!(value, SyncValue::Text(target) if target == "own" || is_guid(target))
+            }) {
+                return Err(bad("a ticket type's Project override must name a Workflow or say 'own'"));
+            }
+            if crate::ordered_names::read_position(text(&self.fields, "position")).is_none() {
+                return Err(bad("field 'position' must be a whole number"));
+            }
+        }
         if self.kind == SyncKind::ProjectField && project_field_overrides(&self.fields) {
             if workspace_field(&self.fields) {
                 return Err(bad(
@@ -2619,6 +3110,15 @@ impl SyncRecord {
             && self.fields.contains_key("project")
         {
             return Err(bad("a Workspace status cannot also name a Project"));
+        }
+        if self.kind == SyncKind::ProjectStatus
+            && self.fields.contains_key("workflow")
+            && (workspace_status_fence(self.kind, &self.fields)
+                || self.fields.contains_key("project"))
+        {
+            return Err(bad(
+                "a Workflow-owned status cannot also name a Project or the Workspace",
+            ));
         }
         if self.kind == SyncKind::WorkspaceInstructions && self.id != instructions::SETTINGS_ID {
             return Err(bad(
@@ -3225,7 +3725,7 @@ const TICKET_CURRENT_SQL: &str = "SELECT t.reference, t.title, t.status, t.body,
     i.provider, i.external_id, i.locator, i.display, i.url, i.origin, i.linked_at, \
     o.authority, o.changed_at, \
     s.state_category, s.state_name, s.external_updated_at, \
-    i.partition, i.provider_name, i.provider_icon_svg \
+    i.partition, i.provider_name, i.provider_icon_svg, t.chosen_type \
     FROM tickets t \
     LEFT JOIN ticket_parents tp ON tp.child_id = t.id \
     LEFT JOIN duplicate_tickets dt ON dt.source_id = t.id \
@@ -3263,6 +3763,7 @@ const TICKET_CURRENT_NAMES: &[&str] = &[
     "source_partition",
     "source_provider_name",
     "source_provider_icon_svg",
+    TICKET_TYPE,
 ];
 
 const TICKET_LEGACY_SQL: &str = "SELECT t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
@@ -3314,6 +3815,9 @@ fn read_record_inner(
     id: &str,
     current: bool,
 ) -> Result<Option<SyncRecord>, Error> {
+    if kind == SyncKind::ProjectStatus && id == statuses::NEEDS_INFO_STATUS_ID {
+        return Ok(None);
+    }
     let mut fields = if kind == SyncKind::Ticket {
         let (sql, names) = if current {
             (TICKET_CURRENT_SQL, TICKET_CURRENT_NAMES)
@@ -3341,18 +3845,22 @@ fn read_record_inner(
                         CASE workflow_guide_mode
                              WHEN 'guide' THEN workflow_guide_id
                              WHEN 'none' THEN COALESCE('trashed ' || trashed_workflow_guide_id, 'none')
-                        END, status_source
+                        END, status_source, typed_tickets
                  FROM projects WHERE id = ?1",
-                &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE],
+                &["name", "archived", PROJECT_GUIDE_FIELD, PROJECT_STATUS_SOURCE, "typed_tickets"],
+            ),
+            SyncKind::PlanReview => (
+                "SELECT plan_id, created_at, body FROM plan_review_facts WHERE id = ?1",
+                &["plan", "created_at", "fact"],
             ),
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
                         channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
-                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor FROM record_origins WHERE id = ?1",
+                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor, workflow_outcome, agent_id FROM record_origins WHERE id = ?1",
                 &[
                     "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                     "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor",
+                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor", "outcome", "agent",
                 ],
             ),
             SyncKind::Document => (
@@ -3389,7 +3897,12 @@ fn read_record_inner(
                 &["name", "body", "archived", "spec"],
             ),
             SyncKind::ProjectStatus => (
-                "SELECT NULLIF(project_id, ''), name, kind, color, CAST(position AS TEXT), is_default, trashed, CASE WHEN project_id IS NULL THEN 1 END FROM project_statuses WHERE id = ?1",
+                "SELECT CASE WHEN w.id IS NULL THEN NULLIF(s.project_id, '') END, s.name,
+                        s.kind, s.color, CAST(s.position AS TEXT), s.is_default, s.trashed,
+                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start, NULLIF(step.says, ''),
+                        NULLIF(step.about, '')
+                   FROM project_statuses s LEFT JOIN workflows w ON w.id = s.project_id
+                   LEFT JOIN workflow_steps step ON step.status_id = s.id WHERE s.id = ?1",
                 &[
                     "project",
                     "name",
@@ -3399,7 +3912,24 @@ fn read_record_inner(
                     "default",
                     "trashed",
                     WORKSPACE_STATUS_OWNER,
+                    "workflow",
+                    "start",
+                    "says",
+                    "about",
                 ],
+            ),
+            SyncKind::Workflow => (
+                "SELECT name, NULLIF(about, ''), project_id, copy_of,
+                        CAST(NULLIF(position, 0) AS TEXT), trashed FROM workflows WHERE id = ?1",
+                &["name", "about", "project", "copy_of", "position", "trashed"],
+            ),
+            SyncKind::TicketType => (
+                "SELECT key, name, NULLIF(about, ''), NULLIF(icon, ''), color,
+                        CAST(position AS TEXT), NULLIF(description, ''), agent_id,
+                        NULLIF(instructions, ''), trashed, workflow_id
+                 FROM ticket_types WHERE id = ?1",
+                &["key", "name", "about", "icon", "color", "position", "description", "agent",
+                  "instructions", "trashed", "workflow"],
             ),
             SyncKind::TicketField => (
                 "SELECT name, type, CASE WHEN promotion_fence = 1 THEN 1 END FROM ticket_fields WHERE id = ?1",
@@ -3502,6 +4032,60 @@ fn read_record_inner(
     }
     // The columns stored as JSON are written for a reader.
     match kind {
+        SyncKind::ProjectStatus => {
+            crate::workflows::outcomes::export_fields(c, id, &mut fields)?;
+            let who: Option<String> = c
+                .query_row(
+                    "SELECT who FROM workflow_steps WHERE status_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if let Some(who) = who {
+                let owner = serde_json::from_str(&who)?;
+                let wire = crate::workflows::definitions::owner_to_wire(&owner)?;
+                fields.insert("who".into(), SyncValue::Text(wire));
+            }
+            let always_asks: bool = c.query_row(
+                "SELECT COALESCE((SELECT always_asks FROM workflow_steps WHERE status_id = ?1), 0)",
+                [id],
+                |row| row.get(0),
+            )?;
+            if always_asks {
+                fields.insert("always_asks".into(), SyncValue::Flag(true));
+            }
+        }
+        SyncKind::Ticket if current => {
+            if let Some(tag) = crate::workflows::tag_conversion::raw_tag(c, id)? {
+                let mut tags = set(&fields, "tags");
+                tags.insert(tag);
+                fields.insert("tags".into(), SyncValue::Set(tags));
+            }
+        }
+        SyncKind::TicketType => {
+            let (tags, projects, says): (String, String, String) = c
+                .prepare_cached(
+                    "SELECT took_tags, projects, project_instructions
+                     FROM ticket_types WHERE id = ?1",
+                )?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            let tags: BTreeSet<String> = serde_json::from_str(&tags)?;
+            if !tags.is_empty() {
+                fields.insert("took_tags".into(), SyncValue::Set(tags));
+            }
+            let overrides: BTreeMap<String, String> = serde_json::from_str(&projects)?;
+            fields.extend(
+                overrides
+                    .into_iter()
+                    .map(|(project, target)| (format!("in_{project}"), SyncValue::Text(target))),
+            );
+            let says: BTreeMap<String, String> = serde_json::from_str(&says)?;
+            fields.extend(
+                says.into_iter()
+                    .map(|(project, words)| (format!("says_{project}"), SyncValue::Text(words))),
+            );
+        }
         SyncKind::ProjectField => {
             let stored: String = c
                 .prepare_cached("SELECT types FROM project_fields WHERE id = ?1")?
@@ -3538,7 +4122,7 @@ fn read_record_inner(
         SyncKind::Board => stored_set(&mut fields, "groups")?,
         SyncKind::Note => stored_set(&mut fields, "connects")?,
         SyncKind::Project
-        | SyncKind::ProjectStatus
+        | SyncKind::Workflow
         | SyncKind::Document
         | SyncKind::WorkspaceInstructions
         | SyncKind::Plan
@@ -3553,6 +4137,7 @@ fn read_record_inner(
         | SyncKind::TodayTodo
         | SyncKind::TodayTick
         | SyncKind::ReviewDecision
+        | SyncKind::PlanReview
         | SyncKind::Ticket => {}
     }
     let mut parts = Vec::new();
@@ -4049,6 +4634,14 @@ impl Apply<'_> {
                     text(fields, "color")
                 ])?;
             }
+            SyncKind::Workflow => {
+                c.prepare_cached("INSERT INTO workflows (id, name) VALUES (?1, ?2)")?
+                    .execute(params![id, text(fields, "name")])?;
+            }
+            SyncKind::TicketType => {
+                c.prepare_cached("INSERT INTO ticket_types (id, key, name) VALUES (?1, ?2, ?3)")?
+                    .execute(params![id, text(fields, "key"), text(fields, "name")])?;
+            }
             SyncKind::TicketField => {
                 c.prepare_cached("INSERT INTO ticket_fields (id, name, type) VALUES (?1, ?2, ?3)")?
                     .execute(params![id, text(fields, "name"), text(fields, "type")])?;
@@ -4095,7 +4688,8 @@ impl Apply<'_> {
             | SyncKind::RecordOrigin
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
-            | SyncKind::ReviewDecision => {
+            | SyncKind::ReviewDecision
+            | SyncKind::PlanReview => {
                 return Err(bad("this record kind must be applied as a whole"));
             }
         }
@@ -4116,30 +4710,47 @@ impl Apply<'_> {
     /// one arriving change is one event. A status the ticket cannot show, because it
     /// has not arrived or no longer fits, waits, and the ticket shows the one it
     /// would take on a move there.
-    fn write_status(&mut self, created: bool) -> Result<(), Error> {
+    fn write_status(&mut self, created: bool, legacy: Option<(&str, &str)>) -> Result<(), Error> {
         let (c, record) = (self.c, self.record);
         let (id, fields) = (record.id.as_str(), &record.fields);
-        let (old_project, old_kind, old_status): (Option<String>, String, Option<String>) = c
-            .prepare_cached(
-                "SELECT project_id, status, project_status_id FROM tickets WHERE id = ?1",
-            )?
-            .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let (old_project, old_kind, old_status, old_type, old_tag): (
+            Option<String>, String, Option<String>, Option<String>, Option<String>
+        ) = c.prepare_cached(
+            "SELECT project_id, status, project_status_id, chosen_type, type_tag FROM tickets WHERE id = ?1",
+        )?.query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)))?;
+        let chosen_type = text(fields, TICKET_TYPE);
+        let chosen_live = if let Some(chosen) = chosen_type {
+            c.prepare_cached("SELECT id FROM ticket_types WHERE id = ?1 AND trashed = 0")?
+                .query_row([chosen], |row| row.get::<_, String>(0))
+                .optional()?
+        } else {
+            None
+        };
+        let type_id = chosen_live.as_deref().or(legacy.map(|(_, id)| id));
+        let tag = legacy.map(|(tag, _)| tag);
         let project = self
             .target("project", "projects")?
             .unwrap_or_else(|| old_project.clone());
         let new_kind = text(fields, "status").unwrap_or(&old_kind);
         let kind: Status = new_kind.parse()?;
         let status = match text(fields, PROJECT_STATUS) {
-            Some(wanted) if statuses::belongs(c, wanted, project.as_deref(), kind)? => {
+            Some(wanted)
+                if statuses::belongs_for_type(c, wanted, project.as_deref(), type_id, kind)? =>
+            {
                 Some(wanted.to_owned())
             }
             Some(wanted) => {
                 self.wait(PROJECT_STATUS);
-                statuses::carried(c, Some(wanted), project.as_deref(), kind)?
+                statuses::carried_for_type(c, Some(wanted), project.as_deref(), type_id, kind)?
             }
             None => None,
         };
-        if old_project == project && old_kind == new_kind && old_status == status {
+        if old_project == project
+            && old_kind == new_kind
+            && old_status == status
+            && old_type.as_deref() == chosen_type
+            && old_tag.as_deref() == tag
+        {
             return if kind == Status::Done && self.status_origin.is_some() {
                 crate::today::reconcile_today_ticket(c, id)
             } else {
@@ -4150,11 +4761,37 @@ impl Apply<'_> {
         if old_kind != new_kind {
             crate::dispatch::before_ticket_change(c, id)?;
         }
-        c.prepare_cached(
-            "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4 WHERE id = ?1",
-        )?
-        .execute(params![id, project, new_kind, status])?;
-        if old_kind != new_kind && (!created || self.status_origin.is_some()) {
+        let apply = || {
+            c.prepare_cached(
+                "UPDATE tickets SET project_id = ?2, status = ?3, project_status_id = ?4,
+                                    chosen_type = ?5, type_id = ?6, type_tag = ?7 WHERE id = ?1",
+            )?
+            .execute(params![
+                id,
+                project,
+                new_kind,
+                status,
+                chosen_type,
+                type_id,
+                tag
+            ])?;
+            Ok(())
+        };
+        if old_type.as_deref() == chosen_type
+            && old_project == project
+            && old_kind == new_kind
+            && old_tag.as_deref() != tag
+        {
+            crate::workflows::tag_conversion::quietly(c, apply)?;
+        } else {
+            apply()?;
+        }
+        if old_type.as_deref() != chosen_type {
+            crate::workflows::record_type_change(c, id, old_type.as_deref(), chosen_type, None)?;
+        }
+        if (old_kind != new_kind || old_status != status && self.status_origin.is_some())
+            && (!created || self.status_origin.is_some())
+        {
             // A review decision on this device is tied to one status history row.
             history::insert_sync_snapshot(c, id, &old_kind, new_kind, self.status_origin)?;
             let now = statuses::of_ticket(c, id)?.1;
@@ -4172,7 +4809,7 @@ impl Apply<'_> {
             let mut wanted = set(fields, field);
             if relation.target == "tags" {
                 for tag in &wanted {
-                    crate::tags::ensure_name(c, tag)?;
+                    ticket_tags::ensure_name(c, tag)?;
                 }
             } else {
                 for member in std::mem::take(&mut wanted) {
@@ -4194,6 +4831,12 @@ impl Apply<'_> {
             relation.replace(c, id, &wanted)?;
             if field == "blocked_by" {
                 self.write_edge_times()?;
+                // No status changed, yet a ticket that waits may now be free to go on.
+                c.execute(
+                    "INSERT INTO workspace_events (type, ticket_id, previous, current, actor)
+                     VALUES ('ticket.updated', ?1, '{}', '{}', 'workspace_sync')",
+                    [id],
+                )?;
             }
             return Ok(());
         }
@@ -4211,6 +4854,8 @@ impl Apply<'_> {
                 | SyncKind::Artifact
                 | SyncKind::Project
                 | SyncKind::ProjectStatus
+                | SyncKind::Workflow
+                | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField
@@ -4225,7 +4870,8 @@ impl Apply<'_> {
                 | SyncKind::Discussion
                 | SyncKind::TodayTodo
                 | SyncKind::TodayTick
-                | SyncKind::ReviewDecision => {}
+                | SyncKind::ReviewDecision
+                | SyncKind::PlanReview => {}
             }
         }
         match (record.kind, field) {
@@ -4233,6 +4879,47 @@ impl Apply<'_> {
             (SyncKind::Ticket, ASSIGNED_AGENT) => {
                 put(c, table, "assigned_agent_id", id, &value)?;
             }
+            (SyncKind::Workflow, "about") => put(c, table, field, id, &value.unwrap_or_default())?,
+            (SyncKind::Workflow, "project") => put(c, table, "project_id", id, &value)?,
+            (SyncKind::Workflow, "copy_of") => put(c, table, field, id, &value)?,
+            (SyncKind::TicketType, "key") => {
+                return Err(bad("a ticket type's key is fixed at creation"));
+            }
+            (SyncKind::TicketType, "about" | "icon" | "description" | "instructions") => {
+                put(c, table, field, id, &value.unwrap_or_default())?;
+            }
+            (SyncKind::TicketType, "color") => put(c, table, field, id, &value)?,
+            (SyncKind::TicketType, "agent") => put(c, table, "agent_id", id, &value)?,
+            (SyncKind::TicketType, field)
+                if field.starts_with("in_") || field.starts_with("says_") =>
+            {
+                let (column, project) = match field.strip_prefix("says_") {
+                    Some(project) => ("project_instructions", project),
+                    None => ("projects", &field[3..]),
+                };
+                let path = format!("$.\"{project}\"");
+                c.prepare_cached(&format!(
+                    "UPDATE ticket_types SET {column} = CASE WHEN ?3 IS NULL
+                        THEN json_remove({column}, ?2) ELSE json_set({column}, ?2, ?3) END
+                     WHERE id = ?1"
+                ))?
+                .execute(params![id, path, value])?;
+            }
+            (SyncKind::Project, "typed_tickets") => put(c, table, field, id, &value)?,
+            (SyncKind::TicketType, "workflow") => put(c, table, "workflow_id", id, &value)?,
+            (SyncKind::ProjectStatus, "start") => {
+                if let Some(SyncValue::Flag(start)) = fields.get("start") {
+                    c.prepare_cached(
+                        "INSERT INTO workflow_steps (status_id, start) VALUES (?1, ?2)
+                         ON CONFLICT (status_id) DO UPDATE SET start = excluded.start",
+                    )?
+                    .execute(params![id, start])?;
+                } else {
+                    c.prepare_cached("DELETE FROM workflow_steps WHERE status_id = ?1")?
+                        .execute([id])?;
+                }
+            }
+            (SyncKind::Workflow, "position") if value.is_none() => put(c, table, field, id, &0)?,
             // Nothing stores these yet, so each one waits, as a relationship to a
             // missing record does: sync keeps it and writes it back. The ticket
             // that stores an entry reads it in `read_record` and writes it here.
@@ -4258,7 +4945,11 @@ impl Apply<'_> {
             }
             (SyncKind::ProjectField, "field") => put(c, table, "field_id", id, &value)?,
             (
-                SyncKind::ProjectStatus | SyncKind::TicketFieldOption | SyncKind::ProjectField,
+                SyncKind::ProjectStatus
+                | SyncKind::Workflow
+                | SyncKind::TicketType
+                | SyncKind::TicketFieldOption
+                | SyncKind::ProjectField,
                 "position",
             ) => {
                 let position = crate::ordered_names::read_position(value)
@@ -4435,7 +5126,7 @@ impl Apply<'_> {
                 put(c, table, field, id, &value)?;
             }
             (SyncKind::Plan, "body") => put(c, table, "purpose", id, &value.unwrap_or(""))?,
-            (SyncKind::ProjectStatus, "project" | WORKSPACE_STATUS_OWNER) => {
+            (SyncKind::ProjectStatus, "project" | "workflow" | WORKSPACE_STATUS_OWNER) => {
                 put(c, table, "project_id", id, &status_owner(fields))?;
             }
             (SyncKind::ProjectStatus, "name") => {
@@ -4889,27 +5580,88 @@ impl Apply<'_> {
         let scope_applied =
             record.kind != SyncKind::Document || self.write_document_scope(&current.fields)?;
         let (schema, _) = shape(Block::Record(record.kind), LATEST_FILE_FORMAT);
-        // Field values are not in the schema: each has its own name.
+        // Per-field values and Project Workflow choices extend the fixed schema.
         let values: BTreeSet<&str> = current
             .fields
             .keys()
             .chain(record.fields.keys())
             .map(String::as_str)
-            .filter(|name| field_id(name).is_some())
+            .filter(|name| {
+                field_id(name).is_some()
+                    || project_workflow_field(Block::Record(record.kind), name).is_some()
+            })
             .collect();
-        const STATUS: [&str; 3] = ["status", PROJECT_STATUS, "project"];
+        const STATUS: [&str; 4] = ["status", PROJECT_STATUS, "project", TICKET_TYPE];
         let ticket = record.kind == SyncKind::Ticket;
+        let mut assignments = ticket_tags::collection(record.kind)
+            .map(|collection| {
+                ticket_tags::assignments_with_vocab(
+                    c,
+                    record,
+                    collection,
+                    &mut self.missing,
+                    self.vocab,
+                )
+            })
+            .transpose()?;
+        let legacy = if ticket && let Some(assignments) = assignments.as_mut() {
+            crate::workflows::tag_conversion::take_incoming_alias(c, assignments)?
+        } else {
+            None
+        };
         if ticket
-            && STATUS
+            && (STATUS
                 .iter()
                 .any(|name| present(&current.fields, name) != present(&record.fields, name))
+                || legacy.as_ref().map(|(tag, _)| tag)
+                    != crate::workflows::tag_conversion::raw_tag(c, &record.id)?.as_ref())
         {
-            self.write_status(created)?;
+            self.write_status(
+                created,
+                legacy.as_ref().map(|(tag, id)| (tag.as_str(), id.as_str())),
+            )?;
+        }
+        if record.kind == SyncKind::ProjectStatus
+            && current
+                .fields
+                .keys()
+                .chain(record.fields.keys())
+                .filter(|name| step_outcome_field(name))
+                .any(|name| current.fields.get(name) != record.fields.get(name))
+        {
+            crate::workflows::outcomes::apply_fields(c, &record.id, &record.fields)?;
+        }
+        if record.kind == SyncKind::ProjectStatus
+            && ["who", "says", "always_asks"]
+                .iter()
+                .any(|key| current.fields.get(*key) != record.fields.get(*key))
+        {
+            let who = text(&record.fields, "who")
+                .map(crate::workflows::definitions::owner_from_wire)
+                .transpose()?;
+            crate::workflows::definitions::store_owner_fields(
+                c,
+                &record.id,
+                who.as_ref(),
+                text(&record.fields, "says").unwrap_or_default(),
+                record.fields.get("always_asks") == Some(&SyncValue::Flag(true)),
+            )?;
+        }
+        if record.kind == SyncKind::ProjectStatus
+            && current.fields.get("about") != record.fields.get("about")
+        {
+            crate::workflows::step_about::store(
+                c,
+                &record.id,
+                text(&record.fields, "about").unwrap_or_default(),
+            )?;
         }
         let mut wrote_source = false;
         let mut wrote_duplicate = false;
         for name in schema.map(|field| field.0).chain(["body"]).chain(values) {
-            if ticket && STATUS.contains(&name) {
+            if (ticket && STATUS.contains(&name))
+                || (record.kind == SyncKind::TicketType && name == "took_tags")
+            {
                 continue;
             }
             if record.kind == SyncKind::Document
@@ -4948,19 +5700,11 @@ impl Apply<'_> {
                 self.write(name)?;
             }
         }
-        if let Some(collection) = ticket_tags::collection(record.kind) {
-            let assignments = ticket_tags::assignments_with_vocab(
-                c,
-                record,
-                collection,
-                &mut self.missing,
-                self.vocab,
-            )?;
-            if !(created && assignments.is_empty())
-                && let Some(tags) = relation(record.kind, "tags")
-            {
-                tags.replace(c, &record.id, &assignments)?;
-            }
+        if let Some(assignments) = assignments
+            && !(created && assignments.is_empty())
+            && let Some(tags) = relation(record.kind, "tags")
+        {
+            tags.replace(c, &record.id, &assignments)?;
         }
         if record.kind == SyncKind::Document
             && scope_applied
@@ -5032,6 +5776,23 @@ impl Apply<'_> {
                 .execute(params![part.id, text(&part.fields, "parent")])?;
             }
         }
+        if record.kind == SyncKind::TicketType {
+            let was_trashed = present(&current.fields, "trashed");
+            let trashed = present(&record.fields, "trashed");
+            let previous = set(&current.fields, "took_tags");
+            let current = set(&record.fields, "took_tags");
+            if previous != current {
+                c.prepare_cached("UPDATE ticket_types SET took_tags = ?2 WHERE id = ?1")?
+                    .execute(params![record.id, serde_json::to_string(&current)?])?;
+            }
+            if was_trashed != trashed || previous != current || created {
+                for tag in previous.union(&current) {
+                    crate::workflows::tag_conversion::refresh_tag(c, tag)?;
+                }
+                let live = record.fields.get("trashed") != Some(&SyncValue::Flag(true));
+                crate::workflows::refresh_effective_type(c, &record.id, live)?;
+            }
+        }
         if created {
             // Text that arrived earlier may link to this record; its links resolve now.
             match record.kind {
@@ -5049,6 +5810,8 @@ impl Apply<'_> {
                 | SyncKind::Board
                 | SyncKind::Note
                 | SyncKind::ProjectStatus
+                | SyncKind::Workflow
+                | SyncKind::TicketType
                 | SyncKind::TicketField
                 | SyncKind::TicketFieldOption
                 | SyncKind::ProjectField
@@ -5064,13 +5827,17 @@ impl Apply<'_> {
                 | SyncKind::Discussion
                 | SyncKind::TodayTodo
                 | SyncKind::TodayTick
-                | SyncKind::ReviewDecision => {}
+                | SyncKind::ReviewDecision
+                | SyncKind::PlanReview => {}
             }
         }
         if !self.defer_automation_check
             && matches!(
                 record.kind,
-                SyncKind::AutomationAgent | SyncKind::Automation | SyncKind::ProjectStatus
+                SyncKind::AutomationAgent
+                    | SyncKind::Automation
+                    | SyncKind::ProjectStatus
+                    | SyncKind::TicketType
             )
         {
             crate::automations::switch_off_unfinished(c)?;
@@ -5246,6 +6013,8 @@ impl Workspace {
             SyncKind::Ticket
             | SyncKind::Board
             | SyncKind::ProjectStatus
+            | SyncKind::Workflow
+            | SyncKind::TicketType
             | SyncKind::TicketTagLayout
             | SyncKind::TicketTagAppearance
             | SyncKind::AttachmentTags
@@ -5256,7 +6025,8 @@ impl Workspace {
             | SyncKind::RecordOrigin
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
-            | SyncKind::ReviewDecision => Error::NotFound(id.to_owned()),
+            | SyncKind::ReviewDecision
+            | SyncKind::PlanReview => Error::NotFound(id.to_owned()),
             SyncKind::AutomationAgent => Error::AutomationAgentNotFound(id.to_owned()),
             SyncKind::AgentMemory => Error::AgentMemoryNotFound(id.to_owned()),
             SyncKind::Automation => Error::AutomationNotFound(id.to_owned()),
@@ -5391,7 +6161,7 @@ impl Workspace {
                 };
                 // A Project status whose definition has not arrived could still be shared.
                 if linked_ticket && status.is_none_or(|(_, owner)| owner.is_none()) {
-                    ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+                    ticket_format = ticket_format.max(Some(FILE_FORMAT_WITH_WORKSPACE_STATUS));
                 }
                 if let Some((status, _)) = status {
                     labels.insert(id.to_owned(), status.clone());
@@ -5417,7 +6187,7 @@ impl Workspace {
                     .unwrap_or(false),
             };
             if workspace_or_built_in {
-                ticket_format = Some(FILE_FORMAT_WITH_WORKSPACE_STATUS);
+                ticket_format = ticket_format.max(Some(FILE_FORMAT_WITH_WORKSPACE_STATUS));
             }
         }
         let custom_fields: Vec<(&str, &SyncValue)> = record
@@ -5512,20 +6282,41 @@ impl Workspace {
         record: &SyncRecord,
         ctx: ApplyContext<'_>,
     ) -> Result<Vec<MissingTarget>, Error> {
+        if record.kind == SyncKind::ProjectStatus && record.id == statuses::NEEDS_INFO_STATUS_ID {
+            return Err(bad("Needs info is a shared status and cannot be edited"));
+        }
         record.validate()?;
         record.validate_agent_command_policy()?;
+        let projected = record.without_unstored_workflow_entries();
+        let record = projected.as_ref();
         if record.holds_names() {
             return Err(bad(
                 "a ticket's record names something in place of its id; sync looks names up",
             ));
         }
         crate::write_scope::run(&self.connection, |transaction| {
+            if let Some(dependency) = missing_setup_definition(transaction, record)? {
+                return Ok(vec![MissingTarget {
+                    field: dependency.field().into(),
+                    id: dependency.id,
+                }]);
+            }
             if crate::today::sync::owns(record.kind) {
                 crate::today::sync::apply(transaction, record)?;
                 return Ok(Vec::new());
             }
             if record.kind == SyncKind::RecordOrigin {
                 provenance::apply_sync_record(transaction, record)?;
+                return Ok(Vec::new());
+            }
+            if record.kind == SyncKind::PlanReview {
+                crate::plan_reviews::apply_synced(
+                    transaction,
+                    &record.id,
+                    text(&record.fields, "plan").unwrap_or_default(),
+                    text(&record.fields, "created_at").unwrap_or_default(),
+                    text(&record.fields, "fact").unwrap_or_default(),
+                )?;
                 return Ok(Vec::new());
             }
             if record.kind == SyncKind::AgentMemory {
@@ -5757,6 +6548,75 @@ mod tests {
 
     const ID: &str = "0f3a7c2e-1b0d-4c5e-8f21-6a9b4d2c7e10";
 
+    #[test]
+    fn named_workflow_has_its_own_format_25_file() {
+        let input = format!(
+            "---\nkind: workflow\nformat: 25\nid: \"{ID}\"\nname: \"Bug Fixing\"\nabout: \"Triage and fix bugs\"\nposition: \"4\"\n---\n"
+        );
+        let record = SyncRecord::parse(&input).unwrap();
+        assert_eq!(record.path(), format!("workflows/{ID}.md"));
+        assert_eq!(SyncRecord::parse(&record.to_markdown()).unwrap(), record);
+        assert!(SyncRecord::parse(&input.replace("format: 25", "format: 24")).is_err());
+    }
+
+    #[test]
+    fn project_workflow_overrides_are_format_25_wire_fields() {
+        let workflow = "6fe8dbcc-c59f-494e-b040-8036c478699d";
+        let type_id = crate::ticket_tag_groups::id_for_name("bug");
+        let override_key = format!("in_{ID}");
+        for (input, field, value) in [
+            (
+                format!(
+                    "---\nkind: project\nformat: 25\nid: {ID}\nname: Studio\nstatus_source: built_in\ntyped_tickets: types\n---\n"
+                ),
+                "typed_tickets",
+                "types",
+            ),
+            (
+                format!(
+                    "---\nkind: ticket_type\nformat: 25\nid: {type_id}\nkey: bug\nname: Bug\ncolor: red\nposition: \"1\"\ntook_tags: [bug]\n{override_key}: {workflow}\n---\n"
+                ),
+                override_key.as_str(),
+                workflow,
+            ),
+        ] {
+            let record = SyncRecord::parse(&input).unwrap();
+            assert_eq!(record.fields[field], SyncValue::Text(value.into()));
+            let written = record.to_markdown();
+            assert!(written.contains("\nformat: 25\n"), "{written}");
+            assert!(
+                written.contains(&format!("\n{field}: \"{value}\"\n")),
+                "{written}"
+            );
+            assert_eq!(SyncRecord::parse(&written).unwrap(), record);
+            assert!(SyncRecord::parse(&input.replace("format: 25", "format: 24")).is_err());
+        }
+    }
+
+    #[test]
+    fn a_workflow_step_requires_storage_support_even_when_the_reader_knows_format_25() {
+        let connection = Connection::open_in_memory().unwrap();
+        let owner = "6fe8dbcc-c59f-494e-b040-8036c478699d";
+        let input = format!(
+            "---\nkind: project_status\nformat: 25\nid: {ID}\nworkflow: {owner}\nname: Triage\nstatus_kind: Todo\ncolor: neutral\n---\n"
+        );
+        let record = SyncRecord::parse(&input).unwrap();
+        assert!(matches!(
+            missing_setup_definition(&connection, &record),
+            Err(Error::SyncFileFromNewer(_))
+        ));
+        connection
+            .execute("CREATE TABLE workflows (id TEXT PRIMARY KEY)", [])
+            .unwrap();
+        assert_eq!(
+            missing_setup_definition(&connection, &record).unwrap(),
+            Some(SetupDependency {
+                kind: SetupDependencyKind::Workflow,
+                id: owner.into()
+            })
+        );
+    }
+
     fn ticket_file(format: i64, header: &str) -> String {
         format!(
             "---\nkind: ticket\nformat: {format}\nid: \"{ID}\"\nref: \"T-KQ43\"\ntitle: \"Film\"\nstatus: \"In progress\"\n{header}---\n\n"
@@ -5987,9 +6847,22 @@ review_decision: dismissed changed_at deferred_until
             "chat_model advisers",
             "chat_model advisers connector_requests",
         );
+        let format_25 = format_24
+            .replace(
+                "project_status: project name status_kind color position default trashed workspace\n",
+                "workflow: name about project copy_of position trashed\nproject_status: project name status_kind color position default trashed workspace workflow start\nticket_type: key name about icon color position description agent instructions trashed took_tags workflow\n",
+            )
+            .replace(
+                "source_provider_icon_svg group_values\n",
+                "source_provider_icon_svg group_values type\n",
+            )
+            .replace(
+                "plan: name archived spec documents attachments\n",
+                "plan: name archived spec documents attachments\nplan_review: plan created_at fact\n",
+            );
         assert_ne!(format_21, format_20);
         assert_ne!(format_24, format_23);
-        assert_eq!(LATEST_FILE_FORMAT, 24);
+        assert_eq!(LATEST_FILE_FORMAT, 25);
         for (format, expected) in [
             (1, FORMAT_1),
             (2, FORMAT_1),
@@ -6015,6 +6888,7 @@ review_decision: dismissed changed_at deferred_until
             (22, format_21.as_str()),
             (23, format_23.as_str()),
             (24, format_24.as_str()),
+            (25, format_25.as_str()),
         ] {
             let parts = [
                 SyncPartKind::Activity,
@@ -6033,6 +6907,12 @@ review_decision: dismissed changed_at deferred_until
                 .filter(|kind| *kind != SyncKind::WorkspaceInstructions || format >= 6)
                 .filter(|kind| *kind != SyncKind::AgentMemory || format >= 14)
                 .filter(|kind| *kind != SyncKind::Discussion || format >= 16)
+                .filter(|kind| {
+                    !matches!(
+                        kind,
+                        SyncKind::TicketType | SyncKind::Workflow | SyncKind::PlanReview
+                    ) || format >= FILE_FORMAT_WITH_WORKFLOWS
+                })
                 .filter(|kind| *kind != SyncKind::Artifact || format >= FILE_FORMAT_WITH_ARTIFACTS)
                 .filter(|kind| {
                     !matches!(

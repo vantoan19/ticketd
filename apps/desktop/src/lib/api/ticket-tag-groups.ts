@@ -43,6 +43,7 @@ const tagSchema = g.object({
   color: colorSchema.default("neutral"),
   description: g.string().nullable().default(null),
   icon: iconSchema.nullable().default(null),
+  converted_to_type: g.boolean().optional(),
   usage_count: g.number().int().nonnegative().default(0),
   document_usage_count: g.number().int().nonnegative().default(0),
   file_usage_count: g.number().int().nonnegative().default(0),
@@ -89,6 +90,19 @@ export function tagVocabularyForCollection(
         : { ...tag, group_id: null },
     ),
   };
+}
+
+/** Ticket pickers use types for these names, while saved filters can still read the tags. */
+export function isConvertedTicketTag(
+  vocabulary: TicketTagVocabulary | undefined,
+  tag: string,
+) {
+  const name = tag.trim().toLowerCase();
+  return (
+    vocabulary?.tags.some(
+      (item) => item.converted_to_type && item.name === name,
+    ) ?? false
+  );
 }
 
 export const ticketTagGroupsClient = {

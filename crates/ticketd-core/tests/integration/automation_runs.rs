@@ -2053,7 +2053,7 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
     for scope in &scopes {
         let full = match scope {
             AutomationRunScope::All => workspace.all_automation_runs(),
-            AutomationRunScope::Active => unreachable!(),
+            AutomationRunScope::Active | AutomationRunScope::Step(_) => unreachable!(),
             AutomationRunScope::Automation(id) => workspace.automation_runs(id),
             AutomationRunScope::Ticket(reference) => workspace.ticket_automation_runs(reference),
         }
@@ -2090,4 +2090,244 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
             chat_ids,
         }
     );
+}
+
+#[test]
+fn workflow_step_and_plan_runs_use_the_shared_line_lists_and_inbox() {
+    let (dir, mut workspace) = workspace();
+    let ticket = workspace.create_ticket("Workflow ticket").unwrap();
+    let plan = workspace.create_plan("January release").unwrap();
+    let definition = AutomationDefinition {
+        name: "Check the work".into(),
+        trigger: None,
+        conditions: Vec::new(),
+        steps: Vec::new(),
+    };
+    // Saved runs from the Workflow step and Plan producers.
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    database
+        .execute(
+            "INSERT INTO automation_runs
+             (id, step_id, owner_name, event_id, event, ticket_id, definition, status)
+             VALUES ('step-run', 'checking', 'Checking', 1, 'null', ?1, ?2, 'queued')",
+            rusqlite::params![ticket.id, serde_json::to_string(&definition).unwrap()],
+        )
+        .unwrap();
+    database
+        .execute(
+            "INSERT INTO automation_runs
+             (id, plan_id, event_id, event, definition, status, not_before)
+             VALUES ('plan-run', ?1, 0, 'null', ?2, 'queued', '2099-01-01T00:00:00.000Z')",
+            rusqlite::params![plan.id, serde_json::to_string(&definition).unwrap()],
+        )
+        .unwrap();
+    assert!(
+        database
+            .execute(
+                "UPDATE automation_runs SET step_id = 'checking' WHERE id = 'plan-run'",
+                []
+            )
+            .is_err()
+    );
+    for scope in [
+        AutomationRunScope::All,
+        AutomationRunScope::Active,
+        AutomationRunScope::Ticket(ticket.reference.clone()),
+    ] {
+        let listed = workspace.automation_run_summaries(&scope, 10, 0).unwrap();
+        let step = listed.iter().find(|row| row.id == "step-run").unwrap();
+        assert_eq!(step.automation_name, "Checking");
+        if matches!(scope, AutomationRunScope::All | AutomationRunScope::Active) {
+            let plan = listed.iter().find(|row| row.id == "plan-run").unwrap();
+            assert_eq!(plan.automation_name, "January release");
+        }
+    }
+    assert_eq!(workspace.all_automation_runs().unwrap().len(), 2);
+    assert_eq!(
+        workspace.ticket_automation_runs(&ticket.reference).unwrap()[0].id,
+        "step-run"
+    );
+    assert_eq!(
+        workspace.start_automation_runs(1).unwrap()[0].id,
+        "step-run"
+    );
+    assert_eq!(workspace.running_automation_runs().unwrap().runs, 1);
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        workspace.automation_run("step-run").unwrap().status,
+        AutomationRunStatus::NeedsAttention
+    );
+    assert_eq!(needing_you(&workspace), 1);
+    assert!(
+        workspace
+            .inbox(10, 0)
+            .unwrap()
+            .iter()
+            .any(|entry| { entry.from_value == "step-run" && entry.run_needs_you })
+    );
+    assert!(workspace.start_automation_runs(2).unwrap().is_empty());
+    database
+        .execute(
+            "UPDATE automation_runs SET not_before = NULL WHERE id = 'plan-run'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        workspace.start_automation_runs(1).unwrap()[0].id,
+        "plan-run"
+    );
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        1
+    );
+    assert!(workspace.inbox(10, 0).unwrap().iter().any(|entry| {
+        entry.from_value == "plan-run" && entry.run_needs_you && entry.title == "January release"
+    }));
+    assert_eq!(
+        workspace.automation_run_owner("step-run").unwrap(),
+        ticketd_core::AutomationRunOwner::Step("checking".into())
+    );
+    assert_eq!(
+        workspace.automation_run_owner("plan-run").unwrap(),
+        ticketd_core::AutomationRunOwner::Plan(plan.id)
+    );
+}
+
+#[test]
+fn a_runs_numbered_prompts_replay_without_authorizing_an_ordinary_submission() {
+    let (dir, mut workspace) = workspace();
+    triage(&mut workspace);
+    let (run, chat) = on_agent_step(&mut workspace);
+    let reserved = format!("{}:1", run.id);
+    assert!(matches!(
+        workspace.save_chat_input(Some(&reserved), &chat, "Person's message"),
+        Err(Error::RequestConflict(id)) if id == reserved
+    ));
+
+    let first = workspace
+        .save_run_chat_prompt(&chat, &run.id, 1, "Start")
+        .unwrap();
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER fail_prompt_save BEFORE INSERT ON chat_messages
+         BEGIN SELECT RAISE(ABORT, 'prompt save interrupted'); END;",
+        )
+        .unwrap();
+    assert!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+            .is_err()
+    );
+    assert_eq!(workspace.chat_queue(&chat).unwrap().len(), 1);
+    database
+        .execute_batch("DROP TRIGGER fail_prompt_save")
+        .unwrap();
+    let second = workspace
+        .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 2, "Report")
+            .unwrap()
+            .id,
+        second.id
+    );
+    assert_eq!(workspace.chat_queue(&chat).unwrap().len(), 2);
+    assert_eq!(
+        workspace
+            .save_run_chat_prompt(&chat, &run.id, 1, "Start")
+            .unwrap()
+            .id,
+        first.id
+    );
+    assert!(matches!(
+        workspace.save_run_chat_prompt(&chat, &run.id, 1, "Change the start"),
+        Err(Error::RequestConflict(id)) if id == reserved
+    ));
+    assert!(
+        workspace
+            .try_record_chat_queue_submission(
+                &chat,
+                &second.id,
+                "ordinary",
+                ticketd_core::ChatSubmissionIntent::NewTurn,
+            )
+            .is_err()
+    );
+    let initial = workspace
+        .record_automation_chat_submission(&chat, &run.id, &first.id, "first-attempt")
+        .unwrap();
+    assert!(initial.is_some());
+    assert_eq!(
+        workspace
+            .record_automation_chat_submission(&chat, &run.id, &first.id, "first-attempt")
+            .unwrap(),
+        initial
+    );
+    assert!(
+        workspace
+            .record_automation_chat_submission(&chat, &run.id, &first.id, "duplicate")
+            .is_err()
+    );
+    workspace
+        .take_over_automation_run(&chat, false)
+        .unwrap()
+        .unwrap();
+    assert!(workspace.chat_queue(&chat).unwrap().is_empty());
+}
+
+#[test]
+fn ended_workflow_step_runs_give_back_their_chats() {
+    let (dir, mut workspace) = workspace();
+    let automation = triage(&mut workspace);
+    let database = rusqlite::Connection::open(dir.path().join("runs.sqlite3")).unwrap();
+    let mut chats = Vec::new();
+    for (event_id, run_id) in ["finished", "abandoned", "also-abandoned"]
+        .into_iter()
+        .enumerate()
+    {
+        let ticket = workspace.create_ticket(run_id).unwrap();
+        database
+            .execute(
+                "INSERT INTO automation_runs (id, step_id, event_id, event, ticket_id, definition, status)
+                 VALUES (?1, 'checking', ?2, 'null', ?3, ?4, 'queued')",
+                rusqlite::params![run_id, event_id, ticket.id, serde_json::to_string(&automation.definition).unwrap()],
+            )
+            .unwrap();
+        assert_eq!(workspace.start_automation_runs(3).unwrap()[0].id, run_id);
+        let RunAction::RunAgent(step) = workspace.advance_automation_run(run_id, None).unwrap()
+        else {
+            panic!("the run begins with its agent");
+        };
+        workspace
+            .save_run_chat_prompt(&step.chat_id, run_id, 1, "Still queued")
+            .unwrap();
+        assert!(!listed_chats(&workspace).contains(&step.chat_id));
+        chats.push((run_id, step.chat_id));
+    }
+
+    workspace.stop_automation_run("finished").unwrap();
+    assert_eq!(
+        workspace
+            .end_running_automation_runs(&[], "Interrupted")
+            .unwrap(),
+        2
+    );
+
+    for (run_id, chat_id) in chats {
+        assert!(listed_chats(&workspace).contains(&chat_id));
+        assert!(workspace.chat_queue(&chat_id).unwrap().is_empty());
+        let step = &workspace.automation_run(run_id).unwrap().steps[0];
+        assert_eq!(step.chat_id.as_deref(), Some(chat_id.as_str()));
+        assert!(!step.chat_owned);
+    }
 }

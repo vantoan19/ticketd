@@ -2090,12 +2090,24 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
 }
 
 /// Which Chats a list shows, as SQL over `chats`. A Chat owned by an Automation run is
-/// reached from its run, not from a list.
+/// reached from its run, not from a list. One of a Workflow step shows in the list.
 fn list_scope(filter: ChatListFilter) -> &'static str {
     match filter {
-        ChatListFilter::Active => "trashed = 0 AND archived = 0 AND automation_run_id IS NULL",
-        ChatListFilter::Archived => "trashed = 0 AND archived = 1 AND automation_run_id IS NULL",
-        ChatListFilter::Trashed => "trashed = 1 AND automation_run_id IS NULL",
+        ChatListFilter::Active => {
+            "trashed = 0 AND archived = 0 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
+        }
+        ChatListFilter::Archived => {
+            "trashed = 0 AND archived = 1 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
+        }
+        ChatListFilter::Trashed => {
+            "trashed = 1 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs
+                   UNION ALL SELECT run_id FROM plan_report_runs))"
+        }
     }
 }
 
@@ -3088,7 +3100,8 @@ fn require_ordinary_submission(
     if matches!(
         automation_prompt_receipt(connection, chat_id)?,
         Some(AutomationPromptReceipt::Marked(id)) if id == message_id
-    ) {
+    ) || numbered_prompt_owner(connection, chat_id, message_id)?.is_some()
+    {
         return Err(invalid(
             "only the owning Automation run can submit this Prompt",
         ));
@@ -3124,6 +3137,42 @@ fn automation_prompt_receipt(
             },
         )
         .optional()?)
+}
+
+/// A numbered Prompt keeps its run identity even after the Chat changes hands.
+fn numbered_prompt_owner(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<Option<String>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT json_extract(request, '$.run_id') FROM request_outcomes
+         WHERE json_extract(request, '$.input_source') = 'run_prompt'
+           AND json_extract(request, '$.chat_id') = ?1
+           AND json_extract(outcome, '$') = ?2",
+        )?
+        .query_row(params![chat_id, message_id], |row| row.get(0))
+        .optional()?)
+}
+
+fn reserved_prompt_request(connection: &Connection, id: &str) -> Result<bool, Error> {
+    let Some((owner, number)) = id.rsplit_once(':') else {
+        return Ok(false);
+    };
+    // The original reservation used a Chat ID, whereas a numbered Prompt uses a run ID.
+    let sql = if number == "first" {
+        "SELECT EXISTS(SELECT 1 FROM chats JOIN automation_runs
+          ON automation_runs.id = chats.automation_run_id
+          WHERE chats.id = ?1 AND automation_runs.status = 'running')"
+    } else if number.parse::<u32>().is_ok() {
+        "SELECT EXISTS(SELECT 1 FROM automation_runs WHERE id = ?1 AND status = 'running')"
+    } else {
+        return Ok(false);
+    };
+    Ok(connection
+        .prepare_cached(sql)?
+        .query_row([owner], |row| row.get(0))?)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -3248,6 +3297,7 @@ fn read_input_receipt(
         return Err(Error::RequestConflict(command_id.to_owned()));
     };
     let saved_source = fields.remove("input_source");
+    let saved_run = fields.remove("run_id");
     let links_ordered = fields.remove("links_ordered") == Some(Value::Bool(true));
     let split_links_receipt = !fields.contains_key("links");
     if !links_ordered {
@@ -3273,7 +3323,15 @@ fn read_input_receipt(
             crate::automation_runs::chat_owner(connection, chat_id)?.is_none()
         }
         // A historical receipt can recover ordinary input but cannot authorize a Prompt.
-        (None, InputSource::AutomationPrompt(_) | InputSource::PlanningPrompt(_)) => false,
+        (
+            None,
+            InputSource::AutomationPrompt(_)
+            | InputSource::RunPrompt(_)
+            | InputSource::PlanningPrompt(_),
+        ) => false,
+        (Some(saved), InputSource::RunPrompt(run_id)) => {
+            saved == "run_prompt" && saved_run.as_ref().and_then(Value::as_str) == Some(run_id)
+        }
         (None, InputSource::Person | InputSource::PlanningOpening(_)) => true,
         // A lost takeover reply can be retried through the now ordinary Chat.
         (Some(saved), InputSource::Person) if saved == "automation_reply" => {
@@ -3302,6 +3360,7 @@ enum InputSource<'a> {
     Person,
     AutomationReply,
     AutomationPrompt(&'a str),
+    RunPrompt(&'a str),
     PlanningPrompt(&'a str),
     /// The person's own words, which open a handover as a planning Turn.
     PlanningOpening(&'a str),
@@ -3313,6 +3372,7 @@ impl InputSource<'_> {
             Self::Person | Self::PlanningOpening(_) => "person",
             Self::AutomationReply => "automation_reply",
             Self::AutomationPrompt(_) => "automation_prompt",
+            Self::RunPrompt(_) => "run_prompt",
             Self::PlanningPrompt(_) => "planning_prompt",
         }
     }
@@ -4334,48 +4394,67 @@ fn set_aside_input(
 
 /// The marked receipt identifies the Prompt before its supervisor returns the save
 /// outcome. Late delivery evidence still takes precedence.
-pub(crate) fn set_aside_taken_over_prompt(
+pub(crate) fn set_aside_run_prompts(
     connection: &Connection,
     chat_id: &str,
+    run_id: &str,
+    notice: Option<&str>,
 ) -> Result<(), Error> {
-    let id = match automation_prompt_receipt(connection, chat_id)? {
-        Some(AutomationPromptReceipt::Marked(id)) => id,
-        Some(AutomationPromptReceipt::Unmarked(id)) => {
-            // The ID alone cannot distinguish the person's input from an old Prompt.
-            // Keep the row for review without automatically dispatching it on takeover.
-            if read_message(connection, &id)?.is_some_and(|message| message.queued) {
-                connection.execute("UPDATE chats SET queue_paused = 1 WHERE id = ?1", [chat_id])?;
-            }
-            return Ok(());
+    let mut ids = connection
+        .prepare_cached(
+            "SELECT json_extract(outcome, '$') FROM request_outcomes
+         WHERE json_extract(request, '$.input_source') = 'run_prompt'
+           AND json_extract(request, '$.chat_id') = ?1
+           AND json_extract(request, '$.run_id') = ?2",
+        )?
+        .query_map(params![chat_id, run_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    match automation_prompt_receipt(connection, chat_id)? {
+        Some(AutomationPromptReceipt::Marked(id)) => ids.push(id),
+        // The ID alone cannot distinguish the person's input from an old Prompt.
+        // Keep the row for review without automatically dispatching it on takeover.
+        Some(AutomationPromptReceipt::Unmarked(id))
+            if read_message(connection, &id)?.is_some_and(|message| message.queued) =>
+        {
+            connection.execute("UPDATE chats SET queue_paused = 1 WHERE id = ?1", [chat_id])?;
         }
-        None => return Ok(()),
-    };
-    let Some(message) = read_message(connection, &id)? else {
-        return Ok(());
-    };
-    match message.standing() {
-        ChatInputStanding::Delivered | ChatInputStanding::SetAside => return Ok(()),
-        ChatInputStanding::AwaitsDecision => {
-            decide(
-                connection,
-                chat_id,
-                &message,
-                ChatDeliveryDecision::Discarded,
-            )?;
-        }
-        ChatInputStanding::Queued => set_aside_input(connection, chat_id, &id, true)?,
-        ChatInputStanding::Sending => set_aside_input(connection, chat_id, &id, false)?,
+        Some(AutomationPromptReceipt::Unmarked(_)) | None => {}
     }
-    observe(
-        connection,
-        chat_id,
-        &ChatObservation::Notice {
-            notice_id: Uuid::new_v4().to_string(),
-            text: "You took this run over.".to_owned(),
-            from_harness: false,
-        },
-        None,
-    )?;
+    let mut settled = false;
+    for id in ids {
+        let Some(message) = read_message(connection, &id)? else {
+            continue;
+        };
+        match message.standing() {
+            ChatInputStanding::Delivered | ChatInputStanding::SetAside => continue,
+            ChatInputStanding::AwaitsDecision => {
+                decide(
+                    connection,
+                    chat_id,
+                    &message,
+                    ChatDeliveryDecision::Discarded,
+                )?;
+            }
+            ChatInputStanding::Queued => set_aside_input(connection, chat_id, &id, true)?,
+            ChatInputStanding::Sending => set_aside_input(connection, chat_id, &id, false)?,
+        }
+        settled = true;
+    }
+    if !settled {
+        return Ok(());
+    }
+    if let Some(text) = notice {
+        observe(
+            connection,
+            chat_id,
+            &ChatObservation::Notice {
+                notice_id: Uuid::new_v4().to_string(),
+                text: text.to_owned(),
+                from_harness: false,
+            },
+            None,
+        )?;
+    }
     trim(connection, chat_id)
 }
 
@@ -6333,6 +6412,28 @@ impl Workspace {
         .into_message()
     }
 
+    /// Save one numbered Prompt for the run. Retrying the same number and text
+    /// returns its existing message, and a different payload conflicts.
+    pub fn save_run_chat_prompt(
+        &mut self,
+        chat_id: &str,
+        run_id: &str,
+        number: u32,
+        text: &str,
+    ) -> Result<ChatMessage, Error> {
+        let command_id = format!("{run_id}:{number}");
+        self.save_input(
+            Some(&command_id),
+            chat_id,
+            text,
+            &[],
+            InputReplacement::default(),
+            InputSource::RunPrompt(run_id),
+        )?
+        .0
+        .into_message()
+    }
+
     /// Saves the opening of a handover in a planning Chat under the planning Turn it is.
     pub(crate) fn save_planning_opening(
         &mut self,
@@ -6475,7 +6576,7 @@ impl Workspace {
         let InputReplacement { replaces, links } = replacement;
         let command_id = request.as_ref().map(|(id, _)| *id);
         self.chat_write(|connection| {
-            if let InputSource::AutomationPrompt(run_id) = source
+            if let InputSource::AutomationPrompt(run_id) | InputSource::RunPrompt(run_id) = source
                 && !owns_running_chat(connection, chat_id, run_id)?
             {
                 return Err(invalid("the run no longer owns this Chat"));
@@ -6503,16 +6604,9 @@ impl Workspace {
             {
                 return Ok((receipt, None, false));
             }
-            if !matches!(source, InputSource::AutomationPrompt(_))
+            if !matches!(source, InputSource::AutomationPrompt(_) | InputSource::RunPrompt(_))
                 && let Some(command_id) = command_id
-                && let Some(prompt_chat_id) = command_id.strip_suffix(AUTOMATION_PROMPT_REQUEST_SUFFIX)
-                && connection.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM chats JOIN automation_runs
-                      ON automation_runs.id = chats.automation_run_id
-                      WHERE chats.id = ?1 AND automation_runs.status = 'running')",
-                    [prompt_chat_id],
-                    |row| row.get(0),
-                )?
+                && reserved_prompt_request(connection, command_id)?
             {
                 return Err(Error::RequestConflict(command_id.to_owned()));
             }
@@ -6550,7 +6644,7 @@ impl Workspace {
                 "INSERT INTO chat_messages (id, chat_id, position, role, text, complete, requires_link_context) VALUES (?1, ?2, ?3, 'user', ?4, 1, ?5)",
                 params![id, chat_id, kept.unwrap_or(position), text, requires_link_context],
             )?;
-            if !matches!(source, InputSource::AutomationPrompt(_)) {
+            if !matches!(source, InputSource::AutomationPrompt(_) | InputSource::RunPrompt(_)) {
                 clear_continue_at(connection, chat_id)?;
             }
             if !files.is_empty() {
@@ -6577,6 +6671,9 @@ impl Workspace {
             )?;
             if let Some((command_id, mut request)) = request {
                 request["input_source"] = json!(source.receipt_name());
+                if let InputSource::RunPrompt(run_id) = source {
+                    request["run_id"] = json!(run_id);
+                }
                 request["links_ordered"] = Value::Bool(true);
                 save_outcome(connection, command_id, &request.to_string(), &id)?;
             }
@@ -7054,11 +7151,17 @@ impl Workspace {
     ) -> Result<Option<ChatDispatchReceipt>, Error> {
         self.chat_write(|connection| {
             let from_queue = matches!(dispatch, ChatDispatch::Queued(_));
+            let mut numbered_prompt = false;
             if let ChatDispatch::Automation(owner) = dispatch {
                 if !unattended_owns(connection, chat_id, owner)? {
                     return Ok(None);
                 }
-                if unattended_prompt(connection, chat_id, owner)?.as_deref() != Some(message_id) {
+                numbered_prompt = numbered_prompt_owner(connection, chat_id, message_id)?
+                    .as_deref()
+                    == Some(owner);
+                if !numbered_prompt
+                    && unattended_prompt(connection, chat_id, owner)?.as_deref() != Some(message_id)
+                {
                     return Err(invalid("only the Automation Prompt can be submitted"));
                 }
             } else {
@@ -7096,6 +7199,9 @@ impl Workspace {
                 }
                 Some(_) => return Err(Error::RequestConflict(attempt_id.to_owned())),
                 None => {}
+            }
+            if numbered_prompt && !message.attempts.is_empty() {
+                return Err(Error::ChatSubmissionUnresolved(message_id.to_owned()));
             }
             // The handover's own message is the one thing the hold lets past, once.
             let opening = matches!(
@@ -7412,7 +7518,8 @@ impl Workspace {
     /// Step, so which agent, made it.
     pub fn act_for_chat_call(&mut self, chat_id: &str, call_id: Option<&str>) -> Result<(), Error> {
         let call_id = call_id.map(str::trim).filter(|id| !id.is_empty());
-        receipt::prepare_writer(&self.connection, chat_id, call_id)
+        receipt::prepare_writer(&self.connection, chat_id, call_id)?;
+        crate::templates::limit_builder_chat(&self.connection, chat_id)
     }
 
     /// The agent each tagged status move and Activity on a ticket is credited to, as far as

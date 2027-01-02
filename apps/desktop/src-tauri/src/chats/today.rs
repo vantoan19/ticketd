@@ -824,6 +824,7 @@ impl Chats {
                     ticket_id: ticket.id.clone(),
                     agent_id: agent_id.to_owned(),
                     expected_status: None,
+                    visit: None,
                 })
             } else {
                 launch.request.earlier_chat.clone().map(|chat_id| {
@@ -854,6 +855,7 @@ impl Chats {
                     attachments: Vec::new(),
                     notes: Vec::new(),
                     new_design: false,
+                    template_draft: None,
                     board: None,
                     model: picks.model,
                     effort: picks.effort,

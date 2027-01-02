@@ -159,6 +159,16 @@ impl Workspace {
                     )
                 })
                 .map(drop),
+            StepChange::SetTicketType { ticket_type } => self
+                .change_ticket(
+                    reference,
+                    TicketPatch {
+                        ticket_type: Some(Some(ticket_type.clone())),
+                        editing_agent: Some(name.to_owned()),
+                        ..TicketPatch::default()
+                    },
+                )
+                .map(drop),
             StepChange::PostUpdate { text } => self
                 .run_fields(run)
                 .and_then(|fields| {
@@ -214,22 +224,22 @@ impl Workspace {
         let Some(ticket) = &run.ticket else {
             return Err(Error::AutomationRun("the run has no ticket".into()));
         };
-        let row: Option<(
-            String,
-            String,
-            Option<String>,
-            Option<crate::ProjectStatusRef>,
-        )> = self
+        let row = self
             .connection
             .prepare_cached(&format!(
-                "SELECT t.id, t.status, t.project_id, {} FROM tickets t WHERE t.reference = ?1",
+                "SELECT t.id, t.status, t.project_id, {}, t.type_id FROM tickets t WHERE t.reference = ?1",
                 statuses::ref_sql("t")
             ))?
             .query_row([&ticket.reference], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                let id: String = row.get(0)?;
+                let status: String = row.get(1)?;
+                let project: Option<String> = row.get(2)?;
+                let project_status: Option<crate::ProjectStatusRef> = row.get(3)?;
+                let ticket_type: Option<String> = row.get(4)?;
+                Ok((id, status, project, project_status, ticket_type))
             })
             .optional()?;
-        let (ticket_id, status_text, project_id, project_status) =
+        let (ticket_id, status_text, project_id, project_status, ticket_type) =
             row.ok_or_else(|| Error::NotFound(ticket.reference.clone()))?;
         let ticket_status: Status = status_text.parse()?;
         let tags: Option<std::collections::HashSet<String>> = if checks
@@ -239,9 +249,16 @@ impl Workspace {
             let mut stmt = self
                 .connection
                 .prepare_cached("SELECT tag_name FROM ticket_tags WHERE ticket_id = ?1")?;
-            let found = stmt
+            let mut found = stmt
                 .query_map([&ticket_id], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<std::collections::HashSet<String>, _>>()?;
+            if let Some(id) = ticket_type.as_ref() {
+                found.extend(
+                    crate::workflows::tag_conversion::aliases(&self.connection)?
+                        .into_iter()
+                        .filter_map(|(name, target)| (&target == id).then_some(name)),
+                );
+            }
             Some(found)
         } else {
             None
@@ -258,6 +275,12 @@ impl Workspace {
                 Some(id) => (project_status.as_ref().map(|shown| &shown.id) == Some(id)) == *is,
                 None => status.is_some_and(|status| (ticket_status == status) == *is),
             },
+            Check::TicketType {
+                ticket_type: wanted,
+                is,
+            } => wanted
+                .as_ref()
+                .is_some_and(|id| (ticket_type.as_ref() == Some(id)) == *is),
             Check::Project {
                 project_id: wanted_project,
                 is,

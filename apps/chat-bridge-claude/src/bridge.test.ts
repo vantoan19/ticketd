@@ -1875,6 +1875,48 @@ describe("permissions and questions", () => {
   });
 });
 
+/** Talks to the tool the session was given, as Claude Code does: over MCP. */
+async function connect(options: Options, name = "ticketd_design") {
+  const server = options.mcpServers?.[name];
+  if (server?.type !== "sdk") throw new Error(`no ${name} tool`);
+  const replies = new Map<number, (result: unknown) => void>();
+  const transport: Parameters<typeof server.instance.connect>[0] = {
+    start: async () => {},
+    close: async () => {},
+    send: async (message) => {
+      if ("id" in message && "result" in message) {
+        replies.get(Number(message.id))?.(message.result);
+      }
+    },
+  };
+  // A server takes one connection for as long as it lives.
+  await server.instance.connect(transport);
+  let id = 0;
+  const ask = (method: string, params: object) =>
+    new Promise<unknown>((resolve) => {
+      replies.set(++id, resolve);
+      transport.onmessage?.({
+        jsonrpc: "2.0",
+        id,
+        method,
+        params: { ...params },
+      });
+    });
+  return {
+    tools: async () =>
+      (await ask("tools/list", {})) as {
+        tools: Array<{ name: string; _meta?: Record<string, unknown> }>;
+      },
+    call: async (input: Record<string, unknown>) => {
+      const result = (await ask("tools/call", {
+        name,
+        arguments: input,
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      return { ...result, text: result.content[0]?.text ?? "" };
+    },
+  };
+}
+
 describe("the Design tool", () => {
   const design = {
     cli: process.execPath,
@@ -1883,48 +1925,6 @@ describe("the Design tool", () => {
     description: "Run one of ticketd's Design commands.",
   };
   const NAME = "mcp__ticketd_design__ticketd_design";
-
-  /** Talks to the tool the session was given, as Claude Code does: over MCP. */
-  async function connect(options: Options) {
-    const server = options.mcpServers?.ticketd_design;
-    if (server?.type !== "sdk") throw new Error("no Design tool");
-    const replies = new Map<number, (result: unknown) => void>();
-    const transport: Parameters<typeof server.instance.connect>[0] = {
-      start: async () => {},
-      close: async () => {},
-      send: async (message) => {
-        if ("id" in message && "result" in message) {
-          replies.get(Number(message.id))?.(message.result);
-        }
-      },
-    };
-    // A server takes one connection for as long as it lives.
-    await server.instance.connect(transport);
-    let id = 0;
-    const ask = (method: string, params: object) =>
-      new Promise<unknown>((resolve) => {
-        replies.set(++id, resolve);
-        transport.onmessage?.({
-          jsonrpc: "2.0",
-          id,
-          method,
-          params: { ...params },
-        });
-      });
-    return {
-      tools: async () =>
-        (await ask("tools/list", {})) as {
-          tools: Array<{ name: string; _meta?: Record<string, unknown> }>;
-        },
-      call: async (input: Record<string, unknown>) => {
-        const result = (await ask("tools/call", {
-          name: "ticketd_design",
-          arguments: input,
-        })) as { isError?: boolean; content: Array<{ text: string }> };
-        return { ...result, text: result.content[0]?.text ?? "" };
-      },
-    };
-  }
 
   /** A folder where `node design …` runs a stand-in for `ticketd design …`. */
   function standIn() {
@@ -2041,6 +2041,69 @@ process.stdin.on("end", () => {
       unattended: { allowed_tools: [], disallowed_tools: [], max_turns: 1 },
     });
     expect(unattended.options.mcpServers).toEqual({});
+  });
+});
+
+describe("the draft tool", () => {
+  const draft = {
+    cli: process.execPath,
+    verbs: ["show", "save"],
+    refused_options: ["--id"],
+    description: "Read and save this Chat's template draft.",
+  };
+  const unattended = {
+    allowed_tools: ["Bash(ticketd *)"],
+    disallowed_tools: ["Read"],
+    max_turns: 1,
+  };
+
+  it("is the only thing the Chat that builds a template has beside its commands", async () => {
+    const fake = await harness().open(1, { draft_tool: draft, unattended });
+    expect(Object.keys(fake.options.mcpServers ?? {})).toEqual([
+      "ticketd_draft",
+    ]);
+    expect(fake.options.allowedTools).toEqual([
+      "Bash(ticketd *)",
+      "mcp__ticketd_draft__ticketd_draft",
+    ]);
+    expect(fake.options.permissionMode).toBe("dontAsk");
+  });
+
+  it("saves a whole file with quotes and line breaks as it was given", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "ticketd-draft-tool-"));
+    try {
+      writeFileSync(
+        join(folder, "template"),
+        `let input = "";
+process.stdin.on("data", (chunk) => (input += chunk));
+process.stdin.on("end", () =>
+  process.stdout.write(JSON.stringify({ words: process.argv.slice(2), input })));
+`,
+      );
+      const fake = await harness().open(1, {
+        cwd: folder,
+        draft_tool: draft,
+        unattended,
+      });
+      const tool = await connect(fake.options, "ticketd_draft");
+      const file = JSON.stringify({ text: 'It\'s `$HOME`\n{"a"}' }, null, 2);
+      const saved = await tool.call({
+        arguments: ["save", "--file", "-", "--revision", "3"],
+        stdin: file,
+      });
+      expect(JSON.parse(saved.text)).toEqual({
+        words: ["draft", "save", "--file", "-", "--revision", "3"],
+        input: file,
+      });
+
+      for (const words of [["delete"], ["save", "--id=another"]]) {
+        const refused = await tool.call({ arguments: words });
+        expect(refused.isError).toBe(true);
+        expect(refused.text).toContain("ticketd_draft tool:");
+      }
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 

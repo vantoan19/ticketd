@@ -6,7 +6,7 @@ use std::sync::Arc;
 use ticketd_chat_host::{Activity, ChatHost, HostError, SendMode, StartSettings};
 use ticketd_core::{
     AgentRequest, AgentRequestState, ChangeTarget, ChatAttachmentContent, DesignChanges,
-    DesignLooking, DiscussionSource, DiscussionSourceKind, FileLocator, FirstMessage,
+    DesignLooking, DiscussionSource, DiscussionSourceKind, DrivenStep, FileLocator, FirstMessage,
     NewAgentRequest, NewChat, NewSelection, TicketStart, Workspace,
 };
 
@@ -96,6 +96,7 @@ pub(super) enum Follows {
         ticket_id: String,
         agent_id: String,
         expected_status: Option<ticketd_core::Status>,
+        visit: Option<String>,
     },
     /// A new Chat for words or comments sent from a Design.
     Design {
@@ -179,6 +180,7 @@ pub(super) fn ticket_start_admission(
     agent: String,
     chat: String,
     expected_status: Option<ticketd_core::Status>,
+    visit: Option<String>,
 ) -> ticketd_chat_host::StartAdmission {
     Box::new(move |workspace| {
         let started = workspace.chat(&chat)?;
@@ -190,7 +192,14 @@ pub(super) fn ticket_start_admission(
                 "The ticket start is no longer available.".into(),
             ));
         }
-        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent), expected_status)
+        workspace.check_ticket_start_with_visit(
+            &ticket,
+            Some(&chat),
+            None,
+            Some(&agent),
+            expected_status,
+            visit.as_deref(),
+        )
     })
 }
 
@@ -307,26 +316,33 @@ impl Chats {
                     chats.check_agent_app(&harness)?;
                     // The new Chat's first message decodes them again, by the same rules.
                     request_files(&host, &harness, input.attachments.clone())?;
+                    let continues = input.continues;
+                    let earlier = if let Some(id) = &continues {
+                        let earlier = workspace.chat(id)?;
+                        workspace.prepare_chat_execution_folder(&earlier)?;
+                        let worktree = workspace.chat_worktree_id(&earlier.id)?;
+                        let gone = !earlier.folder_managed
+                            && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                        if gone && worktree.is_some() {
+                            return Err(failed(
+                                "The earlier Chat's folder is unavailable. Restore it or choose another Chat.",
+                            ));
+                        }
+                        Some((earlier, worktree, gone))
+                    } else {
+                        None
+                    };
                     save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     let message = workspace.design_changes_message(&request_id, &changes)?;
                     let found = workspace.design_answerers(&changes.artifact_id)?;
-                    let continues = input.continues;
                     // As "Continue with": the earlier Chat's folder and links. Else the
                     // Design's links and Project, else a folder of its own.
-                    let (folder, worktree_id, links, board) = match &continues {
-                        Some(id) => {
-                            let earlier = workspace.chat(id)?;
-                            let gone = !earlier.folder_managed
-                                && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                    let (folder, worktree_id, links, board) = match earlier {
+                        Some((earlier, worktree, gone)) => {
                             let folder = if earlier.folder_managed || gone {
                                 found.project_folder
                             } else {
                                 Some(earlier.execution_folder)
-                            };
-                            let worktree = if gone {
-                                None
-                            } else {
-                                workspace.chat_worktree_id(&earlier.id)?
                             };
                             let links = earlier.links.into_iter().map(LinkRef::from).collect();
                             let board = workspace.chat_board(&earlier.id)?.map(|board| board.id);
@@ -350,6 +366,7 @@ impl Chats {
                         attachments: input.attachments,
                         notes: Vec::new(),
                         new_design: false,
+                        template_draft: None,
                         board,
                         model,
                         effort: input.effort,
@@ -406,6 +423,7 @@ impl Chats {
                 attachments: input.attachments,
                 notes: input.notes,
                 new_design: false,
+                template_draft: None,
                 board: workspace.chat_board(&earlier.id)?.map(|board| board.id),
                 model: agent.runs_with.model,
                 effort: None,
@@ -428,26 +446,44 @@ impl Chats {
     /// start is one Chat: while that Chat works, or while its first message has not
     /// gone out, starting again answers with it and sends what is missing.
     pub async fn start_on_ticket(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
+        self.start_ticket_chat(input, false).await
+    }
+
+    /// The Chat of a ticket's step that the person drives: it gets the words, the folder
+    /// and the mode that an Agent working alone would.
+    pub async fn start_driven_step(self: &Arc<Self>, input: StartTicketInput) -> Outcome<Created> {
+        self.start_ticket_chat(input, true).await
+    }
+
+    async fn start_ticket_chat(
+        self: &Arc<Self>,
+        input: StartTicketInput,
+        driven: bool,
+    ) -> Outcome<Created> {
         let _one_at_a_time = self.ticket_starts.lock().await;
         let host = self.host_async().await?;
         let chats = Arc::clone(self);
-        let (new, follows, last) = blocking(move || -> Outcome<_> {
-            let workspace = chats.workspace()?;
+        let (new, follows, last, step) = blocking(move || -> Outcome<_> {
+            let mut workspace = chats.workspace()?;
             let ticket = workspace.show_ticket(&input.reference)?;
             if ticket.trashed {
                 return Err(failed(format!("{} is in Trash", ticket.reference)));
             }
-            if ticket
-                .prerequisites
-                .iter()
-                .any(|item| !item.trashed && item.unresolved)
+            let workflow_task = ticketd_core::workflow_chat_task(&ticket);
+            if workflow_task.is_none()
+                && ticket
+                    .prerequisites
+                    .iter()
+                    .any(|item| !item.trashed && item.unresolved)
             {
                 return Err(failed("The ticket has open blockers."));
             }
             let agent = workspace.agent(&input.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
             chats.check_agent_app(&harness)?;
-            let last = workspace.last_ticket_start(&ticket.id, &agent.id)?;
+            let visit = workflow_task.as_ref().map(|(visit, _)| visit.clone());
+            let last =
+                workspace.last_ticket_start_for_visit(&ticket.id, &agent.id, visit.as_deref())?;
             // As "Chat about this ticket": the Project's folder, else a managed one.
             let folder = match &ticket.project_id {
                 Some(id) => workspace
@@ -458,7 +494,15 @@ impl Chats {
                     .filter(|path| !path.is_empty()),
                 None => None,
             };
-            let new = NewChatInput {
+            // An earlier start that is under way already has its folder, and holds it.
+            let under_way = last
+                .as_ref()
+                .is_some_and(|last| last.working || last.first_message == FirstMessage::Sent);
+            let step = match driven && !under_way {
+                true => workspace.prepare_driven_step(&ticket.reference, &agent.id)?,
+                false => None,
+            };
+            let mut new = NewChatInput {
                 home: None,
                 command_id: uuid::Uuid::new_v4().to_string(),
                 harness_id: harness,
@@ -470,21 +514,31 @@ impl Chats {
                     kind: LinkKind::Ticket,
                     id: ticket.id.clone(),
                 }],
-                message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
+                message: workflow_task.map(|(_, task)| task).unwrap_or_else(|| {
+                    format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title)
+                }),
                 attachments: Vec::new(),
                 notes: Vec::new(),
                 new_design: false,
+                template_draft: None,
                 board: None,
                 model: agent.runs_with.model,
                 effort: None,
                 permission: None,
             };
+            if let Some(step) = &step {
+                new.folder = Some(step.folder.clone());
+                new.worktree_id = step.worktree;
+                new.message = step.message.clone();
+                new.permission = step.mode.map(str::to_owned);
+            }
             let follows = Follows::Ticket {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
                 expected_status: Some(ticket.status),
+                visit,
             };
-            Ok((new, follows, last))
+            Ok((new, follows, last, step))
         })
         .await
         .map_err(|error| failed(error.to_string()))??;
@@ -500,11 +554,24 @@ impl Chats {
                     ticket_id,
                     agent_id,
                     expected_status,
+                    visit,
                 } = &follows
                 {
-                    self.finish_start(&host, &last, new, ticket_id, agent_id, *expected_status)
-                        .await?;
+                    self.finish_start(
+                        &host,
+                        &last,
+                        new,
+                        ticket_start_admission(
+                            ticket_id.clone(),
+                            agent_id.clone(),
+                            last.chat_id.clone(),
+                            *expected_status,
+                            visit.clone(),
+                        ),
+                    )
+                    .await?;
                 }
+                self.record_driven_step(&last.chat_id, step.as_ref())?;
                 return Ok(Created {
                     chat_id: last.chat_id,
                     send_error: None,
@@ -515,17 +582,28 @@ impl Chats {
             ticket_id,
             agent_id,
             expected_status,
+            visit,
         } = &follows
         {
-            self.workspace()?.check_ticket_start(
+            self.workspace()?.check_ticket_start_with_visit(
                 ticket_id,
                 None,
                 None,
                 Some(agent_id),
                 *expected_status,
+                visit.as_deref(),
             )?;
         }
-        self.create_following(new, Some(follows), None).await
+        let created = self.create_following(new, Some(follows), None).await?;
+        self.record_driven_step(&created.chat_id, step.as_ref())?;
+        Ok(created)
+    }
+
+    fn record_driven_step(&self, chat_id: &str, step: Option<&DrivenStep>) -> Outcome<()> {
+        if let Some(step) = step {
+            self.workspace()?.record_driven_step(chat_id, step)?;
+        }
+        Ok(())
     }
 
     /// Sends what an earlier start of this Chat could not, with the Agent's model and
@@ -535,9 +613,7 @@ impl Chats {
         host: &ChatHost,
         last: &TicketStart,
         now: NewChatInput,
-        ticket: &str,
-        agent: &str,
-        expected_status: Option<ticketd_core::Status>,
+        admission: ticketd_chat_host::StartAdmission,
     ) -> Outcome<()> {
         let chats = Arc::clone(self);
         let chat_id = last.chat_id.clone();
@@ -559,12 +635,6 @@ impl Chats {
         host.prepare_first_send(&chat_id, settings)
             .await
             .map_err(ChatFailure::from)?;
-        let admission = ticket_start_admission(
-            ticket.to_owned(),
-            agent.to_owned(),
-            chat_id.clone(),
-            expected_status,
-        );
         if last.first_message == FirstMessage::Queued {
             match host.resume_start_queue(&chat_id, admission).await {
                 // A Chat that is working takes its queue itself: a second click got here

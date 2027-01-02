@@ -73,7 +73,7 @@ fn now_millis() -> i64 {
 use crate::addressed::{self, AddressSource};
 use crate::outcome::{settle, tool_state};
 use crate::subscription::ChatUpdate;
-use crate::unattended::{UnattendedChat, set_aside_first_message};
+use crate::unattended::{SavedPrompt, UnattendedChat, replay_prompt_end, set_aside_first_message};
 use crate::{
     ApprovalDecision, Capabilities, CloseOutcome, DeliveryEvidence, DispatchOutcome, EventKind,
     HarnessAdapter, HarnessRuntime, InteractionAnswer, InteractionKind, InteractionRequest,
@@ -137,8 +137,9 @@ pub(crate) enum Command {
     },
     SendUnattended {
         owner: Arc<UnattendedChat>,
+        number: Option<u32>,
         text: String,
-        reply: Reply<Instant>,
+        reply: Reply<SavedPrompt>,
     },
     Stop(Reply<()>),
     StopOrdinary(Reply<bool>),
@@ -1598,11 +1599,17 @@ impl Supervisor {
                     reply,
                 });
             }
-            Command::SendUnattended { owner, text, reply } => {
+            Command::SendUnattended {
+                owner,
+                number,
+                text,
+                reply,
+            } => {
                 let planning = ticketd_core::today::is_planning_claim(&owner.settings.run_id);
                 // A handover opens a planning Chat as an ordinary program, which waits idle
-                // after its Turn. The next planning Turn starts its own.
-                if planning
+                // after its Turn, and so does a step's Chat the person wrote in. The next
+                // planning Turn or numbered Prompt starts its own.
+                if (planning || number.is_some())
                     && self.unattended.is_none()
                     && self.runtime.is_some()
                     && self.active.is_none()
@@ -1610,16 +1617,28 @@ impl Supervisor {
                 {
                     self.stop_runtime(StopReason::ExplicitResume).await;
                 }
-                if planning
+                if (planning || number.is_some())
                     && self.unattended.is_none()
                     && self.runtime.is_none()
                     && self.opening.is_none()
                 {
                     // The Chat may already have an idle history subscriber.
-                    self.unattended = Some(owner);
+                    self.unattended = Some(owner.clone());
                 }
-                let Some(unattended) = self.unattended.clone() else {
-                    let _ = reply.send(Err(HostError::Quitting));
+                let Some(unattended) = self
+                    .unattended
+                    .clone()
+                    .filter(|current| Arc::ptr_eq(current, &owner))
+                else {
+                    // The person's session is still busy, so nothing is quitting.
+                    let busy = number.is_some()
+                        && self.unattended.is_none()
+                        && (self.runtime.is_some() || self.opening.is_some());
+                    let _ = reply.send(Err(if busy {
+                        HostError::Working
+                    } else {
+                        HostError::Quitting
+                    }));
                     return;
                 };
                 let stop_revision = self.stop_revision;
@@ -1628,17 +1647,26 @@ impl Supervisor {
                     let chat_id = self.chat_id.clone();
                     let run_id = unattended.settings.run_id.clone();
                     self.write_unattended_command(move |core| {
-                        let message = if ticketd_core::today::is_planning_claim(&run_id) {
+                        let message = if let Some(number) = number {
+                            core.save_run_chat_prompt(&chat_id, &run_id, number, &text)
+                        } else if ticketd_core::today::is_planning_claim(&run_id) {
                             core.save_planning_prompt(&chat_id, &run_id, &text)
                         } else {
                             core.save_automation_chat_prompt(&chat_id, &run_id, &text)
                         }?;
-                        Ok((message, Instant::now()))
+                        let saved = if number.is_some()
+                            && let Some(end) = replay_prompt_end(core, &chat_id, &message)?
+                        {
+                            SavedPrompt::PreviouslySent(end)
+                        } else {
+                            SavedPrompt::Queued(Instant::now())
+                        };
+                        Ok((message, saved))
                     })
                     .await
                 }
                 .await;
-                if let Ok((message, _)) = &result {
+                if let Ok((message, SavedPrompt::Queued(_))) = &result {
                     let _ = unattended.first_message.set(message.id.clone());
                     // The run cannot drain the ordinary queue, even when older input waits.
                     if self.stop_revision == stop_revision
@@ -3443,6 +3471,7 @@ impl Supervisor {
             isolate_memory: false,
             scratchpad: None,
             design_tool: false,
+            draft_only: false,
         };
         let handover_opening = self.handover.opening.is_some();
         let approved_account = self
@@ -3466,14 +3495,6 @@ impl Supervisor {
                 let ordinary_chat = request.unattended.is_none();
                 let admission_fut = tokio::task::spawn_blocking(move || {
                     let mut workspace = open_workspace()?;
-                    if workspace.chat_worktree_id(&admission_chat.id)?.is_some()
-                        && !workspace.chat_execution_folder_available(&admission_chat)?
-                    {
-                        return Err(Error::Worktree(
-                            "the Chat's folder is unavailable. Restore it, or pick another folder"
-                                .to_owned(),
-                        ));
-                    }
                     let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
                     // The opening of a handover is a planning Turn the person asked for.
                     if planning
@@ -3490,6 +3511,7 @@ impl Supervisor {
                             "Send a planning message from Today".into(),
                         ));
                     }
+                    workspace.prepare_chat_execution_folder(&admission_chat)?;
                     let (folder, worktree_use) = workspace.admit_managed_worktree_runtime(
                         Path::new(&admission_chat.execution_folder),
                     )?;
@@ -3502,9 +3524,13 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
+                    // A template builder's Chat gets the ticketd command line and
+                    // nothing else (ADR 0119): no Design tool and no scratchpad.
+                    let draft_only = workspace.is_template_builder_chat(&admission_chat.id)?;
                     // An adviser may look at a Design and never saves one.
-                    let design_tool =
-                        ordinary_chat && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
+                    let design_tool = ordinary_chat
+                        && !draft_only
+                        && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
@@ -3537,7 +3563,7 @@ impl Supervisor {
                     // After a restart the folder may hold work nobody saved yet.
                     crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
                     crate::scratchpad::sweep(&workspace);
-                    let scratchpad = may_use_scratchpad
+                    let scratchpad = (may_use_scratchpad && !draft_only)
                         .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
                         .flatten();
                     Ok((
@@ -3554,6 +3580,7 @@ impl Supervisor {
                         scratchpad,
                         unused,
                         design_tool,
+                        draft_only,
                     ))
                 });
                 let cli_fut = tokio::task::spawn_blocking(find_cli);
@@ -3575,6 +3602,7 @@ impl Supervisor {
                     scratchpad,
                     unused,
                     design_tool,
+                    draft_only,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3614,6 +3642,7 @@ impl Supervisor {
                     }
                 }
                 request.design_tool = design_tool;
+                request.draft_only = draft_only;
                 let context = match source {
                     Some(source) => {
                         tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))
@@ -5095,12 +5124,12 @@ impl Supervisor {
             Some(guide) => {
                 let title = guide.title.escape_debug();
                 let text = format!(
-                    "Workflow guide for this Workspace: {title}\n\n\
+                    "Agent guide for this Workspace: {title}\n\n\
                      Follow this guide for ticketd work. The person's request comes first.\n\n\
-                     {}\n\nEnd of workflow guide.",
+                     {}\n\nEnd of agent guide.",
                     guide.markdown
                 );
-                (Some(format!("Workflow guide: {title}")), Some(text))
+                (Some(format!("Agent guide: {title}")), Some(text))
             }
             None => (None, None),
         };
@@ -8541,6 +8570,7 @@ mod tests {
                 model: None,
                 tools: ticketd_core::AutomationAgentTools::default(),
                 turn_limit: 1,
+                for_step: false,
             },
             Arc::new(tokio::sync::Mutex::new(())),
             supervisor.workspace_generation,
@@ -9178,6 +9208,7 @@ mod tests {
                     use_web: false,
                 },
                 turn_limit: 1,
+                for_step: false,
             },
             Arc::new(tokio::sync::Mutex::new(())),
             automation.workspace_generation,
@@ -10472,6 +10503,7 @@ mod tests {
             model: None,
             tools: agent.settings.tools,
             turn_limit: 1,
+            for_step: false,
         };
         let run_handle = tokio::spawn({
             let host = host.clone();

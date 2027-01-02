@@ -1,4 +1,6 @@
+use crate::chat_commands::ChatBridge;
 use crate::{BridgeFailure, open_workspace};
+use tauri::State;
 use ticketd_core::{
     BatchOperation, MetadataSelection, Status, StatusCounts, Ticket, TicketChange, TicketFilter,
     TicketPatch, WriteRequest, WriteResult,
@@ -9,17 +11,37 @@ pub(super) struct ShownTicket {
     #[serde(flatten)]
     ticket: Ticket,
     progress_summary: Option<ticketd_core::LatestUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_state: Option<ticketd_core::StepState>,
 }
 
 #[tauri::command]
-pub(super) fn show_ticket(reference: String) -> Result<ShownTicket, BridgeFailure> {
+pub(super) fn show_ticket(
+    bridge: State<'_, ChatBridge>,
+    reference: String,
+) -> Result<ShownTicket, BridgeFailure> {
+    let chats = bridge.chats();
+    shown_ticket(&reference, &|app| chats.agent_app_ready(app))
+}
+
+pub(super) fn shown_ticket(
+    reference: &str,
+    app_ready: &dyn Fn(&str) -> bool,
+) -> Result<ShownTicket, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.show_ticket_with_update(&reference))
-        .map(|result| ShownTicket {
-            ticket: result.ticket,
-            progress_summary: result.latest_update,
+        .and_then(|w| w.open_ticket(reference, app_ready))
+        .map(|opened| ShownTicket {
+            ticket: opened.ticket,
+            progress_summary: opened.latest_update,
+            step_state: opened.step_state,
         })
         .map_err(BridgeFailure::from)
+}
+
+#[tauri::command]
+fn record_ticket_opened(reference: String) -> Result<(), BridgeFailure> {
+    open_workspace()?.record_ticket_opened(&reference, chrono::Utc::now())?;
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -96,6 +118,8 @@ struct CountedTickets {
     counted_statuses: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     project_statuses: std::collections::BTreeMap<String, u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket_types: Option<Vec<ticketd_core::TicketTypeCount>>,
 }
 
 // A refresh may see some pending writes and miss others. Read just those
@@ -107,6 +131,9 @@ fn count_snapshot(
 ) -> Result<CountedTickets, ticketd_core::Error> {
     workspace.read(|w| {
         let summary = w.count_board_with_layout(&filter)?;
+        let ticket_types = (filter.order == ticketd_core::TicketOrder::Type)
+            .then(|| w.count_ticket_types(&filter))
+            .transpose()?;
         let mut counted: std::collections::BTreeMap<_, _> =
             moving.iter().map(|id| (id.clone(), None)).collect();
         let mut counted_statuses = std::collections::BTreeMap::new();
@@ -117,8 +144,7 @@ fn count_snapshot(
                 .find_ticket_metadata(&filter, Some(MetadataSelection::Ids(ids)), false)?
                 .items
             {
-                if !summary.layout.columns.is_empty()
-                    && let Some(shown) = ticket.project_status
+                if let Some(shown) = ticket.project_status
                     && summary.project_statuses.contains_key(&shown.id)
                 {
                     counted_statuses.insert(ticket.id.clone(), shown.id);
@@ -133,8 +159,18 @@ fn count_snapshot(
             counted,
             counted_statuses,
             project_statuses: summary.project_statuses,
+            ticket_types,
         })
     })
+}
+
+#[tauri::command]
+fn held_agent_filter_choices(
+    ids: Vec<String>,
+) -> Result<Vec<ticketd_core::AssignedAgent>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.held_agent_filter_choices(&ids))
+        .map_err(BridgeFailure::from)
 }
 
 #[tauri::command]
@@ -196,6 +232,8 @@ fn create_ticket(
     request_id: Option<String>,
     blockers: Option<Vec<String>>,
     project_status: Option<String>,
+    ticket_type: Option<String>,
+    fields: Option<std::collections::BTreeMap<String, serde_json::Value>>,
 ) -> Result<Ticket, BridgeFailure> {
     match open_workspace()
         .and_then(|mut workspace| {
@@ -211,6 +249,8 @@ fn create_ticket(
                     follow,
                     blockers: blockers.unwrap_or_default(),
                     project_status,
+                    ticket_type,
+                    fields: fields.unwrap_or_default(),
                 },
             )
         })
@@ -532,11 +572,13 @@ fn set_parent(reference: String, parent: Option<String>) -> Result<Ticket, Bridg
 
 command_family![
     show_ticket: blocking,
+    record_ticket_opened: blocking,
     search_tickets: blocking,
     find_tickets_with_updates: blocking,
     find_ticket_rows: blocking,
     count_tickets: blocking,
     board_status_layout: blocking,
+    held_agent_filter_choices: blocking,
     list_trash: blocking,
     set_trashed: blocking,
     create_ticket: blocking,

@@ -6,6 +6,7 @@ import type { TicketFieldFilter } from "./TicketFieldFilter";
 import type { TicketOrder } from "./TicketOrder";
 import type { TicketSort } from "./TicketSort";
 import type { TicketTagGroupFilter } from "./TicketTagGroupFilter";
+import type { TicketTypeFilter } from "./TicketTypeFilter";
 
 export type TicketFilter = { query: string, project: string | null, unlinked: boolean,
 /**
@@ -17,13 +18,17 @@ workspace_status_scope: boolean, plan: string | null, status: Status | null,
  */
 board_unmapped_status: boolean,
 /**
+ * Intersect the view's status filter with a Board's ordinary kind lane.
+ */
+board_kind?: Status,
+/**
  * Project statuses by ID; a ticket passes with the kind above or one of these.
  */
 project_statuses: Array<string>, tags: Array<string>,
 /**
  * Individual tag identities remain valid across membership and appearance changes.
  */
-tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, availability: Availability | null, family: string | null,
+tag_ids: Array<string>, tag_groups: Array<TicketTagGroupFilter>, ticket_types?: TicketTypeFilter, availability: Availability | null, family: string | null,
 /**
  * Only externally owned tickets of one provider, or only local ones.
  */

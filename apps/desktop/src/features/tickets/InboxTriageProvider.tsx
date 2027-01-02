@@ -60,14 +60,19 @@ export function InboxTriageProvider({
   const registerWalk = useCallback((callback: (direction: 1 | -1) => void) => {
     walk.current = callback;
   }, []);
+  const [advanceFrom, setAdvanceFrom] = useState<number | null>(null);
   const planReview = useRef<(entry: Entry) => void>(() => {});
   const nextPlanReview = useCallback(
     (entry: Entry) => planReview.current(entry),
     [],
   );
-  const registerPlanReview = useCallback((callback: (entry: Entry) => void) => {
-    planReview.current = callback;
-  }, []);
+  const registerPlanReview = useCallback(
+    (callback: (entry: Entry) => void, from: number | null) => {
+      planReview.current = callback;
+      setAdvanceFrom(from);
+    },
+    [],
+  );
   useEffect(() => {
     onSelectionChange?.(active ? selection : null);
   }, [active, selection, onSelectionChange]);
@@ -90,7 +95,8 @@ export function InboxTriageProvider({
       setPosition,
       adjacent,
       registerWalk,
-      nextPlanReview,
+      ...(activeSelection?.kind === "entry" &&
+        activeSelection.entry.id === advanceFrom && { nextPlanReview }),
       registerPlanReview,
     }),
     [
@@ -105,6 +111,7 @@ export function InboxTriageProvider({
       registerWalk,
       nextPlanReview,
       registerPlanReview,
+      advanceFrom,
     ],
   );
   return <InboxTriageContext value={value}>{children}</InboxTriageContext>;

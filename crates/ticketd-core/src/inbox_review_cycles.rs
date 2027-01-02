@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
-use crate::{Error, HistoryEntry, InboxEntry, ReviewState, Status, Workspace};
+use crate::{Error, HistoryEntry, InboxEntry, ReviewState, Workspace};
 
 pub(super) const MIGRATION: Migration = Migration {
     id: "inbox.review-cycles",
@@ -47,20 +47,117 @@ pub struct ReviewCycle {
     pub deferred_until: Option<String>,
 }
 
-// The raw row identifies the current status cycle on this device. Its origin
-// gives a portable identity even if its metadata arrives after the ticket.
-const CURRENT: &str = "
+/// What waits for the person: tickets In review, and tickets at a status the person
+/// gave to themselves that somebody else brought there.
+///
+/// The raw row `h` began the current stay. For a status nobody set up that is the last
+/// change of kind; for one with a holder or outcomes it is the current visit, which a
+/// move inside one kind also begins. Its origin `o` gives a portable identity even if
+/// its metadata arrives after the ticket.
+fn current(connection: &Connection) -> Result<String, Error> {
+    let step = crate::statuses::shown_sql("t");
+    // SQLite builds these lists once for a statement. A Workspace without them asks no
+    // ticket which status shows it.
+    const SET_UP: &str = "SELECT status_id FROM workflow_steps WHERE who IS NOT NULL
+        UNION ALL SELECT status_id FROM workflow_outcomes WHERE outcomes <> '[]'";
+    const HELD: &str = "SELECT status_id FROM workflow_steps
+        WHERE json_extract(who, '$.kind') IN ('holder', 'agent', 'nobody')";
+    let any = |list: &str| {
+        connection
+            .prepare_cached(&format!("SELECT EXISTS({list})"))?
+            .query_row([], |row| row.get::<_, bool>(0))
+    };
+    let moved_within = if any(SET_UP)? {
+        format!("OR c.from_status_id IS NOT c.to_status_id AND {step} IN ({SET_UP})")
+    } else {
+        String::new()
+    };
+    let not_held = if any(HELD)? {
+        held_sql(connection, &step, HELD)?
+    } else {
+        String::new()
+    };
+    let waiting = waiting_sql(connection, &step)?;
+    Ok(format!(
+        "
     FROM tickets t
     JOIN ticket_history h ON h.number = (
-      SELECT c.number FROM ticket_history c WHERE c.ticket_id = t.id
-        AND c.kind = 'status' AND c.from_value <> c.to_value ORDER BY c.number DESC LIMIT 1)
+        SELECT c.number FROM ticket_history c WHERE c.ticket_id = t.id AND c.kind = 'status'
+          AND (c.from_value <> c.to_value
+            {moved_within})
+        ORDER BY c.number DESC LIMIT 1)
     LEFT JOIN inbox_review_resumptions r ON r.number = h.number
-    LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, h.origin_id) AND o.kind = 'status'
-      AND o.ticket_id = t.id AND o.to_status = 'In review'
-    WHERE t.status = 'In review' AND t.trashed = 0 AND h.to_value = 'In review'
+    LEFT JOIN workflow_visit_details v ON v.number = h.number
+    LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, v.visit_id, h.origin_id)
+      AND o.kind = 'status' AND o.ticket_id = t.id AND o.to_status = t.status
+    WHERE {waiting} AND t.trashed = 0 AND h.to_value = t.status
+      {not_held}
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
-        OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person'))";
+        OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person')
+        -- A blocker that got Done brought it, not the person's own move.
+        OR json_extract(o.workflow_outcome, '$.waited') IS NOT NULL)"
+    ))
+}
+
+/// Leaves out the tickets shown by a step that another holds. A ticket that names no
+/// status shows its kind's default, so it is looked up only for a kind whose default
+/// step is held.
+fn held_sql(connection: &Connection, step: &str, held: &str) -> Result<String, Error> {
+    let default = crate::statuses::default_sql("s.project_id", "s.kind");
+    let kinds = connection
+        .prepare_cached(&format!(
+            "SELECT DISTINCT s.kind FROM project_statuses s
+              WHERE s.trashed = 0 AND s.id IN ({held}) AND s.id IS {default}"
+        ))?
+        .query_map([], |row| {
+            row.get::<_, String>(0).map(|kind| format!("'{kind}'"))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    let by_default = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!("WHEN t.status IN ({kinds}) THEN COALESCE({step}, '') NOT IN ({held})")
+    };
+    Ok(format!(
+        "AND CASE WHEN t.project_status_id IS NOT NULL
+            THEN t.project_status_id NOT IN ({held}) {by_default} ELSE 1 END"
+    ))
+}
+
+/// Which tickets may wait. A status the person gave to themselves narrows the read to
+/// its kind, and to the tickets that name it unless their kind's default shows it.
+fn waiting_sql(connection: &Connection, step: &str) -> Result<String, Error> {
+    const YOURS: &str = "SELECT status_id FROM workflow_steps
+        WHERE json_extract(who, '$.kind') = 'you'";
+    let default = crate::statuses::default_sql("s.project_id", "s.kind");
+    let mut statement = connection.prepare_cached(&format!(
+        "SELECT s.kind, MAX(s.id IS {default}) FROM project_statuses s
+          WHERE s.trashed = 0 AND s.kind IN ('Todo', 'In progress') AND s.id IN ({YOURS})
+          GROUP BY s.kind"
+    ))?;
+    let mut kinds = Vec::new();
+    let mut implicit = false;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        kinds.push(format!("'{}'", row.get::<_, String>(0)?));
+        implicit |= row.get::<_, bool>(1)?;
+    }
+    if kinds.is_empty() {
+        return Ok("t.status = 'In review'".into());
+    }
+    let kinds = kinds.join(", ");
+    let shown = if implicit {
+        step
+    } else {
+        "t.project_status_id"
+    };
+    Ok(format!(
+        "t.status IN ('In review', {kinds})
+          AND (t.status = 'In review' OR {shown} IN ({YOURS}))"
+    ))
+}
 
 const ID: &str = "COALESCE(o.id, t.id || ':' || h.number)";
 const ENTRY_NUMBER: &str = "COALESCE((SELECT MIN(original.number) FROM ticket_history original
@@ -101,8 +198,9 @@ pub(super) fn overlay(
     reviews: &mut Vec<ReviewState>,
 ) -> Result<(), Error> {
     let mut stmt = connection.prepare_cached(&format!(
-        "SELECT {ID}, {ENTRY_NUMBER}, t.reference, t.title, t.plan_id,
-            (SELECT p.name FROM plans p WHERE p.id = t.plan_id),
+        "SELECT {ID}, {ENTRY_NUMBER}, t.reference, t.title,
+            CASE WHEN t.status = 'In review' THEN t.plan_id END,
+            (SELECT p.name FROM plans p WHERE p.id = t.plan_id AND t.status = 'In review'),
             COALESCE(o.from_status, h.from_value), COALESCE(o.created_at, h.timestamp),
             COALESCE(o.actor, h.editing_agent, 'Command line'),
             COALESCE((SELECT read FROM inbox_review_reads WHERE id = {ID}),
@@ -122,9 +220,11 @@ pub(super) fn overlay(
                 AND e.at = COALESCE(o.created_at, h.timestamp)
                 AND json_extract(e.current, '$._inbox_review[0]') = {ENTRY_NUMBER}
                 AND i.ticket_id = t.id AND i.person = 'local-person'),
-            (SELECT deferred_until FROM inbox_review_decisions WHERE id = {ID})
-         {CURRENT}",
+            (SELECT deferred_until FROM inbox_review_decisions WHERE id = {ID}),
+            o.agent_id, t.status
+         {}",
         crate::statuses::ref_sql("t"),
+        current(connection)?,
     ))?;
     let review_indexes: std::collections::HashMap<_, _> = reviews
         .iter()
@@ -173,12 +273,13 @@ pub(super) fn overlay(
             title: row.get(3)?,
             kind: "status".into(),
             from_value: row.get(6)?,
-            to_value: "In review".into(),
+            to_value: row.get(18)?,
             from_project_status: row.get(12)?,
             to_project_status: row.get(13)?,
             timestamp: row.get(7)?,
             read: row.get(9)?,
             editing_agent: row.get(8)?,
+            agent_id: row.get(17)?,
             deleted: false,
             review_cycle: Some(cycle),
             run_needs_you: false,
@@ -194,11 +295,14 @@ pub(super) fn overlay(
             to_project_status: entry.to_project_status.clone(),
             from_agent: None,
             to_agent: None,
+            from_type: None,
+            to_type: None,
             field: None,
         };
         let entry_id = if let Some(index) = existing_entry {
             let existing = &mut entries[index];
             existing.review_cycle = entry.review_cycle.take();
+            existing.agent_id = entry.agent_id;
             if existing.editing_agent.is_none() {
                 existing.editing_agent.clone_from(&entry.editing_agent);
             }
@@ -210,7 +314,7 @@ pub(super) fn overlay(
         };
         let state = ReviewState {
             reference,
-            status: Status::InReview,
+            status: history.to_value.parse()?,
             project_status: history.to_project_status.clone(),
             latest_status_change: Some(history.clone()),
             status_history_number: row.get(11)?,
@@ -240,7 +344,8 @@ pub(crate) fn report_author(
 ) -> Result<Option<String>, Error> {
     Ok(connection
         .prepare_cached(&format!(
-            "SELECT COALESCE(o.actor, h.editing_agent) {CURRENT} AND t.id = ?1"
+            "SELECT COALESCE(o.actor, h.editing_agent) {} AND t.id = ?1",
+            current(connection)?,
         ))?
         .query_row([ticket], |row| row.get(0))
         .optional()?
@@ -251,8 +356,9 @@ pub(crate) fn dismissed_review_ticket_ids(
     connection: &Connection,
 ) -> Result<std::collections::HashSet<String>, Error> {
     let mut statement = connection.prepare_cached(&format!(
-        "SELECT t.id {CURRENT} AND EXISTS (
-            SELECT 1 FROM inbox_review_decisions WHERE id = {ID} AND dismissed = 1)"
+        "SELECT t.id {} AND EXISTS (
+            SELECT 1 FROM inbox_review_decisions WHERE id = {ID} AND dismissed = 1)",
+        current(connection)?,
     ))?;
     Ok(statement
         .query_map([], |row| row.get(0))?
@@ -261,7 +367,10 @@ pub(crate) fn dismissed_review_ticket_ids(
 
 pub(super) fn set_read(connection: &Connection, id: i64, read: bool) -> Result<(), Error> {
     let cycle: Option<String> = connection
-        .prepare_cached(&format!("SELECT {ID} {CURRENT} AND {ENTRY_NUMBER} = ?1"))?
+        .prepare_cached(&format!(
+            "SELECT {ID} {} AND {ENTRY_NUMBER} = ?1",
+            current(connection)?,
+        ))?
         .query_row([id.saturating_neg()], |row| row.get(0))
         .optional()?;
     if let Some(cycle) = cycle {
@@ -338,9 +447,10 @@ impl Workspace {
             ));
         }
         crate::write_scope::run(&self.connection, |scope| {
+            let current = current(scope)?;
             let mut stmt = scope.prepare_cached(&format!(
                 "INSERT INTO inbox_review_decisions(id, dismissed, changed_at, deferred_until)
-                 SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3 {CURRENT} AND {ID} = ?1
+                 SELECT {ID}, ?2, strftime('%Y-%m-%dT%H:%M:%fZ','now'), ?3 {current} AND {ID} = ?1
                    AND (?4 IS NULL OR EXISTS (SELECT 1 FROM inbox_review_decisions
                        WHERE id = ?1 AND dismissed = ?4 AND deferred_until IS ?5))
                  ON CONFLICT(id) DO UPDATE SET dismissed = excluded.dismissed,

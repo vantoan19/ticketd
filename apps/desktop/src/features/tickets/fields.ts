@@ -88,9 +88,31 @@ export function fieldWords({ type, value }: FieldValue): string {
 
 type Held = {
   tags: readonly string[];
+  ticket_type?: { id: string } | undefined;
   fields?: readonly FieldValue[] | undefined;
   assigned_agent?: unknown;
 };
+
+/** A placement asks for all tickets, a registered type, or a legacy Type tag. */
+export function fieldAskedBy(
+  field: Pick<ProjectField, "types">,
+  ticket: Pick<Held, "ticket_type" | "tags">,
+) {
+  return (
+    !field.types.length ||
+    field.types.some(
+      (type) => type === ticket.ticket_type?.id || ticket.tags.includes(type),
+    )
+  );
+}
+
+export function fieldOffered(
+  field: Pick<ProjectField, "types" | "on_cards">,
+  ticket: Pick<Held, "ticket_type" | "tags">,
+  holdsValue: boolean,
+) {
+  return fieldAskedBy(field, ticket) || field.on_cards || holdsValue;
+}
 
 /**
  * Which of a Project's fields a ticket shows, and how many wait. A field limited to
@@ -110,11 +132,8 @@ export function fieldRows(
     field.type === "agent"
       ? !!ticket.assigned_agent
       : !!ticket.fields?.some(({ id }) => id === field.id);
-  const offered = fields.filter(
-    (field) =>
-      !field.types.length ||
-      field.types.some((type) => ticket.tags.includes(type)) ||
-      has(field),
+  const offered = fields.filter((field) =>
+    fieldOffered(field, ticket, has(field)),
   );
   const counted = rail ? offered : offered.filter(has);
   const rests = counted.filter((field) =>

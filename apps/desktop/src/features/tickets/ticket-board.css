@@ -75,16 +75,17 @@
   flex: none;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding-inline: 14px 8px;
+  min-height: 40px;
+  padding: 6px 8px 6px 14px;
 }
 .board-column-header h2 {
   flex: none;
   margin: 0;
   white-space: nowrap;
 }
-/* Beside the title and count, the refusal gives way before the title wraps. */
+/* Leave room for the refusal alongside a named column while dragging. */
 .board-column-refused {
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,6 +214,33 @@
   gap: 6px;
   align-items: center;
   pointer-events: none;
+}
+/* The type keeps the outside slot when an older primary tag is also present. */
+.board-card-type {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 10px;
+  display: flex;
+}
+.board-card-container:has(> .board-card-type) > .board-card-primary-icon {
+  inset-inline-end: 36px;
+}
+.board-card-container:has(> .board-card-type, > .board-card-agent)
+  .board-card-top {
+  padding-inline-end: 28px;
+}
+.board-card-container:has(> .board-card-type):has(
+    > .board-card-agent,
+    > .board-card-primary-icon
+  )
+  .board-card-top {
+  padding-inline-end: 54px;
+}
+.board-card-container:has(> .board-card-type):has(
+    > .board-card-primary-icon
+  ):has(> .board-card-agent)
+  .board-card-top {
+  padding-inline-end: 80px;
 }
 .board-card-pending {
   display: inline-flex;
@@ -683,7 +711,8 @@
   .board-card-top {
     min-height: 44px;
   }
-  .board-card-primary-icon {
+  .board-card-primary-icon,
+  .board-card-type {
     inset-block-start: 20px;
   }
   .board-card-status {
@@ -863,30 +892,37 @@
   border-radius: var(--radius-segment);
 }
 
-/* A card's own status word, after its reference, where the columns are kinds. */
+/* The separator follows the step rather than the reference. The clip
+   hides it when the step starts at the left edge of a new line. */
+.board-card-identity {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  overflow: clip;
+}
 .board-card-own {
+  position: relative;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
 .board-card-own::before {
+  position: absolute;
+  inset-inline-end: calc(100% + 2px);
   content: "·";
-  margin-inline-end: 6px;
-}
-.board-card-top:has(.board-card-own) {
-  flex-wrap: nowrap;
 }
 
-/* A Project's own column names: a long one shortens; count and buttons stay. */
+/* Keep the column name readable when its controls share the header. */
 .ticket-board[data-own-statuses] .board-column-header h2 {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 /* In a narrower column the name gets Fold's room until pointer or focus is on the head. */
 @media (hover: hover) {

@@ -1,6 +1,34 @@
 /* Fields, on a ticket and on its card. The panel and canvas are workflow.css. */
-.wf-studio {
+.flow-body.wf-studio {
   position: relative;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.wf-preview-heading {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding-block: 8px;
+}
+.wf-preview-heading .wf-scope-note {
+  flex: 1 1 min(100%, 288px);
+  margin: 0;
+}
+.wf-preview-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wf-preview-choice > button {
+  max-inline-size: min(200px, 42vw);
 }
 @container cfg-column (width < 680px) {
   .flow-body.wf-studio {
@@ -268,8 +296,9 @@
   --board-reference-inset: 22px;
   content-visibility: visible;
 }
-.wf-board .ui-button-card {
+.wf-board .ui-button.ui-button-card {
   height: auto;
+  padding: 12px 14px;
   cursor: default;
 }
 .board-card-status.wf-card-status {

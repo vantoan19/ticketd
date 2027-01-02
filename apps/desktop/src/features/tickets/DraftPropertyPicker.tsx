@@ -23,6 +23,7 @@ import {
 export function DraftPropertyPicker({
   label,
   display,
+  buttonText,
   icon,
   selected,
   options,
@@ -41,6 +42,7 @@ export function DraftPropertyPicker({
   onQueryChange?: (query: string) => void;
   label: string;
   display: string;
+  buttonText?: string;
   icon: ReactNode;
   selected: string | readonly string[];
   options: Choice[];
@@ -87,7 +89,9 @@ export function DraftPropertyPicker({
             aria-label={`${label}: ${display || "none"}`}
           >
             {icon}
-            <span className="min-w-0 truncate">{display || label}</span>
+            <span className="min-w-0 truncate">
+              {buttonText ?? (display || label)}
+            </span>
           </Button>
         </PopoverTrigger>
       </Tooltip>

@@ -28,9 +28,27 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket**: A unit of work describing an intended outcome, optionally linked to one Project and one Plan. A parent ticket keeps its own outcome rather than acting only as a container. _Avoid_: issue, task.
 
+**Ticket type**: What kind of work a ticket is, such as Bug or Feature. A ticket has one type or none. The type chooses the ticket's **Workflow**, the fields it shows, its **Starting description** and what Agents read about it. Types belong to the Workspace. _Avoid_: issue type, category, Type tag.
+
+**Starting description**: The text a **Ticket type** puts into the empty description of a new ticket. _Avoid_: ticket template, form.
+
+**Template**: A portable file of setup choices for one kind of work. A person previews it, then adds a copy to the Workspace or a Project. Existing definitions keep their names and settings. Undo is available while the added parts are unused and unchanged.
+
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
-**Ticket status**: The name a ticket shows for its status kind. A Workspace or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
+**Workflow**: A named set of statuses, with a start for new tickets. **Everyday** is the Workspace's original set. A **Ticket type** can choose another Workflow. A Project that keeps its own or built-in statuses uses those first. _Avoid_: process, Automation.
+
+**Step**: A named place in a **Workflow**. It is a ticket's **Ticket status** while the ticket is there. _Avoid_: stage, column.
+
+**Ticket status**: The name a ticket shows for its status kind. A Workflow or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
+
+**Outcome**: A named result of a workflow step and the place it leads to. A result belongs to one **Visit**. A Workflow Chat reports one outcome with an update when it finishes.
+
+**Check**: An Agent's look at work it did not do, at a **Step** with one **Outcome** to your review or an end and one back. It counts for the versions linked on the ticket when the Agent looked. A check is not an acceptance. _Avoid_: Agent review, approval.
+
+**Visit**: One stay of a ticket at a workflow step, from arrival until it leaves. Moving between steps of the same **Status kind** starts a new visit.
+
+**Needs info**: A shared status of kind `Todo` where a ticket waits for one answer. A ticket there has no **Ready** or **Blocked** indicator. An answer returns it to the step that asked, or to the workflow's start if that step is gone.
 
 **Status kind**: One of `Todo`, `In progress`, `In review`, `Done`, `Canceled`, or `Duplicate`. Ready, Blocked, Plan progress, review requests and source closure read the kind. _Avoid_: category, state.
 
@@ -44,7 +62,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Workspace field**: A field available across the Workspace, including on tickets without a Project. Making a Project field a Workspace field keeps its identity, options and values.
 
-**Field placement**: Where a field appears, whether it shows on cards and which ticket types offer it. A Project can change each setting independently or leave a Workspace field out while keeping its saved values.
+**Field placement**: Where a field appears, whether it shows on cards and which **Ticket types** ask for it. A Project can change each setting independently or leave a Workspace field out while keeping its saved values.
 
 **Default status**: The status a ticket gets when something names only its kind, drawn from the ticket's current workflow.
 
@@ -62,7 +80,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Blocking dependency**: A directed link requiring one ticket to be `Done` before another is `Ready`. `Canceled` and `Duplicate` blockers remain unresolved until removed; readiness guides selection without blocking work.
 
-**Ready / Blocked**: Derived states for non-trashed `Todo` tickets with zero (`Ready`) or one-or-more (`Blocked`) unresolved blocking dependencies.
+**Ready / Blocked**: Derived states for non-trashed `Todo` tickets outside **Needs info**, with zero (`Ready`) or one-or-more (`Blocked`) unresolved blocking dependencies.
 
 **Related tickets**: Tickets linked by shared context without implying hierarchy or blocking.
 
@@ -82,11 +100,15 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Project context**: The Project selected for one UI or CLI interaction (explicit selection overrides registered-checkout inference; unlinked displays as "No project").
 
-**Managed worktree**: A linked Git checkout created by ticketd for a Project on this device with stable local identity.
+**Managed worktree**: A local record and linked Git checkout that ticketd creates for a Project. It belongs to a Chat, Ticket, Plan or delegated Agent. The record keeps its branch and path after the checkout folder goes, so the owner can use the same folder again.
 
 **Plan**: A named, optional grouping of tickets pursuing a shared objective across Projects (at most one Plan per ticket). Progress is non-trashed status counts, parents and subtickets equally. _Avoid_: work, initiative.
 
 **Archived Plan**: A Plan hidden from active views that can be reactivated; member tickets remain searchable and editable.
+
+**Plan review**: How a person reviews the tickets of a Plan: ticket by ticket, or once at the end. _Avoid_: review policy, approval mode.
+
+**Plan report**: The result of a Plan that is reviewed once, written when no ticket is open. Accepting it records a decision for that version. It changes no ticket and merges nothing. A **request** for a change is the person's answer to it: work in the Plan that the next report answers first.
 
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 
@@ -106,7 +128,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Plan update**: An authored Activity on a Plan (`activity add --plan <ID>`) for run-level progress; never mixes with member tickets or creates Inbox entries.
 
-**Automatic Plan event**: One of five immutable Plan-level events (rename, purpose change, spec set/cleared, archive/reactivate, Plan evidence added/removed).
+**Automatic Plan event**: One of seven immutable Plan-level events (rename, purpose change, spec set/cleared, archive/reactivate, Plan evidence added/removed, how the Plan is reviewed, its result accepted).
 
 **Ticket history**: Immutable automatic log of ticket status, relationship, Project/Plan, and trash changes (not body revision history).
 
@@ -116,13 +138,13 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Activity details**: A Document created as supporting detail for an authored Activity; initially hidden from ordinary Documents browsing until explicitly kept, designated as a Plan spec, or orphaned by Activity deletion.
 
-**Workflow guide**: A Document describing a Workspace's conventions and agent reporting workflow. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
+**Agent guide**: A Document that says how Agents work in this Workspace. For its new Chats, including those an Automation starts, each Project can use the Workspace default, choose a saved guide, or choose No guide.
 
-**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Workflow guide.
+**Instructions**: Per-topic Documents (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`) that agents read before that work. The person's request comes first, then Project topic instructions, Workspace instructions when included, and the Agent guide.
 
 **Project topic instructions**: Instructions scoped to a Project, one Document per topic (kept for an Archived Project too). Add to Workspace (`append`) places Project guidance after the Workspace's; Replace Workspace (`replace`) uses the Project's alone.
 
-**Current work**: Default Documents view grouping ordinary Documents by Active Plan or open non-trashed ticket (Plan spec first, then newest). The **Instructions** group follows and holds Workflow guides, Workspace topics and active Project topic instructions; **Finished work** (which also holds archived Projects' topics) and **No Plan or ticket** load on demand.
+**Current work**: Default Documents view grouping ordinary Documents by Active Plan or open non-trashed ticket (Plan spec first, then newest). The **Instructions** group follows and holds Agent guides, Workspace topics and active Project topic instructions; **Finished work** (which also holds archived Projects' topics) and **No Plan or ticket** load on demand.
 
 **Implementation evidence**: Named proof of work or verification (PR, commit, branch, worktree, verification output) attached to one ticket or one Plan, subject to Zero mixing.
 
@@ -310,9 +332,9 @@ A **tick** records completion of a to-do on a particular day.
 
 **Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); unresolved requests, failures, interrupted Chat turns, and unfinished Automation runs (`Needs you`). Reading clears the unread marker. Dealing with the request clears attention.
 
-**Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
+**Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`). The Agent of a Workflow step works in a run of the same kind that belongs to the step.
 
-**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync, or tickets moved by deleting a status, its Undo or changing its kind); distinct from Ticket history.
+**Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync, or tickets moved by deleting a status, its Undo or changing its kind); distinct from Ticket history. An **Agent** at a **Step** can also start from one: a move made on this computer into a step that is switched on here.
 
 **Destination / Place / Way back**: A sidebar entry (`Destination`), the session-scoped view state preserved when leaving it (`Place`), and the top-left control returning to the replaced Place by name (`Way back`).
 

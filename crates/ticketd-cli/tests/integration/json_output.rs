@@ -35,6 +35,305 @@ fn json(dir: &Path, args: &[&str]) -> serde_json::Value {
     serde_json::from_str(&text(dir, args)).unwrap()
 }
 
+#[allow(clippy::unwrap_used)]
+pub(super) fn save_type(
+    workspace: &mut ticketd_core::Workspace,
+    request_id: &str,
+    id: Option<String>,
+    entries: ticketd_core::TypeEntries,
+) {
+    use ticketd_core::{SetupAnswer, SetupChange, SetupRequest};
+    let mut request = SetupRequest {
+        changes: vec![SetupChange::SaveType { id, entries }],
+        basis: None,
+        moves: Default::default(),
+    };
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    assert!(matches!(
+        workspace.change_setup(request_id, &request).unwrap(),
+        SetupAnswer::Applied(_)
+    ));
+}
+
+#[test]
+fn ticket_type_is_readable_and_current_in_json_and_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    assert_eq!(json(root, &["types"]), serde_json::json!([]));
+
+    let agent = json(root, &["agent", "create", "Reviewer"]);
+    save_type(
+        &mut workspace,
+        "add-bug",
+        None,
+        ticketd_core::TypeEntries {
+            name: Some("Bug".into()),
+            description: Some("## Reproduction".into()),
+            agent_id: Some(Some(agent["agent"]["id"].as_str().unwrap().to_owned())),
+            instructions: Some("Reproduce before editing.".into()),
+            ..Default::default()
+        },
+    );
+    let types = json(root, &["types"]);
+    assert_eq!(types.as_array().unwrap().len(), 1);
+    let bug = json(root, &["types", "show", "bug"]);
+    assert_eq!(bug, types[0]);
+    json(
+        root,
+        &[
+            "workspace",
+            "field",
+            "add",
+            "Observed",
+            "--type",
+            "text",
+            "--types",
+            "Bug",
+        ],
+    );
+
+    // `--` asks the full parser to handle an unambiguously positional title.
+    for args in [
+        &[
+            "create",
+            "Fast",
+            "--type",
+            "BUG",
+            "--field",
+            "Observed=Crash",
+        ][..],
+        &[
+            "create",
+            "--type=BUG",
+            "--field",
+            "Observed=Crash",
+            "--",
+            "Full",
+        ][..],
+    ] {
+        let made = json(root, args);
+        assert_eq!(made["ticket_type"]["id"], bug["id"]);
+        assert_eq!(made["body"], "## Reproduction");
+        assert_eq!(made["assigned_agent"]["name"], "Reviewer");
+        assert_eq!(made["fields"][0]["value"], "Crash");
+    }
+
+    let shown = json(root, &["show", "T-KQ1"]);
+    assert_eq!(shown["type_instructions"], "Reproduce before editing.");
+    let human = text(root, &["show", "T-KQ1", "--text"]);
+    assert!(human.contains("Ticket type: Bug"), "{human}");
+    assert!(human.contains("Reproduce before editing."), "{human}");
+
+    save_type(
+        &mut workspace,
+        "edit-bug",
+        Some(bug["id"].as_str().unwrap().to_owned()),
+        ticketd_core::TypeEntries {
+            instructions: Some("Save the exact error first.".into()),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        json(root, &["show", "T-KQ1"])["type_instructions"],
+        "Save the exact error first."
+    );
+}
+
+#[test]
+fn changing_and_clearing_a_type_preserves_written_description_and_reports_unknown_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    for name in ["Bug", "Feature request"] {
+        save_type(
+            &mut workspace,
+            name,
+            None,
+            ticketd_core::TypeEntries {
+                name: Some(name.into()),
+                description: Some("Starting description".into()),
+                ..Default::default()
+            },
+        );
+    }
+
+    let untyped = json(root, &["create", "Investigate checkout"]);
+    assert!(untyped.get("ticket_type").is_none());
+    assert!(untyped.get("type_instructions").is_none());
+    let changed = json(
+        root,
+        &[
+            "change",
+            "T-KQ1",
+            "--body",
+            "Already investigated",
+            "--type=bug",
+        ],
+    );
+    assert_eq!(changed["ticket_type"]["name"], "Bug");
+    assert_eq!(changed["body"], "Already investigated");
+
+    let changed = json(
+        root,
+        &["change", "--type", "Feature request", "--", "T-KQ1"],
+    );
+    assert_eq!(changed["ticket_type"]["name"], "Feature request");
+    assert_eq!(changed["body"], "Already investigated");
+
+    let unknown = invoke(root, &["change", "T-KQ1", "--type", "Maintenance"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&unknown.stderr);
+    for name in ["Maintenance", "Bug", "Feature request"] {
+        assert!(message.contains(name), "{message}");
+    }
+    assert_eq!(json(root, &["show", "T-KQ1"]), changed);
+
+    for (assign, clear) in [
+        (
+            &["change", "T-KQ1", "--type", "Bug"][..],
+            &["change", "T-KQ1", "--clear-type"][..],
+        ),
+        (
+            &["change", "--type", "Bug", "--", "T-KQ1"][..],
+            &["change", "--clear-type", "--", "T-KQ1"][..],
+        ),
+    ] {
+        assert_eq!(json(root, assign)["ticket_type"]["name"], "Bug");
+        let cleared = json(root, clear);
+        assert!(cleared.get("ticket_type").is_none());
+        assert_eq!(cleared["body"], "Already investigated");
+    }
+}
+
+#[test]
+fn one_cli_write_changes_thirty_ticket_types_and_one_undo_takes_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    for name in ["Bug", "Feature request"] {
+        save_type(
+            &mut workspace,
+            name,
+            None,
+            ticketd_core::TypeEntries {
+                name: Some(name.into()),
+                ..Default::default()
+            },
+        );
+    }
+    let tickets: Vec<_> = (1..=30)
+        .map(|index| {
+            workspace
+                .create_ticket(&format!("Ticket {index}"))
+                .unwrap()
+                .reference
+        })
+        .collect();
+    let change_path = root.join("change.json");
+    std::fs::write(
+        &change_path,
+        serde_json::to_vec(&serde_json::json!({
+            "operation": "change_tickets",
+            "tickets": tickets,
+            "ticket_type": "Bug"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let change_path = change_path.to_str().unwrap();
+    let args = &["write", change_path, "--request-id", "set-bug"];
+    let changed = json(root, args);
+    assert_eq!(json(root, args), changed);
+    let changed_tickets = changed["value"]["tickets"].as_array().unwrap();
+    assert_eq!(changed_tickets.len(), 30);
+    assert!(
+        changed_tickets
+            .iter()
+            .all(|ticket| ticket["ticket_type"]["name"] == "Bug")
+    );
+
+    json(root, &["change", &tickets[0], "--type", "Feature request"]);
+    let undo_path = root.join("undo.json");
+    std::fs::write(
+        &undo_path,
+        serde_json::to_vec(&serde_json::json!({
+            "operation": "undo_change_tickets",
+            "change": changed["value"]["change"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let undone = json(
+        root,
+        &[
+            "write",
+            undo_path.to_str().unwrap(),
+            "--request-id",
+            "undo-bug",
+        ],
+    );
+    assert_eq!(undone["value"]["tickets"].as_array().unwrap().len(), 29);
+    assert_eq!(
+        undone["value"]["skipped_tickets"],
+        serde_json::json!([tickets[0]])
+    );
+    let current = json(root, &["list", "--limit", "30"]);
+    let types: Vec<_> = current
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|ticket| ticket.get("ticket_type"))
+        .collect();
+    assert_eq!(types.len(), 1);
+    assert_eq!(types[0]["name"], "Feature request");
+}
+
+#[test]
+fn atomic_batches_accept_type_patches_and_refuse_unknown_names_without_partial_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    save_type(
+        &mut workspace,
+        "bug",
+        None,
+        ticketd_core::TypeEntries {
+            name: Some("Bug".into()),
+            ..Default::default()
+        },
+    );
+    let first = workspace.create_ticket("First").unwrap().reference;
+    let second = workspace.create_ticket("Second").unwrap().reference;
+    let batch = root.join("batch.json");
+    let mut operations = serde_json::json!([
+        {"operation": "change", "ticket": first, "change": {"ticket_type": "Bug"}},
+        {"operation": "change", "ticket": second, "change": {"ticket_type": "Unknown"}}
+    ]);
+    std::fs::write(&batch, serde_json::to_vec(&operations).unwrap()).unwrap();
+    let args = &["batch", batch.to_str().unwrap()];
+    let refused = invoke(root, args);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        error.contains("Unknown") && error.contains("Bug"),
+        "{error}"
+    );
+    assert!(json(root, &["show", &first]).get("ticket_type").is_none());
+
+    operations[1]["change"]["ticket_type"] = serde_json::json!("Bug");
+    std::fs::write(&batch, serde_json::to_vec(&operations).unwrap()).unwrap();
+    let changed = json(root, args);
+    assert_eq!(changed[0]["ticket_type"]["name"], "Bug");
+    assert_eq!(changed[1]["ticket_type"]["name"], "Bug");
+
+    operations[0]["change"]["ticket_type"] = serde_json::Value::Null;
+    std::fs::write(&batch, serde_json::to_vec(&operations).unwrap()).unwrap();
+    let changed = json(root, args);
+    assert!(changed[0].get("ticket_type").is_none());
+    assert_eq!(changed[1]["ticket_type"]["name"], "Bug");
+}
+
 #[test]
 fn cli_inspects_tag_groups_and_replaces_a_group_value_by_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -530,4 +829,188 @@ fn cli_filters_attachment_search_before_paging_and_keeps_ticket_groups_scoped() 
     assert!(
         String::from_utf8_lossy(&error.stderr).contains("Review stage' does not apply to Tickets")
     );
+}
+
+#[test]
+fn list_and_search_filter_by_any_named_type_and_no_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    for name in ["Bug", "Feature"] {
+        save_type(
+            &mut workspace,
+            name,
+            None,
+            ticketd_core::TypeEntries {
+                name: Some(name.into()),
+                ..Default::default()
+            },
+        );
+    }
+    let bug = json(root, &["create", "Print defect", "--type", "Bug"]);
+    let feature = json(root, &["create", "Print preview", "--type", "Feature"]);
+    let untyped = json(root, &["create", "Print invoice"]);
+    json(root, &["create", "File receipt"]);
+
+    let list = json(root, &["list", "--type=buG", "--type", "Feature"]);
+    assert_eq!(list[0]["reference"], feature["reference"]);
+    assert_eq!(list[1]["reference"], bug["reference"]);
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    for args in [
+        &["search", "Print", "--type", "Bug", "--no-type"][..],
+        &["search", "--type", "Bug", "--no-type", "--", "Print"][..],
+    ] {
+        let found = json(root, args);
+        assert_eq!(found[0]["reference"], untyped["reference"]);
+        assert_eq!(found[1]["reference"], bug["reference"]);
+        assert_eq!(found.as_array().unwrap().len(), 2);
+    }
+
+    let empty = json(root, &["list", "--no-type"]);
+    assert_eq!(empty.as_array().unwrap().len(), 2);
+    let unknown = invoke(root, &["list", "--type", "Missing type"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("Missing type"));
+}
+
+#[test]
+fn workflows_list_and_cli_moves_report_the_effective_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    let workflow = "ead9c70e-567e-42aa-a9bd-cc50e93bd017";
+    let fixed = "ef3aa566-6ae6-4e39-935f-2f0848fe5995";
+    let request: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [
+            { "kind": "save_type", "entries": { "name": "Bug" } },
+            { "kind": "save_workflow", "id": workflow, "name": "Bug Fixing" },
+            { "kind": "save_step", "workflow": workflow, "entries": { "name": "Triage", "kind": "Todo", "start": true } },
+            { "kind": "save_step", "workflow": workflow, "entries": {
+                "name": "Fixing", "kind": "In progress", "outcomes": [
+                    { "id": "98226092-0181-4bd5-8836-29b8ed0e33ab", "name": "Ship the fix",
+                      "to": { "kind": "step", "id": fixed } }
+                ]
+            } },
+            { "kind": "save_step", "workflow": workflow, "id": fixed, "entries": { "name": "Fixed", "kind": "Done" } },
+            { "kind": "follow", "ticket_type": "Bug", "workflow": workflow }
+        ]
+    })).unwrap();
+    assert!(matches!(
+        workspace
+            .change_setup("cli-fixture-workflows", &request)
+            .unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+
+    let all = json(root, &["workflows"]);
+    assert_eq!(all[0]["name"], "Everyday");
+    assert_eq!(all[1]["id"], workflow);
+    let named = json(root, &["workflows", "show", "bug fixing"]);
+    assert_eq!(named["steps"][0]["name"], "Triage");
+    assert_eq!(named["steps"][0]["start"], true);
+
+    let ticket = json(root, &["create", "Missing file"]);
+    let reference = ticket["reference"].as_str().unwrap();
+    let changed = json(root, &["change", reference, "--type", "Bug"]);
+    assert_eq!(changed["place"]["step"]["name"], "Triage");
+    let fixing = json(root, &["change", reference, "--status", "Fixing"]);
+    assert_eq!(fixing["status"], "In progress");
+    let incompatible = invoke(
+        root,
+        &[
+            "change",
+            reference,
+            "--outcome",
+            "Ship the fix",
+            "--status",
+            "Done",
+        ],
+    );
+    assert!(!incompatible.status.success());
+    let completed = json(root, &["change", reference, "--outcome", "Ship the fix"]);
+    assert_eq!(completed["status"], "Done");
+    assert_eq!(completed["place"]["step"]["id"], fixed);
+    let review = json(root, &["change", reference, "--status", "In review"]);
+    assert_eq!(review["status"], "In review");
+    assert_eq!(review["place"]["step"]["name"], "In review");
+    let studio_checkout = root.join("Studio");
+    std::fs::create_dir(&studio_checkout).unwrap();
+    let studio = workspace
+        .create_project("Studio", studio_checkout.to_str().unwrap())
+        .unwrap();
+    let copy: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{ "kind": "copy_project_workflow", "project": studio.id, "workflow": workflow }]
+    }))
+    .unwrap();
+    assert!(matches!(
+        workspace.change_setup("cli-project-copy", &copy).unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+    let scoped = json(
+        root,
+        &["workflows", "--project", &studio.id, "show", "Bug Fixing"],
+    );
+    assert_eq!(scoped["copy_of"], workflow);
+    assert_ne!(scoped["id"], workflow);
+    let scoped_type = json(root, &["types", "show", "Bug", "--project", &studio.id]);
+    assert_eq!(scoped_type["workflow_id"], workflow);
+    assert_eq!(scoped_type["follows"]["workflow_id"], scoped["id"]);
+    let studio_ticket = json(
+        root,
+        &[
+            "create",
+            "Studio bug",
+            "--type",
+            "Bug",
+            "--project",
+            &studio.id,
+        ],
+    );
+    assert_eq!(studio_ticket["place"]["workflow"]["id"], scoped["id"]);
+    assert_eq!(studio_ticket["place"]["step"]["name"], "Triage");
+}
+
+#[test]
+fn legacy_tag_commands_use_the_converted_ticket_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut workspace = ticketd_core::Workspace::open(root.join("workspace.sqlite3")).unwrap();
+    workspace
+        .create_ticket_tag_group("Type", &["bug".into()])
+        .unwrap();
+    let original = json(root, &["create", "Original printer bug"]);
+    let original_ref = original["reference"].as_str().unwrap();
+    json(root, &["add-tag", original_ref, "bug"]);
+    let tag = workspace.ticket_tag_vocabulary().unwrap().tags.remove(0);
+    let mut request: ticketd_core::SetupRequest = serde_json::from_value(serde_json::json!({
+        "changes": [{"kind": "take_tags", "choices": [{
+            "tag_id": tag.id,
+            "decision": {"kind": "new_type", "name": "Bug"}
+        }]}]
+    }))
+    .unwrap();
+    request.basis = Some(workspace.preview_setup(&request).unwrap().basis);
+    assert!(matches!(
+        workspace
+            .change_setup("cli-tag-conversion", &request)
+            .unwrap(),
+        ticketd_core::SetupAnswer::Applied(_)
+    ));
+
+    let old_filter = json(root, &["list", "--tag", "bug"]);
+    let new_filter = json(root, &["list", "--type", "Bug"]);
+    assert_eq!(old_filter, new_filter);
+    assert_eq!(old_filter[0]["reference"], original_ref);
+    assert_eq!(old_filter[0]["tags"], serde_json::json!([]));
+
+    let another = json(root, &["create", "Another printer bug"]);
+    let another_ref = another["reference"].as_str().unwrap();
+    let added = json(root, &["add-tag", another_ref, "BUG"]);
+    assert_eq!(added["ticket_type"]["name"], "Bug");
+    assert_eq!(added["tags"], serde_json::json!([]));
+    let cleared = json(root, &["remove-tag", original_ref, "bug"]);
+    assert!(cleared["ticket_type"].is_null());
+    let found = json(root, &["search", "printer", "--tag", "bug"]);
+    assert_eq!(found.as_array().unwrap().len(), 1);
+    assert_eq!(found[0]["reference"], another_ref);
 }

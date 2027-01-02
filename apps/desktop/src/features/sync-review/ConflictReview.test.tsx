@@ -17,6 +17,7 @@ import {
 } from "@/lib/sync-review-api";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { deferred } from "@/lib/workspace-reads/test-support";
+import { fillWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { renderWithReads as render } from "@/test/render-with-reads";
 import { ConflictReview } from "./ConflictReview";
@@ -653,7 +654,7 @@ test.each(["ticket", "document", "attachment_tags"] as const)(
   },
 );
 
-test("workflow guide review names both choices and saves the one chosen", async () => {
+test("agent guide review names both choices and saves the one chosen", async () => {
   const guide: Conflict = {
     ...conflict,
     kind: "workspace_instructions",
@@ -673,6 +674,7 @@ test("workflow guide review names both choices and saves the one chosen", async 
   vi.mocked(syncReview.conflict).mockResolvedValue(guide);
   vi.mocked(syncReview.conflicts).mockResolvedValue([guideSummary]);
   render(<ConflictReview conflict={guideSummary} onClose={onClose} />);
+  expect(await screen.findByText("Agent guide")).toBeTruthy();
 
   const other = await screen.findByRole("radio", {
     name: "Guide in use from Studio desktop: Everyday (in Trash)",
@@ -697,7 +699,7 @@ test.each([
     kind: "project" as const,
     title: "Billing",
     field: "workflow_guide",
-    label: "Workflow guide",
+    label: "Agent guide",
     local: "No guide",
     remote: "No guide",
     detail: "Overrides Workspace default",
@@ -732,7 +734,7 @@ test.each([
     );
     expect(screen.getByText(detail)).toBeTruthy();
     if (kind === "project")
-      expect(screen.getByText("Saved workflow guide")).toBeTruthy();
+      expect(screen.getByText("Saved agent guide")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(syncReview.resolve).toHaveBeenCalledWith(
       { kind, id: conflict.id },
@@ -768,4 +770,74 @@ test("values that changed on one record leave the picks on another", async () =>
   expect(
     (await screen.findByRole("radio", done)).getAttribute("aria-checked"),
   ).toBe("true");
+});
+
+test("a classification conflict shows a ticket type and a legacy tag as read-only choices", async () => {
+  const entry = { ...summary, fields: ["ticket_classification"] };
+  vi.mocked(syncReview.conflicts).mockResolvedValue([entry]);
+  vi.mocked(syncReview.conflict).mockResolvedValue({
+    ...conflict,
+    fields: [
+      {
+        ...conflict.fields[0]!,
+        field: "ticket_classification",
+        local: JSON.stringify({ chosen: "bug-type", alias: null }),
+        remote: JSON.stringify({ chosen: null, alias: ["Type", "feature"] }),
+      },
+    ],
+  });
+  render(<ConflictReview conflict={entry} onClose={onClose} />, {
+    wrapper: ({ children }) => (
+      <TestReads
+        primed={{
+          fills: [
+            fillWorkflowSetup({
+              follows: [],
+              ticket_types: [
+                {
+                  id: "bug-type",
+                  name: "Bug",
+                  color: "red",
+                  icon: "bug",
+                  about: "",
+                  description: "",
+                  agent_id: null,
+                  instructions: "",
+                  workflow_id: null,
+                },
+              ],
+              workflows: [],
+            }),
+          ],
+        }}
+      >
+        {children}
+      </TestReads>
+    ),
+  });
+
+  await screen.findByRole("radio", {
+    name: "Ticket type from this desktop: Bug",
+  });
+  fireEvent.click(
+    screen.getByRole("radio", {
+      name: "Ticket type from Studio desktop: feature",
+    }),
+  );
+  expect(screen.queryByRole("button", { name: "Edit instead" })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(syncReview.resolve).toHaveBeenCalledWith(
+      { kind: "ticket", id: "guid-12" },
+      [
+        {
+          field: "ticket_classification",
+          choice: "remote",
+          detected_at: shown,
+        },
+      ],
+      expect.any(String),
+    ),
+  );
 });

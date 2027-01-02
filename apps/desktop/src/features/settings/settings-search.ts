@@ -3,6 +3,7 @@ import { SCOPE_CAPTIONS } from "@/lib/shortcuts-catalog";
 import { BUY_ME_A_COFFEE_URL } from "@/lib/support-links";
 import {
   SETTINGS_SECTIONS,
+  WORKTREES_CAPTION,
   navSectionOf,
   sectionMeta,
   type SettingsPageId,
@@ -164,13 +165,26 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "tags",
   },
   {
+    title: "Ticket types",
+    description: sectionMeta("ticket-types").lede,
+    keywords:
+      "bug feature task category starting description fields default agent",
+    section: "ticket-types",
+  },
+  {
+    title: "Templates",
+    description: sectionMeta("templates").lede,
+    keywords: "ready made setup gallery kind of work example workflows agents",
+    section: "templates",
+  },
+  {
     title: "Storage",
     description: sectionMeta("files").lede,
     section: "files",
   },
   {
     title: "Worktrees",
-    description: "Created by ticketd on this computer.",
+    description: WORKTREES_CAPTION,
     keywords: "git local checkouts size last file edit folder refresh",
     section: "files",
   },

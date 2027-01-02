@@ -66,6 +66,9 @@ fn write_instructions(
 fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
     use ticketd_core::{ChatSubmissionIntent, NewChat, ProjectWorkflowGuideChoice};
 
+    let guide_title = "Workflow guide";
+    let original_guide_body = "Follow the Workflow guide.\n\n- Run smoke tests.";
+    let updated_guide_body = "Updated Workflow guide.";
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("workspace.sqlite3");
     let checkout = directory.path().join("checkout");
@@ -78,8 +81,8 @@ fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
         &mut workspace,
         WriteRequest::CreateWorkflowGuide,
         DocumentPatch {
-            title: Some(Some("Website workflow".into())),
-            body: Some("Original guide.\n\n- Run smoke tests.".into()),
+            title: Some(Some(guide_title.into())),
+            body: Some(original_guide_body.into()),
             ..Default::default()
         },
     );
@@ -123,7 +126,7 @@ fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
         .change_document(
             &guide.id,
             DocumentPatch {
-                body: Some("Updated guide.".into()),
+                body: Some(updated_guide_body.into()),
                 ..Default::default()
             },
         )
@@ -155,9 +158,15 @@ fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
     assert_eq!(scope["archived"], true);
     assert_eq!(scope["workflow_guide_mode"], "none");
     assert_eq!(scope["trashed_workflow_guide_id"], guide.id);
-    let instructions = records["documents"]
-        .as_array()
-        .unwrap()
+    let documents = records["documents"].as_array().unwrap();
+    let guide_document = documents
+        .iter()
+        .find(|record| record["id"] == guide.id)
+        .unwrap();
+    assert_eq!(guide_document["title"], guide_title);
+    assert_eq!(guide_document["body"], updated_guide_body);
+    assert_eq!(guide_document["role"], "workflow_guide");
+    let instructions = documents
         .iter()
         .find(|record| record["id"] == topic.id)
         .unwrap();
@@ -170,7 +179,8 @@ fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
     assert_eq!(chats.len(), 3);
     assert!(chats.iter().all(|chat| chat["id"] != pending.id));
     let frozen = &chats.iter().find(|chat| chat["id"] == with_guide).unwrap()["workflow_guide"];
-    assert_eq!(frozen["markdown"], "Original guide.\n\n- Run smoke tests.");
+    assert_eq!(frozen["title"], guide_title);
+    assert_eq!(frozen["markdown"], original_guide_body);
     assert_eq!(frozen["project_id"], project.id);
     let absence = &chats.iter().find(|chat| chat["id"] == no_guide).unwrap()["workflow_guide"];
     assert_eq!(absence["kind"], "project_none");
@@ -182,10 +192,24 @@ fn portable_instructions_export_keeps_project_choices_and_frozen_chat_guides() {
     assert_eq!(absence.get("workflow_guide"), Some(&Value::Null));
 
     let markdown = std::fs::read_to_string(bundle.join("content.md")).unwrap();
+    assert_eq!(
+        markdown
+            .lines()
+            .filter_map(|line| line.strip_prefix("## "))
+            .collect::<Vec<_>>(),
+        [
+            "Workspace Agent guide",
+            "Project Agent guide choices",
+            "Instruction Documents",
+            "Frozen Chat Agent guides",
+        ]
+    );
     for expected in [
         "Website",
-        "Updated guide.",
-        "Original guide.",
+        "### Workflow guide (in Trash)",
+        "\nWorkflow guide\n",
+        updated_guide_body,
+        original_guide_body,
         "Save release screenshots.",
     ] {
         assert!(markdown.contains(expected), "{markdown}");
@@ -253,7 +277,7 @@ fn the_overview_prints_the_guide_then_the_topics_agents_can_read() {
     let text = run(&path, &["instructions"]);
     let (header, content) = text.split_once("\n\n").unwrap();
     assert!(
-        header.starts_with("Everyday workflow · the workflow guide in use · saved "),
+        header.starts_with("Everyday workflow · the agent guide in use · saved "),
         "{header}"
     );
     assert_eq!(
@@ -352,7 +376,7 @@ fn topic_instructions_are_available_without_a_guide_in_use() {
 
     assert_eq!(
         run(&path, &["instructions"]),
-        "No workflow guide in use.\n\nInstructions for specific work: updates\nRead one with: ticketd instructions <topic>\n"
+        "No agent guide in use.\n\nInstructions for specific work: updates\nRead one with: ticketd instructions <topic>\n"
     );
     let text = run(&path, &["instructions", "updates"]);
     let (header, content) = text.split_once('\n').unwrap();
@@ -570,7 +594,7 @@ fn an_absent_topic_or_an_ordinary_document_cannot_be_edited_as_instructions() {
     command_refused(&path, &args, "instruction target is missing or has changed");
     let mut args = edit_args(&current, file.to_str().unwrap());
     args.push("--guide");
-    command_refused(&path, &args, "is not a workflow guide");
+    command_refused(&path, &args, "is not an agent guide");
     assert_eq!(
         workspace.show_document(&ordinary.id).unwrap().body,
         ordinary.body

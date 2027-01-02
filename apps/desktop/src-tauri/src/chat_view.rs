@@ -21,7 +21,8 @@ use ticketd_core::{
     ChatInteractionState, ChatItem, ChatMessage, ChatMessageNote, ChatOwner, ChatRole,
     ChatSessionOrigin, ChatSubAgent, ChatSubAgentRun, ChatSubAgentState, ChatSubAgentStopper,
     ChatSubmissionIntent, ChatSuggestion, ChatTool, ChatToolState, ChatTurn, ChatTurnStarter,
-    ChatTurnState, HandoverOutcome, HandoverPhase, SuggestedTicket, TurnHarnesses,
+    ChatTurnState, HandoverOutcome, HandoverPhase, ProjectStatusRef, SuggestedTicket,
+    TurnHarnesses,
 };
 
 use crate::background_task_output;
@@ -97,6 +98,9 @@ pub enum LinkedRecord {
         reference: String,
         title: String,
         status: String,
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        project_status: Option<ProjectStatusRef>,
     },
     Document {
         id: String,
@@ -139,6 +143,7 @@ impl From<ChatSuggestion> for Suggestion {
             reference: ticket.reference,
             title: ticket.title,
             status: ticket.status.to_string(),
+            project_status: ticket.project_status,
         };
         match suggestion {
             ChatSuggestion::Continue { ticket, at } => Self::Continue {
@@ -775,6 +780,9 @@ pub struct ProjectRef {
 pub struct TicketRef {
     pub reference: String,
     pub status: String,
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_status: Option<ProjectStatusRef>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -5405,10 +5413,14 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
             .iter()
             .filter_map(|link| match link {
                 LinkedRecord::Ticket {
-                    reference, status, ..
+                    reference,
+                    status,
+                    project_status,
+                    ..
                 } => Some(TicketRef {
                     reference: reference.clone(),
                     status: status.clone(),
+                    project_status: project_status.clone(),
                 }),
                 LinkedRecord::Document { .. }
                 | LinkedRecord::Project { .. }
@@ -7418,6 +7430,7 @@ mod tests {
             reference: reference.to_owned(),
             title: title.to_owned(),
             status: "Todo".to_owned(),
+            project_status: None,
         }
     }
 

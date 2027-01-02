@@ -85,6 +85,11 @@ pub struct PlanView {
     /// Aggregate work for the Plans index, read without hydrating any tickets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_summary: Option<PlanWorkSummary>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    /// For the Overview of a Plan with a review card, so that the card is there when
+    /// the page first shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::PlanReview>,
 }
 
 /// What `ticketd plan context` prints. Fields serialize in this order, which is the
@@ -557,14 +562,17 @@ impl Workspace {
     }
     /// Read the Desktop Overview's members, update briefs and newest Documents.
     pub fn show_plan_overview(&self, id: &str) -> Result<PlanView, Error> {
-        let mut view = self.read_plan(id, None, 0, true, true, false)?;
-        view.work = Some(plan_work::overview(
-            view.plan.archived,
-            &view.members,
-            &view.status_since,
-            &view.latest_updates,
-        ));
-        Ok(view)
+        crate::read_scope::run(&self.connection, |tx| {
+            let mut view = self.read_plan(id, None, 0, true, true, false)?;
+            view.work = Some(plan_work::overview(
+                view.plan.archived,
+                &view.members,
+                &view.status_since,
+                &view.latest_updates,
+            ));
+            view.review = crate::plan_reviews::for_page(tx, id)?;
+            Ok(view)
+        })
     }
     /// Read a Plans index row from one snapshot, with no member or document payloads.
     pub fn show_plan_index(&self, id: &str) -> Result<PlanView, Error> {
@@ -579,7 +587,7 @@ impl Workspace {
             let mut statement = tx.prepare_cached(&format!(
                 "WITH page AS MATERIALIZED (
                     SELECT t.id, t.reference, t.title, t.status, t.trashed, t.project_id,
-                           t.plan_id, t.updated_at, t.number, t.project_status_id
+                           t.plan_id, t.updated_at, t.number, t.project_status_id, t.type_id
                       FROM tickets t
                      WHERE t.plan_id = ?1 AND t.trashed = 0
                      ORDER BY t.number DESC LIMIT 501
@@ -716,6 +724,7 @@ impl Workspace {
                 (BTreeMap::new(), None)
             };
             Ok(PlanView {
+                review: None,
                 plan,
                 members,
                 counts,

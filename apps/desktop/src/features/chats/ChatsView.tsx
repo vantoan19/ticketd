@@ -201,8 +201,17 @@ function RowContext({ chat }: { chat: ChatSummary }) {
   if (ticket)
     return (
       <span className="chat-row-context">
-        <StatusIcon status={ticket.status} size={12} decorative />
+        <StatusIcon
+          status={ticket.status}
+          own={ticket.project_status}
+          size={12}
+        />
         <Reference>{ticket.reference}</Reference>
+        {ticket.project_status && (
+          <span className="chat-row-context-name" aria-hidden="true">
+            {ticket.project_status.name}
+          </span>
+        )}
         {more.length > 0 && <span>+{more.length}</span>}
       </span>
     );
@@ -828,9 +837,14 @@ export function ChatsView({
       clearedRequest.current.open !== seenOpen ||
       clearedRequest.current.chat !== nextChat;
     if (requested) {
+      const asked =
+        clearedRequest.current.chat !== nextChat && chatRequest?.request;
       clearedRequest.current = { open: seenOpen, chat: nextChat };
       besideFor.current = openKey;
-      setBeside(null, "close");
+      // A step's Chat is opened from its ticket to be read beside it.
+      if (asked && asked.kind === "open" && asked.beside && asked.from)
+        setBeside(asked.from);
+      else setBeside(null, "close");
       return;
     }
     if (besideFor.current !== openKey) {

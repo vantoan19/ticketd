@@ -1,0 +1,82 @@
+.tag-conversion-offer {
+  margin-block: -8px 16px;
+}
+
+.tag-conversion-offer > [data-slot="alert"] {
+  padding: 10px 12px 10px 14px;
+}
+
+.tag-conversion-offer-text {
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.tag-conversion-offer-layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.tag-conversion-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  min-block-size: 44px;
+  gap: 4px 12px;
+  padding: 6px 8px 6px 12px;
+}
+
+.tag-conversion-row + .tag-conversion-row {
+  border-block-start: 1px solid var(--hairline);
+}
+
+.tag-conversion-source {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: 0 8px;
+}
+
+.tag-conversion-name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.tag-conversion-count {
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.tag-conversion-details {
+  grid-column: 1 / -1;
+  padding-inline-start: 22px;
+}
+
+/* The Select chevron uses muted text. The type glyph keeps its tag color. */
+.tag-conversion-row [data-slot="select-value"] .ticket-tag-marker > svg {
+  color: inherit;
+}
+
+@media (max-width: 767px) {
+  .tag-conversion-offer {
+    margin-block-start: 8px;
+  }
+}
+
+@media (max-width: 479px) {
+  .tag-conversion-row {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.3fr);
+    column-gap: 8px;
+  }
+
+  .tag-conversion-source {
+    flex-wrap: wrap;
+  }
+
+  .tag-conversion-count {
+    flex-basis: 100%;
+    margin-inline-start: 22px;
+  }
+}

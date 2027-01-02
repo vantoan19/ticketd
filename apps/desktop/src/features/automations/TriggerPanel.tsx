@@ -7,6 +7,7 @@ import {
   Folder,
   HardDrive,
   Link2,
+  Shapes,
   Tag,
   X,
 } from "@/lib/icons";
@@ -33,9 +34,9 @@ import {
   OR,
   projectName,
   namedStatuses,
-  STATUS_GROUPS,
   sourceName,
   statusText,
+  typeText,
 } from "@/features/automations/automation-text";
 import {
   WEEKDAYS,
@@ -44,6 +45,9 @@ import {
   type AutomationTrigger,
 } from "@/features/automations/client";
 import { useWholeNumber } from "@/features/automations/whole-number";
+import type { CardNames } from "./flow-cards";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
+import { ticketTypeChoices } from "@/features/tickets/ticket-type-choices";
 import type { Project } from "@/lib/api/client";
 import { ticketStatuses } from "@/lib/statuses";
 
@@ -86,9 +90,13 @@ export function NamedStatusGroups({
   statuses: ReturnType<typeof namedStatuses>;
   item: (status: ReturnType<typeof namedStatuses>[number]) => ReactNode;
 }) {
-  return STATUS_GROUPS.map((group) => {
-    const choices = statuses.filter((status) => status.group === group);
-    if (!choices.length) return null;
+  const groups = new Map<string, typeof statuses>();
+  for (const status of statuses) {
+    const group = groups.get(status.group);
+    if (group) group.push(status);
+    else groups.set(status.group, [status]);
+  }
+  return [...groups].map(([group, choices]) => {
     return (
       <DropdownMenuGroup key={group} aria-label={group}>
         <DropdownMenuSeparator />
@@ -128,6 +136,101 @@ export function Pick({
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function typeChoices(workflow?: WorkflowSetup) {
+  return ticketTypeChoices(workflow?.ticket_types ?? []).filter(
+    (choice) => !choice.synthetic,
+  );
+}
+
+export function TypeTargetPick({
+  label,
+  value,
+  workflow,
+  onChange,
+}: {
+  label: string;
+  value: string | null;
+  workflow?: WorkflowSetup | undefined;
+  onChange: (id: string) => void;
+}) {
+  const text = typeText(value, workflow);
+  const choices = typeChoices(workflow);
+  return (
+    <Pick name={`${label}: ${text}`} text={text} menu={label}>
+      <DropdownMenuRadioGroup value={value ?? ""} onValueChange={onChange}>
+        {choices.map((choice) => (
+          <DropdownMenuRadioItem key={choice.value} value={choice.value}>
+            {choice.icon}
+            {choice.label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+      {choices.length === 0 && (
+        <DropdownMenuItem disabled>No ticket types to choose</DropdownMenuItem>
+      )}
+    </Pick>
+  );
+}
+
+function TypeConditionPick({
+  selected,
+  workflow,
+  onChange,
+}: {
+  selected: string[];
+  workflow?: WorkflowSetup | undefined;
+  onChange: (types: string[]) => void;
+}) {
+  const choices = typeChoices(workflow);
+  const picked = selected.length
+    ? OR.format(selected.map((id) => typeText(id, workflow)))
+    : "";
+  const held = selected.filter(
+    (id) => !choices.some((choice) => choice.value === id),
+  );
+  return (
+    <Pick
+      name={picked ? `Ticket type is: ${picked}` : "Ticket type is"}
+      text={picked || "Choose ticket types"}
+      menu="Ticket type is"
+    >
+      {!choices.length && !held.length && (
+        <DropdownMenuItem disabled>No ticket types to choose</DropdownMenuItem>
+      )}
+      {choices.map((choice) => (
+        <DropdownMenuCheckboxItem
+          key={choice.value}
+          onSelect={(event) => event.preventDefault()}
+          checked={selected.includes(choice.value)}
+          onCheckedChange={(checked) =>
+            onChange(
+              checked
+                ? [...selected, choice.value]
+                : selected.filter((id) => id !== choice.value),
+            )
+          }
+        >
+          {choice.icon}
+          {choice.label}
+        </DropdownMenuCheckboxItem>
+      ))}
+      {held.map((id) => (
+        <DropdownMenuCheckboxItem
+          key={id}
+          checked
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={() =>
+            onChange(selected.filter((type) => type !== id))
+          }
+        >
+          <X aria-hidden="true" />
+          {typeText(id, workflow)}
+        </DropdownMenuCheckboxItem>
+      ))}
+    </Pick>
   );
 }
 
@@ -297,7 +400,9 @@ function StatusTriggerFields({
   projects,
   conditions,
   onChange,
+  names,
 }: {
+  names?: CardNames | undefined;
   trigger: Extract<AutomationTrigger, { kind: "status_changed" }>;
   projects: Project[];
   conditions: AutomationCondition[];
@@ -326,6 +431,7 @@ function StatusTriggerFields({
         trigger[`${side}_project_status`],
         projects,
         workspaceStatuses,
+        names?.deletedStatuses,
       )
     );
   };
@@ -374,11 +480,13 @@ function StatusTriggerFields({
 
 /** The values a trigger of this kind takes; some take none. */
 export function TriggerFields({
+  names,
   trigger,
   projects = [],
   conditions = [],
   onChange,
 }: {
+  names?: CardNames | undefined;
   trigger: AutomationTrigger;
   projects?: Project[];
   conditions?: AutomationCondition[];
@@ -405,6 +513,7 @@ export function TriggerFields({
       return (
         <StatusTriggerFields
           trigger={trigger}
+          names={names}
           projects={projects}
           conditions={conditions}
           onChange={onChange}
@@ -430,6 +539,18 @@ export function TriggerFields({
           ticket. Not for Assign and start, or an assignment that arrives
           through sync.
         </p>
+      );
+    case "ticket_type_changed":
+      return (
+        <div className="flow-panel-section">
+          <span aria-hidden="true">To</span>
+          <TypeTargetPick
+            label="To"
+            value={trigger.to}
+            workflow={names?.workflow}
+            onChange={(to) => onChange({ ...trigger, to })}
+          />
+        </div>
       );
     case "schedule":
       return (
@@ -467,6 +588,11 @@ const ADDABLE: {
     blank: { kind: "source", any_of: [] },
   },
   {
+    label: "Ticket type",
+    note: "Is one of the ticket types you choose",
+    blank: { kind: "ticket_type", any_of: [] },
+  },
+  {
     label: "Tags",
     note: "Has, or does not have, a tag",
     blank: { kind: "tag", tag: "", has: true },
@@ -479,10 +605,12 @@ const ADDABLE: {
  * per tag.
  */
 export function ConditionRows({
+  workflow,
   conditions,
   projects,
   onChange,
 }: {
+  workflow?: WorkflowSetup | undefined;
   conditions: AutomationCondition[];
   projects: Project[];
   onChange: (conditions: AutomationCondition[]) => void;
@@ -512,7 +640,9 @@ export function ConditionRows({
                 condition.any_of.map((item) =>
                   condition.kind === "project"
                     ? projectName(item, projects)
-                    : sourceName(item, sources),
+                    : condition.kind === "ticket_type"
+                      ? typeText(item, workflow)
+                      : sourceName(item, sources),
                 ),
               )
             : null;
@@ -521,7 +651,9 @@ export function ConditionRows({
             ? "Tag"
             : condition.kind === "project"
               ? "Project"
-              : "Source";
+              : condition.kind === "ticket_type"
+                ? "Ticket type"
+                : "Source";
         const words =
           condition.kind === "tag"
             ? `Tag ${has} ${condition.tag}`.trim()
@@ -562,6 +694,12 @@ export function ConditionRows({
                     }
                   />
                 </>
+              ) : condition.kind === "ticket_type" ? (
+                <TypeConditionPick
+                  selected={condition.any_of}
+                  workflow={workflow}
+                  onChange={(any_of) => set(index, { ...condition, any_of })}
+                />
               ) : condition.kind === "project" ? (
                 <Pick
                   name={value ? `Project is: ${value}` : "Project is"}
@@ -663,7 +801,10 @@ export function ConditionRows({
           className="w-70"
           aria-label="Add condition"
         >
-          {ADDABLE.map(({ label, note, blank }) => {
+          {ADDABLE.filter(
+            ({ blank }) =>
+              blank.kind !== "ticket_type" || workflow?.ticket_types.length,
+          ).map(({ label, note, blank }) => {
             const taken =
               blank.kind !== "tag" &&
               conditions.some((item) => item.kind === blank.kind);
@@ -672,7 +813,9 @@ export function ConditionRows({
                 ? Folder
                 : blank.kind === "source"
                   ? Link2
-                  : Tag;
+                  : blank.kind === "ticket_type"
+                    ? Shapes
+                    : Tag;
             return (
               <DropdownMenuItem
                 key={label}

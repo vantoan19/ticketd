@@ -1,0 +1,882 @@
+/* The template builder, drawn as in design version 9. It takes the window: the
+   Settings sections are out of the way until you go back. */
+body[data-building] aside.settings-nav {
+  display: none;
+}
+
+.settings-page:has(> .tpl-builder) {
+  display: flex;
+  overflow: hidden;
+}
+
+.tpl-builder {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  container: builder / inline-size;
+}
+
+.tpl-draft {
+  font-size: var(--text-ui);
+  color: var(--muted-foreground);
+}
+
+.tpl-builder-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.tpl-builder-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.tpl-builder-main > .tpl-window-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-block-end: 1px solid var(--border);
+}
+
+.tpl-builder-main .tpl-types {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.tpl-builder-main .tpl-canvas {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.tpl-builder-main > .tpl-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* The panel beside the Workflow, drawn as design version 9 draws it. The
+   `data-management-pane` rules of the flow editor give it its head and rows. */
+.tpl-builder-body > .flow-panel {
+  width: 372px;
+  flex: none;
+}
+.tpl-builder .flow-panel > * {
+  flex: none;
+}
+.tpl-builder .flow-panel-head h3 .ticket-tag-marker svg {
+  color: inherit;
+}
+.tpl-type-name {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.tpl-builder .tpl-type-name > .ui-input {
+  width: 100%;
+  height: 32px;
+  margin-inline-start: -6px;
+  font-weight: 500;
+}
+.tpl-props {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-props > :is(span, label) {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tpl-props > [role="combobox"] {
+  width: 100%;
+}
+.tpl-props > .ui-button:not([data-size="icon-compact"]) {
+  min-height: 32px;
+  justify-content: start;
+}
+.tpl-props
+  > :is(
+    .ui-button,
+    [role="combobox"],
+    input,
+    [data-slot="segmented-control"]
+  ):not([data-size="icon-compact"]):not(:has(+ [data-size="icon-compact"])) {
+  grid-column: 2 / -1;
+}
+.tpl-props > [data-size="icon-compact"] {
+  color: var(--icon-foreground);
+}
+.tpl-props > .flow-panel-note {
+  grid-column: 1 / -1;
+}
+
+.wfl-from {
+  display: grid;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.wfl-from button {
+  display: grid;
+  width: 100%;
+  min-height: 32px;
+  grid-template-columns: 20px minmax(0, auto) minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+  cursor: pointer;
+}
+.wfl-from button:hover {
+  background: var(--hover);
+}
+.wfl-from button:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.wfl-from button > :first-child {
+  justify-self: center;
+}
+.wfl-from :is(span, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wfl-from small,
+.wfl-from svg:last-child {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.wfl-from small {
+  text-align: end;
+}
+
+.tpl-add {
+  display: flex;
+  align-self: flex-start;
+  margin-inline-start: -8px;
+}
+.tpl-builder .flow-panel .tpl-add > .ui-button {
+  color: var(--muted-foreground);
+}
+.tpl-builder .flow-panel .tpl-add > .ui-button:hover {
+  color: var(--foreground);
+}
+
+.tpl-builder .flow-panel .wfl-details {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-inline: -16px;
+  padding-inline: 16px 12px;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tpl-builder .flow-panel .wfl-details:hover {
+  background: var(--hover);
+}
+.tpl-builder .flow-panel .wfl-details:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wfl-about {
+  flex-basis: 100%;
+  color: var(--muted-foreground);
+}
+.tpl-builder .flow-panel .wfl-details > .wfl-opens {
+  color: var(--foreground);
+}
+.wfl-details > span:last-child {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.wfl-outs {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.wfl-out {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px 192px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius);
+}
+.wfl-out-arrow {
+  display: grid;
+  place-items: center;
+  color: var(--icon-foreground);
+}
+.tpl-builder .flow-panel-section .wfl-out .wfl-out-name > .ui-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  background: none;
+  text-overflow: ellipsis;
+}
+.tpl-builder .flow-panel-section .wfl-out [role="combobox"] {
+  width: 100%;
+  height: 28px;
+  background: none;
+}
+.wfl-out-remove {
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline-end: -8px;
+  opacity: 0;
+}
+.tpl-builder .flow-panel-section .wfl-out-remove > .ui-button {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+}
+.wfl-out:is(:hover, :focus-within) > .wfl-out-remove {
+  opacity: 1;
+}
+
+/* Who does a step, as rows with their labels beside them. */
+.tpl-builder .wf-who-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tpl-builder .wf-who-row > :nth-child(2) {
+  width: 100%;
+  justify-self: stretch;
+}
+.tpl-builder .wf-who-says {
+  display: grid;
+  gap: 6px;
+}
+.tpl-builder .flow-panel-section .wf-who-says > textarea {
+  field-sizing: content;
+  height: auto;
+  min-height: 84px;
+  padding-block: 6px;
+  line-height: var(--text-ui-line);
+  resize: none;
+}
+.tpl-builder .flow-panel-section.tpl-end {
+  margin-block-start: auto;
+  gap: 2px;
+}
+.tpl-builder .flow-panel .tpl-group-name > .ui-input {
+  height: 28px;
+  min-height: 28px;
+  margin-inline: -6px;
+  background: none;
+  font-weight: 500;
+}
+.tpl-builder .flow-panel-note {
+  grid-column: 1 / -1;
+}
+
+.tpl-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-builder .tpl-crumbs .ui-button {
+  color: var(--muted-foreground);
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: 400;
+}
+.tpl-name {
+  position: relative;
+  display: inline-grid;
+  max-width: calc(100% - 10px);
+  grid-template-columns: minmax(0, auto);
+  align-items: center;
+  margin-inline-start: -4px;
+}
+.tpl-builder .tpl-name > .ui-input {
+  width: auto;
+  height: 32px;
+  min-width: 96px;
+  max-width: min(320px, 46vw);
+  padding: 0 26px 0 6px;
+  field-sizing: content;
+  font-size: var(--text-ui);
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.tpl-builder .tpl-name > .ui-input:not(:hover, :focus) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.tpl-name > svg {
+  position: absolute;
+  inset-inline-end: 7px;
+  color: var(--icon-foreground);
+  pointer-events: none;
+}
+.tpl-name:focus-within > svg {
+  display: none;
+}
+
+.tpl-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tpl-swatch {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: var(--radius-pill);
+}
+.tpl-swatch[data-state="checked"] {
+  box-shadow: inset 0 0 0 1px var(--foreground);
+}
+
+.tpl-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--recessed);
+}
+
+.tpl-hint {
+  margin: auto;
+  color: var(--muted-foreground);
+}
+
+/* Nothing yet: the way a ticket will take, still to be filled in. */
+.tpl-empty {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 32px;
+  text-align: center;
+}
+.tpl-empty h2 {
+  margin: 0;
+  font-size: var(--text-reading);
+  font-weight: 500;
+  line-height: var(--text-reading-line);
+}
+.tpl-empty p {
+  max-width: 420px;
+  margin: 0 0 12px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  text-wrap: pretty;
+}
+
+.tpl-empty-art {
+  position: relative;
+  width: min(420px, 100%);
+  height: 210px;
+  margin-block-end: 8px;
+}
+.tpl-empty-art::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 104px;
+  inset-inline: 52px 162px;
+  border-block-start: 2px dashed var(--border);
+}
+.tpl-empty-art > * {
+  position: absolute;
+  display: grid;
+  inset-block-start: 86px;
+  width: 37px;
+  height: 37px;
+  place-items: center;
+  border: 2px dashed var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--background);
+}
+.tpl-empty-art > span {
+  inset-inline-start: 34px;
+  border: 0;
+  background: var(--foreground);
+  color: var(--background);
+}
+.tpl-empty-art > i:first-of-type {
+  inset-inline-start: 113px;
+}
+.tpl-empty-art > i:last-of-type {
+  inset-inline-start: 191px;
+}
+.tpl-empty-art > b {
+  inset-block-start: 44px;
+  inset-inline-start: 258px;
+  width: 128px;
+  height: 121px;
+  border-radius: var(--radius-card);
+  color: var(--icon-foreground);
+}
+
+.tpl-own-art {
+  display: grid;
+  aspect-ratio: 2 / 1;
+  place-items: center;
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.tpl-draft-card {
+  position: relative;
+  list-style: none;
+}
+.tpl-draft-card > .cover {
+  width: 100%;
+}
+.tpl-draft-card > button:last-child {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-end: 8px;
+  background: var(--surface);
+}
+
+.tpl-drafts {
+  margin-block-end: 24px;
+}
+
+.tpl-shelf-title {
+  font-size: var(--text-ui);
+  font-weight: 500;
+}
+
+/* Narrow: the Workflow on top, what belongs to it below. */
+@container builder (width < 760px) {
+  .tpl-builder-body {
+    flex-direction: column;
+    overflow: auto;
+  }
+  .tpl-builder[data-mode="build"] .tpl-builder-main {
+    flex: none;
+    height: 360px;
+  }
+  .tpl-builder-body > .flow-panel {
+    width: auto;
+    flex: none;
+    overflow: visible;
+    min-height: 320px;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+/* The header takes two rows, and the example grows with what it holds. */
+@container builder (width < 640px) {
+  .tpl-builder > .ui-pane-header {
+    height: 88px;
+    flex: none;
+    flex-wrap: wrap;
+    align-content: center;
+    padding-block: 8px;
+  }
+  .tpl-builder > .ui-pane-header > .ui-pane-header-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+  .tpl-crumbs {
+    display: none;
+  }
+  .tpl-builder-main > .tpl-stage > .tpl-story {
+    height: auto;
+    min-height: 100%;
+  }
+}
+
+/* The shell's line under a one-row header would cross the second row. */
+@media (width < 640px) {
+  body[data-building] main.content-panel::after {
+    display: none;
+  }
+}
+
+/* Customize sits beside Use in the template page's bar. */
+.tpl-bar-action {
+  display: flex;
+  gap: 8px;
+}
+
+/* A box that takes its name from what is around it. */
+.tpl-bare {
+  display: block;
+}
+
+.tpl-value {
+  display: flex;
+  height: 32px;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+.tpl-builder .tpl-props > .tpl-value {
+  color: var(--foreground);
+}
+.tpl-builder .tpl-type-name > .ui-input:not(:hover, :focus) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.tpl-builder .flow-panel-section .tpl-props > .ui-button:has(.flow-pick-text) {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: var(--well);
+  box-shadow: none;
+}
+
+.tpl-builder .flow-panel .tpl-add > .ui-button,
+.tpl-builder .flow-panel .wf-panel-end > .ui-button {
+  padding-inline: 8px;
+}
+.tpl-builder .flow-panel-section > small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.tpl-builder .tpl-group-name > .ui-input:not(:hover, :focus) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.tpl-builder .wf-who [role="combobox"] span {
+  gap: 0;
+}
+.tpl-builder .wf-who [role="combobox"] .agent-face {
+  margin-inline-end: 8px;
+}
+.tpl-builder .wf-who [role="combobox"] .agent-face svg {
+  width: 14px;
+  height: 14px;
+}
+.tpl-builder .wf-who [role="combobox"] span.truncate {
+  margin-inline-start: 3px;
+}
+.tpl-builder .flow-panel .wf-switch [role="combobox"],
+.tpl-builder .flow-panel .wf-switch button[aria-haspopup] {
+  padding-inline-end: 8px;
+}
+.tpl-props > .tpl-bare {
+  grid-column: 2 / -1;
+}
+
+/* The types are as wide as their names, and the row is the design's. */
+.tpl-builder-main .tpl-types [data-slot="segmented-control"] {
+  width: max-content;
+  max-width: none;
+  height: 26px;
+  grid-auto-columns: auto;
+}
+.tpl-builder-main .tpl-types [data-slot="segmented-control"] > button {
+  height: 22px;
+}
+.tpl-builder > .ui-pane-header [aria-label="Back to Templates"] {
+  color: var(--muted-foreground);
+}
+.tpl-builder > .ui-pane-header {
+  padding-inline: 16px 12px;
+}
+.tpl-builder > .ui-pane-header > .ui-pane-header-actions {
+  gap: 6px;
+}
+
+.tpl-builder .tpl-wide {
+  display: contents;
+}
+.tpl-builder .tpl-narrow {
+  display: none;
+}
+@media (width < 1000px) {
+  .tpl-builder .tpl-wide {
+    display: none;
+  }
+  .tpl-builder .tpl-narrow {
+    display: inline-flex;
+  }
+}
+.tpl-builder-main .tpl-types [data-slot="segmented-control"] > button {
+  font-size: var(--text-caption);
+  line-height: 16px;
+  font-weight: 500;
+}
+.tpl-builder-main
+  .tpl-types
+  [data-slot="segmented-control"]
+  > button[aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+.tpl-builder .tpl-draft {
+  line-height: var(--text-ui-line);
+}
+/* The Chat that builds the draft. */
+.tpl-chat {
+  display: flex;
+  width: 360px;
+  flex: none;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-inline-end: 1px solid var(--border);
+}
+
+.tpl-chat > .chat-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* The draft is what the pane is about, so the Chat has no window of its own. */
+.tpl-chat [aria-label="Expand Chat"],
+.tpl-chat [aria-label="Close Chat"] {
+  display: none;
+}
+
+/* Above the message box: what the Chat changed, then what to ask for. */
+.tpl-chat .chat-note {
+  color: var(--foreground);
+}
+.tpl-over {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tpl-over:empty {
+  display: none;
+}
+.tpl-changed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-changed > span {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.tpl-changed strong {
+  font-weight: 500;
+}
+.tpl-changed > span > span {
+  color: var(--muted-foreground);
+}
+.tpl-asks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tpl-suggested {
+  margin-block-start: 28px;
+}
+.tpl-suggested p {
+  margin-block-end: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.tpl-suggested button {
+  display: flex;
+  max-width: 100%;
+  min-height: 36px;
+  color: var(--foreground);
+  font-size: var(--text-row);
+  margin-inline-start: -10px;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+}
+
+/* With no Chat yet, the question and its box sit at the top, as designed. */
+.tpl-chat .chat-new {
+  justify-content: flex-start;
+  padding-block-start: 80px;
+}
+.tpl-chat .chat-new > div {
+  margin-block: 0;
+}
+
+/* The review, one row for each change. */
+.tpl-review {
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+}
+.tpl-review > li {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+.tpl-review > li + li {
+  border-block-start: 1px solid var(--group-hairline);
+}
+.tpl-review label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.tpl-review label small {
+  margin-inline-end: -4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  font-weight: 400;
+}
+.tpl-review label span {
+  min-width: 0;
+  font-size: var(--text-row);
+  overflow-wrap: anywhere;
+}
+.tpl-said {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: 24px;
+}
+.tpl-said-title {
+  color: var(--muted-foreground);
+}
+.tpl-said dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tpl-said dl > div {
+  align-self: stretch;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.tpl-said dl > div[data-now] {
+  background: var(--positive-surface);
+}
+.tpl-said dl > svg {
+  color: var(--muted-foreground);
+}
+.tpl-said dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.tpl-said dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tpl-said dd i {
+  color: var(--muted-foreground);
+  font-style: normal;
+}
+.tpl-said .agent-text-changes {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-said .agent-text-changes p:last-child {
+  margin-bottom: 0;
+}
+.dialog-shell-note:has(> .tpl-review-note) {
+  text-align: end;
+}
+@media (max-width: 640px) {
+  .tpl-said dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tpl-said dl > svg {
+    display: none;
+  }
+}
+
+/* Narrow, the Chat is a view of its own; the header chooses it. */
+@media (max-width: 1100px) {
+  .tpl-chat {
+    flex: 1;
+    width: auto;
+    border-inline-end: 0;
+  }
+  .tpl-builder:not([data-mode="chat"]) .tpl-chat,
+  .tpl-builder[data-mode="chat"] .tpl-builder-body > :not(.tpl-chat) {
+    display: none;
+  }
+}
+/* On a phone the name has the first row; the views sit beside the actions. */
+@media (width < 600px) {
+  .tpl-builder > .ui-pane-header {
+    align-content: center;
+    row-gap: 8px;
+  }
+  .tpl-builder > .ui-pane-header::after {
+    content: "";
+    order: 1;
+    flex-basis: 100%;
+    margin-block-start: -8px;
+  }
+  .tpl-builder > .ui-pane-header > .ui-pane-header-title {
+    display: contents;
+  }
+  .tpl-builder
+    > .ui-pane-header
+    > .ui-pane-header-title
+    > [data-slot="segmented-control"] {
+    order: 2;
+  }
+  .tpl-builder > .ui-pane-header > .ui-pane-header-actions {
+    order: 3;
+    flex: 1 1 0;
+  }
+}

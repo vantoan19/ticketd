@@ -7,10 +7,12 @@ use std::{
 };
 
 use super::{
-    AdminIdentity, Creation, ManagedWorktree, WorktreeRemovalBlocker, error, git_command,
-    pending_admin, removal,
+    AdminIdentity, Creation, ManagedWorktree, WorktreeRemovalBlocker, error, pending_admin, removal,
 };
-use crate::Error;
+use crate::{
+    Error,
+    git::{Hooks, command},
+};
 
 pub(super) fn incomplete() -> Error {
     error(
@@ -60,6 +62,20 @@ pub(super) fn populate(
     worktree: &ManagedWorktree,
     creation: &Creation,
     admin: &AdminIdentity,
+    hooks: Hooks,
+) -> Result<(), Error> {
+    populate_verified(worktree, creation, admin, &creation.commit, hooks, || {
+        pending_admin(worktree, creation)
+    })
+}
+
+pub(super) fn populate_verified(
+    worktree: &ManagedWorktree,
+    creation: &Creation,
+    admin: &AdminIdentity,
+    commit: &str,
+    hooks: Hooks,
+    verify_admin: impl FnOnce() -> Result<AdminIdentity, Error>,
 ) -> Result<(), Error> {
     let root = &worktree.path;
     check_git_activity(worktree, creation, admin)?;
@@ -73,15 +89,15 @@ pub(super) fn populate(
     };
     if index_exists {
         removal::check_index(root).map_err(|_| incomplete())?;
-        run(git_command(root).args(["diff", "--cached", "--quiet", "HEAD", "--"]))?;
+        run(command(root, hooks)?.args(["diff", "--cached", "--quiet", "HEAD", "--"]))?;
     }
 
     // An interrupted checkout can have files on disk before Git installs its
     // index. A separate index gives Git the committed state for comparison.
     let temporary = tempfile::tempdir_in(&admin.path)?;
     let expected_index = temporary.path().join("index");
-    let expected_git = || {
-        let mut git = git_command(root);
+    let expected_git = || -> io::Result<Command> {
+        let mut git = command(root, hooks)?;
         git.env(
             "GIT_INDEX_FILE",
             crate::restore::reported_path(expected_index.clone()),
@@ -95,10 +111,10 @@ pub(super) fn populate(
             "-c",
             "core.sparseCheckout=false",
         ]);
-        git
+        Ok(git)
     };
-    run(expected_git().args(["read-tree", &creation.commit]))?;
-    let status = run(expected_git().args([
+    run(expected_git()?.args(["read-tree", commit]))?;
+    let status = run(expected_git()?.args([
         "status",
         "--porcelain=v1",
         "-z",
@@ -107,7 +123,7 @@ pub(super) fn populate(
         "--ignored=matching",
     ]))?;
     let missing = missing_paths(&status.stdout)?;
-    if pending_admin(worktree, creation)? != *admin {
+    if verify_admin()? != *admin {
         return Err(incomplete());
     }
     check_git_activity(worktree, creation, admin)?;
@@ -115,7 +131,7 @@ pub(super) fn populate(
     if let Some(input) = missing {
         // checkout-index without --force refuses to overwrite a path that
         // appeared after the comparison. A later attempt can fill what remains.
-        run(expected_git()
+        run(expected_git()?
             .args(["checkout-index", "--stdin", "-z"])
             .stdin(Stdio::from(input)))?;
     }

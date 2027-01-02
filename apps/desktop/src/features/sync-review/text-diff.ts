@@ -102,16 +102,12 @@ function passage(line: string, other: string): DiffPart[] {
   ];
 }
 
-/**
- * Line-by-line comparison of two long texts: unchanged runs become a count,
- * and a changed line marks the passage that differs from the line replacing it.
- */
-export function diffLines(
-  before: string,
-  after: string,
-): { before: DiffLine[]; after: DiffLine[] } {
-  const a = before.split("\n").filter(Boolean);
-  const b = after.split("\n").filter(Boolean);
+export type LineRun =
+  | { kind: "same"; count: number }
+  | { kind: "changed"; before: string[]; after: string[] };
+
+/** Match equal records in order, bounding the work for a large rewrite. */
+export function alignLines(a: string[], b: string[]): LineRun[] {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
@@ -141,37 +137,19 @@ export function diffLines(
   /** How much stays equal from these two lines on. */
   const shared = (i: number, j: number) =>
     table?.[(i - start) * width + j - start] ?? 0;
-  const sides: { before: DiffLine[]; after: DiffLine[] } = {
-    before: [],
-    after: [],
-  };
+  const runs: LineRun[] = [];
   let removed: string[] = [];
   let added: string[] = [];
   let same = start;
-  const append = (side: DiffLine[], lines: string[], others: string[]) =>
-    lines.forEach((line, index) => {
-      const other = others[index];
-      const plain = plainLine(line);
-      const against = other === undefined ? undefined : plainLine(other);
-      // A line whose only change is its Markdown is marked whole, or nothing
-      // on it would be.
-      const parts =
-        against === undefined || (against === plain && other !== line)
-          ? [{ text: plain, changed: true }]
-          : passage(plain, against);
-      side.push({ kind: "line", parts: parts.filter((part) => part.text) });
-    });
   const flushChanged = () => {
     if (!removed.length && !added.length) return;
-    append(sides.before, removed, added);
-    append(sides.after, added, removed);
+    runs.push({ kind: "changed", before: removed, after: added });
     removed = [];
     added = [];
   };
   const flushSame = () => {
     if (!same) return;
-    sides.before.push({ kind: "same", count: same });
-    sides.after.push({ kind: "same", count: same });
+    runs.push({ kind: "same", count: same });
     same = 0;
   };
   let i = start;
@@ -198,6 +176,69 @@ export function diffLines(
   flushChanged();
   same += a.length - endA;
   flushSame();
+  return runs;
+}
+
+/**
+ * Unchanged lines become a count and a changed line marks the passage that
+ * differs. File previews use literal lines to preserve punctuation and spaces.
+ */
+export function diffLines(
+  before: string,
+  after: string,
+  options?: { literal?: boolean },
+): { before: DiffLine[]; after: DiffLine[] } {
+  const literal = options?.literal ?? false;
+  const lines = (text: string) =>
+    literal
+      ? text
+        ? text.split(/\r\n|\n|\r/)
+        : []
+      : text.split("\n").filter(Boolean);
+  const sides: { before: DiffLine[]; after: DiffLine[] } = {
+    before: [],
+    after: [],
+  };
+  const addLine = (side: DiffLine[], parts: DiffPart[]) =>
+    side.push({ kind: "line", parts: parts.filter((part) => part.text) });
+  const wholeLine = (text: string): DiffPart[] => [{ text, changed: true }];
+  const append = (side: DiffLine[], changed: string[], others: string[]) =>
+    changed.forEach((line, index) => {
+      const other = others[index];
+      const plain = plainLine(line);
+      const against = other === undefined ? other : plainLine(other);
+      // A line whose only change is its Markdown is marked whole, or nothing
+      // on it would be.
+      const parts =
+        against === undefined || (against === plain && other !== line)
+          ? wholeLine(plain)
+          : passage(plain, against);
+      addLine(side, parts);
+    });
+  for (const run of alignLines(lines(before), lines(after))) {
+    if (run.kind === "same") {
+      sides.before.push(run);
+      sides.after.push(run);
+    } else if (literal) {
+      const length = Math.max(run.before.length, run.after.length);
+      for (let index = 0; index < length; index++) {
+        const oldLine = run.before[index];
+        const newLine = run.after[index];
+        if (oldLine !== undefined && newLine !== undefined) {
+          const aligned = diffWords(oldLine, newLine);
+          addLine(sides.before, aligned.before);
+          addLine(sides.after, aligned.after);
+        } else if (oldLine !== undefined) {
+          addLine(sides.before, wholeLine(oldLine));
+        } else if (newLine !== undefined) {
+          addLine(sides.after, wholeLine(newLine));
+        }
+      }
+    } else {
+      append(sides.before, run.before, run.after);
+      append(sides.after, run.after, run.before);
+    }
+  }
   return sides;
 }
 

@@ -1,7 +1,11 @@
+import { listed } from "./review/words";
+import { agentsRead } from "@/features/agents/reads";
 import { ListPlus, MessagesSquare } from "@/lib/icons";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { DocumentNavigation } from "@/features/documents/navigation";
+import { planReviewRead } from "./review/reads";
+import type { PlanReview } from "@/lib/api/plan-reviews";
 import { MainObjectDetailsSection } from "@/features/tabs/MainObjectWorkspace";
 import {
   useActiveMainObjectDocumentId,
@@ -59,6 +63,41 @@ const FILES_FOLD_ABOVE = 9;
  * Files from tickets is a separate, labelled group, so a Plan's own files never
  * include a member's (ADR 0043).
  */
+/** Where your answer to a Plan reviewed once stands; nothing otherwise. */
+function yourReview(
+  review: PlanReview | undefined,
+  agent: string | undefined,
+  now: number,
+) {
+  if (!review || (!review.once && !review.accepted)) return null;
+  const { accepted, changed, report, request, open } = review;
+  let state: string | null = null;
+  let icon: "Check" | "RotateCcw" | "Undo2" | "review" = "review";
+  if (changed) {
+    state = "Changed after you accepted";
+    icon = "RotateCcw";
+  } else if (accepted) {
+    state = `Accepted ${agoSentence(accepted.accepted_at, now)}`;
+    icon = "Check";
+  } else if (request) {
+    state = `You asked for a change · ${request.reference}`;
+    icon = "Undo2";
+  } else if (report?.current)
+    state = `Waits for you · reported ${agoSentence(report.written_at, now)}`;
+  else if (open.length > 0) {
+    const when =
+      open.length > 3
+        ? "every ticket is"
+        : `${listed(open.map(({ reference }) => reference))} ${open.length > 1 ? "are" : "is"}`;
+    state = `${agent ?? "The Agent"} reports when ${when} done`;
+  }
+  return {
+    how: review.once ? "Once, at the end" : "Ticket by ticket",
+    now: state,
+    icon,
+  };
+}
+
 export function PlanDetailsSidebar({
   plan,
   view,
@@ -106,6 +145,14 @@ export function PlanDetailsSidebar({
     }
   };
 
+  // What came with the Plan stands until the review's own read answers.
+  const review = useRead(planReviewRead, plan.id).value ?? view?.review;
+  const agents = useRead(agentsRead, null).value;
+  const reviewState = yourReview(
+    review,
+    agents?.find(({ id }) => id === review?.agent)?.name,
+    now,
+  );
   const counts = view?.counts ?? null;
   const ready = work?.sections.ready.length ?? 0;
   const blocked = work?.sections.blocked.length ?? 0;
@@ -302,6 +349,25 @@ export function PlanDetailsSidebar({
                 : `Show ${blockers.length - BLOCKERS_SHOWN} more`}
             </button>
           )}
+        </MainObjectDetailsSection>
+      )}
+
+      {reviewState && (
+        <MainObjectDetailsSection title="Your review">
+          <div className="plan-details-review">
+            {reviewState.icon === "review" ? (
+              <StatusIcon
+                status="In review"
+                color="purple"
+                size={14}
+                decorative
+              />
+            ) : (
+              <DesktopIcon name={reviewState.icon} size={14} />
+            )}
+            <span>{reviewState.how}</span>
+            {reviewState.now && <small>{reviewState.now}</small>}
+          </div>
         </MainObjectDetailsSection>
       )}
 

@@ -11,12 +11,14 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  LayoutGrid,
   ListChecks,
   Puzzle,
   Plug,
   RefreshCw,
   ScrollText,
   Search,
+  Shapes,
   Tag,
   Terminal,
   Workflow,
@@ -27,6 +29,8 @@ import type {
   SettingsPageId,
   SettingsSectionId,
 } from "@/features/settings/settings-routes";
+
+export const WORKTREES_CAPTION = "Sizes are from the last measurement.";
 
 export {
   SEARCH_INPUT_ID,
@@ -118,7 +122,7 @@ export const SETTINGS_SECTIONS = [
     label: "Storage",
     group: "Workspace",
     icon: HardDrive,
-    job: "Local worktrees and attachment storage.",
+    job: "Local worktrees, Chat folders and attachment storage.",
   },
   {
     id: "backups-export",
@@ -135,11 +139,25 @@ export const SETTINGS_SECTIONS = [
     job: "Manage tags and group scope for Tickets, Documents, and Files.",
   },
   {
+    id: "ticket-types",
+    label: "Ticket types",
+    group: "Workspace",
+    icon: Shapes,
+    job: "What each kind of ticket asks for, and the workflow it follows.",
+  },
+  {
     id: "workflow",
     label: "Workflow",
     group: "Workspace",
     icon: Workflow,
     job: "See statuses and fields for this Workspace or a Project.",
+  },
+  {
+    id: "templates",
+    label: "Templates",
+    group: "Workspace",
+    icon: LayoutGrid,
+    job: "Ready-made setups for different kinds of work, and your own.",
   },
   {
     id: "command-line",

@@ -1,5 +1,12 @@
 /** The panel of one field: its name, options, cards, ticket types, Projects and deletion. */
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
 import { RadioGroup } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { ConfirmPopover } from "@/components/ui/confirm-popover";
@@ -33,11 +40,10 @@ import type {
 } from "@/lib/api/project-fields";
 import {
   ticketTagColors,
-  type TicketTag,
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
 import { plural } from "@/lib/format";
-import { isChoice } from "./field-types";
+import { isChoice, placementNames, type PlacementType } from "./field-types";
 import { TypeNames } from "./FieldLooks";
 import { chooseOnClick } from "./choose-on-click";
 
@@ -67,7 +73,7 @@ export function FieldSettings({
   field: ProjectFieldDetail;
   project: Project | undefined;
   projects: readonly Project[];
-  types: readonly TicketTag[];
+  types: readonly PlacementType[];
   /** The sample ticket's reference, when it is one that keeps a value. */
   keptSample: string | null;
   isNew: boolean;
@@ -279,11 +285,12 @@ export function FieldPlacement({
   onEdit,
 }: {
   field: ProjectFieldDetail;
-  types: readonly TicketTag[];
+  types: readonly PlacementType[];
   keptSample: string | null;
   onEdit: (edit: Pick<FieldEdit, "onCards" | "types">) => void;
 }) {
-  const rest = field.kept - (keptSample ? 1 : 0);
+  const keptCount = Math.max(field.kept, keptSample ? 1 : 0);
+  const rest = keptCount - (keptSample ? 1 : 0);
   const who = [keptSample, rest > 0 && plural(rest, "other ticket")]
     .filter(Boolean)
     .join(" and ");
@@ -308,10 +315,10 @@ export function FieldPlacement({
                 variant="ghost"
                 size="sm"
                 data-wf-used=""
-                aria-label={`Shows on: ${only.join(", ") || "All tickets"}`}
+                aria-label={`Shows on: ${placementNames(only, types).join(", ") || "All tickets"}`}
               >
                 {only.length ? (
-                  <TypeNames names={only} types={types} />
+                  <TypeNames values={only} types={types} />
                 ) : (
                   "All tickets"
                 )}
@@ -330,19 +337,19 @@ export function FieldPlacement({
               <DropdownMenuLabel>Only on</DropdownMenuLabel>
               {types.map((type) => (
                 <DropdownMenuCheckboxItem
-                  key={type.name}
-                  checked={only.includes(type.name)}
+                  key={type.value}
+                  checked={only.includes(type.value)}
                   onCheckedChange={(checked) =>
                     void onEdit({
                       types: checked
-                        ? [...only, type.name]
-                        : only.filter((other) => other !== type.name),
+                        ? [...only, type.value]
+                        : only.filter((other) => other !== type.value),
                     })
                   }
                 >
                   <TagChoiceIcon
-                    color={type.color}
-                    icon={type.icon}
+                    color={type.color ?? "neutral"}
+                    icon={type.icon ?? null}
                     size="small"
                   />
                   <span className="truncate">{type.name}</span>
@@ -351,7 +358,7 @@ export function FieldPlacement({
             </DropdownMenuContent>
           </DropdownMenu>
           {who && (
-            <small>{`${who} ${field.kept === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
+            <small>{`${who} ${keptCount === 1 ? "has a value and keeps it." : "have a value and keep it."}`}</small>
           )}
         </div>
       )}
@@ -445,15 +452,23 @@ function NameBox({
   );
 }
 
-function Options({
+export function Options({
   field,
   shared,
   onAdd,
   onEdit,
   onRemove,
   onMove,
+  heading = "Options",
+  addLabel = "Add option",
+  note,
 }: {
-  field: ProjectFieldDetail;
+  /** A line under the heading, about the whole list. */
+  note?: ReactNode;
+  /** What the list is called, where it lists something else than options. */
+  heading?: ReactNode;
+  addLabel?: string;
+  field: Pick<ProjectFieldDetail, "options">;
   /** The names of the other Projects that use these options. */
   shared: string[];
   onAdd: (name: string, color: TicketTagColor) => Saved;
@@ -478,7 +493,8 @@ function Options({
   const open = () => setDraft({ key: (made.current += 1), color: next() });
   return (
     <div className="flow-panel-section">
-      <span>Options</span>
+      <span>{heading}</span>
+      {note && <p className="flow-panel-note">{note}</p>}
       {shared.length > 0 && (
         <p className="flow-panel-note">
           Shared with {new Intl.ListFormat("en").format(shared)}. Changes to its
@@ -574,7 +590,7 @@ function Options({
         )}
         <button type="button" className="wf-option-add" onClick={open}>
           <DesktopIcon name="Plus" size={14} />
-          Add option
+          {addLabel}
         </button>
       </div>
     </div>

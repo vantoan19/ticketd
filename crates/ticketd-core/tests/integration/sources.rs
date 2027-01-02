@@ -737,3 +737,97 @@ mod ticket_source {
         );
     }
 }
+
+#[test]
+fn source_import_refresh_and_publication_keep_type_choices_local() {
+    use ticketd_core::source::{PublishOptions, RefreshOptions};
+    use ticketd_core::{SetupChange, SetupRequest, TicketPatch, TypeEntries};
+
+    let (fake, engine) = setup();
+    {
+        let mut remote = fake.0.lock().unwrap();
+        remote
+            .issues
+            .insert(5, fake_source::issue_in("o/a", 5, "Imported issue"));
+        remote.matching.push(5);
+    }
+    let (_dir, mut workspace) = workspace();
+    workspace
+        .save_source(&engine, "fake", &values(json!({"repositories": ["o/a"]})))
+        .unwrap();
+    let imported = workspace
+        .refresh_sources(&engine, &RefreshOptions::default())
+        .unwrap();
+    let reference = &imported.imported[0];
+    let sourced = workspace.show_ticket(reference).unwrap();
+    assert!(sourced.source.is_some());
+    assert!(sourced.ticket_type.is_none());
+
+    workspace
+        .change_setup(
+            "type",
+            &SetupRequest {
+                changes: vec![SetupChange::SaveType {
+                    id: None,
+                    entries: TypeEntries {
+                        name: Some("Bug".into()),
+                        description: Some("New local tickets only.".into()),
+                        ..Default::default()
+                    },
+                }],
+                basis: None,
+                moves: Default::default(),
+            },
+        )
+        .unwrap();
+    let type_patch = || TicketPatch {
+        ticket_type: Some(Some("Bug".into())),
+        ..Default::default()
+    };
+    let changed = workspace.change_ticket(reference, type_patch()).unwrap();
+    assert_eq!(changed.body, sourced.body);
+    assert_eq!(changed.ticket_type.as_ref().unwrap().name, "Bug");
+    {
+        let mut remote = fake.0.lock().unwrap();
+        let issue = remote.issues.get_mut(&5).unwrap();
+        issue.title = "Edited at source".into();
+        issue.updated_at = "2099-01-01T00:00:00Z".into();
+    }
+    workspace
+        .refresh_sources(&engine, &RefreshOptions::default())
+        .unwrap();
+    let refreshed = workspace.show_ticket(reference).unwrap();
+    assert_eq!(refreshed.title, "Edited at source");
+    assert_eq!(refreshed.ticket_type, changed.ticket_type);
+
+    let to_publish = workspace
+        .create_ticket_with_patch(
+            "Publish",
+            None,
+            None,
+            TicketPatch {
+                body: Some("Written by hand.".into()),
+                ..type_patch()
+            },
+        )
+        .unwrap();
+    workspace
+        .publish_ticket(&engine, &to_publish.reference, &PublishOptions::default())
+        .unwrap();
+    let payload = &fake.0.lock().unwrap().created[0];
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        json!({
+            "title": "Publish",
+            "body": "Written by hand.",
+            "destination": "o/a"
+        })
+    );
+    assert_eq!(
+        workspace
+            .show_ticket(&to_publish.reference)
+            .unwrap()
+            .ticket_type,
+        to_publish.ticket_type,
+    );
+}

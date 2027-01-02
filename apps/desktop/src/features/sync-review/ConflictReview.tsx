@@ -19,8 +19,10 @@ import {
   type ConflictSummary,
   type Resolution,
 } from "@/lib/sync-review-api";
+import { g } from "@/lib/wire-guard";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { FieldValue } from "./FieldValue";
-import { conflictLabel, dayTime } from "./labels";
+import { conflictLabel, dayTime, syncRecordTitle } from "./labels";
 import { useConflicts } from "./use-conflicts";
 import { useRequestIds } from "./use-request-ids";
 import { foldLines } from "./text-diff";
@@ -28,6 +30,32 @@ import "../sync/review-dialogs.css";
 import "./sync-review.css";
 
 type Choice = Resolution["choice"];
+
+const classificationSchema = g.object({
+  chosen: g.string().nullable(),
+  alias: g.tuple([g.string(), g.string()]).nullable(),
+});
+
+function classificationText(
+  value: string,
+  setup: ReturnType<typeof useWorkflowSetup>["value"],
+) {
+  if (!value) return "No type";
+  try {
+    const { chosen, alias } = classificationSchema.parse(JSON.parse(value));
+    const type =
+      chosen &&
+      (setup?.ticket_types.find(({ id }) => id === chosen) ??
+        setup?.deleted_ticket_types?.find(({ id }) => id === chosen));
+    return (
+      (type && type.name) ||
+      alias?.[1] ||
+      (chosen ? "Unavailable ticket type" : "No type")
+    );
+  } catch {
+    return "Unavailable ticket type";
+  }
+}
 
 /** The latest known change time, or `otherwise` when none was recorded. */
 const latest = (times: (string | null)[], otherwise: string) =>
@@ -47,7 +75,7 @@ function choiceDescription(
     case "none":
       return "Overrides Workspace default";
     case "guide":
-      return "Saved workflow guide";
+      return "Saved agent guide";
   }
   return undefined;
 }
@@ -230,6 +258,10 @@ export function ConflictReview({
       return { ...entry, body, foldable };
     });
   }, [conflict, withdrawn]);
+  const hasClassification = fields.some(
+    ({ field }) => field === "ticket_classification",
+  );
+  const setup = useWorkflowSetup(hasClassification).value;
   const devices = [...new Set(fields.map((field) => field.remote_device))];
   // With three fields or more, one press picks a whole column.
   const columnPick = (side: "local" | "remote", device: string) =>
@@ -258,7 +290,7 @@ export function ConflictReview({
         if (!open) onClose();
       }}
       title="Review changes"
-      description={[summary.reference, summary.title]
+      description={[summary.reference, syncRecordTitle(summary)]
         .filter(Boolean)
         .join(" · ")}
       primaryLabel={
@@ -352,8 +384,15 @@ export function ConflictReview({
             </span>
           </div>
           {fields.map((entry) => {
-            const { field, local, remote, remote_device, body, foldable } =
-              entry;
+            const { field, remote_device, body, foldable } = entry;
+            const local =
+              field === "ticket_classification"
+                ? classificationText(entry.local, setup)
+                : entry.local;
+            const remote =
+              field === "ticket_classification"
+                ? classificationText(entry.remote, setup)
+                : entry.remote;
             const label = conflictLabel(kind, entry, now);
             const choice = choiceOf(field);
             const key = `${record}:${field}`;

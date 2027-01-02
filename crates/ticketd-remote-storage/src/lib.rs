@@ -27,6 +27,8 @@ pub enum RemoteKind {
     AutomationAgent,
     AgentMemory,
     ProjectStatus,
+    Workflow,
+    TicketType,
     TicketField,
     TicketFieldOption,
     ProjectField,
@@ -35,6 +37,7 @@ pub enum RemoteKind {
     TodayTodo,
     TodayTick,
     ReviewDecision,
+    PlanReview,
     /// Raw managed Attachment bytes, stored under `attachments/`.
     Attachment,
     /// The small device-registry file.
@@ -42,7 +45,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 28] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -57,7 +60,9 @@ impl RemoteKind {
         Self::Automation,
         Self::AutomationAgent,
         Self::AgentMemory,
+        Self::Workflow,
         Self::ProjectStatus,
+        Self::TicketType,
         Self::TicketField,
         Self::TicketFieldOption,
         Self::ProjectField,
@@ -66,6 +71,7 @@ impl RemoteKind {
         Self::TodayTodo,
         Self::TodayTick,
         Self::ReviewDecision,
+        Self::PlanReview,
         Self::Attachment,
         Self::Devices,
     ];
@@ -87,6 +93,8 @@ impl RemoteKind {
             Self::AutomationAgent => "automation_agent",
             Self::AgentMemory => "agent_memory",
             Self::ProjectStatus => "project_status",
+            Self::TicketType => "ticket_type",
+            Self::Workflow => "workflow",
             Self::TicketField => "ticket_field",
             Self::TicketFieldOption => "ticket_field_option",
             Self::ProjectField => "project_field",
@@ -95,6 +103,7 @@ impl RemoteKind {
             Self::TodayTodo => "today_todo",
             Self::TodayTick => "today_tick",
             Self::ReviewDecision => "review_decision",
+            Self::PlanReview => "plan_review",
             Self::Attachment => "attachment",
             Self::Devices => "devices",
         }

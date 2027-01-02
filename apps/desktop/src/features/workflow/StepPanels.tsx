@@ -1,8 +1,9 @@
 /** The two panels beside the line: one status, and where a deleted one's tickets go. */
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { RadioGroup } from "radix-ui";
 import { chooseOnClick } from "./choose-on-click";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -50,8 +51,26 @@ export function StepSettings({
   onChange,
   onDelete,
   starts,
+  outcomes,
+  who,
+  disclosure,
+  deleteLabel = "Delete status",
+  bare = false,
+  about,
 }: {
+  /** Name, kind and color alone, for a panel that lays out the rest itself. */
+  bare?: boolean;
+  deleteLabel?: string;
+  /** What happens here, for a step that can say it. */
+  about?: { value: string; onSave: (about: string) => void };
   starts: ReactNode;
+  outcomes?: ReactNode;
+  who?: ReactNode;
+  disclosure?: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    nameInput: Ref<HTMLInputElement>;
+  };
   project: string;
   item: Step;
   name: string;
@@ -67,11 +86,12 @@ export function StepSettings({
   onDelete: () => void;
 }) {
   const id = useId();
-  return (
+  const details = (
     <>
       <label className="flow-panel-section">
         <span>Name</span>
         <Input
+          ref={disclosure?.nameInput}
           value={name}
           placeholder="Name this status"
           maxLength={80}
@@ -99,6 +119,25 @@ export function StepSettings({
           </span>
         )}
       </label>
+      {about && (
+        <label className="flow-panel-section">
+          <span>Description</span>
+          <Input
+            key={about.value}
+            defaultValue={about.value}
+            placeholder="What happens here?"
+            maxLength={80}
+            onBlur={(event) => {
+              const next = event.currentTarget.value.trim();
+              if (next !== about.value.trim()) about.onSave(next);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing)
+                event.currentTarget.blur();
+            }}
+          />
+        </label>
+      )}
       <div className="flow-panel-section">
         <span id={`${id}-kind`}>Kind</span>
         <RadioGroup.Root
@@ -176,11 +215,37 @@ export function StepSettings({
           </small>
         </label>
       )}
+    </>
+  );
+  if (bare) return details;
+  return (
+    <>
+      {about?.value && <p className="flow-panel-note">{about.value}</p>}
+      {disclosure ? (
+        <Disclosure
+          iconSize={12}
+          label={
+            <>
+              <span>Name, kind and color</span>
+              <span className="text-muted-foreground">{item.kind}</span>
+            </>
+          }
+          open={disclosure.open}
+          onOpenChange={disclosure.onOpenChange}
+        >
+          {details}
+        </Disclosure>
+      ) : (
+        details
+      )}
+      {outcomes}
+      {who}
       {starts}
       <div className="flow-panel-section wf-panel-end">
         <Button variant="ghost" size="sm" disabled={needed} onClick={onDelete}>
           <DesktopIcon name="Trash2" data-icon="inline-start" />
-          Delete status{item.tickets > 0 && "…"}
+          {deleteLabel}
+          {item.tickets > 0 && "…"}
         </Button>
         {needed && (
           <p className="flow-panel-note">

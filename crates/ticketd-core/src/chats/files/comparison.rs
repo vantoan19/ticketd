@@ -217,7 +217,7 @@ impl ChatGitComparison {
 
     fn git(&self, args: &[&str]) -> Result<Output, Error> {
         self.folder.verify(&self.root)?;
-        let mut git = read_git(&self.root);
+        let mut git = read_git(&self.root)?;
         if let Some(worktree) = &self.worktree {
             git.env("GIT_WORK_TREE", worktree);
         }

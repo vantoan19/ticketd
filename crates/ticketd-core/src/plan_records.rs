@@ -88,6 +88,13 @@ pub enum PlanEventChange {
         to: String,
     },
     PlanPurposeChanged,
+    PlanReviewChosen {
+        once: bool,
+    },
+    PlanResultAccepted,
+    PlanChangeAsked {
+        reference: String,
+    },
     PlanSpecChanged {
         from: Option<String>,
         to: Option<String>,
@@ -266,6 +273,12 @@ pub(crate) fn record_event(
     let (kind, from, to, evidence_kind) = match change {
         PlanEventChange::PlanRenamed { from, to } => ("plan_renamed", Some(from), Some(to), None),
         PlanEventChange::PlanPurposeChanged => ("plan_purpose_changed", None, None, None),
+        // Read from the review's facts, so an older ticketd still reads the Plan.
+        PlanEventChange::PlanReviewChosen { .. }
+        | PlanEventChange::PlanResultAccepted
+        | PlanEventChange::PlanChangeAsked { .. } => {
+            return Ok(());
+        }
         PlanEventChange::PlanSpecChanged { from, to, .. } => ("plan_spec_changed", from, to, None),
         PlanEventChange::PlanArchivedOrReactivated { archived } => {
             let (from, to) = if archived {
@@ -319,6 +332,13 @@ fn event_from(row: &rusqlite::Row<'_>) -> Result<PlanEvent, Error> {
             to: to.unwrap_or_default(),
         },
         "plan_purpose_changed" => PlanEventChange::PlanPurposeChanged,
+        "review_choice" => PlanEventChange::PlanReviewChosen {
+            once: to.as_deref() == Some("1"),
+        },
+        "review_accepted" => PlanEventChange::PlanResultAccepted,
+        "review_asked" => PlanEventChange::PlanChangeAsked {
+            reference: to.unwrap_or_default(),
+        },
         "plan_spec_changed" => PlanEventChange::PlanSpecChanged {
             from,
             to,
@@ -520,7 +540,8 @@ impl Workspace {
             Ok(PlanRecord {
                 plan_id: plan_id.to_owned(),
                 update_count: count(tx, "plan_updates", plan_id)?,
-                event_count: count(tx, "plan_events", plan_id)?,
+                event_count: count(tx, "plan_events", plan_id)?
+                    + crate::plan_reviews::activity_count(tx, plan_id)?,
                 latest_update,
                 seen_through,
                 unread,
@@ -541,6 +562,7 @@ impl Workspace {
         read_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
             let heading = crate::documents::HEADING;
+            let shown = crate::plan_reviews::SHOWN_IN_ACTIVITY;
             let sql = if updates_only {
                 format!(
                     "WITH page AS MATERIALIZED (
@@ -575,20 +597,31 @@ impl Workspace {
                              ORDER BY occurred_at DESC, number DESC
                              LIMIT (?2 + ?3)
                         )
+                        UNION ALL
+                        SELECT * FROM (
+                            SELECT 2 AS authored, rowid AS seq, created_at AS at
+                              FROM plan_review_facts f WHERE f.plan_id = ?1 AND {shown}
+                             ORDER BY created_at DESC, rowid DESC
+                             LIMIT (?2 + ?3)
+                        )
                         ORDER BY at DESC, authored DESC, seq DESC
                         LIMIT ?2 OFFSET ?3
                      )
                      SELECT page.authored,
-                            CASE WHEN page.authored = 1 THEN u.id ELSE e.id END,
-                            CASE WHEN page.authored = 1 THEN u.plan_id ELSE e.plan_id END,
+                            CASE page.authored WHEN 1 THEN u.id WHEN 0 THEN e.id ELSE r.id END,
+                            CASE page.authored WHEN 1 THEN u.plan_id WHEN 0 THEN e.plan_id
+                                 ELSE r.plan_id END,
                             page.at,
                             CASE WHEN page.authored = 1 THEN u.editing_agent ELSE e.editing_agent END,
                             u.brief,
                             u.supporting_document_id,
                             u.updated_at,
-                            e.kind,
+                            CASE WHEN page.authored = 2 THEN 'review_' || r.kind ELSE e.kind END,
                             e.from_value,
-                            e.to_value,
+                            CASE WHEN page.authored = 2 THEN CAST(COALESCE(
+                                     json_extract(r.body, '$.once'),
+                                     json_extract(r.body, '$.reference')) AS TEXT)
+                                 ELSE e.to_value END,
                             e.evidence_kind,
                             CASE WHEN d.id IS NOT NULL THEN {heading} END,
                             d.trashed,
@@ -596,6 +629,7 @@ impl Workspace {
                        FROM page
                        LEFT JOIN plan_updates u ON page.authored = 1 AND u.number = page.seq
                        LEFT JOIN plan_events e ON page.authored = 0 AND e.number = page.seq
+                       LEFT JOIN plan_review_facts r ON page.authored = 2 AND r.rowid = page.seq
                        LEFT JOIN documents d ON d.id = CASE
                            WHEN page.authored = 1 THEN u.supporting_document_id
                            WHEN e.kind = 'plan_spec_changed' THEN e.to_value
@@ -957,6 +991,22 @@ impl Workspace {
         write_scope::run(&self.connection, |tx| {
             plans::get(tx, plan_id)?;
             advance_read_marker(tx, plan_id, through)
+        })
+    }
+
+    /// Mark the update reported at `from`, and those after it, as not seen on this
+    /// device. Only a person does, from its Inbox row.
+    pub fn mark_plan_updates_unread(&mut self, plan_id: &str, from: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            plans::get(tx, plan_id)?;
+            tx.prepare_cached(
+                "UPDATE plan_update_reads
+                    SET seen_through = min(seen_through, COALESCE((SELECT MAX(reported_at)
+                          FROM plan_updates WHERE plan_id = ?1 AND reported_at < ?2), ''))
+                  WHERE plan_id = ?1",
+            )?
+            .execute(params![plan_id, from])?;
+            Ok(())
         })
     }
 }

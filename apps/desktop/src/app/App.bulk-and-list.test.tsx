@@ -301,17 +301,17 @@ test("moves selected tickets to a project from the direct Project control", asyn
     list_projects: () => [
       { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
     ],
-    bulk_change: (args: { references: string[]; change: unknown }) => {
-      expect(args.references).toEqual(["T-KQ1"]);
-      changes.push(args.change);
-      return [];
+    change_tickets: (args: { request: { tickets: string[]; to: unknown } }) => {
+      expect(args.request.tickets).toEqual(["T-KQ1"]);
+      changes.push(args.request.to);
+      return { kind: "applied", change: "moved", tickets: [] };
     },
   });
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
   openMenu("Project of selected tickets");
   fireEvent.click(screen.getByRole("menuitem", { name: "Project one" }));
   await act(async () => {});
-  expect(changes).toEqual([{ project_id: "p1" }]);
+  expect(changes).toEqual([{ kind: "project", id: "p1" }]);
 });
 
 test("a bulk change reloads the list once: its write report already moves the shared version", async () => {
@@ -325,7 +325,7 @@ test("a bulk change reloads the list once: its write report already moves the sh
     list_projects: () => [
       { id: "p1", name: "Project one", path: "/p", paths: ["/p"] },
     ],
-    bulk_change: () => [],
+    change_tickets: () => ({ kind: "applied", change: "moved", tickets: [] }),
   });
   const before = lists;
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T-KQ1" }));
@@ -1225,18 +1225,20 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
   expect(shortcut("Ready").getAttribute("aria-pressed")).toBe("false");
   expect(shortcut("Blocked").getAttribute("aria-pressed")).toBe("false");
 
-  for (const [name, reference] of [
-    ["Ready", "T-KQ1"],
-    ["Blocked", "T-KQ2"],
+  const row = (reference: string) =>
+    screen.queryByRole("button", { name: new RegExp(reference) });
+  for (const [name, visible, hidden] of [
+    ["Ready", ready, blocked],
+    ["Blocked", blocked, ready],
   ] as const) {
     fireEvent.click(shortcut(name));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(shortcut(name).getAttribute("aria-pressed")).toBe("true");
-    expect(
-      screen.getByRole("button", { name: new RegExp(reference) }),
-    ).toBeTruthy();
+    expect(row(visible.reference)).toBeTruthy();
+    expect(row(hidden.reference)).toBeNull();
+    expect(row(other.reference)).toBeNull();
   }
   fireEvent.click(shortcut("Blocked"));
   await act(async () => {
@@ -1246,7 +1248,9 @@ test("Ready and Blocked shortcuts count and toggle within the selected Plan", as
   expect(
     screen.getByRole("button", { name: "Remove Plan filter" }),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /T-KQ3/ })).toBeNull();
+  expect(row(ready.reference)).toBeTruthy();
+  expect(row(blocked.reference)).toBeTruthy();
+  expect(row(other.reference)).toBeNull();
 });
 
 test("the source filter narrows list and counts together without a header Refresh", async () => {

@@ -221,8 +221,14 @@ pub use location::{
 
 mod plan_activity;
 mod plan_records;
+mod plan_reviews;
 pub use plan_records::{
     PlanEvent, PlanEventChange, PlanFeedEntry, PlanRecord, PlanUpdate, UpdateDetails,
+};
+pub use plan_reviews::{
+    OnceFor, OpenPlanTicket, PlanAcceptance, PlanChangeRoute, PlanChangeTarget, PlanChangedSince,
+    PlanReport, PlanRequest, PlanReview, PlanReviewChange, PointMet, ReportPoint, ReportProof,
+    SeenTicket, WaitingPlanReport,
 };
 mod plan_work;
 mod plans;
@@ -241,11 +247,20 @@ pub use retry::{WriteRequest, WriteResult};
 mod graph;
 mod hierarchy;
 pub use graph::{DependencyGraph, GraphEdge, GraphNode};
+mod git;
+#[doc(hidden)]
+pub use git::{Hooks, command as git_command};
+mod disk_storage;
 mod managed_worktrees;
+pub use disk_storage::{
+    StorageDepth, StorageEntryReview, StorageFreed, StorageItem, StorageReview, StorageRow,
+    StorageSnapshot,
+};
 mod worktree_storage;
 pub use managed_worktrees::{
-    ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse,
-    NewManagedWorktree, WorktreeAvailability, WorktreeBranchChoices, WorktreeRemovalBlocker,
+    LinkedCommit, ManagedWorktree, ManagedWorktreeChild, ManagedWorktreeRemovalClaim,
+    ManagedWorktreeUse, NewManagedWorktree, PreparedWorktree, SavedWorktree, WorktreeAvailability,
+    WorktreeBranchChoices, WorktreeOwner, WorktreePrepareBlocker, WorktreeRemovalBlocker,
     WorktreeRemovalOutcome, WorktreeRemovalPreview,
 };
 pub use worktree_storage::WorktreeStorageMeasurement;
@@ -270,7 +285,7 @@ pub use statuses::{
 mod search;
 pub use search::{
     ActiveTicket, Availability, BoardCardImage, PrerequisiteCounts, SourcePill, TicketFilter,
-    TicketOrder, TicketRow, TicketTagGroupFilter,
+    TicketOrder, TicketRow, TicketTagGroupFilter, TicketTypeCount, TicketTypeFilter,
 };
 mod sync_files;
 pub use sync_files::{MissingTarget, SyncKind, SyncPart, SyncPartKind, SyncRecord, SyncValue};
@@ -325,7 +340,9 @@ mod history;
 mod readiness;
 pub use counts::{SidebarCounts, StatusCounts, TicketPeekCounts};
 mod inbox;
-pub use inbox::{InboxAttention, InboxEntry, ReminderState, ReviewCycle, ReviewState};
+pub use inbox::{
+    InboxAttention, InboxEntry, NeedsInfoAttention, ReminderState, ReviewCycle, ReviewState,
+};
 #[cfg(all(feature = "perf-lab", not(debug_assertions), not(ticketd_perf_lab)))]
 compile_error!(
     "the `perf-lab` feature cannot be enabled in a release build without `--cfg ticketd_perf_lab`"
@@ -413,7 +430,7 @@ pub use advice::{
 };
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
-pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access, restore_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -421,8 +438,8 @@ pub use automation_agents::{
 pub use automation_examples::AutomationExample;
 pub use automation_run_machine::{RunEnd, StepOutcome};
 pub use automation_runs::{
-    AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunStatus, AutomationRunStep,
-    AutomationRunSummary, AutomationRunTicket, AutomationStepStatus, RunAnswer,
+    AutomationRun, AutomationRunAgain, AutomationRunOwner, AutomationRunScope, AutomationRunStatus,
+    AutomationRunStep, AutomationRunSummary, AutomationRunTicket, AutomationStepStatus, RunAnswer,
     RunningAutomationRuns,
 };
 pub use automation_steps::AutomationNotification;
@@ -552,13 +569,18 @@ pub enum Error {
     /// A name that no saved Agent has, or that more than one has.
     #[error("{0}")]
     AssignedAgent(String),
+    /// An invalid ticket type, or a refused change to its setup.
+    #[error("{0}")]
+    TicketType(String),
+    #[error("{0}")]
+    Template(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
     DocumentChanged(String),
     #[error("document '{0}' was not found")]
     DocumentNotFound(String),
-    #[error("Document '{0}' is not a workflow guide")]
+    #[error("Document '{0}' is not an agent guide")]
     NotWorkflowGuide(String),
     #[error("the title of these topic instructions is fixed")]
     FixedInstructionsTitle,
@@ -604,6 +626,8 @@ pub enum Error {
     ChatSubmissionUnresolved(String),
     #[error("worktree: {0}")]
     Worktree(String),
+    #[error("This computer has {} left. Creating a worktree needs 5 GB.", disk_storage::format_free_space(*free))]
+    WorktreeDiskNearlyFull { free: u64 },
     #[error("Select this checkout from Worktrees, or choose another folder.")]
     WorktreeSelectionRequired,
     #[error("invalid Chat record: {0}")]
@@ -1020,6 +1044,8 @@ pub enum Error {
     Remote(#[from] sync::remote::RemoteError),
     #[error("unreadable sync file: {0}")]
     SyncFile(String),
+    #[error("{0}; update ticketd on this desktop to read it")]
+    SyncFileFromNewer(String),
     #[error("the legacy issue identifier is already used by an issue at a different site")]
     SyncFileIdentityCollision,
     #[error("sync: {0}")]
@@ -1061,6 +1087,16 @@ pub struct Ticket {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<AssignedAgent>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_type: Option<TicketTypeRef>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_instructions: Option<String>,
+    /// The named Workflow and current status for a ticket with Workflow-owned steps.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<TicketPlace>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1135,6 +1171,9 @@ pub struct TicketPatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_status: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<TakeWorkflowOutcome>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     /// The id of the Project status a person acted on, checked like `expected_status`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_project_status: Option<String>,
@@ -1155,6 +1194,14 @@ pub struct TicketPatch {
         deserialize_with = "deserialize_project_patch"
     )]
     pub expected_assigned_agent: Option<Option<String>>,
+    /// A ticket type by name or ID; null clears it.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_project_patch"
+    )]
+    pub ticket_type: Option<Option<String>>,
     #[cfg_attr(
         feature = "desktop-bindings",
         ts(
@@ -1203,11 +1250,14 @@ struct PatchInput {
     expected_status_history_number: Option<i64>,
     status: Option<String>,
     project_status: Option<String>,
+    outcome: Option<TakeWorkflowOutcome>,
     expected_project_status: Option<String>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     assigned_agent: Option<Option<String>>,
     #[serde(default, deserialize_with = "deserialize_project_patch")]
     expected_assigned_agent: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_project_patch")]
+    ticket_type: Option<Option<String>>,
     #[serde(default)]
     fields: std::collections::BTreeMap<String, serde_json::Value>,
     #[serde(default)]
@@ -1244,9 +1294,11 @@ impl TryFrom<PatchInput> for TicketPatch {
             expected_status_history_number: input.expected_status_history_number,
             status,
             project_status,
+            outcome: input.outcome,
             expected_project_status: input.expected_project_status,
             assigned_agent: input.assigned_agent,
             expected_assigned_agent: input.expected_assigned_agent,
+            ticket_type: input.ticket_type,
             fields: input.fields,
             expected_fields: input.expected_fields,
             editing_agent: input.editing_agent,
@@ -1480,6 +1532,7 @@ impl<'a> OpenOptions<'a> {
 pub struct Workspace {
     connection: Connection,
     chat_write_budget: Option<write_scope::ChatWriteBudget>,
+    worktree_space_probe: Option<disk_storage::WorktreeSpaceProbe>,
     keys: keys::Keys,
     acting_local_person: bool,
     clean_upload_watermark: Option<sync::engine::CleanUploadWatermark>,
@@ -1855,6 +1908,7 @@ impl Workspace {
                         connection,
                         keys,
                         chat_write_budget: None,
+                        worktree_space_probe: None,
                         acting_local_person: false,
                         clean_upload_watermark: None,
                         clean_attachment_sync: None,
@@ -1985,6 +2039,9 @@ impl Workspace {
                     if trashed { "trashed" } else { "active" },
                     agent,
                 )?;
+                if trashed {
+                    crate::workflow_runs::ticket_trashed(scope, &id)?;
+                }
             }
             read_ticket(scope, reference)
         })
@@ -2286,6 +2343,9 @@ fn ticket_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Ticket> {
         })?,
         project_status: None,
         assigned_agent: None,
+        ticket_type: None,
+        type_instructions: None,
+        place: None,
         fields: Vec::new(),
         status_history_number: None,
         body: row.get(4)?,
@@ -2313,6 +2373,34 @@ use migration_guard::MigrationGuard;
 pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
+mod workflow_runs;
+pub use workflow_runs::chat_task as workflow_chat_task;
+pub use workflow_runs::{
+    Behind, DrivenStep, OpenedTicket, Reason, ReportSwitch, ReportWriting, Standing, StartStep,
+    StepStarted, StepState,
+};
+pub use workflow_runs::{CheckRecord, PlaceCheck};
+pub use workflow_runs::{StepAutomation, StepOtherAutomation};
+mod templates;
+pub use templates::{
+    AgentMayDo, AgentsAllowed, AgentsQuestion, MAX_TEMPLATE_BYTES, PrivateKind, PrivateText,
+    SavedTemplate, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
+    TemplateFrom, TemplateMissing, TemplateNeed, TemplateNeedKind, TemplatePart, TemplatePreview,
+    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate, built_in_templates,
+};
+
+mod workflows;
+pub use workflows::{
+    AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
+    ProjectTypeChoice, ProjectWorkflowEdit, ResolvedWorkflowOutcome, ReviewedTicketsAnswer,
+    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
+    StatusChoice, StepAccess, StepEntries, StepStarts, StepWho, TagConversionChoice,
+    TagConversionDecision, TagConversionOffer, TagConversionPreview, TagConversionRow,
+    TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef,
+    TypeEntries, UndoneTickets, VisitChange, WaitedFor, Workflow, WorkflowCounts, WorkflowDecision,
+    WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
+    WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
+};
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning
 /// `None` if unset or blank.

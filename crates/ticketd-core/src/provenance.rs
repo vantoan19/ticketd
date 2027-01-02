@@ -34,6 +34,9 @@ pub struct RecordOrigin {
     pub id: String,
     pub created_at: String,
     pub actor: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub device_label: Option<String>,
     pub checkout_label: Option<String>,
     pub channel: Option<OriginChannel>,
@@ -41,6 +44,9 @@ pub struct RecordOrigin {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_action: Option<TicketWorkAction>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<crate::WorkflowResultOrigin>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -170,6 +176,7 @@ pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
 #[derive(Clone)]
 struct OriginContext {
     chat_harness: Option<String>,
+    step_agent: Option<(String, String)>,
     checkout_label: Option<String>,
     channel: Option<OriginChannel>,
     device_label: Option<String>,
@@ -207,8 +214,18 @@ impl OriginContext {
         let device_label = crate::sync::known_desktop_name(connection)?
             .as_deref()
             .and_then(label);
+        let step_agent =
+            if crate::events::actor(connection)? == Some(crate::events::Acting::Automation) {
+                None
+            } else if let Some(chat) = crate::chats::writer_chat(connection)? {
+                crate::workflow_runs::work(connection, &chat)?
+                    .map(|work| (work.agent_id, work.agent_name))
+            } else {
+                None
+            };
         Ok(Self {
             chat_harness,
+            step_agent,
             checkout_label,
             channel,
             device_label,
@@ -216,7 +233,11 @@ impl OriginContext {
     }
 
     fn build(&self, created_at: String, agent: Option<&str>, source: Option<&str>) -> RecordOrigin {
-        let actor = history::clean_agent(agent)
+        let actor = self
+            .step_agent
+            .as_ref()
+            .map(|(_, name)| name.as_str())
+            .or(history::clean_agent(agent))
             .or(self.chat_harness.as_deref())
             .or(match self.channel {
                 Some(OriginChannel::Desktop) => Some(PERSON),
@@ -228,11 +249,13 @@ impl OriginContext {
             id: Uuid::new_v4().to_string(),
             created_at,
             actor,
+            agent_id: self.step_agent.as_ref().map(|(id, _)| id.clone()),
             device_label: self.device_label.clone(),
             checkout_label: self.checkout_label.clone(),
             channel: self.channel,
             source_label: source.and_then(label),
             work_action: None,
+            outcome: None,
         }
     }
 }
@@ -340,8 +363,8 @@ pub(crate) fn save(
         .prepare_cached(
             "INSERT OR IGNORE INTO record_origins(
             id, kind, record_id, ticket_id, created_at, actor, device_label,
-            checkout_label, channel, source_label, from_status, to_status, work_action
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            checkout_label, channel, source_label, from_status, to_status, work_action, agent_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )?
         .execute(params![
             origin.id,
@@ -356,7 +379,8 @@ pub(crate) fn save(
             origin.source_label,
             transition.map(|(from, _)| from),
             transition.map(|(_, to)| to),
-            origin.work_action.map(TicketWorkAction::key)
+            origin.work_action.map(TicketWorkAction::key),
+            origin.agent_id,
         ])?;
     Ok(())
 }
@@ -370,7 +394,8 @@ pub(crate) fn projection(kind: Kind, record_id: &str, ticket_id: &str) -> String
     format!(
         "(SELECT json_object('id', o.id, 'created_at', o.created_at, 'actor', o.actor,
                     'device_label', o.device_label, 'checkout_label', o.checkout_label,
-                    'channel', o.channel, 'source_label', o.source_label, 'work_action', o.work_action)
+                    'channel', o.channel, 'source_label', o.source_label, 'work_action', o.work_action,
+                    'outcome', json(o.workflow_outcome), 'agent_id', o.agent_id)
             FROM record_origins o WHERE o.kind = '{}' AND o.record_id = {record_id}
                AND o.ticket_id IS {ticket_id}
             ORDER BY o.created_at {order}, o.id {order} LIMIT 1)",
@@ -383,6 +408,18 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
     let kind = field("record_kind").and_then(Kind::parse).ok_or_else(|| {
         Error::SyncFile("field 'record_kind' must name an attributable record".into())
     })?;
+    if let Some(value) = field("outcome") {
+        let outcome: crate::WorkflowResultOrigin = serde_json::from_str(value)
+            .map_err(|error| Error::SyncFile(format!("invalid outcome origin: {error}")))?;
+        if !matches!(kind, Kind::Status | Kind::Activity)
+            || Uuid::parse_str(&outcome.id).is_err()
+            || outcome.name.trim().is_empty()
+        {
+            return Err(Error::SyncFile(
+                "an outcome origin must identify a status or update result".into(),
+            ));
+        }
+    }
     let scoped = !matches!(kind, Kind::Attachment | Kind::Document);
     if scoped != field("ticket_id").is_some() {
         return Err(Error::SyncFile(
@@ -457,11 +494,28 @@ pub(crate) fn validate_sync_record(record: &SyncRecord) -> Result<(), Error> {
 
 pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) -> Result<(), Error> {
     if let Some(existing) = sync_files::find_record(connection, record.kind, &record.id)? {
-        return if existing == *record {
-            Ok(())
-        } else {
-            Err(Error::SyncFile("a record origin cannot be edited".into()))
-        };
+        if existing == *record {
+            return Ok(());
+        }
+        let mut previous = record.clone();
+        for name in ["outcome", "agent"] {
+            if !existing.fields.contains_key(name) {
+                previous.fields.remove(name);
+            }
+        }
+        if existing == previous {
+            connection.execute(
+                "UPDATE record_origins SET workflow_outcome = COALESCE(workflow_outcome, ?2),
+                    agent_id = COALESCE(agent_id, ?3) WHERE id = ?1",
+                params![
+                    record.id,
+                    sync_files::text(&record.fields, "outcome"),
+                    sync_files::text(&record.fields, "agent")
+                ],
+            )?;
+            return Ok(());
+        }
+        return Err(Error::SyncFile("a record origin cannot be edited".into()));
     }
     let field = |name| sync_files::text(&record.fields, name);
     let required = |name| {
@@ -473,11 +527,13 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         id: record.id.clone(),
         created_at: required("created_at")?.to_owned(),
         actor: field("actor").map(str::to_owned),
+        agent_id: field("agent").map(str::to_owned),
         device_label: field("device_label").map(str::to_owned),
         checkout_label: field("checkout_label").map(str::to_owned),
         channel: field("channel").and_then(OriginChannel::parse),
         source_label: field("source_label").map(str::to_owned),
         work_action: field("work_action").and_then(TicketWorkAction::parse),
+        outcome: field("outcome").map(serde_json::from_str).transpose()?,
     };
     save(
         connection,
@@ -490,7 +546,8 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
     connection
         .prepare_cached(
             "UPDATE record_origins SET from_status_id = ?2, to_status_id = ?3, today_day = ?4,
-                today_order = ?5, today_wall_day = ?6, today_predecessor = ?7 WHERE id = ?1",
+                today_order = ?5, today_wall_day = ?6, today_predecessor = ?7,
+                workflow_outcome = ?8 WHERE id = ?1",
         )?
         .execute(params![
             record.id,
@@ -499,7 +556,12 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
             field("today_day"),
             field("today_order"),
             field("today_wall_day"),
-            field("today_predecessor")
+            field("today_predecessor"),
+            origin
+                .outcome
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
         ])?;
     if matches!(kind, Kind::Status)
         && let Some(ticket) = field("ticket_id")
@@ -532,4 +594,33 @@ impl Workspace {
         )?;
         Ok(())
     }
+}
+
+pub(crate) fn record_workflow_result(
+    connection: &Connection,
+    ticket: &str,
+    activity: Option<&crate::Activity>,
+    result: &crate::WorkflowResultOrigin,
+) -> Result<(), Error> {
+    let mut result = result.clone();
+    result.activity_id = activity.map(|activity| activity.id.clone());
+    result.visit = connection
+        .prepare_cached(
+            "SELECT origin_id FROM ticket_history WHERE ticket_id = ?1 AND kind = 'status'
+          ORDER BY number DESC LIMIT 1",
+        )?
+        .query_row([ticket], |row| row.get(0))?;
+    connection.execute(
+        "UPDATE record_origins SET workflow_outcome = ?2
+          WHERE id = (
+              SELECT origin_id FROM ticket_history
+               WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number DESC LIMIT 1)
+             OR (kind = 'activity' AND ticket_id = ?1 AND record_id = ?3)",
+        params![
+            ticket,
+            serde_json::to_value(&result)?.to_string(),
+            activity.map(|activity| &activity.id)
+        ],
+    )?;
+    Ok(())
 }

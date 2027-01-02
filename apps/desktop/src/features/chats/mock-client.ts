@@ -896,7 +896,13 @@ export function createMockChatClient(
         null,
       tickets: chat.links.flatMap((link) =>
         link.kind === "ticket"
-          ? [{ reference: link.reference, status: link.status }]
+          ? [
+              {
+                reference: link.reference,
+                status: link.status,
+                project_status: link.project_status,
+              },
+            ]
           : [],
       ),
       // As the host: a managed folder's name is an id, so the row leaves it out.

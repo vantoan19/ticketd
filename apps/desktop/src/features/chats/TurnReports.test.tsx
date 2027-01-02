@@ -947,7 +947,7 @@ test("honors useTranscriptDetail() Summary / Standard / Verbose and excludes con
             {
               kind: "other",
               target: "context_injection",
-              description: "Injected frozen workflow guide",
+              description: "Injected frozen agent guide",
               state: "done",
             },
             {

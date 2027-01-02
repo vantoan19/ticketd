@@ -1,7 +1,11 @@
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { ticketTypeChoices } from "./ticket-type-choices";
+import { useTicketTypeChange } from "./use-ticket-type-change";
 import { TodayMenuItem } from "@/features/today/TodayMenuItem";
 import { Fragment, useContext } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useMenuParts } from "@/components/ui/menu-parts";
+import type { SubmitDuplicateOutcome } from "@/lib/api/outcome-decisions";
 import { useTicketCommands } from "@/app/use-ticket-commands";
 import { useChatAboutTicket } from "@/features/chats/use-ticket-chats";
 import { ContextGraphNavigation } from "@/features/documents/navigation";
@@ -163,7 +167,7 @@ export type TicketActionsProps = {
   /** Opens the ticket; without it the menu leaves Open out. */
   onOpen?: () => void;
   /** The duplicate review outlives the menu, so the host draws it. */
-  onDuplicate: () => void;
+  onDuplicate: (submit?: SubmitDuplicateOutcome) => void;
   /**
    * Changes the status the host's own way (the Board moves the card at once and
    * runs its duplicate review). Without it the palette's controller does.
@@ -235,6 +239,7 @@ export function TicketActions({
               <StatusChoices {...choices} />
             </SubContent>
           </Sub>
+          <TicketTypeActions ticket={ticket} />
           <Sub>
             <SubTrigger aria-label="Project">
               <DesktopIcon name="Folder" size="inherit" />
@@ -319,6 +324,42 @@ export function TicketActions({
   );
 }
 
+function TicketTypeActions({ ticket }: { ticket: BrowseTicket }) {
+  const { Sub, SubTrigger, SubContent, RadioGroup, RadioItem } = useMenuParts();
+  const types = useWorkflowSetup().value?.ticket_types ?? [];
+  const { pending, blocked, choose } = useTicketTypeChange(ticket);
+  if (types.length === 0 && !ticket.ticket_type) return null;
+  const options = ticketTypeChoices(types);
+  return (
+    <Sub>
+      <SubTrigger aria-label="Type">
+        <DesktopIcon name="Shapes" size="inherit" />
+        Type
+      </SubTrigger>
+      <SubContent indicators>
+        <RadioGroup
+          value={ticket.ticket_type?.id ?? ""}
+          onValueChange={(value) => {
+            const option = options.find((item) => item.value === value);
+            if (option) choose(option.value, option.label);
+          }}
+        >
+          {options.map((choice) => (
+            <RadioItem
+              key={choice.value}
+              value={choice.value}
+              disabled={pending || blocked}
+            >
+              {choice.icon}
+              {choice.label}
+            </RadioItem>
+          ))}
+        </RadioGroup>
+      </SubContent>
+    </Sub>
+  );
+}
+
 type ChoiceProps = Pick<
   TicketActionsProps,
   "ticket" | "projects" | "plans" | "onDuplicate" | "onChooseStatus"
@@ -348,21 +389,50 @@ const duplicateStatus: BoardColumnSpec = {
 };
 
 function StatusChoices(props: ChoiceProps) {
-  const { RadioGroup, RadioItem, Separator, Item } = useMenuParts();
+  const { RadioGroup, RadioItem, Separator, Item, Label, Meta } =
+    useMenuParts();
   const openCommand = useContext(TicketCommandContext);
   const commands = useChoices("Status", props);
   const { ticket } = props;
   const leavingDuplicate = ticket.status === "Duplicate" && ticket.duplicate_of;
   const selected = ticket.project_status?.id ?? ticket.status;
+  const next = commands.options.flatMap((option) =>
+    option.way ? [{ ...option, way: option.way }] : [],
+  );
   return (
     <>
+      {next.length > 0 && (
+        <>
+          <Label>Next</Label>
+          {next.map((option) => (
+            <Item
+              key={option.value}
+              disabled={commands.blocked || commands.pending}
+              onSelect={() => {
+                const duplicate = commands.prepareDuplicateOutcome(
+                  option.value,
+                );
+                if (duplicate) props.onDuplicate(duplicate);
+                else void commands.apply(option.value);
+              }}
+            >
+              <StatusIcon status={option.way.to.kind} decorative />
+              {option.label}
+              {option.meta && <Meta>{option.meta}</Meta>}
+            </Item>
+          ))}
+          <Separator />
+          <Label>Other statuses</Label>
+        </>
+      )}
       <RadioGroup
         value={selected}
         onValueChange={(value) => {
-          const status = commands.options.find(
+          const item = commands.options.find(
             (option) => option.value === value,
-          )?.status;
-          if (status && props.onChooseStatus) props.onChooseStatus(status);
+          );
+          if (item?.status && props.onChooseStatus)
+            props.onChooseStatus(item.status);
           // Leaving Duplicate asks first; the picker owns that confirmation.
           else if (leavingDuplicate && value !== selected)
             openCommand?.("Status", ticket.reference);
@@ -372,13 +442,14 @@ function StatusChoices(props: ChoiceProps) {
         {commands.options
           .filter(
             (option) =>
-              option.value !== "Duplicate" || ticket.status === "Duplicate",
+              !option.way &&
+              (option.value !== "Duplicate" || ticket.status === "Duplicate"),
           )
           .map((option) => (
             <RadioItem
               key={option.value}
               value={option.value}
-              disabled={commands.blocked}
+              disabled={commands.blocked || !!option.disabled}
             >
               <StatusIcon status={option.status!.kind} decorative />
               {option.label}
@@ -486,7 +557,7 @@ function TagChoices(props: ChoiceProps) {
   const commands = useChoices("Tags", props);
   return (
     <>
-      {commands.tagGroups.map((group, index) => {
+      {commands.optionGroups.map((group, index) => {
         const single = group.options.every(
           (option) => option.change?.kind === "group",
         );
@@ -537,7 +608,7 @@ function TagChoices(props: ChoiceProps) {
       })}
       {openCommand && (
         <>
-          {commands.tagGroups.length > 0 && <Separator />}
+          {commands.optionGroups.length > 0 && <Separator />}
           <Item onSelect={() => openCommand("Tags", props.ticket.reference)}>
             <DesktopIcon name="Search" size="inherit" />
             All tags…

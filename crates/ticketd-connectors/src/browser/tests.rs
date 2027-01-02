@@ -213,6 +213,8 @@ async fn dropping_the_wait_releases_its_callback_address_without_an_exchange() {
         loop {
             match TcpStream::connect(redirect.authority()).await {
                 Ok(socket) => drop(socket),
+                // macOS can reset a connection made while the address closes.
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
                 Err(error) => break error,
             }
             tokio::time::sleep(Duration::from_millis(30)).await;

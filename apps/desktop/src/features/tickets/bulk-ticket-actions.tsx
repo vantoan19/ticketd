@@ -1,11 +1,12 @@
 import { TodayMenuItem } from "@/features/today/TodayMenuItem";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment } from "react";
 import {
   Circle,
   Copy,
   Folder,
   Layers,
   Search,
+  Shapes,
   Tag,
   Trash2,
   X,
@@ -24,58 +25,23 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import { shortcutLabel } from "@/lib/shortcuts";
 import { bulkStatusOptions } from "./bulk-status-options";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import {
+  ticketTypeChoices,
+  bulkTicketTypeMessage,
+} from "./ticket-type-choices";
 import { useWorkspaceStatusColumns } from "./workspace-statuses";
 import { skip, ticketTagVocabularyRead, useRead } from "@/lib/workspace-reads";
 import { StatusIcon } from "./StatusIcon";
 import { TagChoiceIcon } from "./TagChoiceIcon";
 import { useTicketChanged } from "./open-ticket";
+import { useSelectionDetails } from "./use-selection-details";
 import {
   ticketsLabel,
   useCopyFromMenu,
   type PlanChoice,
 } from "./ticket-actions-support";
 import type { BulkEdit } from "./useBulkEdit";
-
-type Detail = Pick<
-  BrowseTicket,
-  "reference" | "status" | "project_status" | "project_id" | "plan_id" | "tags"
->;
-
-/**
- * What each selected ticket has now, by reference: the listed copy at once,
- * and a read of any selected ticket the list does not hold (another page, or
- * filtered out), so a count such as "2 of 3" covers the whole selection.
- */
-function useSelectionDetails(selection: string[], listed: BrowseTicket[]) {
-  const [read, setRead] = useState<Record<string, Detail>>({});
-  const known = new Map(listed.map((ticket) => [ticket.reference, ticket]));
-  const missing = selection.filter((reference) => !known.has(reference));
-  const missingKey = missing.join(",");
-  useEffect(() => {
-    let active = true;
-    const wanted = missingKey ? missingKey.split(",") : [];
-    void Promise.all(
-      wanted.map((reference) =>
-        client.showTicket(reference).then(
-          (ticket) => [reference, ticket] as const,
-          () => null,
-        ),
-      ),
-    ).then((found) => {
-      if (!active) return;
-      setRead(
-        Object.fromEntries(found.flatMap((entry) => (entry ? [entry] : []))),
-      );
-    });
-    return () => {
-      active = false;
-    };
-  }, [missingKey]);
-  return selection.flatMap((reference) => {
-    const ticket = known.get(reference) ?? read[reference];
-    return ticket ? [ticket] : [];
-  });
-}
 
 export type BulkActionsProps = {
   bulk: BulkEdit;
@@ -114,6 +80,8 @@ export function BulkActions({
   } = useMenuParts();
   const { selection } = bulk;
   const count = selection.length;
+  const setup = useWorkflowSetup(count > 0).value;
+  const types = setup?.ticket_types ?? [];
   const statusLine = useStatusLine();
   const ownerEnding = useOwnerEndingGuard();
   const changed = useTicketChanged();
@@ -162,13 +130,14 @@ export function BulkActions({
   );
   const freeTagsByName = new Map(
     vocabulary?.tags
-      .filter((tag) => !tag.group_id)
+      .filter((tag) => !tag.group_id && !tag.converted_to_type)
       .map((tag) => [tag.name, tag] as const) ?? [],
   );
   const otherTags = [
     ...new Set([
-      ...(vocabulary?.tags.filter((tag) => !tag.group_id).map((t) => t.name) ??
-        []),
+      ...(vocabulary?.tags
+        .filter((tag) => !tag.group_id && !tag.converted_to_type)
+        .map((t) => t.name) ?? []),
       ...details.flatMap((ticket) => ticket.tags),
     ]),
   ]
@@ -179,6 +148,7 @@ export function BulkActions({
     count,
     projects,
     useWorkspaceStatusColumns(),
+    setup?.workflows,
   );
   const selectedStatus =
     statuses.choices.find((choice) => statuses.having(choice) === count)?.id ??
@@ -275,6 +245,31 @@ export function BulkActions({
           </RadioGroup>
         </SubContent>
       </Sub>
+      {types.length > 0 && (
+        <Sub>
+          <SubTrigger aria-label="Type">
+            <Shapes aria-hidden="true" />
+            Type
+          </SubTrigger>
+          <SubContent>
+            {ticketTypeChoices(types).map((choice) => (
+              <Item
+                key={choice.value}
+                disabled={bulk.pending}
+                onSelect={() =>
+                  void bulk.applyType(
+                    choice.value || null,
+                    bulkTicketTypeMessage(count, choice),
+                  )
+                }
+              >
+                {choice.icon}
+                {choice.label}
+              </Item>
+            ))}
+          </SubContent>
+        </Sub>
+      )}
       <Sub>
         <SubTrigger aria-label="Project">
           <Folder aria-hidden="true" />
@@ -368,7 +363,7 @@ export function BulkActions({
         <SubContent indicators>
           {vocabulary?.groups.map((group, index) => {
             const groupTags = vocabulary.tags.filter(
-              (tag) => tag.group_id === group.id,
+              (tag) => tag.group_id === group.id && !tag.converted_to_type,
             );
             const selectedGroupTag =
               groupTags.find((tag) => withTag(tag.name) === count)?.id ?? "";

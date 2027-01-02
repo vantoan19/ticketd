@@ -862,8 +862,8 @@ export function CommandPalette({
                         ),
                       },
                     ]
-                  : scope === "Tags"
-                    ? actions.tagGroups
+                  : scope === "Tags" || scope === "Status"
+                    ? actions.optionGroups
                     : [{ heading: undefined, options: actions.options }]
                 )
                   .filter(({ options }) => options.length > 0)
@@ -887,7 +887,11 @@ export function CommandPalette({
                                 : undefined
                             }
                             value={option.value || "none"}
-                            disabled={actions.blocked || actions.pending}
+                            disabled={
+                              actions.blocked ||
+                              actions.pending ||
+                              !!option.disabled
+                            }
                             onSelect={() => choose(option.value)}
                           >
                             {option.status ? (
@@ -1667,6 +1671,7 @@ export function CommandPalette({
           refresh={refresh}
           open
           onOpenChange={actions.setDuplicate}
+          applyOutcome={actions.applyDuplicateOutcome}
           title={`Mark ${actions.ticket.reference} as a duplicate`}
           description="Choose the canonical ticket and review what points at this ticket."
           returnFocus={returnFocus}

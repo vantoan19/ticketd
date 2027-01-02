@@ -460,11 +460,18 @@ impl AppServer {
                 ("thread/fork", params)
             }
         };
-        if let Some(unattended) = &request.unattended {
+        // A template builder's Chat runs in the same sandbox, with the person there:
+        // no shell, read-only, approvals declined, and ticketd's tool (ADR 0119).
+        let limits = request
+            .unattended
+            .clone()
+            .or_else(|| request.draft_only.then(crate::contract::draft_only_tools));
+        if let Some(unattended) = &limits {
             let (thread, turn) = super::unattended_params(
                 unattended,
                 &request.working_directory,
                 request.scratchpad.as_deref(),
+                super::step_temporary(request).as_deref(),
             );
             merge(&mut params, thread);
             let config = self.effective_config(&cwd).await;
@@ -505,7 +512,7 @@ impl AppServer {
         // own Chat (no run). A person's own Chat has the Design tool. Codex takes a
         // tool only with `thread/start`, but a resumed or branched thread may have
         // been started with it, so it is answered there too.
-        let scope = if request.unattended.is_some() || request.taken_over {
+        let scope = if limits.is_some() || request.taken_over {
             Some(Scope::Everything)
         } else {
             request.design_tool.then_some(Scope::Design)
@@ -720,14 +727,19 @@ pub(super) async fn open_over(
         reports.overrides = Overrides {
             model: request.settings.model.clone(),
             effort: request.settings.effort.clone(),
-            permission: request.settings.permission.clone(),
+            permission: request
+                .settings
+                .permission
+                .clone()
+                .filter(|_| !request.draft_only),
         };
         // A person's own settings: what the Chat's last session recorded when its
         // thread is resumed, since that thread may still have Full access, or else
         // the thread's reply. A new thread's reply is always theirs. A Chat taken
         // over from a run has its approvals set back to the person's at this resume,
         // and its record is the agent's.
-        reports.persons = request.unattended.is_none();
+        reports.persons = request.unattended.is_none() && !request.draft_only;
+        reports.builder = request.draft_only;
         if reports.persons && !request.taken_over {
             if matches!(
                 request.session,
@@ -1706,6 +1718,7 @@ mod tests {
                     isolate_memory: false,
                     scratchpad: None,
                     design_tool: false,
+                    draft_only: false,
                 };
                 peer.ticket_tool = TicketTool::of(Scope::Everything, &request).map(Arc::new);
                 peer.replied(

@@ -1,7 +1,13 @@
 import type { ProjectSourceSetup } from "@/features/projects/ConnectProjectSource";
 import { modifierKeyLabel } from "@/lib/platform";
 import { useDraftRecoveryGeneration } from "@/lib/draft-recovery-context";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   SEARCH_INPUT_ID,
   agentPageId,
@@ -14,6 +20,8 @@ import {
   sourcePageId,
   sourceProviderPageId,
 } from "@/features/settings/sources/source-rows";
+import { TicketTypesPage } from "@/features/settings/pages/TicketTypesPage";
+import { TemplatesPage } from "@/features/templates/TemplatesPage";
 import { TagsPage } from "@/features/settings/pages/TagsPage";
 import type { SourceEntry } from "@/lib/api/sources";
 import type { SyncProvider } from "@/lib/sync-api";
@@ -50,9 +58,11 @@ import { useFadeThrough } from "@/features/settings/fade-through";
 import { showSetting } from "@/features/settings/settings-highlight";
 import { useSettingsState } from "@/features/settings/use-settings-state";
 import { SettingsWorkflow } from "@/features/workflow/SettingsWorkflow";
-import type {
-  StatusFlowIntent,
-  WorkflowTab,
+import {
+  WorkflowNavigation,
+  type StatusFlowIntent,
+  type WorkflowDestination,
+  type WorkflowTab,
 } from "@/features/workflow/navigation";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { browserClient, useBrowserSupported } from "@/lib/api/browser";
@@ -96,6 +106,7 @@ export function SettingsView({
   workflowField,
   workflowStatusEdit,
   workflowStatusVisit,
+  workflowDestination,
   onWorkflowStatusEditConsumed,
   selected: chosenName = "appearance",
 }: {
@@ -112,6 +123,7 @@ export function SettingsView({
   workflowField?: string | undefined;
   workflowStatusEdit?: StatusFlowIntent | undefined;
   workflowStatusVisit?: number | undefined;
+  workflowDestination?: WorkflowDestination | undefined;
   onWorkflowStatusEditConsumed?: (() => void) | undefined;
   /** Opens another page, for links between pages and for ⌘F. */
   onSelect?: NavigateSettings;
@@ -131,6 +143,7 @@ export function SettingsView({
   // fresh data on each visit. A restore or a download replaces the workspace
   // under an open page, so source pages (the only ones kept mounted) start over
   // afterwards.
+  const openWorkflow = useContext(WorkflowNavigation);
   const [restores, setRestores] = useState(0);
   const recoveryGeneration = useDraftRecoveryGeneration();
   const replaced = async () => {
@@ -272,6 +285,20 @@ export function SettingsView({
       {selected === "quick-capture" && <QuickCapturePage />}
       {selected === "files" && <FilesPage key={restores} />}
       {selected === "tags" && <TagsPage key={restores} />}
+      {selected === "ticket-types" && (
+        <TicketTypesPage
+          key={restores}
+          projects={workflowProjects}
+          onOpenWorkflow={(id) =>
+            openWorkflow
+              ? openWorkflow({ destination: { id } })
+              : onSelect?.("workflow")
+          }
+        />
+      )}
+      {selected === "templates" && (
+        <TemplatesPage key={restores} projects={workflowProjects} />
+      )}
       {selected === "workflow" && (
         <SettingsWorkflow
           key={`${recoveryGeneration}:${workflowTab ?? ""}:${workflowField ?? ""}:${workflowStatusVisit ?? 0}`}
@@ -279,6 +306,7 @@ export function SettingsView({
           initialTab={workflowTab}
           initialField={workflowField}
           initialStatusEdit={workflowStatusEdit}
+          initialDestination={workflowDestination}
           onInitialStatusEditConsumed={onWorkflowStatusEditConsumed}
         />
       )}

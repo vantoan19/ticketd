@@ -16,10 +16,19 @@ import {
   useDraftRecovery,
 } from "@/lib/draft-recovery-context";
 import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
-import { keepUnchanged } from "@/lib/workspace-reads";
+import { keepUnchanged, read, skip, useRead } from "@/lib/workspace-reads";
 import { plural } from "@/lib/format";
 import { useKnownTicket, useOpenTicket } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
+import {
+  outcomeDecisions,
+  type StepDecision,
+} from "@/lib/api/outcome-decisions";
+import {
+  reviewOutcomes,
+  usesReviewOutcomes,
+  workflowDecision,
+} from "./ticket-outcomes";
 import { externalSource } from "./ticket-source";
 import {
   keepTicketUpdateDraft,
@@ -71,6 +80,81 @@ export function completeTicketReview(
   );
 }
 
+/** The passed check of a review that no longer counts: something newer was linked. */
+export function outdatedCheck(ticket: Ticket | null | undefined) {
+  const check =
+    ticket?.status === "In review" ? ticket.place?.check : undefined;
+  return check?.passed && check.outdated ? check : null;
+}
+
+/**
+ * The name of the way on from a review, and nothing when there is none: every
+ * outcome leads elsewhere, or the check is outdated and Check again replaces it.
+ * Every place that offers the move asks this.
+ */
+export function reviewMoveLabel(ticket: Ticket) {
+  if (outdatedCheck(ticket)) return undefined;
+  return usesReviewOutcomes(ticket)
+    ? reviewOutcomes(ticket).onward?.name
+    : "Move to Done";
+}
+
+export async function completeReviewOutcome(
+  ticket: Ticket,
+  reviewNumber: number,
+  requestId: string,
+) {
+  if (outdatedCheck(ticket))
+    throw new BridgeFailure("conflict", "Changed after this check.");
+  if (!usesReviewOutcomes(ticket)) {
+    return {
+      ticket: await completeTicketReview(
+        ticket.reference,
+        reviewNumber,
+        requestId,
+      ),
+      decisionId: undefined,
+    };
+  }
+  if (
+    ticket.status !== "In review" ||
+    (ticket.status_history_number ?? 0) !== reviewNumber
+  )
+    throw new BridgeFailure("conflict", "The review changed.");
+  const { onward } = reviewOutcomes(ticket);
+  const action = onward && workflowDecision(ticket, onward);
+  if (!action)
+    throw new BridgeFailure(
+      "conflict",
+      "Open the ticket to choose an outcome.",
+    );
+  const result = await outcomeDecisions.decide(
+    ticket.reference,
+    action,
+    requestId,
+  );
+  return { ticket: result.ticket, decisionId: result.decision_id };
+}
+
+export async function restoreReviewOutcome(
+  reference: string,
+  reviewNumber: number,
+  requestId: string,
+  decisionId?: string,
+) {
+  if (decisionId)
+    return outcomeDecisions.undo(reference, decisionId, requestId);
+  return client.changeTicket(
+    reference,
+    {
+      status: "In review",
+      expected_status: "Done",
+      expected_status_history_number: reviewNumber,
+    },
+    requestId,
+  );
+}
+
 type ReviewQueue = readonly Pick<Ticket, "reference" | "status">[];
 export type ReadReviewQueue = (fresh?: boolean) => Promise<ReviewQueue>;
 
@@ -85,15 +169,23 @@ export type NextReview =
   | { kind: "unavailable" };
 
 type ReviewDecision = (
-  | { kind: "done" }
-  | { kind: "sent back"; brief: string; delivery: ReviewDelivery | undefined }
+  | { kind: "done"; label?: string | undefined }
+  | {
+      kind: "sent back";
+      brief: string;
+      destination: string;
+      delivery: ReviewDelivery | undefined;
+    }
 ) & {
   requestId: string;
   nextReview: NextReview;
   statusHistoryNumber: number | undefined;
 };
 
-type SendBackDraft = TicketUpdateDraft & { reviewNumber: number };
+type SendBackDraft = TicketUpdateDraft & {
+  ticketId: string;
+  reviewNumber: number;
+};
 
 function nextReviewFrom(
   references: string[],
@@ -124,6 +216,12 @@ async function nextReviewAfter(
   }
 }
 
+const sendBackDestinationRead = read({
+  key: "send-back-destination",
+  call: (reference: string) => client.sendBackDestination(reference),
+  failure: "load the return status",
+});
+
 /** The ticket page owns the review while its card remounts from peek to full page. */
 export function useTicketReviewDecision(
   active: boolean,
@@ -152,6 +250,32 @@ export function useTicketReviewDecision(
   const recoveryReady = useContext(DraftRecoveryReadyContext);
   const [decision, setDecision] = useState<ReviewDecision | null>(null);
   const [draft, setDraft] = useState<SendBackDraft | null>(null);
+  const configured = usesReviewOutcomes(ticket);
+  const { onward, back } = reviewOutcomes(ticket);
+  const sendAction = configured ? workflowDecision(ticket, back) : undefined;
+  const moveAction =
+    configured && onward ? workflowDecision(ticket, onward) : undefined;
+  const choiceKey = sendAction && JSON.stringify(sendAction);
+  const owner = externalSource(ticket);
+  const outdated = outdatedCheck(ticket);
+  const moveAllowed =
+    !outdated &&
+    (configured
+      ? !!moveAction && (!owner || onward?.to.kind !== "Done")
+      : !owner);
+  const sendAllowed =
+    !configured || (!!sendAction && (!owner || back?.to.kind !== "Done"));
+  const legacyDestination = useRead(
+    sendBackDestinationRead,
+    reviewVisible && draft && !configured ? reference : skip,
+  );
+  const returnDestination = configured
+    ? {
+        value: back?.to.name ?? ticket.place?.returns_to?.name,
+        failure: null,
+        retry,
+      }
+    : legacyDestination;
   const delivery =
     decision?.kind === "sent back" ? decision.delivery : undefined;
   const deliveryKind = delivery?.status?.kind;
@@ -226,13 +350,24 @@ export function useTicketReviewDecision(
   const latestDraft = useRef<SendBackDraft | null>(null);
   const [pending, setPending] = useState(false);
   const moving = useRef(false);
-  const canSend = reviewVisible && !blocked && !opening && recoveryReady;
+  const canSend =
+    reviewVisible && sendAllowed && !blocked && !opening && recoveryReady;
   const canMove =
-    reviewVisible && !externalSource(ticket) && !blocked && !opening && !draft;
-  if (!active && decision) setDecision(null);
+    reviewVisible && moveAllowed && !blocked && !opening && !draft;
+  if (
+    decision &&
+    (!active ||
+      (ticket.status === "In review" &&
+        decision.statusHistoryNumber !== ticket.status_history_number))
+  ) {
+    setDecision(null);
+  }
   if (
     draft &&
-    (!active || !reviewVisible || draft.reviewNumber !== reviewNumber)
+    (!active ||
+      draft.ticketId !== id ||
+      !reviewVisible ||
+      (!configured && draft.reviewNumber !== reviewNumber))
   )
     setDraft(null);
 
@@ -273,10 +408,17 @@ export function useTicketReviewDecision(
   function openSendBack() {
     if (!canSend || moving.current) return;
     const saved =
-      latestDraft.current ?? readTicketUpdateDraft(recovery, id, "send-back");
+      latestDraft.current?.ticketId === id
+        ? latestDraft.current
+        : readTicketUpdateDraft(recovery, id, "send-back");
     showDraft({
+      ticketId: id,
       brief: saved?.brief ?? "",
-      requestId: saved?.reviewNumber === reviewNumber ? saved.requestId : null,
+      requestId:
+        saved?.reviewNumber === reviewNumber && saved?.choiceKey === choiceKey
+          ? saved.requestId
+          : null,
+      choiceKey: saved?.choiceKey ?? choiceKey,
       reviewNumber,
     });
   }
@@ -284,8 +426,13 @@ export function useTicketReviewDecision(
   function updateDraft(brief: string) {
     if (moving.current) return;
     const nextDraft = {
+      ticketId: id,
       brief,
-      requestId: brief.trim() === draft?.brief.trim() ? draft.requestId : null,
+      requestId:
+        brief.trim() === draft?.brief.trim() && draft.choiceKey === choiceKey
+          ? draft.requestId
+          : null,
+      ...(draft?.choiceKey && { choiceKey: draft.choiceKey }),
       reviewNumber,
     };
     showDraft(nextDraft);
@@ -298,22 +445,31 @@ export function useTicketReviewDecision(
   }
 
   function sendBack() {
-    if (!canSend || moving.current || !draft?.brief.trim()) return;
-    void startDecision({
-      brief: draft.brief,
-      requestId: draft.requestId,
-    });
+    if (
+      !canSend ||
+      !returnDestination.value ||
+      moving.current ||
+      !draft?.brief.trim()
+    )
+      return;
+    void startDecision(
+      {
+        brief: draft.brief,
+        requestId: draft.choiceKey === choiceKey ? draft.requestId : null,
+      },
+      sendAction,
+    );
   }
 
   function moveToDone() {
     if (!canMove || moving.current) return;
-    void startDecision();
+    void startDecision(undefined, moveAction);
   }
 
-  function startDecision(originalSend?: {
-    brief: string;
-    requestId: string | null;
-  }) {
+  function startDecision(
+    originalSend?: { brief: string; requestId: string | null },
+    action?: StepDecision,
+  ) {
     const request = originalSend?.requestId ?? crypto.randomUUID();
     const undoRequest = crypto.randomUUID();
     let queueRead: Promise<NextReview> | undefined;
@@ -327,13 +483,16 @@ export function useTicketReviewDecision(
       try {
         if (send) {
           const submission = {
+            ticketId: id,
             brief: send.brief,
             requestId: request,
             reviewNumber,
+            ...(choiceKey && { choiceKey }),
           };
           latestDraft.current = submission;
           setDraft((current) =>
-            current?.reviewNumber === reviewNumber &&
+            current?.ticketId === id &&
+            current.reviewNumber === reviewNumber &&
             current.brief === send.brief
               ? submission
               : current,
@@ -349,15 +508,25 @@ export function useTicketReviewDecision(
         if (nextReview.kind === "unavailable") queueRead = undefined;
         const mayReplay = submitted;
         submitted = true;
-        const sent = send
-          ? await client.sendBack(
+        const outcome = action
+          ? await outcomeDecisions.decide(
               reference,
-              send.brief.trim(),
+              action,
               request,
-              reviewNumber,
+              send?.brief.trim(),
             )
           : undefined;
+        const sent =
+          send && !action
+            ? await client.sendBack(
+                reference,
+                send.brief.trim(),
+                request,
+                reviewNumber,
+              )
+            : undefined;
         let updated =
+          outcome?.ticket ??
           sent?.ticket ??
           (await completeTicketReview(reference, reviewNumber, request));
         if (mayReplay) {
@@ -368,6 +537,7 @@ export function useTicketReviewDecision(
             current.trashed ||
             current.id !== updated.id ||
             current.status !== updated.status ||
+            current.place?.visit?.id !== updated.place?.visit?.id ||
             current.status_history_number !== updated.status_history_number
           )
             throw new BridgeFailure("conflict", "The ticket has moved on.");
@@ -383,8 +553,9 @@ export function useTicketReviewDecision(
             void keepTicketUpdateDraft(recovery, id, "send-back", null).catch(
               () => {},
             );
-            latestDraft.current = null;
-            setDraft(null);
+            if (latestDraft.current?.ticketId === id)
+              latestDraft.current = null;
+            setDraft((current) => (current?.ticketId === id ? null : current));
           }
         }
         const completionNumber = updated.status_history_number;
@@ -398,28 +569,43 @@ export function useTicketReviewDecision(
             ? {
                 kind: "sent back",
                 brief: send.brief.trim(),
-                delivery: sent?.delivery,
+                destination: statusWord(updated),
+                delivery: outcome?.delivery ?? sent?.delivery,
                 ...receipt,
               }
-            : { kind: "done", ...receipt },
+            : {
+                kind: "done",
+                label: action ? onward?.name : undefined,
+                ...receipt,
+              },
         );
-        const undo = send
-          ? () => client.undoSendBack(reference, request, undoRequest)
-          : completionNumber === undefined
-            ? undefined
-            : async () => ({
-                ticket: await client.changeTicket(
-                  reference,
-                  {
-                    status: "In review",
-                    expected_status: "Done",
-                    expected_status_history_number: completionNumber,
-                  },
-                  undoRequest,
-                ),
-                notifiedChat: undefined,
-                deliveryUnconfirmed: false,
-              });
+        const undo = outcome
+          ? async () => ({
+              ticket: await outcomeDecisions.undo(
+                reference,
+                outcome.decision_id,
+                undoRequest,
+              ),
+              notifiedChat: undefined,
+              deliveryUnconfirmed: false,
+            })
+          : send
+            ? () => client.undoSendBack(reference, request, undoRequest)
+            : completionNumber === undefined
+              ? undefined
+              : async () => ({
+                  ticket: await client.changeTicket(
+                    reference,
+                    {
+                      status: "In review",
+                      expected_status: "Done",
+                      expected_status_history_number: completionNumber,
+                    },
+                    undoRequest,
+                  ),
+                  notifiedChat: undefined,
+                  deliveryUnconfirmed: false,
+                });
         line.show({
           message: send
             ? `Asked for a change on ${reference} · ${statusWord(updated)}`
@@ -489,16 +675,19 @@ export function useTicketReviewDecision(
               ? `ask for a change on ${reference}`
               : `move ${reference} to Done`,
         );
-        if (failure.code === "conflict") await retry();
+        const stale =
+          failure.code === "conflict" || failure.code === "review_changed";
+        if (stale) await retry();
         line.show({
           tone: "error",
           message: retainingNote
             ? `${failure.title}. The note is still available in Ask for a change.`
             : `${failure.title}. ${failure.sentence}`,
           details: failure.details,
-          ...(failure.action === "retry" && {
-            action: { label: "Retry", run: retryDecision },
-          }),
+          ...(failure.action === "retry" &&
+            (!action || !stale) && {
+              action: { label: "Retry", run: retryDecision },
+            }),
         });
       } finally {
         moving.current = false;
@@ -509,7 +698,11 @@ export function useTicketReviewDecision(
     function retryDecision() {
       if (!originalSend) return decide();
       const current = latestDraft.current;
-      if (current?.reviewNumber !== reviewNumber || !current.brief.trim()) {
+      if (
+        current?.ticketId !== id ||
+        current.reviewNumber !== reviewNumber ||
+        !current.brief.trim()
+      ) {
         line.show({
           tone: "error",
           message:
@@ -522,10 +715,13 @@ export function useTicketReviewDecision(
         current.brief.trim() === originalSend.brief.trim()
       )
         return decide({ ...originalSend, brief: current.brief });
-      return startDecision({
-        brief: current.brief,
-        requestId: current.requestId,
-      });
+      return startDecision(
+        {
+          brief: current.brief,
+          requestId: current.requestId,
+        },
+        action,
+      );
     }
 
     return decide();
@@ -533,10 +729,23 @@ export function useTicketReviewDecision(
 
   return {
     reviewVisible,
+    moveLabel: reviewMoveLabel(ticket),
+    outdated,
+    sendLabel: configured
+      ? (back?.name ?? "Ask for a change")
+      : "Ask for a change",
+    moveInstead: onward?.instead ? onward.to.name : undefined,
+    sendInstead: back?.instead ?? false,
+    sendChanged:
+      configured && !!draft?.choiceKey && draft.choiceKey !== choiceKey,
+    hasReviewDecision: reviewVisible || decision?.kind === "sent back",
     decision:
-      decision?.statusHistoryNumber === ticket.status_history_number
+      decision?.statusHistoryNumber === ticket.status_history_number ||
+      (decision?.kind === "sent back" &&
+        (ticket.status !== "In review" || configured))
         ? decision
         : null,
+    returnDestination,
     draft,
     pending,
     canMove,

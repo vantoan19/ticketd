@@ -377,6 +377,12 @@ describe("Markdown draft editor", () => {
     ).toBe("true");
     expect(onChange).not.toHaveBeenCalled();
   });
+  it("gives an empty numbered item an editable text position", () => {
+    render(<MarkdownEditor value={"1. First\n2.\n"} onChange={vi.fn()} />);
+    const [, empty] = screen.getAllByRole("listitem");
+    expect(empty?.querySelector("[data-slate-zero-width]")).toBeTruthy();
+  });
+
   it("shows ordered-list starts and link destinations in the rich document", () => {
     render(
       <MarkdownEditor

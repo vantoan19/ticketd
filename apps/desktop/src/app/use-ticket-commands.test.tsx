@@ -146,3 +146,93 @@ test("choosing the status the Ticket really has closes without writing", async (
   expect(refresh).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalled();
 });
+
+test("a Duplicate outcome keeps the displayed visit through the canonical review", async () => {
+  stored = {
+    ...ticket("Todo"),
+    place: {
+      workflow: { id: "bugs", name: "Fixing bugs" },
+      step: {
+        id: "triage",
+        name: "Triage",
+        kind: "Todo",
+        color: "neutral",
+        start: true,
+        default: true,
+      },
+      ticket_type: null,
+      visit: { id: "triage-visit", since: "2027-01-01T12:00:00Z" },
+      ways: [
+        {
+          outcome: "repeat",
+          name: "Already reported",
+          to: {
+            id: "duplicate",
+            name: "Duplicate",
+            kind: "Duplicate",
+            color: "neutral",
+          },
+          way: "end",
+          basis: "shown-decision",
+          instead: false,
+        },
+      ],
+    },
+  };
+  const send = vi.fn().mockResolvedValue({
+    ticket: { ...ticket("Duplicate"), duplicate_of: "T-KQ2" },
+    decision_id: "decision",
+  });
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "show_ticket") return stored;
+    if (command === "decide_step") return send(args);
+    return bridgeDefault(command);
+  });
+  const { hook } = mount(stored);
+  const submit = hook.result.current.prepareDuplicateOutcome("outcome:repeat");
+  expect(submit).toBeTypeOf("function");
+  hook.unmount();
+  expect(send).not.toHaveBeenCalled();
+  await submit?.(
+    { canonical: "T-KQ2", expected_canonical: "T-KQ2", decisions: [] },
+    "request",
+  );
+  expect(send).toHaveBeenCalledWith({
+    reference: "T-KQ1",
+    visit: "triage-visit",
+    outcome: "repeat",
+    basis: "shown-decision",
+    requestId: "request",
+    duplicate: {
+      canonical: "T-KQ2",
+      expected_canonical: "T-KQ2",
+      decisions: [],
+    },
+  });
+});
+
+test("the picker offers a source's ticket only the statuses its source takes", async () => {
+  stored = {
+    ...ticket("Todo"),
+    source: {
+      ownership: "external",
+      provider_name: "GitHub",
+      status_choices: ["Todo", "In progress"],
+    } as NonNullable<Ticket["source"]>,
+  };
+  const { hook } = mount(stored);
+  await act(async () => {});
+  const option = (value: string) =>
+    hook.result.current.options.find((entry) => entry.value === value);
+
+  expect(option("In progress")?.disabled).toBeUndefined();
+  expect(option("Done")).toMatchObject({
+    disabled: true,
+    reason: "Status choices follow GitHub.",
+  });
+  await act(() => hook.result.current.apply("Done"));
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "change_ticket",
+    expect.anything(),
+  );
+});

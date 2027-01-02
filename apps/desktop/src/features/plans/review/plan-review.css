@@ -1,0 +1,231 @@
+.ticket-decision-card.plan-review {
+  margin-block: 24px 32px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+  overflow-wrap: anywhere;
+}
+
+.plan-review .ticket-report-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui);
+  font-weight: 400;
+}
+
+.plan-review-changed {
+  color: var(--muted-foreground);
+}
+
+.plan-review-note,
+.plan-review-points h3 {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 400;
+}
+
+.plan-review-means {
+  margin-block: 2px 8px;
+}
+
+.plan-review-next > span {
+  flex: 1;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.plan-review-next > .plan-review-open {
+  margin-inline-start: auto;
+}
+
+.plan-review-disclosure {
+  margin-inline-start: -8px;
+}
+
+.plan-review .ticket-evidence-summary {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+
+.plan-review .ui-button svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.plan-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.plan-review-form,
+.plan-review-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--text-sm);
+}
+
+.plan-review-choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  align-items: center;
+}
+
+.plan-review-choice input {
+  accent-color: var(--primary);
+}
+
+.plan-review-choice small {
+  grid-column: 2;
+  color: var(--muted-foreground);
+  font-size: var(--text-xs);
+}
+
+.plan-review-agent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.plan-review-changes {
+  list-style: disc;
+  padding-inline-start: 18px;
+  color: var(--muted-foreground);
+}
+
+.plan-review-points {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-block: 4px;
+}
+
+/* A long proof goes to its own line; what was asked is never squeezed. */
+.plan-review-points li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding-block: 5px;
+  box-shadow: inset 0 -1px var(--group-hairline);
+}
+
+.plan-review-points li:last-child {
+  box-shadow: none;
+}
+
+.plan-review-points li > svg {
+  flex: none;
+  margin-block-start: 3px;
+}
+
+.plan-review-proof .ui-button {
+  gap: 4px;
+  padding-inline: 8px 6px;
+  color: var(--icon-foreground);
+}
+
+.plan-review-proof .ui-button {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  block-size: auto;
+  min-block-size: 28px;
+  white-space: normal;
+  text-align: start;
+}
+
+.plan-review-proof {
+  display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  margin-block: -3px;
+  margin-inline-end: -8px;
+}
+
+.plan-review-points li[data-met="met"] > svg {
+  color: var(--icon-positive);
+}
+
+.plan-review-points li[data-met="failed"] > svg {
+  color: var(--error-foreground);
+}
+
+/* The words keep at least this much beside a proof. */
+.plan-review-point {
+  flex: 1 1 14rem;
+  min-inline-size: 0;
+}
+
+.plan-review-points li > .plan-review-note {
+  max-inline-size: calc(100% - 22px);
+  margin-inline-start: auto;
+}
+
+.plan-review-open,
+.plan-review-route,
+.plan-review-writing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-review-writing {
+  justify-content: space-between;
+}
+
+.plan-review-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-review-reference {
+  flex: none;
+  color: var(--muted-foreground);
+}
+
+.plan-review .markdown-document {
+  max-width: none;
+}
+
+/* The footer is the card's own last row: one line above the note is enough. */
+.plan-review .ticket-decision-lip > [data-slot="card-footer"] {
+  box-shadow: none;
+}
+
+.plan-review-points h3 .ui-button {
+  color: var(--foreground);
+}
+
+.plan-review-points ul[data-stacked] li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  justify-items: start;
+  row-gap: 4px;
+}
+
+.plan-review-points ul[data-stacked] li > :last-child:not(.plan-review-point) {
+  grid-column: 2;
+  max-inline-size: 100%;
+  margin-inline: 0;
+}
+
+/* The button's words line up with the words above it. */
+.plan-review-points ul[data-stacked] li > .plan-review-proof:last-child {
+  margin-block: 0;
+  margin-inline-start: -8px;
+  max-inline-size: calc(100% + 8px);
+}
+
+.plan-review-points .plan-review-note:empty {
+  display: none;
+}

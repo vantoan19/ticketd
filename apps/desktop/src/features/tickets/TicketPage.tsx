@@ -63,7 +63,10 @@ import {
 import { TicketEditor } from "@/features/tickets/TicketEditor";
 import { useTicketTrash } from "@/features/tickets/use-ticket-trash";
 import type { Project } from "@/lib/api/client";
+import { invoke } from "@/lib/api/bridge-failure";
 import { useOpenTicket } from "./open-ticket";
+import { showsDecisionCardInPlan } from "./ticket-outcomes";
+import { useStepState } from "./step-state";
 import { TicketDecisionCard, type DecisionFocus } from "./TicketDecisionCard";
 import {
   useTicketReviewDecision,
@@ -140,6 +143,17 @@ export function TicketPage({
   const followRevision = active && visible;
   const revision = useLatchedWorkspaceChange(followRevision);
   const seenTime = useTicketSeenTime(ticket.id, reading);
+  const finished =
+    ticket.status === "Done" ||
+    ticket.status === "Canceled" ||
+    ticket.status === "Duplicate";
+  useEffect(() => {
+    if (reading && visible && finished) {
+      void invoke("record_ticket_opened", {
+        reference: ticket.reference,
+      }).catch(() => {});
+    }
+  }, [reading, visible, finished, ticket.reference]);
   const [representedUpdate, setRepresentedUpdate] =
     useState<LatestUpdate | null>(null);
   const [updateTarget, setUpdateTarget] = useState<NoteTarget | null>(null);
@@ -188,6 +202,11 @@ export function TicketPage({
   );
   const [addTrigger, setAddTrigger] = useState<HTMLButtonElement | null>(null);
   const ticketRuns = useTicketRuns(ticket.reference, active);
+  // The step's card already says why its own run stopped and starts it again.
+  const stepState = useStepState(ticket, active);
+  const onStepCard =
+    stepState?.standing.kind === "stopped" ? stepState.run : undefined;
+  const noticeRuns = ticketRuns.runs.filter((run) => run.id !== onStepCard);
   // Pages stay mounted while hidden and the shared scrollers keep their
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
@@ -267,9 +286,7 @@ export function TicketPage({
   const unavailable = active && source ? unavailableNotice(source) : null;
   const hasUnresolvedPublication =
     active && ticket.publication?.state === "unresolved";
-  const waitingRuns = active
-    ? ticketRuns.runs.filter((run) => run.needs_you)
-    : [];
+  const waitingRuns = active ? noticeRuns.filter((run) => run.needs_you) : [];
   const activeNotices: Array<{ key: string; label: string }> = [
     ...(hasConflict ? [{ key: "conflict", label: "Sync conflict" }] : []),
     ...(hasUnresolvedPublication
@@ -452,9 +469,9 @@ export function TicketPage({
       }
     />
   );
-  // In a Tab (Design v4) the update reads in Activity; only a ticket waiting
-  // for review keeps its card, because the decision lives there.
-  const tabQuiet = Boolean(tabPlan) && ticket.status !== "In review";
+  const tabQuiet =
+    Boolean(tabPlan) &&
+    !showsDecisionCardInPlan(ticket, reviewDecision.hasReviewDecision);
   const decisionCard =
     suppressDecisionCard || tabQuiet ? null : (
       <TicketDecisionCard
@@ -540,6 +557,7 @@ export function TicketPage({
       {active && (
         <RunNotices
           {...ticketRuns}
+          runs={noticeRuns}
           primary={primaryNoticeKey?.startsWith("run:") ?? false}
           visibleCount={visibleRunsCount}
         />

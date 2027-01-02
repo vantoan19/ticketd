@@ -71,3 +71,108 @@ fn a_rename_shows_here_at_once_and_reaches_the_other_computer_by_its_next_run() 
     let list = devices.workspaces[1].sync_devices().unwrap();
     assert_eq!(list[1].name, "Studio");
 }
+
+#[test]
+fn the_first_type_warning_names_older_devices_and_separates_inactive_ones() {
+    use std::io::Cursor;
+    use ticketd_core::sync::remote::{RemoteKey, RemoteKind, RemoteStorage};
+
+    let mut devices = Devices::new(&["Desk"]);
+    let key = RemoteKey::new(RemoteKind::Devices, "devices");
+    let (version, bytes) = devices.desks.file(&key);
+    let mut registry: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let mine = registry["devices"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap();
+    mine.as_object_mut().unwrap().remove("reads");
+    let recent = chrono::Utc::now().to_rfc3339();
+    registry["devices"]["format-24"] = serde_json::json!({
+        "name": "Travel laptop", "code": "TR", "reads": 24, "last_synced_at": recent
+    });
+    registry["devices"]["unknown-reader"] = serde_json::json!({
+        "name": "Guest computer", "code": "GU"
+    });
+    registry["devices"]["inactive"] = serde_json::json!({
+        "name": "Old desktop", "code": "OL", "last_synced_at": "2000-01-01T00:00:00Z"
+    });
+    registry["devices"]["newer"] = serde_json::json!({
+        "name": "Updated laptop", "code": "UL", "reads": 25
+    });
+    registry["devices"]["named-workflows"] = serde_json::json!({
+        "name": "Workflow desktop", "code": "WD", "reads": 25, "named_workflows": true
+    });
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "devices.json",
+            Some(&version),
+            &mut Cursor::new(serde_json::to_vec(&registry).unwrap()),
+        )
+        .unwrap();
+
+    assert_eq!(devices.sync(0).uploaded, 0);
+    let workspace = &devices.workspaces[0];
+    let (older, inactive) = workspace.workflow_compatibility_devices().unwrap();
+    assert_eq!(
+        older
+            .iter()
+            .map(|peer| peer.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Travel laptop", "Guest computer"]
+    );
+    assert_eq!(
+        inactive
+            .iter()
+            .map(|peer| peer.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Old desktop"]
+    );
+
+    let preview = workspace
+        .preview_setup(&ticketd_core::SetupRequest {
+            changes: vec![ticketd_core::SetupChange::SaveType {
+                id: None,
+                entries: ticketd_core::TypeEntries {
+                    name: Some("Bug".into()),
+                    ..Default::default()
+                },
+            }],
+            basis: None,
+            moves: Default::default(),
+        })
+        .unwrap();
+    assert_eq!(preview.older_devices, older);
+    assert_eq!(preview.inactive_devices, inactive);
+
+    let workflow = workspace
+        .preview_setup(&ticketd_core::SetupRequest {
+            changes: vec![ticketd_core::SetupChange::SaveWorkflow {
+                id: None,
+                from: None,
+                name: Some("Bug Fixing".into()),
+                about: None,
+            }],
+            basis: None,
+            moves: Default::default(),
+        })
+        .unwrap();
+    assert!(workflow.requires_review);
+    assert!(
+        workflow
+            .older_devices
+            .iter()
+            .any(|peer| peer.name == "Updated laptop")
+    );
+    assert!(
+        !workflow
+            .older_devices
+            .iter()
+            .any(|peer| peer.name == "Workflow desktop")
+    );
+    assert_eq!(workflow.inactive_devices, inactive);
+}

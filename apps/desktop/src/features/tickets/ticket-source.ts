@@ -6,8 +6,12 @@ import type {
   Ticket,
   ExternalSource,
 } from "@/lib/api/client";
+import {
+  NEEDS_INFO_STATUS_ID,
+  type Workflow,
+} from "@/lib/api/workflow-contract";
 import type { SourceEntry } from "@/lib/api/sources";
-import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
+import { ticketStatuses } from "@/lib/statuses";
 import {
   statusChoices,
   statusColumnsFor,
@@ -15,8 +19,12 @@ import {
 } from "./board-columns";
 
 /** External choices come from the core; retained provenance does not imply ownership. */
-export function ticketStatusChoices(ticket: BrowseTicket): readonly string[] {
-  return externalSource(ticket)?.status_choices ?? ticketStatuses;
+export function ticketStatusChoices(
+  ticket: Pick<BrowseTicket, "source">,
+): readonly string[] {
+  return ticket.source?.ownership === "external"
+    ? ticket.source.status_choices
+    : ticketStatuses;
 }
 
 /**
@@ -31,29 +39,49 @@ export function attribution(
   return entry ? `Changed on ${entry.source.name}` : agent;
 }
 
+/** A compact row's step can identify its workflow without reading a full Ticket. */
+export function ticketWorkflowColumns(
+  ticket: Pick<BrowseTicket, "project_id" | "project_status" | "place">,
+  projects: readonly Project[],
+  workspaceStatuses: readonly ProjectStatusColumn[],
+  workflows?: readonly Workflow[],
+) {
+  const owned = ticket.place
+    ? workflows?.find(({ id }) => id === ticket.place?.workflow.id)
+    : ticket.project_status &&
+      workflows?.find(({ steps }) =>
+        steps.some(({ id }) => id === ticket.project_status?.id),
+      );
+  return (
+    owned?.steps ??
+    statusColumnsFor(ticket.project_id, projects, workspaceStatuses)
+  );
+}
+
 /**
- * The ticket's named statuses or built-in kinds, filtered by its source.
+ * Menu choices for the ticket's Workflow. The Board shows source-owned choices disabled.
+ * A waiting ticket can only leave Needs info through Answer, Cancel, or Duplicate.
  */
 export function ticketStatusOptions(
   ticket: BrowseTicket,
   projects: readonly Project[],
   workspaceStatuses: readonly ProjectStatusColumn[],
+  workflows?: readonly Workflow[],
 ): readonly BoardColumnSpec[] {
-  const kinds = ticketStatusChoices(ticket);
-  const statuses = statusColumnsFor(
-    ticket.project_id,
+  if (ticket.project_status?.id === NEEDS_INFO_STATUS_ID) {
+    const allowed = ticketStatusChoices(ticket);
+    return statusChoices(undefined).filter(
+      ({ kind }) =>
+        (kind === "Canceled" || kind === "Duplicate") && allowed.includes(kind),
+    );
+  }
+  const statuses = ticketWorkflowColumns(
+    ticket,
     projects,
     workspaceStatuses,
+    workflows,
   );
-  if (!statuses?.length)
-    return kinds.map((kind) => ({
-      id: kind,
-      kind: kind as TicketStatus,
-      name: kind,
-    }));
-  return statusChoices(statuses, ticket.status).filter(({ kind }) =>
-    kinds.includes(kind),
-  );
+  return statusChoices(statuses, ticket.status);
 }
 
 /** The source of a ticket the provider currently owns; null for local tickets. */

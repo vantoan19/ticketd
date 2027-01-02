@@ -158,7 +158,7 @@ fn the_commands_a_chat_offers_return_records_as_they_are_now() {
         concat!("ticketd CLI version: ", env!("CARGO_PKG_VERSION")),
         "Read the linked records before starting",
         "ticketd chat rename",
-        "Use the workflow guide sent with the Chat",
+        "Use the agent guide sent with the Chat",
         "ticketd work start TICKET",
         "ticketd change TICKET --status",
         "ticketd activity add TICKET",
@@ -1715,4 +1715,365 @@ fn chat_link_unlink_and_links_route_sub_agents_via_env_keys_and_step_windows() {
     assert_eq!(win_json["scope"], "sub_agent");
     assert_eq!(win_json["sub_agent_id"], "sa-codex");
     assert!(workspace.chat(&chat.id).unwrap().links.is_empty());
+}
+
+#[test]
+fn a_workflow_chat_finishes_with_one_attributed_result() {
+    for harness in ["claude-code", "codex", "antigravity"] {
+        workflow_chat_result(harness, false);
+    }
+}
+
+#[test]
+fn a_workflow_chat_cannot_finish_an_earlier_visit() {
+    workflow_chat_result("claude-code", true);
+}
+
+fn workflow_chat_result(harness: &str, leave_and_return: bool) {
+    use ticketd_core::{
+        AgentChanges, AgentHarness, CHAT_ID_VARIABLE, ChatObservation, ChatOwner, ChatToolState,
+        RunsWith, Status, TicketTagColor,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(workspace_path(dir.path())).unwrap();
+    let step = workspace
+        .add_workspace_status(
+            "Check the fix",
+            Status::InReview,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Check the fix")
+        .unwrap();
+    let done = workspace
+        .add_workspace_status("Checked", Status::Done, TicketTagColor::Green, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Checked")
+        .unwrap();
+    let request = serde_json::from_value(json!({
+        "changes": [{
+            "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step.id.as_ref().unwrap(),
+            "entries": {"who": {"kind": "holder"}, "outcomes": [{
+                "id": "398a7d4b-648d-482c-bdb0-3350e9cc5d38", "name": "Passed",
+                "to": {"kind": "step", "id": done.id.as_ref().unwrap()}
+            }]}
+        }]
+    })).unwrap();
+    workspace.change_setup("test-workflow", &request).unwrap();
+    let working_step = step.id.clone();
+    let ticket = workspace.create_ticket("Fix the cache").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: step.id,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let agent = workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            runs_with: Some(RunsWith {
+                harness: AgentHarness::try_from(harness.to_owned()).unwrap(),
+                model: None,
+            }),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent;
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: harness.into(),
+                execution_folder: dir.path().display().to_string(),
+                folder_managed: false,
+                links: vec![ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket.id.clone(),
+                }],
+            },
+        )
+        .unwrap();
+    let current = workspace.show_ticket(&ticket.reference).unwrap();
+    let (visit, task) = ticketd_core::workflow_chat_task(&current).unwrap();
+    assert!(task.contains("Passed"));
+    workspace
+        .begin_ticket_start_with_visit(
+            "workflow-start",
+            &chat.id,
+            &ticket.id,
+            &agent.id,
+            Some(&visit),
+        )
+        .unwrap();
+    let mut observations = vec![ChatObservation::TurnStarted {
+        turn_id: "workflow-turn".into(),
+        native_turn_id: None,
+        origin: None,
+        harness: None,
+        native_session_id: None,
+    }];
+    if harness == "codex" {
+        observations.extend([
+            ChatObservation::SubAgentStarted {
+                native_id: "worker".into(),
+                parent: None,
+                tool_id: None,
+                turn_id: Some("workflow-turn".into()),
+                native_run_id: None,
+                background: false,
+                payload: "{}".into(),
+            },
+            ChatObservation::Tool {
+                tool_id: "exec-result".into(),
+                turn_id: Some("workflow-turn".into()),
+                owner: ChatOwner::SubAgent {
+                    native_id: "worker".into(),
+                },
+                name: "Bash".into(),
+                input: String::new(),
+                state: ChatToolState::Running,
+                output: None,
+            },
+        ]);
+    }
+    if harness == "antigravity" {
+        observations.push(ChatObservation::Tool {
+            tool_id: "conv-main:call-result".into(),
+            turn_id: Some("workflow-turn".into()),
+            owner: ChatOwner::Main,
+            name: "run_command".into(),
+            input: String::new(),
+            state: ChatToolState::Running,
+            output: None,
+        });
+    }
+    workspace
+        .record_chat_observations(&chat.id, observations)
+        .unwrap();
+
+    let in_chat = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ticketd"));
+        command
+            .args(args)
+            .env("TICKETD_TEST_WORKSPACE", workspace_path(dir.path()))
+            .env(CHAT_ID_VARIABLE, &chat.id)
+            .env_remove("TICKETD_AUTOMATION_RUN_ID")
+            .env_remove("ANTIGRAVITY_SOURCE_METADATA")
+            .env_remove("CODEX_TOOL_CALL_ID");
+        if harness == "codex" {
+            command.env("CODEX_TOOL_CALL_ID", "exec-result");
+        }
+        if harness == "antigravity" {
+            command.env(
+                "ANTIGRAVITY_SOURCE_METADATA",
+                r#"{"tool":{"conversationId":"conv-main","stepIndex":1,"toolCall":{"id":"call-result","name":"run_command"}}}"#,
+            );
+        }
+        command.output().unwrap()
+    };
+    for args in [
+        vec!["change", &ticket.reference, "--status", "Checked"],
+        vec!["change", &ticket.reference, "--outcome", "Passed"],
+        vec![
+            "work",
+            "finish",
+            &ticket.reference,
+            "--outcome",
+            "Fail",
+            "--brief",
+            "Wrong name",
+        ],
+    ] {
+        let failure = in_chat(&args);
+        assert_eq!(failure.status.code(), Some(1), "{args:?}");
+        let error = String::from_utf8_lossy(&failure.stderr);
+        assert!(
+            error.contains("work finish") || error.contains("Passed"),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        workspace
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .name,
+        "Check the fix"
+    );
+    let finish = [
+        "work",
+        "finish",
+        &ticket.reference,
+        "--outcome",
+        "pAsSeD",
+        "--brief",
+        "The cache checks passed.",
+    ];
+    if leave_and_return {
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: done.id.clone(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        workspace
+            .change_ticket(
+                &ticket.reference,
+                TicketPatch {
+                    project_status: working_step,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let late = in_chat(&finish);
+        assert_eq!(late.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&late.stderr).contains("has moved on"));
+        assert_eq!(
+            workspace
+                .show_ticket(&ticket.reference)
+                .unwrap()
+                .place
+                .unwrap()
+                .step
+                .name,
+            "Check the fix"
+        );
+        assert!(
+            workspace
+                .activities(&ticket.reference, 20, 0)
+                .unwrap()
+                .is_empty()
+        );
+        return;
+    }
+    if harness == "codex" {
+        let started = in_chat(&[
+            "work",
+            "start",
+            &ticket.reference,
+            "--task",
+            "Check the fix",
+        ]);
+        assert!(
+            started.status.success(),
+            "{}",
+            String::from_utf8_lossy(&started.stderr)
+        );
+    }
+    let event_head = workspace.workspace_event_head().unwrap();
+    let first = in_chat(&finish);
+    assert!(
+        first.status.success(),
+        "{harness}: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let replay = in_chat(&finish);
+    assert!(
+        replay.status.success(),
+        "{}",
+        String::from_utf8_lossy(&replay.stderr)
+    );
+    assert_eq!(replay.stdout, first.stdout);
+    // A retry after the ticket went to Trash returns the saved result.
+    workspace
+        .set_trashed(&ticket.reference, true, None)
+        .unwrap();
+    let after_trash = in_chat(&finish);
+    assert!(
+        after_trash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&after_trash.stderr)
+    );
+    assert_eq!(after_trash.stdout, first.stdout);
+    workspace
+        .set_trashed(&ticket.reference, false, None)
+        .unwrap();
+
+    let receipt: Value = serde_json::from_slice(&first.stdout).unwrap();
+    if harness == "codex" {
+        assert_eq!(receipt["worker"]["native_id"], "worker");
+        let attempts = workspace.ticket_work_attempts(&ticket.reference).unwrap();
+        assert_eq!(attempts[0].state, ticketd_core::TicketWorkState::Finished);
+        assert_eq!(
+            attempts[0].result_activity_id.as_deref(),
+            receipt["activity"]["id"].as_str()
+        );
+    } else {
+        assert_eq!(receipt["worker"]["kind"], "main");
+    }
+    assert!(
+        workspace
+            .main_turn_has_ticket_work(&chat.id, "workflow-turn")
+            .unwrap()
+    );
+    let duplicate = in_chat(&[
+        "work",
+        "finish",
+        &ticket.reference,
+        "--outcome",
+        "Passed",
+        "--brief",
+        "A different report",
+    ]);
+    assert_eq!(duplicate.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("already gave"));
+    let current = workspace.show_ticket(&ticket.reference).unwrap();
+    assert_eq!(Some(current.place.unwrap().step.id), done.id);
+    let activities = workspace.activities(&ticket.reference, 20, 0).unwrap();
+    assert_eq!(
+        activities
+            .iter()
+            .filter(|activity| activity.brief == "The cache checks passed.")
+            .count(),
+        1
+    );
+    let result = data(
+        dir.path(),
+        &[
+            "activity",
+            "show",
+            &ticket.reference,
+            receipt["activity"]["id"].as_str().unwrap(),
+        ],
+    );
+    assert_eq!(result["brief"], "The cache checks passed.");
+    assert_eq!(result["origin"]["agent_id"], agent.id);
+    assert_eq!(result["origin"]["outcome"]["name"], "Passed");
+    assert_eq!(result["origin"]["outcome"]["kind"], "outcome");
+    let origin_id = result["origin"]["id"].as_str().unwrap();
+    let portable = workspace
+        .export_sync_record(ticketd_core::SyncKind::RecordOrigin, origin_id)
+        .unwrap();
+    assert_eq!(
+        portable.fields.get("agent"),
+        Some(&ticketd_core::SyncValue::Text(agent.id))
+    );
+    let events = workspace.workspace_events_after(event_head, 10).unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.kind == ticketd_core::WorkspaceEventType::TicketStatusChanged)
+            .count(),
+        1
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.actor == ticketd_core::WorkspaceActor::Person)
+    );
 }

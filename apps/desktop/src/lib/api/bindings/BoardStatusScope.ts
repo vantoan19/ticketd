@@ -3,4 +3,4 @@
 /**
  * Which workflow provides the groups and columns for a ticket view.
  */
-export type BoardStatusScope = "workspace" | "project" | "kinds";
+export type BoardStatusScope = "workspace" | "project" | "workflow" | "kinds";

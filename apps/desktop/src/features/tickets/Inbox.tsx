@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import type { PlaceStore } from "@/app/navigation";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -66,6 +67,7 @@ import { Time } from "@/components/ui/time";
 import { formatTime, plural, startOfLocalDay } from "@/lib/format";
 import { useNowSelector } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { plansClient } from "@/lib/api/plans";
 import { browserClient } from "@/lib/api/browser";
 import { DraftRecoveryReadyContext } from "@/lib/draft-recovery-context";
 import { todayClient } from "@/lib/api/today";
@@ -80,6 +82,7 @@ import {
   needsYou,
   countInboxNeeds,
   projectInboxAttention,
+  askingChat,
   delegatedAnswer,
   olderReview,
   snoozeChoices,
@@ -110,18 +113,29 @@ import {
 } from "@/lib/api/describe-failure";
 import { syncReview, type ConflictSummary } from "@/lib/sync-review-api";
 
+import { reviewOutcomes, usesReviewOutcomes } from "./ticket-outcomes";
 import { InboxAttentionProvider } from "./inbox-attention";
 import { useInboxAttention } from "./use-inbox-attention";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { useChatRequests } from "@/features/chats/chat-contexts";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { WaitingQuestionRow } from "./WaitingQuestionRow";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { client, type Ticket } from "@/lib/api/client";
 import { statusWord } from "@/lib/statuses";
-import { completeTicketReview } from "./use-ticket-review-decision";
+import {
+  completeReviewOutcome,
+  outdatedCheck,
+  reviewMoveLabel,
+  restoreReviewOutcome,
+} from "./use-ticket-review-decision";
+import { CHANGED_AFTER_CHECK } from "./check-words";
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
+import { waitingPlanReportsRead } from "@/features/plans/review/reads";
+import { WaitingReportRow } from "@/features/plans/review/WaitingReportRow";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
 
@@ -214,6 +228,7 @@ function foldRows(updates: readonly Entry[], now: Date): Entry[][] {
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
   if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
+  if (entry.agent_id) return <RecordAgentFace id={entry.agent_id} />;
   if (entry.kind === "activity") {
     const harness = editingHarness(entry.editing_agent);
     return harness ? (
@@ -251,7 +266,10 @@ type InboxRowActions = {
         number: number;
         pending: boolean;
         openSource: (url: string) => void;
-        complete: (changed: (ticket: Ticket) => Promise<void>) => void;
+        complete: (
+          changed: (ticket: Ticket) => Promise<void>,
+          shown?: Ticket,
+        ) => void;
         askForChange: () => void;
       }
     | undefined;
@@ -280,6 +298,12 @@ function InboxReviewMenu({
     ticket?.status === "In review" &&
     ticket.status_history_number === actions.number &&
     !ticket.trashed;
+  const configured = ticket && usesReviewOutcomes(ticket);
+  const outcomes = ticket && reviewOutcomes(ticket);
+  const accept = ticket ? reviewMoveLabel(ticket) : "Move to Done";
+  const sendBack = configured
+    ? (outcomes?.back?.name ?? "Ask for a change")
+    : "Ask for a change";
   const completeReason =
     blocked ?? reviewCompletionReason(ticket, actions.number);
   const askReason =
@@ -292,13 +316,13 @@ function InboxReviewMenu({
           Open on {source.provider_name}
         </Item>
       )}
-      {(!source || !active) && (
+      {accept && (!source || !active) && (
         <Item
           disabled={actions.pending || !!completeReason}
           reason={completeReason}
-          onSelect={() => actions.complete(changed)}
+          onSelect={() => actions.complete(changed, ticket ?? undefined)}
         >
-          Move to Done
+          {accept}
         </Item>
       )}
       {(active || ticket === undefined) && requestedTicket !== reference && (
@@ -307,7 +331,7 @@ function InboxReviewMenu({
           reason={askReason}
           onSelect={actions.askForChange}
         >
-          Ask for a change
+          {sendBack}
         </Item>
       )}
       {failure?.action === "retry" && (
@@ -676,17 +700,20 @@ const InboxEntryRow = memo(function InboxEntryRow({
   onCompleteReview: (
     entry: Entry,
     changed: (ticket: Ticket) => Promise<void>,
+    shown?: Ticket,
   ) => void;
   onAskForChange: (entry: Entry) => void;
 }) {
   const noun = entryNoun(entry);
   const reviewActions: InboxRowActions["reviewActions"] =
-    entry.review_cycle && reviewNumber !== undefined
+    entry.review_cycle &&
+    entry.to_value === "In review" &&
+    reviewNumber !== undefined
       ? {
           number: reviewNumber,
           pending,
           openSource: onOpenReviewSource,
-          complete: (changed) => onCompleteReview(entry, changed),
+          complete: (changed, shown) => onCompleteReview(entry, changed, shown),
           askForChange: () => onAskForChange(entry),
         }
       : undefined;
@@ -707,7 +734,7 @@ const InboxEntryRow = memo(function InboxEntryRow({
         size="compact"
         onClick={() => onOpenEntry(entry)}
       >
-        Review
+        {entry.to_value === "In review" ? "Review" : "Open"}
       </Button>
     </span>
   ) : entry.run_needs_you && hasOpenRun ? (
@@ -925,11 +952,30 @@ function InboxContent({
         .filter((entry) => entry.review_cycle)
         .map((entry) => entry.id),
     );
+    const waitingById = new Map(
+      attention.waitingChats.map((chat) => [chat.id, chat]),
+    );
+    const currentVisits = new Set(
+      attention.needsInfo?.map(({ visit }) => visit),
+    );
+    const needsInfo = held.needsInfo?.filter(({ visit }) =>
+      currentVisits.has(visit),
+    );
     return {
       ...held,
+      needsInfo,
+      needsCount:
+        held.needsCount -
+        (held.needsInfo?.length ?? 0) +
+        (needsInfo?.length ?? 0),
       entries: held.entries.filter(
         (entry) => !entry.review_cycle || currentReviewIds.has(entry.id),
       ),
+      waitingChats: held.waitingChats.filter((chat) => {
+        if (!askingChat(chat)) return true;
+        const current = waitingById.get(chat.id);
+        return current !== undefined && askingChat(current);
+      }),
     };
   }, [held, attention]);
   const projection = useMemo(
@@ -1040,6 +1086,12 @@ function InboxContent({
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  // One row for each Plan's report that waits for your answer.
+  const reports = useRead(waitingPlanReportsRead, null, { active }).value ?? [];
+  // J and K stand on a report's row too; nothing opens beside it, as the report
+  // is read on its Plan.
+  const [reportAt, setReportAt] = useState<string | null>(null);
+  const wrote = useWrote();
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -1063,10 +1115,13 @@ function InboxContent({
         undo: crypto.randomUUID(),
       }),
     );
+    const stay = items.every((entry) => entry.to_value === "In review")
+      ? "In review"
+      : "where they are";
     void perform(
       ids.length === 1
-        ? "Dismissed. The ticket stays In review"
-        : `Dismissed ${ids.length} reviews. The tickets stay In review`,
+        ? `Dismissed. The ticket stays ${stay === "In review" ? stay : "where it is"}`
+        : `Dismissed ${ids.length} reviews. The tickets stay ${stay}`,
       async () => {
         for (const batch of batches)
           await inboxClient.dismissReviews(batch.ids, true, batch.request);
@@ -1083,6 +1138,7 @@ function InboxContent({
     items: readonly Entry[],
     single?: {
       changed: (ticket: Ticket) => Promise<void>;
+      shown?: Ticket | undefined;
       advance: () => void;
     },
   ) {
@@ -1093,10 +1149,15 @@ function InboxContent({
       request: crypto.randomUUID(),
       undo: crypto.randomUUID(),
     }));
-    const moved = new Map<number, Ticket>();
+    const moved = new Map<
+      number,
+      Awaited<ReturnType<typeof completeReviewOutcome>>
+    >();
     void perform(
       () => {
-        const destinations = new Set([...moved.values()].map(statusWord));
+        const destinations = new Set(
+          [...moved.values()].map(({ ticket }) => statusWord(ticket)),
+        );
         const destination = [...destinations].join(", ");
         return `Moved ${plural(moved.size, "ticket")} to ${destination}`;
       },
@@ -1106,16 +1167,14 @@ function InboxContent({
           if (moved.has(entry.id)) continue;
           const action = `move ${entry.reference} to Done`;
           try {
+            const current =
+              reviewNumber !== undefined
+                ? (single?.shown ?? (await client.showTicket(entry.reference)))
+                : null;
             const reason =
-              reviewNumber === undefined
-                ? "The review changed. Open the ticket to see its current status."
-                : !single
-                  ? reviewCompletionReason(
-                      await client.showTicket(entry.reference),
-                      reviewNumber,
-                    )
-                  : null;
-            if (reason || reviewNumber === undefined) {
+              reviewCompletionReason(current ?? undefined, reviewNumber) ??
+              (outdatedCheck(current) ? `${CHANGED_AFTER_CHECK}.` : null);
+            if (reason || reviewNumber === undefined || !current) {
               failures.set(entry.id, {
                 ...describeFailure(null, action),
                 sentence: reason ?? "The review changed.",
@@ -1124,11 +1183,7 @@ function InboxContent({
             }
             moved.set(
               entry.id,
-              await completeTicketReview(
-                entry.reference,
-                reviewNumber,
-                request,
-              ),
+              await completeReviewOutcome(current, reviewNumber, request),
             );
           } catch (reason) {
             if (single) throw reason;
@@ -1142,7 +1197,7 @@ function InboxContent({
           return next;
         });
         if (!moved.size) throw new Error("Open the reviews for details.");
-        const ticket = moved.get(items[0]!.id);
+        const ticket = moved.get(items[0]!.id)?.ticket;
         if (single && ticket) {
           single.advance();
           await single.changed(ticket);
@@ -1153,17 +1208,14 @@ function InboxContent({
           attempts.map(async ({ entry, undo }) => {
             const completed = moved.get(entry.id);
             if (!completed) return;
-            const number = completed.status_history_number;
+            const number = completed.ticket.status_history_number;
             if (number === undefined)
               throw new Error("The review could not be restored safely.");
-            return client.changeTicket(
+            return restoreReviewOutcome(
               entry.reference,
-              {
-                status: "In review",
-                expected_status: "Done",
-                expected_status_history_number: number,
-              },
+              number,
               undo,
+              completed.decisionId,
             );
           }),
         );
@@ -1299,6 +1351,7 @@ function InboxContent({
     const listed = new Set([
       ...projection.entries.map(({ id }) => `entry:${id}`),
       ...projection.waitingChats.map(({ id }) => `chat:${id}`),
+      ...(projection.needsInfo?.map(({ visit }) => `question:${visit}`) ?? []),
       ...syncShown.map(({ id }) => `sync:${id}`),
     ]);
     const newEntries = attention.entries.filter(
@@ -1307,13 +1360,23 @@ function InboxContent({
     const newChats = attention.waitingChats.filter(
       ({ id }) => !listed.has(`chat:${id}`),
     );
+    const newQuestions =
+      attention.needsInfo?.filter(
+        ({ visit }) => !listed.has(`question:${visit}`),
+      ) ?? [];
     const liveAt = new Date(liveNow);
     return {
       newCount:
         newEntries.length +
         newChats.length +
+        newQuestions.length +
         sync.entries.filter(({ id }) => !listed.has(`sync:${id}`)).length,
-      newNeedsYou: countInboxNeeds(newEntries, newChats, attention, liveAt),
+      newNeedsYou: countInboxNeeds(
+        newEntries,
+        newChats,
+        { ...attention, needsInfo: newQuestions },
+        liveAt,
+      ),
     };
   }, [held, known, projection, syncShown, attention, sync.entries, liveNow]);
   // Holding waits for both reads: an unread list would hold nothing at all.
@@ -1446,7 +1509,11 @@ function InboxContent({
     attentionReadById.get(entry.id) ?? entry.read;
   const groups = [...grouped].filter(
     ([group, items]) =>
-      items.length || (group === "Needs you" && projection.waitingChats.length),
+      items.length ||
+      (group === "Needs you" &&
+        (projection.waitingChats.length ||
+          projection.needsInfo?.length ||
+          reports.length)),
   );
   const planReviews = reviewsByPlan(urgent);
   const olderPlanReviews = reviewsByPlan(older);
@@ -1558,6 +1625,7 @@ function InboxContent({
   ) {
     const fresh = latest ?? attention;
     selectionVersion.current += 1;
+    setReportAt(null);
     if (triage) hold(fresh, latest ? null : known);
     triage?.choose(selection);
     setNavigationError(null);
@@ -1620,7 +1688,7 @@ function InboxContent({
       "open the review at its source",
     );
   });
-  function advancePlanReview(entry: Entry) {
+  function nextReviewInPlan(entry: Entry) {
     const id = entry.review_cycle?.plan_id;
     const plan =
       id &&
@@ -1630,14 +1698,22 @@ function InboxContent({
     if (!plan) return;
     const index = plan.findIndex((item) => item.id === entry.id);
     const next = plan[index + 1] ?? plan[0];
-    if (next && next.id !== entry.id)
-      openSelection({ kind: "entry", entry: next });
+    if (next && next.id !== entry.id) return next;
+  }
+  function advancePlanReview(entry: Entry) {
+    const next = nextReviewInPlan(entry);
+    if (next) openSelection({ kind: "entry", entry: next });
   }
   const onCompleteReview = useSteady(
-    (entry: Entry, changed: (ticket: Ticket) => Promise<void>) => {
+    (
+      entry: Entry,
+      changed: (ticket: Ticket) => Promise<void>,
+      shown?: Ticket,
+    ) => {
       const isCurrent = guardSelection();
       completeReviews([entry], {
         changed,
+        shown,
         advance: () => {
           if (isCurrent()) advancePlanReview(entry);
         },
@@ -1653,13 +1729,13 @@ function InboxContent({
   );
   function reviewMenu(entry: Entry) {
     const number = selectedReviewNumber(entry, attention);
-    if (number === undefined) return;
+    if (number === undefined || entry.to_value !== "In review") return;
     return {
       number,
       pending,
       openSource: onOpenReviewSource,
-      complete: (changed: (ticket: Ticket) => Promise<void>) =>
-        onCompleteReview(entry, changed),
+      complete: (changed: (ticket: Ticket) => Promise<void>, shown?: Ticket) =>
+        onCompleteReview(entry, changed, shown),
       askForChange: () => onAskForChange(entry),
     };
   }
@@ -1730,16 +1806,28 @@ function InboxContent({
     selectionVersion.current += 1;
     const isCurrentVisit = guardSelection();
     const selected = triage?.selection;
-    const index = selected
-      ? queue.findIndex((row) => inRow(row, triageId(selected)))
+    // Reports stand above every other row that waits for you.
+    const at = reports.findIndex((report) => report.report === reportAt);
+    const row = selected
+      ? queue.findIndex((item) => inRow(item, triageId(selected)))
       : -1;
-    const next = queue[index < 0 ? 0 : index + direction];
+    const index = row >= 0 ? reports.length + row : at;
+    const to = index < 0 ? 0 : index + direction;
+    const report = reports[to];
+    const next = queue[to - reports.length];
     try {
       const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
       if (!isCurrentVisit()) return;
       // Stepping on is the person asking for the list as it is now.
       arrivalHold.release();
-      if (next) {
+      if (report) {
+        setReportAt(report.report);
+        triage?.choose(null);
+        select(null);
+        document
+          .querySelector<HTMLElement>(`[data-report="${report.report}"]`)
+          ?.focus();
+      } else if (next) {
         focusSelection.current = focusRow && next.kind === "entry";
         openSelection(next, fresh);
       } else hold(fresh, null);
@@ -1758,15 +1846,12 @@ function InboxContent({
   useLayoutEffect(() => {
     if (!active) return;
     triage?.registerWalk(walk);
-    triage?.registerPlanReview?.((entry) => {
-      if (
-        triage.selection?.kind !== "entry" ||
-        triage.selection.entry.id !== entry.id
-      )
-        return;
-      advancePlanReview(entry);
-    });
     const selected = triage?.selection;
+    const entry = selected?.kind === "entry" ? selected.entry : null;
+    triage?.registerPlanReview?.(
+      advancePlanReview,
+      entry && nextReviewInPlan(entry) ? entry.id : null,
+    );
     const index = selected
       ? queue.findIndex((row) => inRow(row, triageId(selected)))
       : -1;
@@ -1801,7 +1886,7 @@ function InboxContent({
       event.stopPropagation();
       void walk(
         matchesShortcut(event, "inbox-next") ? 1 : -1,
-        target.matches(".inbox-ticket"),
+        target.matches(".inbox-ticket, #inbox-heading"),
       );
     };
     const focus = (event: FocusEvent) => {
@@ -1959,6 +2044,7 @@ function InboxContent({
     >
       <PaneHeader
         title="Inbox"
+        titleId="inbox-heading"
         leadingActions={
           newCount > 0 && (
             <Button
@@ -2036,6 +2122,7 @@ function InboxContent({
           !error &&
           projection.needsCount === 0 &&
           !unreadConflicts &&
+          !reports.length &&
           (groups.length ? (
             <EmptyState
               icon={<CheckCheck />}
@@ -2109,7 +2196,9 @@ function InboxContent({
                       projection.waitingChats,
                       projection,
                       new Date(now),
-                    ) + items.filter((item) => "summary" in item).length
+                    ) +
+                    items.filter((item) => "summary" in item).length +
+                    reports.length
                   : items.reduce(
                       (total, item) =>
                         total +
@@ -2150,6 +2239,46 @@ function InboxContent({
               id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
+              {group === "Needs you" &&
+                reports.map((report) => (
+                  <WaitingReportRow
+                    key={report.report}
+                    report={report}
+                    current={!triage?.selection && reportAt === report.report}
+                    disabledReason={blocked}
+                    onReview={() => openPlan?.(report.plan_id)}
+                    onMark={(read, reportedAt) => {
+                      const write = (seen: boolean) => async () => {
+                        await (
+                          seen
+                            ? plansClient.markUpdatesRead
+                            : plansClient.markUpdatesUnread
+                        )(report.plan_id, reportedAt);
+                        await wrote();
+                      };
+                      void perform(
+                        `Marked updates ${read ? "read" : "unread"}`,
+                        write(read),
+                        write(!read),
+                      );
+                    }}
+                  />
+                ))}
+              {group === "Needs you" &&
+                projection.needsInfo?.map((question) => (
+                  <WaitingQuestionRow
+                    key={question.visit}
+                    question={question}
+                    current={
+                      !triage?.selection && selected === question.reference
+                    }
+                    onAnswer={() => {
+                      selectionVersion.current += 1;
+                      triage?.choose(null);
+                      select(question.reference);
+                    }}
+                  />
+                ))}
               {ordered.map((e) => {
                 if ("chat" in e) return renderWaitingChat(e.chat);
                 if ("summary" in e)

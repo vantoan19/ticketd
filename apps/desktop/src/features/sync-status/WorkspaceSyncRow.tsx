@@ -3,6 +3,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { formatSize } from "@/features/attachments/format-size";
+import { syncRecordTitle } from "@/features/sync-review/labels";
 import { storageName } from "@/features/sync/storage-name";
 import {
   recoveryCopy,
@@ -46,10 +47,13 @@ const KINDS: Record<SyncPendingItem["kind"], string> = {
   document: "Document",
   board: "Board",
   note: "Note",
-  workspace_instructions: "Workflow guide",
+  workspace_instructions: "Agent guide",
   plan: "Plan",
+  plan_review: "Plan review",
   project: "Project",
   project_status: "Status",
+  workflow: "Workflow",
+  ticket_type: "Ticket type",
   automation_agent: "Agent",
   agent_memory: "Agent memory",
   ticket_field: "Field",
@@ -472,8 +476,8 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
                       <li key={item.id}>
                         <span>
                           {item.reference
-                            ? `${item.reference} ${item.title}`
-                            : item.title}
+                            ? `${item.reference} ${syncRecordTitle(item)}`
+                            : syncRecordTitle(item)}
                         </span>
                         <span>
                           {item.kind === "attachment" &&
@@ -499,7 +503,7 @@ export function useWorkspaceSyncRow(visible: boolean): SyncStatusRow {
               aria-label="Records that need review"
             >
               {status.needs_review.map((record) => (
-                <li key={record.id}>{record.title}</li>
+                <li key={record.id}>{syncRecordTitle(record)}</li>
               ))}
             </ul>
           )}

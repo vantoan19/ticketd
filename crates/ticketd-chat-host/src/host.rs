@@ -1021,6 +1021,12 @@ impl ChatHost {
     ) -> Result<Self, HostError> {
         let lifecycle = Arc::new(HostLifecycle::default());
         crate::persistence::replay_before_reconciliation(workspace, store.as_mut(), &lifecycle)?;
+        if let Err(cause) = workspace.finish_interrupted_worktree_operations() {
+            tracing::warn!(
+                error_kind = cause.kind().code(),
+                "could not reconcile worktrees at startup"
+            );
+        }
         // Before any command is served.
         lifecycle.load_holds(workspace)?;
         let persistence = crate::persistence::Persistence::new(
@@ -1465,6 +1471,7 @@ impl ChatHost {
             ticketd_cli: None,
             taken_over: false,
             design_tool: false,
+            draft_only: false,
         };
         let open_workspace = self.inner.open_workspace.clone();
         let marks = tokio::task::spawn_blocking(move || {
@@ -1870,13 +1877,26 @@ impl ChatHost {
             let id = chat_id.to_owned();
             let generation = self.workspace_generation();
             let open = self.inner.persistence.workspace_opener(generation);
-            let planning = tokio::task::spawn_blocking(move || open()?.is_today_planning_chat(&id))
-                .await
-                .map_err(|_| HostError::Quitting)??;
+            let (planning, builder) = tokio::task::spawn_blocking(move || {
+                let workspace = open()?;
+                Ok::<_, Error>((
+                    workspace.is_today_planning_chat(&id)?,
+                    workspace.is_template_builder_chat(&id)?,
+                ))
+            })
+            .await
+            .map_err(|_| HostError::Quitting)??;
             self.check_route_workspace(generation)?;
-            if planning {
+            let fixed = if planning {
+                Some("Planning Chats use fixed permissions.")
+            } else if builder {
+                Some("A template builder's Chat can change only its draft.")
+            } else {
+                None
+            };
+            if let Some(reason) = fixed {
                 return Ok(SettingChangeState::Done(SettingOutcome::Refused {
-                    reason: "Planning Chats use fixed permissions.".to_owned(),
+                    reason: reason.to_owned(),
                 }));
             }
         }
@@ -3221,6 +3241,7 @@ mod tests {
                 model: None,
                 tools: AutomationAgentSettings::default().tools,
                 turn_limit: 2,
+                for_step: false,
             },
             host.prompt_fence(run_id, generation),
             generation,

@@ -165,7 +165,7 @@ impl Workspace {
         send_request_id: &str,
     ) -> Result<ReviewHandoff, Error> {
         self.chat_write(|connection| {
-            let (sent, review_number) = ticket_change::saved_send_back(connection, reference, send_request_id)?;
+            let (sent, review_number) = ticket_change::saved_review_handoff_decision(connection, reference, send_request_id)?;
             let activity_id = &sent.activity.id;
             let scope = WriteScope::of(connection);
             if !ticket_change::send_back_is_current(&scope, reference, &sent)? {
@@ -176,6 +176,9 @@ impl Workspace {
             if let Some(target) = target(connection, activity_id)? {
                 return standing(connection, activity_id, target.chat_id);
             }
+            let answered =
+                crate::workflows::outcomes::saved_decision(connection, reference, send_request_id)
+                    .is_ok_and(|decision| decision.answers());
             let status_numbers = [review_number];
             let mut credits = credit::ticket_credits_scoped(
                 connection,
@@ -192,14 +195,28 @@ impl Workspace {
             if let Some(reason) = unavailable(connection, &chat)? {
                 return Ok(ReviewHandoff::Unavailable { reason });
             }
+            // The Agent of the step the ticket went back to reads the words with its next
+            // start in this Chat, so they are not sent a second time.
+            if crate::workflow_runs::next_start_tells(connection, &chat.id, &sent.ticket)? {
+                return Ok(ReviewHandoff::Unavailable {
+                    reason: ReviewHandoffUnavailable::Automation,
+                });
+            }
             let Some(native_session_id) = chat.native_session_id else {
                 return Ok(ReviewHandoff::Unavailable {
                     reason: ReviewHandoffUnavailable::NoSession,
                 });
             };
-            let text = format!(
-                "ticketd · Review feedback for {reference}\n\nThe reviewer sent this ticket back. Read the exact feedback with `ticketd activity show {reference} {activity_id}`. If that update still exists and applies to the current review, address it using the ticket's workflow."
-            );
+            let text = if answered {
+                format!(
+                    "ticketd · Answer for {reference}\n\nYour question was answered. Read the exact answer with `ticketd activity show {reference} {activity_id}`. If that update still exists, go on where you stopped."
+                )
+            } else {
+                format!(
+                    "ticketd · Review feedback for {reference}\n\nThe reviewer sent this ticket back. Read the exact feedback with `ticketd activity show {reference} {activity_id}`. If that update still exists and applies to the current review, address it using the ticket's workflow."
+                )
+            };
+            crate::workflow_runs::go_on(connection, &chat.id, &sent.ticket)?;
             let position = log(connection, &chat.id, "message", activity_id)?;
             connection.execute(
                 "INSERT INTO chat_messages (id, chat_id, position, role, text, complete)
@@ -225,7 +242,11 @@ impl Workspace {
         self.read(|workspace| {
             let connection = &workspace.connection;
             let (SendBackOutcome { activity, .. }, _) =
-                ticket_change::saved_send_back(connection, reference, send_request_id)?;
+                ticket_change::saved_review_handoff_decision(
+                    connection,
+                    reference,
+                    send_request_id,
+                )?;
             target(connection, &activity.id)?
                 .map(|target| standing(connection, &activity.id, target.chat_id))
                 .transpose()

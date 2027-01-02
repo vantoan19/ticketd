@@ -16,6 +16,7 @@ import { useTicketCommands } from "@/app/use-ticket-commands";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import type { Project, Ticket } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
+import { namedStatus } from "./board-columns";
 import { StatusIcon } from "./StatusIcon";
 import { Duplicates } from "./Duplicates";
 import { ConfirmLeaveDuplicate } from "./ConfirmLeaveDuplicate";
@@ -236,6 +237,7 @@ export function TicketCommandPicker({
                   icon: (
                     <StatusIcon
                       status={option.status?.kind ?? option.value}
+                      own={option.status && namedStatus(option.status)}
                       decorative
                     />
                   ),
@@ -302,6 +304,7 @@ export function TicketCommandPicker({
           refresh={refresh}
           open
           onOpenChange={actions.setDuplicate}
+          applyOutcome={actions.applyDuplicateOutcome}
           title={`Mark ${ticket.reference} as a duplicate`}
           description="Choose the canonical ticket and review what points at this ticket."
           returnFocus={returnFocus}
@@ -392,6 +395,7 @@ export function TicketPropertyChoices({
       {...(notice !== undefined && { notice })}
       {...(empty !== undefined && { empty })}
       searchPlaceholder={`Search ${scope.toLowerCase()}…`}
+      wrapLabels={scope === "Status"}
       selected={selected}
       {...(query !== undefined && { query })}
       {...(onQueryChange && { onQueryChange })}

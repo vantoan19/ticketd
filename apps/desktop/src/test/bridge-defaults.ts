@@ -72,6 +72,24 @@ export function bridgeDefault(
         step: null,
         resets_at: null,
       };
+    case "plan_review":
+      return {
+        plan_id: args?.id ?? "",
+        once: false,
+        agent: null,
+        can_choose: false,
+        open: [],
+        done: 0,
+        report: null,
+        accepted: null,
+        changed: null,
+        request: null,
+        writing: null,
+        starts_here: false,
+      };
+    case "plan_report_switches":
+    case "waiting_plan_reports":
+      return [];
     case "today_choices":
       return { items: [], has_more: false };
     case "today_list":
@@ -223,8 +241,17 @@ export function bridgeDefault(
       return { active: [], archived: [] };
     case "workspace_statuses":
       return { own: false, statuses: [] };
+    case "workflow_setup":
+      return { ticket_types: [] };
+    case "template_library":
+    case "template_drafts":
+    case "saved_templates":
+      return [];
+    case "send_back_destination":
+      return "In progress";
     case "board_status_layout":
       return { scope: "kinds", columns: [] };
+    case "held_agent_filter_choices":
     case "chat_list":
     case "chat_harnesses":
     case "chat_harness_snapshots":
@@ -235,7 +262,11 @@ export function bridgeDefault(
     case "automation_list":
     case "automation_run_list":
     case "automation_run_list_all":
+    case "automation_run_list_for_step":
     case "automation_run_list_for_ticket":
+    case "agents_questions":
+    case "step_automations":
+    case "step_states":
     case "workspace_status_columns":
     case "workspace_field_columns":
     case "excluded_project_fields":
@@ -307,6 +338,8 @@ export function bridgeDefault(
       return { groups: [], tags: [], read_only: false };
     case "search_files":
       return { names: [], homes: [], names_count: 0, work_count: 0 };
+    case "record_ticket_opened":
+      return null;
     case "record_attachment_open":
       return "2026-11-28T00:00:00.000Z";
     case "attachment_browse_counts":

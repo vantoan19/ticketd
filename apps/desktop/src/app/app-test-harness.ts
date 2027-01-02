@@ -200,6 +200,15 @@ export const bulkTicket = (index: number, overrides = {}) => ({
   ...overrides,
 });
 
+/** Use the tag name as its synthetic ID so ticket rows can keep their display names. */
+export function tagVocabularyFixture(...names: string[]) {
+  return {
+    groups: [],
+    tags: names.map((name) => ({ id: name, name, group_id: null })),
+    read_only: false,
+  };
+}
+
 export function openMenu(name: string) {
   fireEvent.keyDown(screen.getByRole("button", { name }), { key: "Enter" });
 }
@@ -231,7 +240,11 @@ export async function renderBulk(handlers: Record<string, unknown>) {
   bridge.invoke.mockImplementation(async (command: string, args?: unknown) => {
     const handler = handlers[command];
     if (typeof handler === "function") return handler(args);
-    if (command === "count_tickets" || command === "attachment_workspace_id")
+    if (
+      command === "count_tickets" ||
+      command === "attachment_workspace_id" ||
+      command === "board_status_layout"
+    )
       return handler ?? bridgeDefault(command);
     return handler ?? [];
   });

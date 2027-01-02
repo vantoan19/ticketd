@@ -26,7 +26,7 @@ references and entity IDs to identify records.
 ## Read effective instructions
 
 Run `ticketd instructions` before ticketd work in your own terminal. In a
-ticketd Chat, use any workflow guide sent with the first message.
+ticketd Chat, use any agent guide sent with the first message.
 
 Before a listed kind of work, run `ticketd instructions <topic>`. Use `updates`
 for Activities, `files` for Files and `whiteboards` for boards and notes. Plain-text reads infer an active
@@ -37,7 +37,7 @@ if the folder matches multiple Projects. In a Chat, use the Project ID in the
 context's topic commands.
 
 Follow the person's request first, then the Project topic instructions, then
-the Workspace topic instructions, then the effective workflow guide. Project
+the Workspace topic instructions, then the effective agent guide. Project
 topics in `append` mode include the Workspace text first. Topics in `replace`
 mode use only the Project text.
 

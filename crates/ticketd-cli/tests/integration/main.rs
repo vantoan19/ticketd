@@ -24,6 +24,7 @@ mod memory_command;
 mod output;
 mod path_errors;
 mod plan_records;
+mod plan_report;
 #[cfg(debug_assertions)]
 mod plugin_command;
 mod proposal_command;
@@ -32,6 +33,12 @@ mod skills_command;
 #[cfg(debug_assertions)]
 mod source_command;
 mod source_extension;
+mod step_agent;
+mod step_question;
+mod step_waiting;
+mod template_command;
+mod template_topics;
+
 mod terminal_command;
 mod today;
 mod workspace_command;

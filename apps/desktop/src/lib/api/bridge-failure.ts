@@ -17,9 +17,13 @@ export const failureCodes = [
   "workspace_locked",
   "installed_workspace_unavailable",
   "disk_full",
+  "disk_nearly_full",
   "not_found",
   "cycle",
   "conflict",
+  "ticket_type",
+  "template",
+  "invalid_ticket_field",
   "invalid_project_remote",
   "project_remote_taken",
   "project_archived",
@@ -112,6 +116,7 @@ export type FailureCode = (typeof failureCodes)[number];
 export type ReportedFailureCode = FailureCode | "unrecognized";
 
 export const chatFailureCodes = [
+  "disk_nearly_full",
   "stale",
   "comment_changed",
   "gone",

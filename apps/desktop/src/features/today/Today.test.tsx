@@ -1549,3 +1549,66 @@ test("a design question is one row under What needs you, and opens its Design at
     entry: { kind: "screen", id: "pay", focus: true },
   });
 });
+
+test("a step of your own that is no review says where it is and only opens", async () => {
+  const timestamp = new Date().toISOString();
+  bridge.list.mockResolvedValue({ day: timestamp.slice(0, 10), rows: [] });
+  const entry: Entry = {
+    id: 82,
+    reference: "T-AB2",
+    title: "Publish the release notes",
+    kind: "status",
+    to_value: "In progress",
+    from_value: "In progress",
+    to_project_status: { id: "publish", name: "Publish", color: "teal" },
+    timestamp,
+    read: true,
+    editing_agent: "Codex",
+    review_cycle: {
+      id: "publish",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  };
+  const attention: Attention = {
+    entries: [entry],
+    reviewHistoryNumbers: new Map([[entry.reference, 3]]),
+    statuses: new Map(),
+    reminders: new Map(),
+    latestStatusChanges: new Map(),
+    loading: false,
+    needsCount: 1,
+    waitingChats: [],
+    chats: [],
+    error: null,
+    reload: vi.fn(),
+  };
+  render(
+    <InboxAttentionContext value={attention}>
+      <Today />
+    </InboxAttentionContext>,
+    { wrapper: TestReads },
+  );
+  const open = await screen.findByRole("button", {
+    name: "Open Publish the release notes",
+  });
+  expect(
+    screen.getByText("Codex moved it to Publish, waiting for you"),
+  ).toBeTruthy();
+  const noAnswers = () => {
+    for (const name of ["Move to Done", "Accept", "Ask for a change"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.queryByRole("menuitem", { name })).toBeNull();
+    }
+  };
+  fireEvent.click(open);
+  expect(screen.getByRole("region", { name: entry.title })).toBeTruthy();
+  noAnswers();
+  fireEvent.contextMenu(
+    screen.getByRole("button", { name: /Codex moved it to Publish/ }),
+  );
+  await screen.findByRole("menu");
+  noAnswers();
+});

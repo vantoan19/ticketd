@@ -204,6 +204,7 @@ impl From<ticketd_core::Error> for ChatFailure {
             error,
             ticketd_core::Error::ProjectArchived(_)
                 | ticketd_core::Error::WorktreeSelectionRequired
+                | ticketd_core::Error::WorktreeDiskNearlyFull { .. }
         ) || error.kind() == ticketd_core::FailureKind::WorkspaceLocked
         {
             return Self {
@@ -418,6 +419,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<_>"))]
     pub new_design: bool,
+    /// The template draft this Chat builds. It can then change only that draft.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub template_draft: Option<String>,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -834,10 +839,7 @@ fn folder_argument(path: &str) -> Outcome<String> {
 }
 
 pub(crate) fn managed_chat_folders(workspace: &Workspace) -> Result<PathBuf, ticketd_core::Error> {
-    Ok(PathBuf::from(format!(
-        "{}.chats",
-        workspace.workspace_info()?.path
-    )))
+    workspace.managed_chat_folders()
 }
 
 /// The number in a harness's version output ("codex-cli 0.150.0", "2.1.322 (Claude Code)"),
@@ -1087,6 +1089,7 @@ fn linked_ticket(
             .map(status_name)
             .transpose()?
             .unwrap_or_default(),
+        project_status: None,
         id,
         reference,
         title,
@@ -1095,34 +1098,29 @@ fn linked_ticket(
 
 fn ticket_links(
     workspace: &Workspace,
-    chat_id: &str,
+    chat: &Chat,
     prefetched: Option<Vec<ChatListTicket>>,
 ) -> Result<Vec<LinkedRecord>, ticketd_core::Error> {
-    if let Some(tickets) = prefetched {
-        return tickets
+    let tickets = match prefetched {
+        Some(tickets) => tickets,
+        None => workspace
+            .chat_list_tickets(std::slice::from_ref(chat))?
             .into_iter()
-            .map(|ticket| {
-                Ok(LinkedRecord::Ticket {
-                    id: ticket.id,
-                    reference: ticket.reference,
-                    title: ticket.title,
-                    status: status_name(ticket.status)?,
-                })
+            .flatten()
+            .collect(),
+    };
+    tickets
+        .into_iter()
+        .map(|ticket| {
+            Ok(LinkedRecord::Ticket {
+                id: ticket.id,
+                reference: ticket.reference,
+                title: ticket.title,
+                status: status_name(ticket.status)?,
+                project_status: ticket.project_status,
             })
-            .collect();
-    }
-    let mut links = Vec::new();
-    for record in workspace.chat_linked_records(chat_id)? {
-        if let (ChatLinkKind::Ticket, Some(reference)) = (record.kind, record.reference) {
-            links.push(linked_ticket(
-                workspace,
-                record.id,
-                reference,
-                record.title,
-            )?);
-        }
-    }
-    Ok(links)
+        })
+        .collect()
 }
 
 fn links_from_records(
@@ -1152,6 +1150,7 @@ fn links_from_records(
                         reference: ticket.reference.clone(),
                         title: ticket.title.clone(),
                         status: status_name(ticket.status)?,
+                        project_status: ticket.project_status.clone(),
                     }
                 } else {
                     linked_ticket(
@@ -1384,7 +1383,7 @@ fn resolve_folder_availability(
     workspace: &Workspace,
     chats: &[Chat],
 ) -> Result<Vec<bool>, ticketd_core::Error> {
-    let by_id = workspace.chat_execution_folder_available_batch(chats)?;
+    let by_id = workspace.chat_can_request_execution_folder_batch(chats)?;
     Ok(chats
         .iter()
         .map(|chat| by_id.get(&chat.id).copied().unwrap_or(false))
@@ -1402,7 +1401,7 @@ fn base_surroundings(
 ) -> Result<Surroundings, ticketd_core::Error> {
     let available = match folder_available {
         Some(available) => available,
-        None => workspace.chat_execution_folder_available(chat)?,
+        None => workspace.chat_can_request_execution_folder(chat)?,
     };
     let folder_missing = !available;
     note_folder(missing_folders, &chat.id, folder_missing);
@@ -1437,7 +1436,7 @@ fn list_surroundings(
         inputs.folder_available,
         inputs.first_line,
     )?;
-    let links = ticket_links(workspace, &chat.id, inputs.tickets)?;
+    let links = ticket_links(workspace, chat, inputs.tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
         visible_queue(
             workspace.chat_queue(&chat.id)?,
@@ -1546,6 +1545,7 @@ struct PostCreateBindings<'a> {
     follows: Option<participation::Follows>,
     today: Option<&'a today::TodayDispatch>,
     new_design: bool,
+    template_draft: Option<&'a str>,
 }
 
 impl PostCreateBindings<'_> {
@@ -1556,6 +1556,7 @@ impl PostCreateBindings<'_> {
             && self.follows.is_none()
             && self.today.is_none()
             && !self.new_design
+            && self.template_draft.is_none()
     }
 }
 
@@ -1731,7 +1732,7 @@ impl Chats {
         around.folder_missing = match cached_folder_missing {
             Some(missing) => missing,
             None => {
-                let missing = !workspace.chat_execution_folder_available(chat)?;
+                let missing = !workspace.chat_can_request_execution_folder(chat)?;
                 note_folder(&self.missing_folders, &chat.id, missing);
                 missing
             }
@@ -2367,6 +2368,11 @@ impl Chats {
             },
             |(_, reason)| reason.clone(),
         )
+    }
+
+    /// Whether an Agent's app can run here, as far as an earlier check found.
+    pub(crate) fn agent_app_ready(&self, harness: &str) -> bool {
+        self.check_agent_app(harness).is_ok()
     }
 
     /// Refuses an Agent whose app can't run here, in the words the app's status says.
@@ -4546,7 +4552,12 @@ impl Chats {
             follows,
             today,
             new_design,
+            template_draft,
         } = bindings;
+        // Limited before the first send, which opens the session.
+        if let Some(draft) = template_draft {
+            workspace.open_template_builder_chat(draft, chat_id)?;
+        }
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
             workspace.set_agent_home(&home.agent_id, chat_id, home.replaces.as_deref())?;
@@ -4589,8 +4600,15 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
+                visit,
                 ..
-            }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
+            }) => workspace.begin_ticket_start_with_visit(
+                first,
+                chat_id,
+                &ticket_id,
+                &agent_id,
+                visit.as_deref(),
+            )?,
             Some(participation::Follows::Design {
                 changes, continues, ..
             }) => {
@@ -4635,6 +4653,7 @@ impl Chats {
             notes: Vec<String>,
             board: Option<String>,
             new_design: bool,
+            template_draft: Option<String>,
         }
         enum CreatePrecheck {
             Done(Created),
@@ -4831,6 +4850,13 @@ impl Chats {
                     return Err(ticketd_core::Error::UploadLimit { limit }.into());
                 }
             }
+            if input.template_draft.is_some()
+                && (!new_chat.folder_managed || input.harness_id == "antigravity")
+            {
+                return Err(failed(
+                    "A template is built with Claude Code or Codex, in a folder ticketd keeps.",
+                ));
+            }
             if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
@@ -4868,6 +4894,7 @@ impl Chats {
                 notes: input.notes,
                 board: input.board,
                 new_design: input.new_design,
+                template_draft: input.template_draft,
             })))
         })
         .await
@@ -4893,6 +4920,7 @@ impl Chats {
             notes,
             board,
             new_design,
+            template_draft,
         } = match prechecked {
             CreatePrecheck::Done(created) => return Ok(created),
             CreatePrecheck::Ready(prepared) => *prepared,
@@ -4924,7 +4952,13 @@ impl Chats {
                 ticket_id,
                 agent_id,
                 expected_status,
-            }) => Some((ticket_id.clone(), agent_id.clone(), *expected_status)),
+                visit,
+            }) => Some((
+                ticket_id.clone(),
+                agent_id.clone(),
+                *expected_status,
+                visit.clone(),
+            )),
             _ => None,
         };
         let is_worktree_create = worktree_replay.is_none() && worktree_id.is_some();
@@ -4955,6 +4989,7 @@ impl Chats {
                 follows,
                 today: today_for_create.as_ref(),
                 new_design,
+                template_draft: template_draft.as_deref(),
             };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input
@@ -5082,12 +5117,13 @@ impl Chats {
         self.check_new_chat_generation(generation)?;
         let admission = match (today, ticket_start) {
             (Some(today), _) => Some(today.admission(chat.id.clone())),
-            (_, Some((ticket, agent, expected_status))) => {
+            (_, Some((ticket, agent, expected_status, visit))) => {
                 Some(participation::ticket_start_admission(
                     ticket,
                     agent,
                     chat.id.clone(),
                     expected_status,
+                    visit,
                 ))
             }
             _ => None,
@@ -5202,7 +5238,7 @@ impl Chats {
                 return Err(failed("Enter a message or attach a file before sending."));
             }
             let worktree_id = workspace.chat_worktree_id(&source.id)?;
-            if worktree_id.is_some() && !workspace.chat_execution_folder_available(&source)? {
+            if worktree_id.is_some() && !workspace.chat_can_request_execution_folder(&source)? {
                 return Err(failed(
                     "The Chat's folder is unavailable. Restore it, or pick another folder.",
                 ));
@@ -5217,6 +5253,7 @@ impl Chats {
                 }
             }
             workspace.validate_chat_links(&merged_links)?;
+            workspace.prepare_chat_execution_folder(&source)?;
             drop(workspace);
             let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
             let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
@@ -7425,7 +7462,7 @@ impl Chats {
         let (chat, items, latest_turn) = blocking(move || -> Outcome<_> {
             let workspace = chats.workspace()?;
             let chat = workspace.chat(&chat_id_owned)?;
-            if !workspace.chat_execution_folder_available(&chat)? {
+            if !workspace.chat_can_request_execution_folder(&chat)? {
                 return Err(failed("The folder is still unavailable.".to_owned()));
             }
             let items = workspace
@@ -7680,6 +7717,7 @@ impl Chats {
             for ticket in workspace.active_tickets(4)? {
                 found.push(LinkedRecord::Ticket {
                     status: status_name(ticket.status)?,
+                    project_status: ticket.project_status,
                     id: ticket.id,
                     reference: ticket.reference,
                     title: ticket.title,
@@ -7702,6 +7740,7 @@ impl Chats {
         for ticket in tickets {
             found.push(LinkedRecord::Ticket {
                 status: status_name(ticket.status)?,
+                project_status: ticket.project_status,
                 id: ticket.id,
                 reference: ticket.reference,
                 title: ticket.title,

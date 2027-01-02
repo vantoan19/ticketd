@@ -223,6 +223,7 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
     if (command === "classify_github_pull_request")
       return { repository: "acme/repo", number: 42 };
     if (command === "show_ticket") return reviewTicket;
+    if (command === "send_back_destination") return "Fixing";
     if (command === "change_ticket") return { ...reviewTicket, status: "Done" };
     return undefined;
   });
@@ -303,6 +304,12 @@ test("an In review triage card uses Quiet Footer Flow with Mark read leading, Re
       name: "What needs to change?",
     });
     expect(document.activeElement).toBe(reason);
+    expect(
+      await within(region).findByText("Moves the ticket to Fixing"),
+    ).toBeTruthy();
+    expect(
+      within(region).getByRole("button", { name: "Ask for a change · Fixing" }),
+    ).toBeTruthy();
     fireEvent.change(reason, { target: { value: "Check the retry." } });
     fireEvent.keyDown(reason, { key: "Escape" });
     expect(document.activeElement).toBe(
@@ -685,7 +692,7 @@ test("T-UB731: In review entry keeps Move to Done as the main button while block
   ).toBeNull();
 });
 
-test("6D slim review triage strips Open checks prose from the preview summary", async () => {
+test("the review preview lists open checks separately from the summary", async () => {
   const report: LatestUpdate = {
     activity_id: "upd-open-checks",
     brief: {
@@ -720,7 +727,12 @@ test("6D slim review triage strips Open checks prose from the preview summary", 
   expect(
     await screen.findByText(/Implemented the tray framing and focus ring\./),
   ).toBeTruthy();
-  expect(screen.queryByText(/Verify macOS build/)).toBeNull();
+  expect(
+    within(screen.getByRole("list", { name: "Open checks" })).getByText(
+      "Verify macOS build",
+    ),
+  ).toBeTruthy();
+  expect(screen.getAllByText("Verify macOS build")).toHaveLength(1);
 });
 
 test("a report that could not load says why and is announced", async () => {
@@ -743,4 +755,98 @@ test("a report that could not load says why and is announced", async () => {
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toContain("Couldn't");
   expect(within(alert).getByRole("button", { name: "Details" })).toBeTruthy();
+});
+
+const reviewOf = (place: Partial<NonNullable<Ticket["place"]>>) =>
+  ticket(false, {
+    status: "In review",
+    status_history_number: 42,
+    place: {
+      workflow: { id: "flow", name: "Bug Fixing" },
+      step: {
+        id: "yours",
+        name: "Your review",
+        kind: "In review",
+        color: "purple",
+        default: false,
+        start: false,
+      },
+      ticket_type: null,
+      visit: { id: "visit-2", since: "2027-01-02T00:00:00Z", came_with: null },
+      ...place,
+    },
+  });
+
+const pressPrimary = () =>
+  fireEvent.keyDown(document.body, { key: "Enter", ctrlKey: true });
+
+const writes = () =>
+  bridge.invoke.mock.calls.filter(([command]) =>
+    ["change_ticket", "decide_outcome"].includes(command as string),
+  );
+
+test("an outdated check offers Check again in place of the way on, also to the shortcut", async () => {
+  const review = reviewOf({
+    check: {
+      step: "iris-check",
+      outcome: "Passed",
+      passed: true,
+      agent: "Iris",
+      revision: "a11ce00",
+      outdated: true,
+      newer_revision: "b21e6fa",
+      newer_by: "Folio",
+    },
+  });
+  bridge.invoke.mockImplementation(async (command: string) =>
+    command === "check_again" ? { kind: "runs", run: "run-9" } : [],
+  );
+  render(card(entry({ kind: "status", to_value: "In review" }), review));
+
+  expect(await screen.findByText("Changed after this check")).toBeTruthy();
+  expect(
+    screen.getByText("Folio changed the fix after this check: b21e6fa"),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Move to Done/ })).toBeNull();
+  pressPrimary();
+  expect(writes()).toEqual([]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await vi.waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith("check_again", {
+      requestId: expect.any(String),
+      start: { reference: "T-KQ1", visit: "visit-2" },
+    }),
+  );
+});
+
+test("a review with no way on offers no move", async () => {
+  const review = reviewOf({
+    step: {
+      id: "yours",
+      name: "Your review",
+      kind: "In review",
+      color: "purple",
+      default: false,
+      start: false,
+      outcomes: [
+        {
+          id: "back",
+          name: "Ask for a change",
+          to: { kind: "needs_info" as const },
+        },
+      ],
+    },
+    ways: [],
+  });
+  bridge.invoke.mockImplementation(async () => []);
+  render(card(entry({ kind: "status", to_value: "In review" }), review));
+
+  expect(
+    await screen.findByRole("button", { name: /Ask for a change/ }),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Open review/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Move to Done/ })).toBeNull();
+  pressPrimary();
+  expect(writes()).toEqual([]);
 });

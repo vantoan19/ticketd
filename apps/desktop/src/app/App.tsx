@@ -1,3 +1,4 @@
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
 import { planningClient, todayClient } from "@/lib/api/today";
 import { TodayQueueHint } from "@/features/today/TodayQueueHint";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -183,6 +184,7 @@ import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   SettingsNavigation,
+  ViewNavigation,
   type NavigateSettings,
   type SettingsTarget,
   type SourceControlTarget,
@@ -236,6 +238,7 @@ import {
   type NavigateWorkflow,
   type StatusFlowIntent,
   type WorkflowTab,
+  type WorkflowDestination,
 } from "@/features/workflow/navigation";
 import { useAutomationNotifications } from "@/features/automations/useAutomationNotifications";
 import { useChatRequests } from "@/features/chats/chat-contexts";
@@ -353,7 +356,7 @@ const WorkflowPage = lazyView(() =>
 );
 const AutomationsView = lazyView(() =>
   import("@/features/automations/AutomationsView").then(
-    (module) => module.AutomationsView,
+    (module) => module.WorkspaceAutomationsView,
   ),
 );
 const CreateTicketDialog = lazyView(() =>
@@ -368,6 +371,9 @@ const NewPlanDialog = lazyView(() =>
 );
 const ChatsView = lazyView(() =>
   import("@/features/chats/ChatsView").then((module) => module.ChatsView),
+);
+const StartPage = lazyView(() =>
+  import("@/features/templates/StartPage").then((module) => module.StartPage),
 );
 const FirstRunGuide = lazyView(() =>
   import("@/features/tickets/FirstRunGuide").then(
@@ -514,7 +520,9 @@ function UpdateShell() {
     >
       <WorkspaceStatusColumns value={columns.value}>
         <WorkspaceFieldColumns value={fields.value}>
-          <AppContent />
+          <TicketMoveProvider>
+            <AppContent />
+          </TicketMoveProvider>
         </WorkspaceFieldColumns>
       </WorkspaceStatusColumns>
     </UpdatesProvider>
@@ -654,6 +662,8 @@ function AppContent() {
   const [workflowStatusEdit, setWorkflowStatusEdit] =
     useState<StatusFlowIntent>();
   const [workflowStatusVisit, setWorkflowStatusVisit] = useState(0);
+  const [workflowDestination, setWorkflowDestination] =
+    useState<WorkflowDestination>();
   // A page asked for by an old name opens the page that replaced it.
   const setSettingsSection = useCallback(
     (page: SettingsPageId | LegacySettingsPageId, target?: SettingsTarget) => {
@@ -662,6 +672,7 @@ function AppContent() {
       setWorkflowTab(undefined);
       setWorkflowField(undefined);
       setWorkflowStatusEdit(undefined);
+      setWorkflowDestination(undefined);
       setSyncSetupProvider(undefined);
       setSourceControlTarget(
         nextPage === "source-control" && target && "githubHost" in target
@@ -811,7 +822,9 @@ function AppContent() {
       setWorkflowTab(target.tab);
       setWorkflowField(target.field);
       setWorkflowStatusEdit(target.statusEdit);
-      if (target.statusEdit) setWorkflowStatusVisit((visit) => visit + 1);
+      setWorkflowDestination(target.destination);
+      if (target.statusEdit || target.destination)
+        setWorkflowStatusVisit((visit) => visit + 1);
       return;
     }
     const projectId = target;
@@ -981,6 +994,7 @@ function AppContent() {
   );
   const [creating, setCreating] = useState(false);
   // The status a group's Add action asked for; the sidebar's New ticket has none.
+  const [createType, setCreateType] = useState<string | null>();
   const [createStatus, setCreateStatus] = useState<string | undefined>();
   const createTriggerRef = useRef<HTMLElement | null>(null);
   // Create ticket from selection: the passage the dialog starts with.
@@ -1192,6 +1206,7 @@ function AppContent() {
     !workspace.status &&
     !workspace.tags.length &&
     !workspace.tagGroups.length &&
+    !workspace.typeFilterActive &&
     !workspace.availability &&
     workspace.source === "all";
   const noTickets =
@@ -1217,6 +1232,7 @@ function AppContent() {
   // Ticket reads, so the loaded List and an open ticket show them at once.
   const reportChange = useTicketChanged();
   const createTicket = async (...args: Parameters<typeof create>) => {
+    if (!args[6]) setCreateType(undefined);
     if (firstRun) setFirstCreated(true);
     try {
       const reference = await create(...args);
@@ -1286,6 +1302,7 @@ function AppContent() {
     !workspace.status &&
     !workspace.tags.length &&
     !workspace.tagGroups.length &&
+    !workspace.typeFilterActive &&
     !workspace.availability &&
     workspace.source === "all";
   const firstRunPending =
@@ -1972,6 +1989,11 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            views={(view) =>
+              view === "agents"
+                ? openAgents({ page: "directory" })
+                : openView(view)
+            }
             pausePluginFolderRequests={pausePluginFolderRequests}
             showTodayWork={showTodayWork}
             setup={{
@@ -2532,7 +2554,10 @@ function AppContent() {
                                               open={creating}
                                               onOpenChange={(next) => {
                                                 // The passage is consumed by the draft once.
-                                                if (!next) setCreateSeed(null);
+                                                if (!next) {
+                                                  setCreateSeed(null);
+                                                  setCreateType(undefined);
+                                                }
                                                 setCreating(next);
                                               }}
                                               triggerRef={createTriggerRef}
@@ -2540,6 +2565,7 @@ function AppContent() {
                                               {...(createStatus && {
                                                 initialStatus: createStatus,
                                               })}
+                                              initialType={createType}
                                               {...(createSeed && {
                                                 seed: createSeed,
                                               })}
@@ -2668,6 +2694,9 @@ function AppContent() {
                                                   workflowProjects={projects}
                                                   workflowTab={workflowTab}
                                                   workflowField={workflowField}
+                                                  workflowDestination={
+                                                    workflowDestination
+                                                  }
                                                   workflowStatusEdit={
                                                     workflowStatusEdit
                                                   }
@@ -3421,18 +3450,25 @@ function AppContent() {
                                                     }}
                                                   >
                                                     {guideShown && (
-                                                      <FirstRunGuide
-                                                        disabledReason={
-                                                          createDisabledReason
+                                                      <StartPage
+                                                        projects={projects}
+                                                        guide={
+                                                          <FirstRunGuide
+                                                            disabledReason={
+                                                              createDisabledReason
+                                                            }
+                                                            onCreate={(
+                                                              trigger,
+                                                            ) => {
+                                                              createTriggerRef.current =
+                                                                trigger;
+                                                              setCreateStatus(
+                                                                undefined,
+                                                              );
+                                                              setCreating(true);
+                                                            }}
+                                                          />
                                                         }
-                                                        onCreate={(trigger) => {
-                                                          createTriggerRef.current =
-                                                            trigger;
-                                                          setCreateStatus(
-                                                            undefined,
-                                                          );
-                                                          setCreating(true);
-                                                        }}
                                                       />
                                                     )}
                                                     <InboxTriageProvider
@@ -3566,12 +3602,14 @@ function AppContent() {
                                                         onCreate={(
                                                           trigger,
                                                           status,
+                                                          type,
                                                         ) => {
                                                           createTriggerRef.current =
                                                             trigger;
                                                           setCreateStatus(
                                                             status,
                                                           );
+                                                          setCreateType(type);
                                                           setCreating(true);
                                                         }}
                                                       />
@@ -3660,6 +3698,7 @@ function ShellNavigation({
   showTodayWork,
   graph,
   settings,
+  views,
   setup,
   pausePluginFolderRequests,
   children,
@@ -3667,6 +3706,7 @@ function ShellNavigation({
   showTodayWork: (reference: string) => void;
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
+  views: (view: "agents" | "automations") => void;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
   pausePluginFolderRequests: () => () => void;
@@ -3681,17 +3721,22 @@ function ShellNavigation({
   );
   return (
     <SteadyProvider context={SettingsNavigation} value={settings}>
-      <SetupActionsContext.Provider value={actions}>
-        <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          <TodayMenusContext.Provider value={!newTicketDisabledReason}>
-            <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
-              <PausePluginFolderRequests value={pausePluginFolderRequests}>
-                {children}
-              </PausePluginFolderRequests>
-            </SteadyProvider>
-          </TodayMenusContext.Provider>
-        </SteadyProvider>
-      </SetupActionsContext.Provider>
+      <SteadyProvider context={ViewNavigation} value={views}>
+        <SetupActionsContext.Provider value={actions}>
+          <SteadyProvider context={ContextGraphNavigation} value={graph}>
+            <TodayMenusContext.Provider value={!newTicketDisabledReason}>
+              <SteadyProvider
+                context={TodayWorkNavigation}
+                value={showTodayWork}
+              >
+                <PausePluginFolderRequests value={pausePluginFolderRequests}>
+                  {children}
+                </PausePluginFolderRequests>
+              </SteadyProvider>
+            </TodayMenusContext.Provider>
+          </SteadyProvider>
+        </SetupActionsContext.Provider>
+      </SteadyProvider>
     </SteadyProvider>
   );
 }

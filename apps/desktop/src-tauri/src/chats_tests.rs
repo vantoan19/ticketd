@@ -218,6 +218,7 @@ impl Fixture {
             attachments: Vec::new(),
             notes: Vec::new(),
             new_design: false,
+            template_draft: None,
             model: None,
             effort: None,
             permission: None,
@@ -855,6 +856,7 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
             model: None,
             tools: ticketd_core::AutomationAgentTools::default(),
             turn_limit: 5,
+            for_step: false,
         };
         let _ = host
             .run_unattended(&run_chat_id, "go", unattended, Duration::from_secs(600))
@@ -10656,6 +10658,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             attachments: Vec::new(),
             notes: Vec::new(),
             new_design: false,
+            template_draft: None,
             model: None,
             effort: None,
             permission: None,
@@ -10946,7 +10949,7 @@ async fn list_attention_does_not_count_an_archived_approval_or_build_it_twice() 
 
 #[tokio::test(start_paused = true)]
 async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and_cut_title() {
-    use ticketd_core::{Status, TicketPatch};
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
 
     let f = Fixture::new().await;
     let project_dir = f.dir.path().join("web-app");
@@ -10960,6 +10963,15 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
             .create_project("Web App", &project_dir.to_string_lossy())
             .unwrap();
         let t_first = core.create_ticket("First linked ticket").unwrap();
+        let t_first = core
+            .change_ticket(
+                &t_first.reference,
+                TicketPatch {
+                    project_id: Some(Some(project.id.clone())),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         let t_second = core.create_ticket("Second linked ticket").unwrap();
         let doc = core
             .create_document(Some("Architecture notes"), "Context body")
@@ -11102,12 +11114,22 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         vec![(t_first.reference.as_str(), "Todo")]
     );
 
-    // Move linked Ticket from Todo -> In review.
+    // Move the linked ticket to a named review status.
     f.core()
+        .add_project_status(
+            &project.id,
+            "Needs human review",
+            Status::InReview,
+            TicketTagColor::Purple,
+            None,
+        )
+        .unwrap();
+    let updated = f
+        .core()
         .change_ticket(
             &t_first.reference,
             TicketPatch {
-                status: Some(Status::InReview),
+                project_status: Some("Needs human review".to_owned()),
                 ..Default::default()
             },
         )
@@ -11130,27 +11152,19 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         "Todo"
     );
 
+    assert_eq!(
+        updated.project_status.as_ref().unwrap().name,
+        "Needs human review"
+    );
     let after = f.chats.list_attention().unwrap();
-    assert_eq!(
-        after
-            .active
-            .iter()
-            .find(|row| row.id == active_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
-    assert_eq!(
-        after
-            .archived
-            .iter()
-            .find(|row| row.id == archived_chat)
-            .unwrap()
-            .tickets[0]
-            .status,
-        "In review"
-    );
+    for (rows, id) in [
+        (&after.active, &active_chat),
+        (&after.archived, &archived_chat),
+    ] {
+        let row = rows.iter().find(|row| &row.id == id).unwrap();
+        assert_eq!(row.tickets[0].status, "In review");
+        assert_eq!(row.tickets[0].project_status, updated.project_status);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -13724,6 +13738,150 @@ mod handover_history;
 mod replies;
 
 #[tokio::test(start_paused = true)]
+async fn assign_and_start_explains_the_workflow_visit_even_with_open_blockers() {
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let step = workspace
+        .add_workspace_status(
+            "Agent check",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Agent check")
+        .and_then(|status| status.id)
+        .unwrap();
+    let done = workspace
+        .add_workspace_status("Checked", Status::Done, TicketTagColor::Green, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Checked")
+        .and_then(|status| status.id)
+        .unwrap();
+    let setup = serde_json::from_value(serde_json::json!({
+        "changes": [{
+            "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step,
+            "entries": {
+                "who": {"kind":"holder"},
+                "says": "Compare the receipt with the report.",
+                "outcomes": [{
+                    "id": "398a7d4b-648d-482c-bdb0-3350e9cc5d38",
+                    "name": "Passed", "to": {"kind":"step", "id":done}
+                }]
+            }
+        }]
+    }))
+    .unwrap();
+    workspace
+        .change_setup("workflow-start-settings", &setup)
+        .unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let blocker = workspace.create_ticket("Earlier check").unwrap();
+    workspace
+        .add_dependency(&blocker.reference, &ticket.reference, None)
+        .unwrap();
+    drop(workspace);
+
+    let input = start_input(&ticket, &agent);
+    let started = f.chats.start_on_ticket(input.clone()).await.unwrap();
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+        .await;
+    let repeated = f.chats.start_on_ticket(input).await.unwrap();
+    assert_eq!(repeated.chat_id, started.chat_id);
+    let sent = f.submitted();
+    assert_eq!(sent.len(), 1);
+    for expected in [
+        "Agent check",
+        "Compare the receipt with the report.",
+        "\"Passed\" goes to \"Checked\"",
+        "work finish",
+    ] {
+        assert!(sent[0].contains(expected), "{expected}: {sent:?}");
+    }
+    assert_eq!(
+        f.core()
+            .ticket_start_agent(&started.chat_id, &ticket.id)
+            .unwrap(),
+        Some(agent)
+    );
+}
+
+/// The Chat of a step the person drives gets what an Agent working alone gets.
+#[tokio::test(start_paused = true)]
+async fn a_driven_step_chat_gets_the_steps_words_and_folder() {
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let step = workspace
+        .add_workspace_status(
+            "Agent check",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Agent check")
+        .and_then(|status| status.id)
+        .unwrap();
+    let setup = serde_json::from_value(serde_json::json!({
+        "changes": [{
+            "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step,
+            "entries": {
+                "who": {"kind": "agent", "agent": agent, "starts": "by_hand", "access": "read"}
+            }
+        }]
+    }))
+    .unwrap();
+    workspace.change_setup("driven-step", &setup).unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    drop(workspace);
+
+    let started = f
+        .chats
+        .start_driven_step(start_input(&ticket, &agent))
+        .await
+        .unwrap();
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+        .await;
+
+    let sent = f.submitted();
+    for expected in [
+        "You work at \"Agent check\"",
+        "You may read files. You may not change files.",
+        "Don't push, and leave other branches alone.",
+    ] {
+        assert!(sent[0].contains(expected), "{expected}: {sent:?}");
+    }
+    let folder = f.core().chat(&started.chat_id).unwrap().execution_folder;
+    assert!(folder.contains(".steps"), "{folder}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_chat_started_from_a_design_is_named_after_it() {
     let f = Fixture::new().await;
     let file = f.dir.path().join("canvas.html");
@@ -13780,6 +13938,7 @@ async fn a_chat_started_for_new_design_keeps_its_first_message_as_the_request() 
         .chats
         .create(NewChatInput {
             new_design: true,
+            template_draft: None,
             ..f.input("A gift card")
         })
         .await
@@ -13896,6 +14055,83 @@ async fn a_send_from_a_design_takes_its_picture_into_a_new_chat() {
         })
         .collect();
     assert_eq!(named, [["sketch.txt"]]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_design_continuation_restores_its_removed_managed_worktree() {
+    let f = Fixture::new().await;
+    let mut workspace = f.core();
+    let source = f.dir.path().join("source");
+    init_worktree_project(&source);
+    workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap();
+    let worktree = workspace
+        .create_managed_worktree(
+            uuid::Uuid::new_v4(),
+            &source,
+            None,
+            &NewManagedWorktree {
+                base_ref: "main".into(),
+                branch: "design-checkout".into(),
+            },
+        )
+        .unwrap();
+    let earlier = workspace
+        .create_chat_for_first_message_in_worktree(
+            &uuid::Uuid::new_v4().to_string(),
+            NewChat {
+                title: None,
+                harness: f.fake.harness().key.as_str().to_owned(),
+                execution_folder: worktree.path.to_string_lossy().into_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+            ChatStartPicks::default(),
+            "Work on this Design",
+            &[],
+            worktree.id,
+        )
+        .unwrap();
+    let design = sketched_design(&f);
+    let mut input = with_a_sketch(&design, None);
+    input.continues = Some(earlier.id);
+
+    std::fs::remove_dir_all(&worktree.path).unwrap();
+    std::fs::create_dir(&worktree.path).unwrap();
+    let occupant = worktree.path.join("keep.txt");
+    std::fs::write(&occupant, "this file belongs to the person").unwrap();
+    let blocked = f
+        .chats
+        .send_design_changes(input.clone())
+        .await
+        .unwrap_err();
+    assert!(blocked.message.contains("is taken"), "{blocked:?}");
+    assert_eq!(
+        std::fs::read_to_string(occupant).unwrap(),
+        "this file belongs to the person"
+    );
+    assert!(
+        workspace
+            .design_requests(&design.id)
+            .unwrap()
+            .requests
+            .is_empty()
+    );
+
+    std::fs::remove_dir_all(&worktree.path).unwrap();
+    let created = f.chats.send_design_changes(input).await.unwrap();
+    settle().await;
+    assert_eq!(created.send_error, None);
+    assert_eq!(
+        workspace.chat_worktree_id(&created.chat_id).unwrap(),
+        Some(worktree.id)
+    );
+    assert_eq!(
+        workspace.chat(&created.chat_id).unwrap().execution_folder,
+        worktree.path.to_string_lossy()
+    );
+    assert_sketch_went(&f, &created.chat_id);
 }
 
 #[tokio::test(start_paused = true)]

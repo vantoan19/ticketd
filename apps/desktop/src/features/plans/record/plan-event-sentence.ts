@@ -23,6 +23,16 @@ export function eventSentence(event: PlanEvent): {
       return { text: `renamed the Plan to ${event.to}` };
     case "plan_purpose_changed":
       return { text: "updated the Plan purpose" };
+    case "plan_review_chosen":
+      return {
+        text: event.once
+          ? "chose to review once, at the end"
+          : "chose to review ticket by ticket",
+      };
+    case "plan_result_accepted":
+      return { text: "accepted the result" };
+    case "plan_change_asked":
+      return { text: "asked for a change", detail: event.reference };
     case "plan_spec_changed":
       return {
         text: !event.to

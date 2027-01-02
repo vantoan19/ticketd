@@ -240,7 +240,9 @@ pub(crate) fn conditions(
                         Is::Empty => has_empty = true,
                         Is::Equals => {
                             let given = wanted.value.as_str();
-                            if !equals.contains(&given) {
+                            if !equals.contains(&given)
+                                && assigned_agent::exists_for_filter(connection, given)?
+                            {
                                 equals.push(given);
                             }
                         }

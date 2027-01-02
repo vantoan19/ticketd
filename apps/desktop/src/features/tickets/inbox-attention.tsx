@@ -1,4 +1,5 @@
 import { readWorkspaceId } from "@/lib/api/workspace-id";
+import { waitingPlanReportsRead } from "@/features/plans/review/reads";
 import {
   readReviewRestorations,
   hasReviewRestorations,
@@ -15,7 +16,11 @@ import {
 } from "./use-inbox-attention";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSteady } from "@/lib/steady";
-import { inboxClient, type Entry } from "@/lib/api/inbox";
+import {
+  inboxClient,
+  type Entry,
+  type NeedsInfoAttention,
+} from "@/lib/api/inbox";
 import {
   unavailableChatClient,
   useChatClient,
@@ -30,7 +35,7 @@ import {
   useChatFeature,
 } from "@/features/chats/chat-contexts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
+import { keepUnchanged, useRead, useVisible } from "@/lib/workspace-reads";
 import { useNowSelector } from "@/lib/use-now";
 import {
   describeFailure,
@@ -44,6 +49,7 @@ import {
 
 type TicketRead = {
   entries: Entry[];
+  needsInfo?: readonly NeedsInfoAttention[];
   busyTickets?: ReadonlySet<string>;
   closedChatTickets?: ReadonlySet<string>;
   closedTodayTodos?: ReadonlySet<string>;
@@ -106,6 +112,7 @@ const emptyChatRead: ChatRead = {
 function combineInboxRead(ticket: TicketRead, chat: ChatRead): InboxRead {
   return {
     entries: ticket.entries,
+    ...(ticket.needsInfo && { needsInfo: ticket.needsInfo }),
     ...(ticket.busyTickets && { busyTickets: ticket.busyTickets }),
     ...(ticket.closedChatTickets && {
       closedChatTickets: ticket.closedChatTickets,
@@ -181,6 +188,7 @@ async function readTicket(
     writeReviewRestorations(workspaceId, current);
   return {
     entries: attention.entries,
+    ...(attention.needs_info && { needsInfo: attention.needs_info }),
     busyTickets: new Set(attention.busy_tickets),
     closedChatTickets: new Set(attention.closed_chat_tickets),
     ...(attention.closed_today_todos && {
@@ -462,7 +470,9 @@ export function InboxAttentionProvider({
     () => projectInboxAttention(state, now),
     [state, now],
   );
-  const { needsCount } = projection;
+  // A Plan's report waits for you too.
+  const reports = useRead(waitingPlanReportsRead, null).value?.length ?? 0;
+  const needsCount = projection.needsCount + reports;
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([

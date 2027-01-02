@@ -334,6 +334,7 @@ fn open_request(session: SessionStart) -> OpenRequest {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     }
 }
 
@@ -2114,6 +2115,7 @@ async fn a_new_session_sends_the_chosen_model_and_effort_with_its_first_turn() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("gpt-b".to_owned()),
@@ -2161,6 +2163,7 @@ async fn full_access_goes_out_with_each_turn_and_leaving_it_restores_the_threads
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("full-access".to_owned()),
@@ -2308,6 +2311,7 @@ async fn a_reopened_chat_shows_and_applies_the_choice_its_record_kept() {
         recorded_settings: Some(kept.to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -2344,6 +2348,7 @@ async fn a_resumed_chat_in_full_access_leaves_it_for_the_recorded_own_settings()
         recorded_settings: Some(json!({"model": "gpt-test", "own": own}).to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -2725,6 +2730,7 @@ fn unattended(edit_files: bool, use_web: bool) -> crate::Unattended {
             use_web,
         },
         turn_limit: 40,
+        for_step: false,
     }
 }
 
@@ -2749,11 +2755,12 @@ fn an_unattended_agent_that_edits_may_write_in_its_scratchpad() {
             &agent(true, edit_files, false, false),
             Path::new("/work/chat-1"),
             Some(Path::new("/temp/scratch/chat-1")),
+            Some(Path::new("/temp/tkt-chat-1")),
         )
     };
     assert_eq!(
         params(true).1["sandboxPolicy"]["writableRoots"],
-        json!(["/work/chat-1", "/temp/scratch/chat-1"])
+        json!(["/work/chat-1", "/temp/scratch/chat-1", "/temp/tkt-chat-1"])
     );
     assert_eq!(
         params(false).1["sandboxPolicy"],
@@ -2775,12 +2782,12 @@ fn the_switches_become_codex_sandbox_shell_and_environment_settings() {
     ] {
         let reading = |read_files| agent(read_files, edit_files, run_commands, use_web);
         assert_eq!(
-            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None),
-            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None),
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None, None),
+            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None, None),
             "reading is not a Codex setting"
         );
         let (thread, turn) =
-            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None);
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None, None);
         let policy = if edit_files {
             json!({
                 "type": "workspaceWrite",
@@ -2850,6 +2857,7 @@ async fn an_unattended_thread_never_asks_and_a_declined_tool_fails_its_turn() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread opens");
@@ -2884,6 +2892,7 @@ async fn open_unattended(fixture: &str) -> Result<OpenedRuntime, Problem> {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     tokio::join!(open_over(io, &request, options()), peer.play()).0
 }
@@ -3031,6 +3040,7 @@ async fn open_with_design_tool(
         isolate_memory: false,
         scratchpad,
         design_tool: true,
+        draft_only: false,
         recorded_settings: None,
         settings: StartSettings::default(),
     };
@@ -3190,6 +3200,7 @@ async fn open_with_ticketd_tool_at(
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     (peer, opened.expect("the thread opens"))
@@ -3529,6 +3540,7 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let mut opened = opened.expect("the thread resumes");
@@ -3562,6 +3574,7 @@ async fn a_taken_over_chat_handed_over_to_codex_gets_what_a_new_chat_gets() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: None,
         settings: StartSettings {
             permission: Some("own".into()),
@@ -3595,6 +3608,7 @@ async fn a_taken_over_chat_still_answers_the_ticketd_tool() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     let _opened = opened.expect("the thread resumes");
@@ -3678,6 +3692,7 @@ async fn settings_come_from_codex_lists_and_a_chosen_model_goes_out_with_the_nex
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let listing = Options {
         list_settings: true,
@@ -5054,6 +5069,7 @@ mod background_tasks {
             recorded_settings: None,
             settings: StartSettings::default(),
             design_tool: false,
+            draft_only: false,
         };
         let options = Options {
             reconcile_terminals: true,
@@ -5200,6 +5216,7 @@ async fn branching_calls_thread_fork_inclusively_and_rejects_same_thread_or_erro
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         ticketd_cli: None,
         codex_account: None,
         taken_over: false,
@@ -5337,6 +5354,7 @@ async fn open_target_rejects_system_and_profile_account_mismatches() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
     };
     let sys_err = adapter
         .open_target(
@@ -5553,6 +5571,40 @@ async fn probe_options_and_skills_enforce_overall_check_timeout() {
         peer2.exit(0);
     });
     assert!(skills.unwrap_err().contains("too long"));
+}
+
+/// A template builder's Chat is a person's own, and still opens as tightly as an agent
+/// with every switch off: no shell, no environment, read-only, only ticketd's tool.
+#[tokio::test(start_paused = true)]
+async fn a_template_builders_thread_is_left_with_ticketds_tool_alone() {
+    let mut config = super::personal_tools_off(None);
+    let switches = super::switch_overrides(&crate::contract::draft_only_tools().tools);
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(switches.as_object().unwrap().clone());
+    let script = fixture!("unattended_no_environment")
+        .replace("\"model\":\"gpt-test\",\"config\"", "\"config\"")
+        .replace("$CONFIG", &config.to_string())
+        .replace(
+            "$SPEC",
+            &super::ticket_tool::spec(super::ticket_tool::Scope::Everything).to_string(),
+        )
+        .replace(
+            "$INSTRUCTIONS",
+            &json!(super::ticket_tool::INSTRUCTIONS).to_string(),
+        );
+    let (mut peer, io) = pipes();
+    peer.load(&script);
+    let request = OpenRequest {
+        ticketd_cli: Some(PathBuf::from("/bin/ticketd")),
+        draft_only: true,
+        ..open_request(SessionStart::New)
+    };
+
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
+
+    opened.expect("the thread opens");
 }
 
 #[test]

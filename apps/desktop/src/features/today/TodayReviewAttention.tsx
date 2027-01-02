@@ -3,8 +3,18 @@ import { ContextMenuItem } from "@/components/ui/context-menu";
 import { Button } from "@/components/ui/button";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { InboxReviewPreview } from "@/features/tickets/InboxReviewPreview";
-import { completeTicketReview } from "@/features/tickets/use-ticket-review-decision";
+import {
+  completeReviewOutcome,
+  restoreReviewOutcome,
+  reviewMoveLabel,
+} from "@/features/tickets/use-ticket-review-decision";
 import { browserClient } from "@/lib/api/browser";
+import { outcomeDecisions } from "@/lib/api/outcome-decisions";
+import {
+  reviewOutcomes,
+  usesReviewOutcomes,
+  workflowDecision,
+} from "@/features/tickets/ticket-outcomes";
 import { client, type Ticket } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import type { Entry } from "@/lib/api/inbox";
@@ -49,14 +59,17 @@ export function TodayReviewAttention({
   const [showAll, setShowAll] = useState(false);
   const wrote = useWrote();
 
-  function complete(items: readonly Entry[]) {
+  function complete(items: readonly Entry[], shown?: Ticket) {
     const attempts = items.map((entry) => ({
       entry,
       reviewNumber: history?.get(entry.reference),
       request: crypto.randomUUID(),
       undo: crypto.randomUUID(),
     }));
-    const moved = new Map<number, Ticket>();
+    const moved = new Map<
+      number,
+      Awaited<ReturnType<typeof completeReviewOutcome>>
+    >();
     perform({
       message: "Moved to Done",
       send: async () => {
@@ -65,20 +78,14 @@ export function TodayReviewAttention({
           try {
             if (reviewNumber === undefined)
               throw new Error("The review changed.");
-            if (items.length > 1) {
-              const current = await client.showTicket(entry.reference);
-              if (closesAtSource(current))
-                throw new Error(
-                  `Open ${entry.reference} at its source to close it.`,
-                );
-            }
+            const current = shown ?? (await client.showTicket(entry.reference));
+            if (closesAtSource(current))
+              throw new Error(
+                `Open ${entry.reference} at its source to close it.`,
+              );
             moved.set(
               entry.id,
-              await completeTicketReview(
-                entry.reference,
-                reviewNumber,
-                request,
-              ),
+              await completeReviewOutcome(current, reviewNumber, request),
             );
           } catch (reason) {
             const failure = describeFailure(
@@ -96,12 +103,16 @@ export function TodayReviewAttention({
         });
         if (!moved.size && failed.size)
           throw new Error([...failed.values()][0]);
-        await wrote({ ticket: [...moved.values()] });
+        await wrote({
+          ticket: [...moved.values()].map(({ ticket }) => ticket),
+        });
       },
       outcome: () => {
-        const status = [...new Set([...moved.values()].map(statusWord))].join(
-          ", ",
-        );
+        const status = [
+          ...new Set(
+            [...moved.values()].map(({ ticket }) => statusWord(ticket)),
+          ),
+        ].join(", ");
         return moved.size > 1
           ? `Moved ${moved.size} tickets to ${status}`
           : `Moved to ${status}`;
@@ -111,17 +122,14 @@ export function TodayReviewAttention({
           attempts.map(async ({ entry, undo }) => {
             const completed = moved.get(entry.id);
             if (!completed) return;
-            const number = completed.status_history_number;
+            const number = completed.ticket.status_history_number;
             if (number === undefined)
               throw new Error("The review could not be restored safely.");
-            return client.changeTicket(
+            return restoreReviewOutcome(
               entry.reference,
-              {
-                status: "In review",
-                expected_status: "Done",
-                expected_status_history_number: number,
-              },
+              number,
               undo,
+              completed.decisionId,
             );
           }),
         );
@@ -157,7 +165,7 @@ export function TodayReviewAttention({
           disabled={disabled}
           error={failures.get(entry.id)}
           openTicket={() => openTicket?.(entry.reference)}
-          complete={() => complete([entry])}
+          complete={(ticket) => complete([entry], ticket)}
           perform={perform}
         />
       ))}
@@ -205,7 +213,7 @@ function TodayReviewTicket({
   disabled: boolean;
   error?: string | undefined;
   openTicket: () => void;
-  complete: () => void;
+  complete: (ticket: Ticket) => void;
   perform: (operation: TodayOperation) => void;
 }) {
   const ticket = useRead(reviewTicket, entry.reference);
@@ -218,6 +226,24 @@ function TodayReviewTicket({
   const [brief, setBrief] = useState("");
   const wrote = useWrote();
   const line = useStatusLine();
+  const configured = ticket.value && usesReviewOutcomes(ticket.value);
+  const outcomes = ticket.value ? reviewOutcomes(ticket.value) : undefined;
+  const forward = ticket.value ? reviewMoveLabel(ticket.value) : "Move to Done";
+  const back = configured
+    ? (outcomes?.back?.name ?? "Ask for a change")
+    : "Ask for a change";
+  const reviewAction =
+    configured && ticket.value
+      ? workflowDecision(ticket.value, outcomes?.back)
+      : undefined;
+  const destination = configured
+    ? (outcomes?.back?.to.name ?? ticket.value?.place?.returns_to?.name)
+    : undefined;
+  const choiceKey = reviewAction && JSON.stringify(reviewAction);
+  const [shownChoice, setShownChoice] = useState(choiceKey);
+  const finishReview = () => {
+    if (ticket.value) complete(ticket.value);
+  };
   const source = ticket.value?.source;
   const external = source && ticket.value && closesAtSource(ticket.value);
   const blocked =
@@ -225,6 +251,24 @@ function TodayReviewTicket({
     !ticket.value ||
     ticket.value.trashed ||
     reviewNumber === undefined;
+
+  // A status of your own that is no review has no answers here: open the ticket.
+  if (entry.to_value !== "In review")
+    return menuAsk ? null : (
+      <section
+        aria-label={entry.title}
+        className="rounded-md border border-border p-3"
+      >
+        <InboxReviewPreview
+          entry={entry}
+          reviewNumber={reviewNumber}
+          fallback={fallback}
+          onOpen={openTicket}
+          onDismiss={undefined}
+          blocked={disabled}
+        />
+      </section>
+    );
 
   if (menuAsk)
     return external ? (
@@ -237,34 +281,46 @@ function TodayReviewTicket({
       </ContextMenuItem>
     ) : (
       <>
-        <ContextMenuItem disabled={blocked} onSelect={complete}>
-          Move to Done
-        </ContextMenuItem>
+        {forward && (
+          <ContextMenuItem disabled={blocked} onSelect={finishReview}>
+            {forward}
+          </ContextMenuItem>
+        )}
         <ContextMenuItem disabled={blocked} onSelect={menuAsk}>
-          Ask for a change
+          {back}
         </ContextMenuItem>
       </>
     );
 
   function ask() {
     const note = brief.trim();
-    if (blocked || !note || reviewNumber === undefined) return;
+    if (
+      blocked ||
+      !note ||
+      reviewNumber === undefined ||
+      (configured && !reviewAction)
+    )
+      return;
     const number = reviewNumber;
     const request = crypto.randomUUID();
     const todoRequest = crypto.randomUUID();
     const undoRequest = crypto.randomUUID();
+    let decisionId: string | undefined;
     let todoAdded = false;
     let message = "Asked for a change";
     perform({
       message,
       delayed: true,
       send: async () => {
-        const sent = await client.sendBack(
-          entry.reference,
-          note,
-          request,
-          number,
-        );
+        const sent = reviewAction
+          ? await outcomeDecisions.decide(
+              entry.reference,
+              reviewAction,
+              request,
+              note,
+            )
+          : await client.sendBack(entry.reference, note, request, number);
+        if ("decision_id" in sent) decisionId = sent.decision_id;
         const delivery = sent.delivery?.status;
         if (delivery?.kind === "unavailable" || !delivery) {
           const changed = await todayClient.write(
@@ -285,8 +341,17 @@ function TodayReviewTicket({
       },
       outcome: () => message,
       undo: async () => {
-        const { ticket, notifiedChat, deliveryUnconfirmed } =
-          await client.undoSendBack(entry.reference, request, undoRequest);
+        const { ticket, notifiedChat, deliveryUnconfirmed } = decisionId
+          ? {
+              ticket: await outcomeDecisions.undo(
+                entry.reference,
+                decisionId,
+                undoRequest,
+              ),
+              notifiedChat: undefined,
+              deliveryUnconfirmed: false,
+            }
+          : await client.undoSendBack(entry.reference, request, undoRequest);
         if (todoAdded)
           await todayClient.write({
             operation: "undo",
@@ -330,23 +395,28 @@ function TodayReviewTicket({
           </Button>
         ) : (
           <>
-            <Button
-              type="button"
-              size="sm"
-              disabled={blocked}
-              onClick={complete}
-            >
-              Move to Done
-            </Button>
+            {forward && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={blocked}
+                onClick={finishReview}
+              >
+                {forward}
+              </Button>
+            )}
             <Button
               type="button"
               size="sm"
               variant="outline"
               aria-expanded={writing}
-              disabled={blocked}
-              onClick={() => setWriting((current) => !current)}
+              disabled={blocked || (!!configured && !reviewAction)}
+              onClick={() => {
+                setShownChoice(choiceKey);
+                setWriting((current) => !current);
+              }}
             >
-              Ask for a change
+              {back}
             </Button>
           </>
         )}
@@ -368,8 +438,24 @@ function TodayReviewTicket({
             value={brief}
             onChange={(event) => setBrief(event.target.value)}
           />
-          <Button type="submit" size="sm" disabled={blocked || !brief.trim()}>
-            Ask for a change
+          {destination && (
+            <span className="text-xs text-muted-foreground">
+              Moves the ticket to {destination}
+            </span>
+          )}
+          {shownChoice && shownChoice !== choiceKey && (
+            <p role="status" className="text-xs text-muted-foreground">
+              The outcome changed. Review where it leads before sending.
+            </p>
+          )}
+          <Button
+            type="submit"
+            size="sm"
+            disabled={
+              blocked || !brief.trim() || (!!configured && !reviewAction)
+            }
+          >
+            {back}
           </Button>
         </form>
       )}

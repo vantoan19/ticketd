@@ -18,12 +18,12 @@ use super::{
     SyncNoticeKind,
     engine::{notify, touch},
     remote::{RemoteError, RemoteFile, RemoteKey, RemoteKind, RemoteStorage, digest},
+    ticket_tags,
 };
 use crate::sync_files::{MissingTarget, is_guid, text};
 use crate::{
     ArtifactMember, ArtifactVersion, Error, RecordOrigin, SyncKind, SyncPart, SyncPartKind,
     SyncRecord, SyncValue, Workspace, artifact_heads, artifacts, attachment_revisions, attachments,
-    tags,
 };
 use artifacts::grouping;
 
@@ -830,7 +830,7 @@ fn replace_tags(
         if held.contains(&tag) {
             continue;
         }
-        tags::ensure_name(connection, &tag)?;
+        ticket_tags::ensure_name(connection, &tag)?;
         let statement = match &mut insert_stmt {
             Some(statement) => statement,
             None => insert_stmt.insert(connection.prepare_cached(

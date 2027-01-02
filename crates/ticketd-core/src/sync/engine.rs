@@ -5,6 +5,7 @@
 //! everything still marked for the next one.
 
 use crate::format::{ChangeToken::Unchanged, Storage, Table};
+use crate::workflows::tag_conversion::merge as classification;
 
 pub(crate) const STORAGE: Storage = Storage::baseline(&[
     Table::omitted(
@@ -28,6 +29,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::{
@@ -61,6 +63,7 @@ macro_rules! sql_now {
 }
 /// The header comment naming the desktop that wrote a file.
 const DEVICE_LINE: &str = "# synced from: ";
+const AUTOMATION_UPLOAD_MARKER: &str = "# upload attempt: ";
 const STATUS_ORIGIN_LINE: &str = "# status origin: ";
 const EVIDENCE_WRITER_LINE: &str = "# evidence history writer: ";
 const PAGED_EVIDENCE_LINE: &str = "# paged evidence cache: ";
@@ -75,6 +78,7 @@ const COMMANDS_ANY: &str = "Any command when enabled";
 const COMMANDS_LISTED: &str = "Only listed commands when enabled";
 const LISTED_COMMAND: &str = "Listed command ";
 /// The kind and the Project's status of a ticket are one value.
+const STATUS_VISIT_CONFLICT: &str = "status_visit";
 const STATUS_PAIR: [&str; 2] = ["status", PROJECT_STATUS];
 const RESTORE_PAIR: [&str; 2] = ["duplicate_restore", DUPLICATE_RESTORE_PROJECT_STATUS];
 const STATUS_CHOICE: &str = "Status ";
@@ -195,6 +199,7 @@ struct UploadPayload {
     text: String,
     ticket_format: Option<i64>,
     page_evidence_history: bool,
+    has_upload_receipt: bool,
 }
 
 enum RemoteUploadOutcome {
@@ -251,9 +256,23 @@ fn execute_remote_upload(
             let replaced = match payload.stored.version.as_deref() {
                 // A conditional write was refused if anything had slipped in.
                 Some(expected)
-                    if expected != file.version && !remote.capabilities().conditional_writes =>
+                    if expected != file.version
+                        && !remote.capabilities().conditional_writes
+                        && (!payload.has_upload_receipt
+                            || payload.stored.file.as_deref() == Some(file.file_id.as_str())) =>
                 {
-                    replaced_revision(remote, folder, &key, expected, &file.version)
+                    replaced_revision(
+                        remote,
+                        folder,
+                        &key,
+                        expected,
+                        &file.version,
+                        if payload.has_upload_receipt {
+                            RevisionHistory::Required
+                        } else {
+                            RevisionHistory::BestEffort
+                        },
+                    )
                 }
                 _ => Ok(None),
             };
@@ -511,6 +530,7 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Artifact => RemoteKind::Artifact,
         SyncKind::WorkspaceInstructions => RemoteKind::WorkspaceInstructions,
         SyncKind::Plan => RemoteKind::Plan,
+        SyncKind::PlanReview => RemoteKind::PlanReview,
         SyncKind::Ticket => RemoteKind::Ticket,
         SyncKind::TicketTagLayout => RemoteKind::TicketTagLayout,
         SyncKind::TicketTagAppearance => RemoteKind::TicketTagAppearance,
@@ -518,6 +538,8 @@ fn remote_kind(kind: SyncKind) -> RemoteKind {
         SyncKind::Automation => RemoteKind::Automation,
         SyncKind::AgentMemory => RemoteKind::AgentMemory,
         SyncKind::ProjectStatus => RemoteKind::ProjectStatus,
+        SyncKind::TicketType => RemoteKind::TicketType,
+        SyncKind::Workflow => RemoteKind::Workflow,
         SyncKind::TicketField => RemoteKind::TicketField,
         SyncKind::TicketFieldOption => RemoteKind::TicketFieldOption,
         SyncKind::ProjectField => RemoteKind::ProjectField,
@@ -539,6 +561,7 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Artifact => RecordKind::Artifact,
         SyncKind::WorkspaceInstructions => RecordKind::WorkspaceInstructions,
         SyncKind::Plan => RecordKind::Plan,
+        SyncKind::PlanReview => RecordKind::PlanReview,
         SyncKind::Ticket => RecordKind::Ticket,
         SyncKind::TicketTagLayout => RecordKind::TicketTagLayout,
         SyncKind::TicketTagAppearance => RecordKind::TicketTagAppearance,
@@ -546,6 +569,8 @@ pub(super) fn dirty_kind(kind: SyncKind) -> RecordKind {
         SyncKind::Automation => RecordKind::Automation,
         SyncKind::AgentMemory => RecordKind::AgentMemory,
         SyncKind::ProjectStatus => RecordKind::ProjectStatus,
+        SyncKind::TicketType => RecordKind::TicketType,
+        SyncKind::Workflow => RecordKind::Workflow,
         SyncKind::TicketField => RecordKind::TicketField,
         SyncKind::TicketFieldOption => RecordKind::TicketFieldOption,
         SyncKind::ProjectField => RecordKind::ProjectField,
@@ -665,6 +690,209 @@ fn stored(connection: &Connection, kind: SyncKind, id: &str) -> Result<Stored, E
     })
 }
 
+/// The reader release kept the type in the merge base or the pending merge.
+/// Project it before capture learns about chosen_type, so upgrading changes no uploads.
+pub(super) fn adopt_workflow_type_choices(connection: &Connection) -> Result<(), Error> {
+    let mut files = connection.prepare(
+        "SELECT f.id, COALESCE(f.wanted, f.content)
+         FROM sync_files f JOIN tickets t ON t.id = f.id
+         WHERE f.kind = 'ticket'
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'type: ') > 0",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let file: String = row.get(1)?;
+        if let Ok(record) = SyncRecord::parse(&file)
+            && let Some(SyncValue::Text(chosen)) = record.fields.get(crate::sync_files::TICKET_TYPE)
+            && !record.holds_names()
+        {
+            connection
+                .prepare_cached("UPDATE tickets SET chosen_type = ?2 WHERE id = ?1")?
+                .execute(params![id, chosen])?;
+        }
+    }
+    Ok(())
+}
+
+/// Adopt the entries the format-25 reader retained without storing them. Capture
+/// is suspended so the same record is still the last-synced copy after upgrading.
+pub(super) fn adopt_workflow_setup(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT kind, COALESCE(wanted, content) FROM sync_files
+         WHERE (kind = 'ticket_type' AND instr(COALESCE(wanted, content), char(10) || 'workflow: ') > 0)
+            OR (kind = 'project_status' AND instr(COALESCE(wanted, content), char(10) || 'start: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let file: String = row.get(1)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        match kind.as_str() {
+            "ticket_type" if record.kind == SyncKind::TicketType => {
+                if let Some(workflow) = crate::sync_files::text(&record.fields, "workflow") {
+                    connection
+                        .prepare_cached("UPDATE ticket_types SET workflow_id = ?2 WHERE id = ?1")?
+                        .execute(params![record.id, workflow])?;
+                }
+            }
+            "project_status" if record.kind == SyncKind::ProjectStatus => {
+                if let Some(SyncValue::Flag(start)) = record.fields.get("start") {
+                    connection
+                        .prepare_cached(
+                            "INSERT INTO workflow_steps (status_id, start)
+                         SELECT id, ?2 FROM project_statuses WHERE id = ?1",
+                        )?
+                        .execute(params![record.id, start])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
+/// The format-25 reader stored outcome metadata in the sync copy without
+/// projecting it. Its unchanged remote heads will not be downloaded again.
+pub(crate) fn adopt_step_always_asks(connection: &Connection) -> Result<(), Error> {
+    // A read-ahead build kept the entry in the file without a column for it.
+    let mut files = connection.prepare(
+        "SELECT f.id FROM sync_files f
+          WHERE f.kind = 'project_status'
+            AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+            AND instr(COALESCE(f.wanted, f.content), char(10) || 'always_asks: true') > 0",
+    )?;
+    let ids = files
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    for id in ids {
+        connection.execute(
+            "INSERT INTO workflow_steps (status_id, always_asks) VALUES (?1, 1)
+             ON CONFLICT(status_id) DO UPDATE SET always_asks = 1",
+            [id],
+        )?;
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
+/// projecting it. Its unchanged remote heads will not be downloaded again.
+pub(super) fn adopt_workflow_outcomes(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT f.kind, f.id, COALESCE(f.wanted, f.content) FROM sync_files f
+         WHERE (f.kind = 'project_status'
+           AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+           AND (instr(COALESCE(f.wanted, f.content), char(10) || 'outcome_') > 0
+             OR instr(COALESCE(f.wanted, f.content), char(10) || 'only_outcomes: ') > 0))
+         OR (f.kind = 'record_origin'
+           AND EXISTS(SELECT 1 FROM record_origins o WHERE o.id = f.id)
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'outcome: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let id: String = row.get(1)?;
+        let file: String = row.get(2)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        if record.kind.name() != kind || record.id != id {
+            continue;
+        }
+        match record.kind {
+            SyncKind::ProjectStatus => {
+                let result =
+                    crate::workflows::outcomes::apply_fields(connection, &id, &record.fields);
+                // A retained opaque outcome may use a shape this build cannot
+                // store. Leave the cached and remote copies untouched.
+                match result {
+                    Ok(()) | Err(Error::SyncFile(_)) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            SyncKind::RecordOrigin => {
+                if let Some(outcome) = crate::sync_files::text(&record.fields, "outcome")
+                    && serde_json::from_str::<crate::WorkflowResultOrigin>(outcome).is_ok()
+                {
+                    connection
+                        .prepare_cached(
+                            "UPDATE record_origins SET workflow_outcome = ?2
+                             WHERE id = ?1 AND workflow_outcome IS NULL",
+                        )?
+                        .execute(params![id, outcome])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
+/// Project ownership and attribution retained by earlier readers without
+/// scheduling a change to the already-synced files.
+pub(super) fn adopt_workflow_chat_fields(connection: &Connection) -> Result<(), Error> {
+    let applying: bool =
+        connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    connection.execute("UPDATE sync_capture SET applying = 1", [])?;
+    let mut files = connection.prepare(
+        "SELECT COALESCE(f.wanted, f.content) FROM sync_files f
+         WHERE (f.kind = 'project_status'
+           AND EXISTS(SELECT 1 FROM project_statuses s WHERE s.id = f.id)
+           AND (instr(COALESCE(f.wanted, f.content), char(10) || 'who: ') > 0
+             OR instr(COALESCE(f.wanted, f.content), char(10) || 'says: ') > 0))
+         OR (f.kind = 'record_origin'
+           AND EXISTS(SELECT 1 FROM record_origins o WHERE o.id = f.id)
+           AND instr(COALESCE(f.wanted, f.content), char(10) || 'agent: ') > 0)",
+    )?;
+    let mut rows = files.query([])?;
+    while let Some(row) = rows.next()? {
+        let file: String = row.get(0)?;
+        let Ok(record) = SyncRecord::parse(&file) else {
+            continue;
+        };
+        let text = |key| crate::sync_files::text(&record.fields, key);
+        match record.kind {
+            SyncKind::ProjectStatus => {
+                let who = text("who")
+                    .and_then(|who| crate::workflows::definitions::owner_from_wire(who).ok());
+                crate::workflows::definitions::store_owner_fields(
+                    connection,
+                    &record.id,
+                    who.as_ref(),
+                    text("says").unwrap_or_default(),
+                    record.fields.get("always_asks") == Some(&crate::SyncValue::Flag(true)),
+                )?;
+            }
+            SyncKind::RecordOrigin => {
+                if let Some(agent) = text("agent") {
+                    connection
+                        .prepare_cached("UPDATE record_origins SET agent_id = ?2 WHERE id = ?1")?
+                        .execute(params![record.id, agent])?;
+                }
+            }
+            _ => {}
+        }
+    }
+    connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    Ok(())
+}
+
 fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> Result<(), Error> {
     let text = |record: &Option<SyncRecord>| -> Result<Option<String>, Error> {
         Ok(match record {
@@ -714,6 +942,9 @@ fn store(connection: &Connection, kind: SyncKind, id: &str, stored: &Stored) -> 
 fn store_written(connection: &Connection, upload: DisplacedRecord) -> Result<(), Error> {
     let (kind, file) = (upload.written.kind, upload.published);
     let id = file.key.id;
+    if kind == SyncKind::Automation {
+        clear_displaced_record(connection, kind, &id)?;
+    }
     let content = if may_keep(connection, &upload.written)? {
         let mut text = upload.written.to_markdown();
         if let Some(origin) = upload.written_origin.as_deref()
@@ -956,6 +1187,29 @@ type SyncedFilesMap =
     std::collections::HashMap<SyncKind, std::collections::HashMap<String, (Option<String>, bool)>>;
 type CollisionsMap = std::collections::HashMap<String, Option<String>>;
 
+fn wait_for_setup_definition(
+    connection: &Connection,
+    kind: SyncKind,
+    file: &RemoteFile,
+) -> Result<Option<Download>, Error> {
+    let dependency: Option<String> = connection
+        .prepare_cached("SELECT notice -> '$.setup_dependency' FROM sync_notices WHERE cause = ?1")?
+        .query_row([unreadable_cause(kind, file)], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten();
+    let Some(dependency) = dependency else {
+        return Ok(None);
+    };
+    let dependency: crate::sync_files::SetupDependency = serde_json::from_str(&dependency)?;
+    Ok(Some(if dependency.ready(connection)? {
+        Download::Needed
+    } else {
+        Download::Held
+    }))
+}
+
 fn needs_download_cached(
     connection: &Connection,
     kind: SyncKind,
@@ -963,7 +1217,7 @@ fn needs_download_cached(
     synced_files: &SyncedFilesMap,
     collisions: &CollisionsMap,
 ) -> Result<Download, Error> {
-    let Some((Some(version), _)) = synced_files
+    let Some((Some(version), held)) = synced_files
         .get(&kind)
         .and_then(|by_id| by_id.get(file.key.id.as_str()))
     else {
@@ -971,6 +1225,9 @@ fn needs_download_cached(
     };
     if version != &file.version {
         return Ok(Download::Needed);
+    }
+    if *held && let Some(download) = wait_for_setup_definition(connection, kind, file)? {
+        return Ok(download);
     }
     let cause = identity_collision_cause(kind, &file.key.id);
     let Some(holder) = collisions.get(&cause) else {
@@ -993,25 +1250,28 @@ fn needs_download(
     file: &RemoteFile,
 ) -> Result<Download, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT f.version, n.cause IS NOT NULL, n.notice -> '$.collision_holder'
+        "SELECT f.version, f.newer, n.cause IS NOT NULL, n.notice -> '$.collision_holder'
          FROM sync_files f LEFT JOIN sync_notices n ON n.cause = ?3
          WHERE f.kind = ?1 AND f.id = ?2",
     )?;
-    let saved: Option<(Option<String>, bool, Option<String>)> = statement
+    let saved: Option<(Option<String>, bool, bool, Option<String>)> = statement
         .query_row(
             params![
                 name(kind),
                 file.key.id,
                 identity_collision_cause(kind, &file.key.id)
             ],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .optional()?;
-    let Some((Some(version), collision, holder)) = saved else {
+    let Some((Some(version), held, collision, holder)) = saved else {
         return Ok(Download::Needed);
     };
     if version != file.version {
         return Ok(Download::Needed);
+    }
+    if held && let Some(download) = wait_for_setup_definition(connection, kind, file)? {
+        return Ok(download);
     }
     if !collision {
         return Ok(Download::NotNeeded);
@@ -1325,8 +1585,8 @@ pub(crate) fn migrate_source_state_conflicts(connection: &Connection) -> Result<
             .collect::<Result<Vec<_>, _>>()?;
         let mut matches_remote = true;
         for (field, value) in reviews {
-            matches_remote &=
-                conflict_value(&remote, &field).as_deref() == from_json(value)?.as_ref();
+            matches_remote &= conflict_value(connection, &remote, &field)?.as_deref()
+                == from_json(value)?.as_ref();
         }
         if !matches_remote {
             continue;
@@ -1669,6 +1929,55 @@ fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, me
     }
 }
 
+/// Compare status spellings in the workflow where the resulting classification lives.
+fn normalize_classification_status_review(
+    connection: &Connection,
+    base: &Fields,
+    local: &Fields,
+    remote: &Fields,
+    merged: &mut Merged,
+) -> Result<(), Error> {
+    if !merged
+        .conflicts
+        .iter()
+        .any(|conflict| conflict.field == "status")
+    {
+        return Ok(());
+    }
+    use crate::sync_files::text;
+    let kind = |fields: &Fields| {
+        text(fields, "status").and_then(|kind| kind.parse::<crate::Status>().ok())
+    };
+    let (before, local_kind, remote_kind) = (kind(base), kind(local), kind(remote));
+    match (local_kind, remote_kind) {
+        (Some(ours), Some(theirs)) if ours == theirs => {
+            let project = text(&merged.fields, "project");
+            let type_id = crate::sync_files::effective_file_type(connection, &merged.fields)?;
+            let carried = |fields: &Fields| {
+                let step = text(fields, PROJECT_STATUS);
+                crate::statuses::carried_for_type(
+                    connection,
+                    step,
+                    project,
+                    type_id.as_deref(),
+                    ours,
+                )
+            };
+            if carried(local)? == carried(remote)? {
+                take_pair(merged, remote, STATUS_PAIR);
+            }
+        }
+        (Some(ours), Some(theirs)) if Some(ours) == before && Some(theirs) != before => {
+            take_pair(merged, remote, STATUS_PAIR);
+        }
+        (Some(ours), Some(theirs)) if Some(theirs) == before && Some(ours) != before => {
+            take_pair(merged, local, STATUS_PAIR);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 fn topic_role(fields: &Fields) -> bool {
     matches!(
         fields.get("role"),
@@ -1851,6 +2160,7 @@ fn hold_legacy_changes_to_a_promoted_field(
 }
 
 fn merge_records(
+    connection: Option<&Connection>,
     base: Option<&SyncRecord>,
     local: &SyncRecord,
     remote: &SyncRecord,
@@ -1878,10 +2188,23 @@ fn merge_records(
     }
     let base_fields = base.map_or(&defaults, |base| &base.fields);
     let mut top = merge(base_fields, &local.fields, &remote.fields);
+    if local.kind == SyncKind::TicketType && base.is_none() {
+        let name = |record: &SyncRecord| match record.fields.get("name") {
+            Some(SyncValue::Text(name)) => crate::workflows::name_key(name),
+            _ => String::new(),
+        };
+        // Concurrent creation under the same key can differ only in capitalization.
+        if name(local) == name(remote)
+            && let Some(name) = remote.fields.get("name")
+        {
+            top.fields.insert("name".into(), name.clone());
+            top.conflicts.retain(|conflict| conflict.field != "name");
+        }
+    }
     // Where a status, an option or a field stands: nobody can answer a question about a
     // number, so the file's is taken and every desktop ends with it.
     top.conflicts.retain(|conflict| {
-        if conflict.field != "position"
+        if (conflict.field != "position" || local.kind == SyncKind::Workflow)
             && !(local.kind == SyncKind::ProjectField && conflict.field == "position_override")
         {
             return true;
@@ -1933,12 +2256,31 @@ fn merge_records(
         settle_discussion(&mut top);
     }
     if local.kind == SyncKind::Ticket {
+        let vocabulary = connection
+            .map(classification::Vocabulary::load)
+            .transpose()?;
+        if let Some(vocabulary) = &vocabulary {
+            vocabulary.reconcile(base_fields, &local.fields, &remote.fields, &mut top)?;
+        }
         merge_status_pairs(
             base.map(|base| &base.fields),
             &local.fields,
             &remote.fields,
             &mut top,
         );
+        if let (Some(connection), Some(vocabulary)) = (connection, vocabulary)
+            && [base_fields, &local.fields, &remote.fields]
+                .into_iter()
+                .any(|fields| vocabulary.has_alias(fields))
+        {
+            normalize_classification_status_review(
+                connection,
+                base_fields,
+                &local.fields,
+                &remote.fields,
+                &mut top,
+            )?;
+        }
     }
     settle_source(base, local, remote, &mut top);
     // The status a Duplicate returns to is bookkeeping, not a decision. Two
@@ -2063,20 +2405,52 @@ fn clear_stale_guide_choice(
     Ok(false)
 }
 
-fn unapplied_record(
+/// A Document can arrive in Trash before the setting that cleared its guide
+/// choice. That setting supersedes the Restore marker derived from the Document.
+fn align_guide_choice_after_synced_trash(
     connection: &Connection,
-    record: &SyncRecord,
+    base: Option<&SyncRecord>,
+    local: &mut SyncRecord,
+    remote: &SyncRecord,
+) -> Result<(), Error> {
+    fn choice(record: &SyncRecord) -> Option<GuideSelection<'_>> {
+        crate::sync_files::text(&record.fields, GUIDE_FIELD).and_then(GuideSelection::parse)
+    }
+    if !remote.fields.contains_key(GUIDE_FIELD)
+        && let Some(GuideSelection::Active(guide)) = base.and_then(choice)
+        && let Some(GuideSelection::Trashed(trashed)) = choice(local)
+        && guide == trashed
+        && crate::versions::latest_document_trash_was_synced(connection, guide)?
+    {
+        local
+            .fields
+            .insert(GUIDE_FIELD.to_owned(), SyncValue::Text(guide.to_owned()));
+    }
+    Ok(())
+}
+
+/// Preserve fields the Workspace cannot yet store when the merged record
+/// differs from the remote head, including removal of an existing field.
+fn pending_record(
+    connection: &Connection,
+    merged: &SyncRecord,
+    published: Option<&SyncRecord>,
     fully_applied: bool,
     vocab: Option<&ticket_tags::TagVocabulary>,
 ) -> Result<(Option<SyncRecord>, Option<SyncRecord>), Error> {
-    if fully_applied {
+    let unpublished = published
+        .is_some_and(|published| merged.has_different_unstored_workflow_entries(published));
+    if fully_applied && !unpublished {
         return Ok((None, None));
     }
     // A missing Attachment identity has no applied state. An existing
     // Attachment with no tags has an empty sidecar instead.
-    let applied = find_record_with_vocab(connection, record.kind, &record.id, vocab)?
-        .or_else(|| (record.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
-    Ok((Some(record.clone()), applied))
+    let mut applied = find_record_with_vocab(connection, merged.kind, &merged.id, vocab)?
+        .or_else(|| (merged.kind == SyncKind::TicketTagLayout).then(ticket_tags::empty_layout));
+    if let (Some(applied), Some(published)) = (&mut applied, published) {
+        applied.retain_workflow_entries(published);
+    }
+    Ok((Some(merged.clone()), applied))
 }
 
 fn settle_stranded_tickets(
@@ -2091,7 +2465,8 @@ fn settle_stranded_tickets(
             continue;
         };
         crate::statuses::reshow(connection, &id)?;
-        (stored.wanted, stored.applied) = unapplied_record(connection, &intended, false, None)?;
+        (stored.wanted, stored.applied) =
+            pending_record(connection, &intended, stored.base.as_ref(), false, None)?;
         // A ticket that never synced is found by its mark, not by its missing state.
         if stored.version.is_none() {
             mark_dirty(connection, RecordKind::Ticket, &id)?;
@@ -2102,6 +2477,60 @@ fn settle_stranded_tickets(
     Ok(settled)
 }
 
+/// Changing whether a Type is active can change both type and status in the
+/// same SQL write. Remember the synced choices before that derived write.
+fn type_status_choices(
+    connection: &Connection,
+    type_id: &str,
+) -> Result<Vec<(String, SyncRecord, Stored)>, Error> {
+    let mut choices = Vec::new();
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM tickets WHERE chosen_type = ?1 AND project_status_id IS NOT NULL",
+    )?;
+    for id in statement.query_map([type_id], |row| row.get::<_, String>(0))? {
+        let id = id?;
+        let saved = stored(connection, SyncKind::Ticket, &id)?;
+        if let Some(intended) = local_view(connection, SyncKind::Ticket, &id, &saved, None)? {
+            choices.push((id, intended, saved));
+        }
+    }
+    Ok(choices)
+}
+
+fn keep_type_status_choices(
+    connection: &Connection,
+    choices: Vec<(String, SyncRecord, Stored)>,
+) -> Result<(), Error> {
+    for (id, intended, mut saved) in choices {
+        let (waiting, applied) =
+            pending_record(connection, &intended, saved.base.as_ref(), false, None)?;
+        if applied
+            .as_ref()
+            .and_then(|record| record.fields.get(PROJECT_STATUS))
+            != intended.fields.get(PROJECT_STATUS)
+        {
+            (saved.wanted, saved.applied) = (waiting, applied);
+            store(connection, SyncKind::Ticket, &id, &saved)?;
+        }
+    }
+    Ok(())
+}
+
+/// Keep the file's status while a tag's meaning changes the step shown here.
+pub(crate) fn preserve_status_during_type_projection(
+    connection: &Connection,
+    id: &str,
+    project: impl FnOnce(Option<&str>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let saved = stored(connection, SyncKind::Ticket, id)?;
+    if let Some(intended) = local_view(connection, SyncKind::Ticket, id, &saved, None)? {
+        project(crate::sync_files::text(&intended.fields, PROJECT_STATUS))?;
+        keep_type_status_choices(connection, vec![(id.to_owned(), intended, saved)])
+    } else {
+        project(None)
+    }
+}
+
 /// A status that arrived can leave a ticket here naming one it can no longer show. The
 /// ticket takes the one it would take on a move, and the status it named waits, as one
 /// that has not arrived does. Nothing is uploaded: every desktop does the same.
@@ -2110,80 +2539,103 @@ fn settle_statuses(
     kind: SyncKind,
     record_id: &str,
 ) -> Result<bool, Error> {
-    let stranded = match kind {
-        SyncKind::ProjectStatus => crate::statuses::stranded(connection, record_id)?,
-        SyncKind::Project => connection
-            .prepare_cached(&format!(
-                "SELECT t.id FROM tickets t WHERE t.project_id = ?1 AND t.project_status_id IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                  WHERE s.id = t.project_status_id AND s.project_id IS {}
-                    AND s.kind = t.status AND s.trashed = 0)",
-                crate::statuses::owner_sql("t.project_id")
-            ))?
-            .query_map([record_id], |row| row.get(0))?
-            .collect::<Result<_, _>>()?,
-        _ => return Ok(false),
-    };
+    let mut pending = PendingStatusSettle::default();
+    pending.add(kind, record_id);
+    pending.flush(connection)
+}
+
+/// Keep the received status in sync state when its current owner cannot display it.
+/// The stored ticket still carries the same kind and capture is suspended.
+fn settle_statuses_many(
+    connection: &Connection,
+    pending: &PendingStatusSettle,
+) -> Result<bool, Error> {
+    static STRANDED_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let owner = crate::statuses::owner_sql_for_type("t.project_id", "t.type_id");
+        format!(
+            "WITH
+                changed_projects(id) AS (SELECT value FROM json_each(?1)),
+                changed_statuses(id) AS (SELECT value FROM json_each(?2)),
+                changed_types(id) AS (SELECT value FROM json_each(?3)),
+                changed_workflows(id) AS (SELECT value FROM json_each(?4)),
+                candidates(id) AS (
+                    SELECT t.id FROM tickets t JOIN changed_projects p ON t.project_id = p.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN changed_types k ON t.type_id = k.id
+                    UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN changed_workflows w ON k.workflow_id = w.id
+                    UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN json_each(k.projects) rule ON rule.key = t.project_id
+                      JOIN changed_workflows w ON w.id = rule.value
+                    UNION
+                    SELECT t.id FROM tickets t
+                      JOIN ticket_types k ON k.id = t.type_id
+                      JOIN workflows copy ON copy.project_id = t.project_id AND copy.copy_of = k.workflow_id
+                      JOIN changed_workflows w ON w.id = copy.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN changed_statuses s ON t.project_status_id = s.id
+                    UNION
+                    SELECT t.id FROM tickets t JOIN project_statuses ps ON ps.project_id = t.project_id
+                      JOIN changed_statuses s ON ps.id = s.id
+                )
+            SELECT t.id FROM candidates c JOIN tickets t ON t.id = c.id
+            WHERE t.project_status_id IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM project_statuses s WHERE s.id = t.project_status_id
+                    AND (s.project_id IS {owner} OR (
+                         s.project_id = char(1) AND s.id = '{waiting}'
+                    )) AND s.kind = t.status AND s.trashed = 0
+              )",
+            waiting = crate::statuses::NEEDS_INFO_STATUS_ID,
+        )
+    });
+    let stranded = connection
+        .prepare_cached(&STRANDED_SQL)?
+        .query_map(
+            params![
+                serde_json::to_string(&pending.projects)?,
+                serde_json::to_string(&pending.statuses)?,
+                serde_json::to_string(&pending.types)?,
+                serde_json::to_string(&pending.workflows)?,
+            ],
+            |row| row.get::<_, String>(0),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
     settle_stranded_tickets(connection, stranded)
 }
 
-/// Batched counterpart to [`settle_statuses`] for one download batch.
-fn settle_statuses_many(
-    connection: &Connection,
-    projects: &[String],
-    statuses: &[String],
-) -> Result<bool, Error> {
-    if projects.is_empty() && statuses.is_empty() {
+fn still_waiting_for_status(connection: &Connection, stored: &Stored) -> Result<bool, Error> {
+    let (Some(wanted), Some(applied)) = (&stored.wanted, &stored.applied) else {
+        return Ok(false);
+    };
+    if wanted.kind != SyncKind::Ticket
+        || wanted.parts != applied.parts
+        || wanted
+            .fields
+            .keys()
+            .chain(applied.fields.keys())
+            .any(|field| {
+                field != PROJECT_STATUS && wanted.fields.get(field) != applied.fields.get(field)
+            })
+    {
         return Ok(false);
     }
-    static PROJECTS_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        format!(
-            "SELECT t.id FROM tickets t
-              WHERE t.project_id IN (SELECT value FROM json_each(?1))
-                AND t.project_status_id IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                   WHERE s.id = t.project_status_id AND s.project_id IS {}
-                     AND s.kind = t.status AND s.trashed = 0)",
-            crate::statuses::owner_sql("t.project_id")
-        )
-    });
-    static STATUSES_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        format!(
-            "SELECT t.id FROM tickets t
-              WHERE t.project_status_id IS NOT NULL
-                AND (
-                    t.project_status_id IN (SELECT value FROM json_each(?1))
-                    OR t.project_id IN (
-                        SELECT ps.project_id FROM project_statuses ps
-                         WHERE ps.id IN (SELECT value FROM json_each(?1))
-                           AND ps.project_id IS NOT NULL
-                    )
-                )
-                AND NOT EXISTS (SELECT 1 FROM project_statuses s
-                   WHERE s.id = t.project_status_id AND s.project_id IS {}
-                     AND s.kind = t.status AND s.trashed = 0)",
-            crate::statuses::owner_sql("t.project_id")
-        )
-    });
-    let mut stranded = BTreeSet::new();
-    if !projects.is_empty() {
-        let projects_json = serde_json::to_string(projects)?;
-        let mut statement = connection.prepare_cached(&PROJECTS_SQL)?;
-        for id in statement.query_map([projects_json], |row| row.get::<_, String>(0))? {
-            stranded.insert(id?);
-        }
-    }
-    if !statuses.is_empty() {
-        let statuses_json = serde_json::to_string(statuses)?;
-        let mut statement = connection.prepare_cached(&STATUSES_SQL)?;
-        for id in statement.query_map([statuses_json], |row| row.get::<_, String>(0))? {
-            stranded.insert(id?);
-        }
-    }
-    if stranded.is_empty() {
+    let text = |field| crate::sync_files::text(&wanted.fields, field);
+    let (Some(id), Some(kind)) = (text(PROJECT_STATUS), text("status")) else {
         return Ok(false);
-    }
-    settle_stranded_tickets(connection, stranded)
+    };
+    let type_id = crate::sync_files::effective_file_type(connection, &wanted.fields)?;
+    Ok(!crate::statuses::belongs_for_type(
+        connection,
+        id,
+        text("project"),
+        type_id.as_deref(),
+        kind.parse()?,
+    )?)
 }
 
 /// Without a last-synced copy, which a restore and a disconnect forget, a ticket that
@@ -2207,8 +2659,10 @@ fn wait_for_status_again(
         return Ok(());
     }
     let (kind, project) = (kind.parse()?, project.as_deref());
-    if !crate::statuses::belongs(connection, &wanted, project, kind)?
-        && crate::statuses::carried(connection, Some(&wanted), project, kind)?
+    let type_id = crate::sync_files::effective_file_type(connection, &local.fields)?;
+    let type_id = type_id.as_deref();
+    if !crate::statuses::belongs_for_type(connection, &wanted, project, type_id, kind)?
+        && crate::statuses::carried_for_type(connection, Some(&wanted), project, type_id, kind)?
             == text(local, PROJECT_STATUS)
     {
         local
@@ -2230,10 +2684,11 @@ fn local_view(
     let Some(mut local) = find_record_with_vocab(connection, kind, id, vocab)? else {
         return Ok(None);
     };
-    if ticket_tags::collection(kind).is_some()
-        && let Some(base) = &stored.base
-    {
-        ticket_tags::project_local(connection, &mut local, base, vocab)?;
+    if let Some(base) = &stored.base {
+        local.retain_workflow_entries(base);
+        if ticket_tags::collection(kind).is_some() {
+            ticket_tags::project_local(connection, &mut local, base, vocab)?;
+        }
     }
     Ok(Some(match (&stored.applied, &stored.wanted) {
         (Some(applied), Some(wanted)) if ticket_tags::collection(kind).is_some() => {
@@ -2249,7 +2704,7 @@ fn local_view(
                 &wanted,
                 vocab,
             )?;
-            merge_records(Some(&applied), &local, &wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, &wanted, true)?.0
         }
         (Some(applied), Some(wanted)) if kind == SyncKind::Project => {
             let mut applied = Cow::Borrowed(applied);
@@ -2266,9 +2721,11 @@ fn local_view(
                     .fields
                     .insert(PROJECT_GUIDE_FIELD.into(), SyncValue::Text("none".into()));
             }
-            merge_records(Some(&applied), &local, wanted, true)?.0
+            merge_records(Some(connection), Some(&applied), &local, wanted, true)?.0
         }
-        (Some(applied), Some(wanted)) => merge_records(Some(applied), &local, wanted, true)?.0,
+        (Some(applied), Some(wanted)) => {
+            merge_records(Some(connection), Some(applied), &local, wanted, true)?.0
+        }
         _ => local,
     }))
 }
@@ -2291,23 +2748,31 @@ pub(crate) fn cancel_waiting_project_guide(
     Ok(())
 }
 
-fn conflict_value<'a>(record: &'a SyncRecord, field: &str) -> Option<Cow<'a, SyncValue>> {
+fn conflict_value<'a>(
+    connection: &Connection,
+    record: &'a SyncRecord,
+    field: &str,
+) -> Result<Option<Cow<'a, SyncValue>>, Error> {
+    if record.kind == SyncKind::Ticket && field == classification::CLASSIFICATION {
+        return Ok(classification::Vocabulary::load(connection)?
+            .conflict_value(&record.fields)?
+            .map(Cow::Owned));
+    }
     if record.kind == SyncKind::AutomationAgent && field == COMMAND_POLICY {
-        return command_policy_value(&record.fields).map(Cow::Owned);
+        return Ok(command_policy_value(&record.fields).map(Cow::Owned));
     }
     if record.kind == SyncKind::Ticket && field == "status" {
-        return status_value(&record.fields).map(Cow::Owned);
+        return Ok(status_value(&record.fields).map(Cow::Owned));
     }
-    match field.split_once(':') {
+    Ok(match field.split_once(':') {
         Some((part, field)) => record
             .parts
             .iter()
-            .find(|candidate| candidate.id == part)?
-            .fields
-            .get(field),
+            .find(|candidate| candidate.id == part)
+            .and_then(|part| part.fields.get(field)),
         None => record.fields.get(field),
     }
-    .map(Cow::Borrowed)
+    .map(Cow::Borrowed))
 }
 
 fn set_at(record: &mut SyncRecord, field: &str, value: Option<SyncValue>) {
@@ -2410,14 +2875,20 @@ fn with_header_comments(
 /// A failure that condemns one file, not the run: the file is skipped with a notice.
 fn is_file_fault(error: &Error) -> bool {
     match error {
-        Error::SyncFile(_) | Error::SyncFileIdentityCollision | Error::FixedInstructionsTitle => {
-            true
-        }
+        Error::SyncFile(_)
+        | Error::SyncFileFromNewer(_)
+        | Error::SyncFileIdentityCollision
+        | Error::FixedInstructionsTitle => true,
         Error::Database(rusqlite::Error::SqliteFailure(failure, _)) => {
             failure.code == rusqlite::ErrorCode::ConstraintViolation
         }
         _ => false,
     }
+}
+
+fn is_newer_file(error: &Error, file: &str) -> bool {
+    matches!(error, Error::SyncFileFromNewer(_))
+        || (matches!(error, Error::SyncFile(_)) && from_newer_version(file))
 }
 
 /// Whether another file than the one last synced still shares its history. One
@@ -2434,6 +2905,12 @@ fn made_no_earlier(created: &str, known: Option<&str>) -> bool {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevisionHistory {
+    BestEffort,
+    Required,
+}
+
 /// The text of a version another device wrote between this device's last sync
 /// and its update, when the storage accepted the update anyway. Drive checks
 /// the expected version just before it uploads, so a write landing in between
@@ -2445,29 +2922,34 @@ fn replaced_revision(
     key: &RemoteKey,
     expected: &str,
     written: &str,
+    history: RevisionHistory,
 ) -> Result<Option<String>, Error> {
+    if written == expected {
+        return Ok(None);
+    }
     let revisions = match remote.revisions(folder, key) {
         Ok(revisions) => revisions,
-        Err(RemoteError::NotFound) => return Ok(None),
+        Err(RemoteError::NotFound) if history == RevisionHistory::BestEffort => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let before = revisions
         .iter()
         .position(|revision| revision.version == written)
         .and_then(|ours| ours.checked_sub(1))
-        .map(|index| revisions[index].version.as_str());
-    let fits = |version: &str| {
-        revisions
-            .iter()
-            .any(|revision| revision.version == version && revision.size <= MAX_FILE_BYTES)
+        .map(|index| &revisions[index]);
+    let Some(before) = before else {
+        return match history {
+            RevisionHistory::BestEffort => Ok(None),
+            RevisionHistory::Required => Err(RemoteError::NotFound.into()),
+        };
     };
-    let Some(before) = before.filter(|before| *before != expected && fits(before)) else {
+    if before.version == expected || before.size > MAX_FILE_BYTES {
         return Ok(None);
-    };
+    }
     let mut bytes = Vec::new();
-    match remote.download(folder, key, before, &mut bytes) {
+    match remote.download(folder, key, &before.version, &mut bytes) {
         Ok(()) => Ok(String::from_utf8(bytes).ok()),
-        Err(RemoteError::NotFound) => Ok(None),
+        Err(RemoteError::NotFound) if history == RevisionHistory::BestEffort => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -2512,6 +2994,10 @@ enum UploadStage {
     /// Before the records that hold its groups and tags.
     TagLayout,
     TagAppearance,
+    /// Before tickets that name these definitions.
+    Workflows,
+    Statuses,
+    TicketTypes,
     /// Several at once: none of these has to be in the storage before another.
     Records,
     /// After the changed Documents, which this setting can name.
@@ -2526,6 +3012,9 @@ impl UploadStage {
         match kind {
             SyncKind::TicketTagLayout => Self::TagLayout,
             SyncKind::TicketTagAppearance => Self::TagAppearance,
+            SyncKind::Workflow => Self::Workflows,
+            SyncKind::ProjectStatus => Self::Statuses,
+            SyncKind::TicketType => Self::TicketTypes,
             SyncKind::Project
             | SyncKind::Document
             | SyncKind::AttachmentTags
@@ -2541,7 +3030,7 @@ impl UploadStage {
             | SyncKind::TodayTodo
             | SyncKind::TodayTick
             | SyncKind::ReviewDecision
-            | SyncKind::ProjectStatus
+            | SyncKind::PlanReview
             | SyncKind::TicketField
             | SyncKind::TicketFieldOption
             | SyncKind::ProjectField => Self::Records,
@@ -2574,6 +3063,12 @@ enum RecordUpload {
     Skipped,
 }
 
+enum DisplacedMerge {
+    Absent,
+    Merged,
+    HoldForNextListing,
+}
+
 #[derive(Clone, Copy)]
 enum IncomingRevision<'a> {
     Listed {
@@ -2586,11 +3081,12 @@ enum IncomingRevision<'a> {
     },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum UnreadableRecord {
     Invalid,
     Newer,
-    WaitingForPages,
+    WaitingForDependency,
+    WaitingForSetup(crate::sync_files::SetupDependency),
 }
 
 /// Raw choices and their ancestor from a revision this upload displaced.
@@ -2604,18 +3100,30 @@ struct DisplacedTagAssignments {
 // Device-local sync state. Rebinding the device clears it with the merge bases.
 const DISPLACED_RECORD: &str = "displaced-paged-record";
 
-/// An upload that is stored. It is kept as a receipt while the file it displaced
-/// still has to be found or merged: until then the record keeps its old merge
-/// base and waits.
+/// An upload awaiting confirmation or recovery of the file it displaced.
+/// Until then the record keeps its old merge base and waits.
 #[derive(Serialize, Deserialize)]
 struct DisplacedRecord {
     /// The displaced file. `None` while the storage has not said whether there
     /// is one.
     root: Option<String>,
+    #[serde(default)]
+    recovery: Option<DisplacedRecovery>,
+    /// Digest of the exact Automation update whose response has not been saved.
+    /// Until it is confirmed, `published` names the prior file and version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unconfirmed: Option<[u8; 32]>,
     published: RemoteFile,
     written: SyncRecord,
     written_origin: Option<String>,
     written_paged: bool,
+}
+
+/// A recovery write can also displace a revision on non-conditional storage.
+#[derive(Serialize, Deserialize)]
+struct DisplacedRecovery {
+    expected: String,
+    root: String,
 }
 
 fn displaced_record_id(kind: SyncKind, id: &str) -> String {
@@ -2627,7 +3135,8 @@ fn store_displaced_record(connection: &Connection, record: &DisplacedRecord) -> 
         return Ok(());
     }
     connection.execute(
-        "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)",
+        "INSERT INTO sync_files (kind, id, content) VALUES (?1, ?2, ?3)
+         ON CONFLICT(kind, id) DO UPDATE SET content = excluded.content",
         params![
             DISPLACED_RECORD,
             displaced_record_id(record.written.kind, &record.published.key.id),
@@ -2746,20 +3255,34 @@ impl KnownLocal {
 struct PendingStatusSettle {
     projects: Vec<String>,
     statuses: Vec<String>,
+    types: Vec<String>,
+    workflows: Vec<String>,
 }
 
 impl PendingStatusSettle {
     fn is_empty(&self) -> bool {
-        self.projects.is_empty() && self.statuses.is_empty()
+        self.projects.is_empty()
+            && self.statuses.is_empty()
+            && self.types.is_empty()
+            && self.workflows.is_empty()
+    }
+
+    fn add(&mut self, kind: SyncKind, id: &str) {
+        let ids = match kind {
+            SyncKind::Project => &mut self.projects,
+            SyncKind::ProjectStatus => &mut self.statuses,
+            SyncKind::TicketType => &mut self.types,
+            SyncKind::Workflow => &mut self.workflows,
+            _ => return,
+        };
+        ids.push(id.to_owned());
     }
 
     fn flush(&mut self, connection: &Connection) -> Result<bool, Error> {
         if self.is_empty() {
             return Ok(false);
         }
-        let projects = std::mem::take(&mut self.projects);
-        let statuses = std::mem::take(&mut self.statuses);
-        settle_statuses_many(connection, &projects, &statuses)
+        settle_statuses_many(connection, &std::mem::take(self))
     }
 }
 
@@ -2771,6 +3294,7 @@ struct MergeIncomingContext<'a> {
     synced_before: Option<bool>,
     field_defs: Option<&'a mut FieldDefsCache>,
     deferred_status_settle: Option<&'a mut PendingStatusSettle>,
+    missing_setup: Option<&'a mut Option<crate::sync_files::SetupDependency>>,
     defer_automation_check: bool,
 }
 
@@ -2821,7 +3345,7 @@ impl Workspace {
             .cloned()
             .collect();
         let mut tickets_changed = false;
-        let held = self.retry_displaced_records(remote, folder, &mut tickets_changed)?;
+        let held = self.retry_displaced_records(remote, folder, &listing, &mut tickets_changed)?;
         let arrived = self.download(remote, folder, listing, &held, &mut tickets_changed)?;
         self.withdraw_agreed_conflicts()?;
         self.retry_waiting(&arrived, &mut tickets_changed)?;
@@ -2875,6 +3399,7 @@ impl Workspace {
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
+        listing: &[RemoteFile],
         tickets_changed: &mut bool,
     ) -> Result<BTreeSet<RemoteKey>, Error> {
         let receipts = {
@@ -2890,22 +3415,52 @@ impl Workspace {
             let mut record: DisplacedRecord = serde_json::from_str(&receipt)?;
             let kind = record.written.kind;
             let key = record.published.key.clone();
-            let found = if record.root.is_none()
-                && let Some(expected) = stored(&self.connection, kind, &key.id)?.version
+            let found = self
+                .confirm_automation_upload(remote, folder, listing, &mut record)
+                .and_then(|confirmed| {
+                    if !confirmed {
+                        clear_displaced_record(&self.connection, kind, &key.id)?;
+                        return Ok(DisplacedMerge::HoldForNextListing);
+                    }
+                    if record.root.is_none()
+                        && let Some(expected) = stored(&self.connection, kind, &key.id)?.version
+                    {
+                        let written = &record.published.version;
+                        replaced_revision(
+                            remote,
+                            folder,
+                            &key,
+                            &expected,
+                            written,
+                            if kind == SyncKind::Automation {
+                                RevisionHistory::Required
+                            } else {
+                                RevisionHistory::BestEffort
+                            },
+                        )
+                        .map(|root| record.root = root)?;
+                    }
+                    self.merge_displaced(remote, folder, &mut record)
+                });
+            if kind == SyncKind::Automation
+                && !listing
+                    .iter()
+                    .any(|file| file.key == key && file.version == record.published.version)
             {
-                let written = &record.published.version;
-                replaced_revision(remote, folder, &key, &expected, written)
-                    .map(|root| record.root = root)
-            } else {
-                Ok(())
-            };
-            match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
-                Ok(true) => {
+                held.insert(key.clone());
+            }
+            match found {
+                Ok(DisplacedMerge::HoldForNextListing) => {
+                    // The listing was read before recovery and can still point to
+                    // the displaced upload. The next pass sees the current head.
+                    held.insert(key);
+                }
+                Ok(DisplacedMerge::Merged) => {
                     if kind == SyncKind::Ticket {
                         *tickets_changed = true;
                     }
                 }
-                // Its pages have not arrived yet.
+                // The displaced file or its history is temporarily unavailable.
                 Err(Error::Remote(RemoteError::NotFound)) => {
                     held.insert(key);
                 }
@@ -2925,7 +3480,7 @@ impl Workspace {
                 Err(error) if !is_file_fault(&error) => return Err(error),
                 // Nothing was displaced, or its root is invalid. Advance to the
                 // published copy as an ordinary failed displaced merge would.
-                Ok(false) | Err(_) => self.in_write_scope(|workspace| {
+                Ok(DisplacedMerge::Absent) | Err(_) => self.in_write_scope(|workspace| {
                     let connection = &workspace.connection;
                     store_written(connection, record)?;
                     mark_dirty(connection, dirty_kind(kind), &key.id)?;
@@ -2937,19 +3492,78 @@ impl Workspace {
         Ok(held)
     }
 
-    /// Merge the file that an upload displaced. False when it displaced none.
+    /// A listed head can lag the write. Check the revision history's head
+    /// and its exact bytes, marked uniquely when this desktop sent them.
+    fn confirm_automation_upload(
+        &self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        listing: &[RemoteFile],
+        record: &mut DisplacedRecord,
+    ) -> Result<bool, Error> {
+        let Some(attempt) = record.unconfirmed else {
+            return Ok(true);
+        };
+        let key = &record.published.key;
+        let listed = listing.iter().find(|file| file.key == *key);
+        if listed.is_some_and(|file| file.file_id != record.published.file_id) {
+            return Ok(false);
+        }
+        let revisions = match remote.revisions(folder, key) {
+            Ok(revisions) => revisions,
+            Err(RemoteError::NotFound) if listed.is_none() => {
+                // A missing listing or unavailable history alone does not prove
+                // the file disappeared. Check the old version before releasing it.
+                return match remote.download(
+                    folder,
+                    key,
+                    &record.published.version,
+                    &mut std::io::sink(),
+                ) {
+                    Err(RemoteError::NotFound) => Ok(false),
+                    Ok(()) => Err(RemoteError::NotFound.into()),
+                    Err(error) => Err(error.into()),
+                };
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let head = revisions.last().ok_or(RemoteError::NotFound)?;
+        if listed.is_some_and(|file| {
+            !revisions
+                .iter()
+                .any(|revision| revision.version == file.version)
+        }) {
+            return Err(RemoteError::NotFound.into());
+        }
+        if head.version == record.published.version
+            || (head.size != 0 && head.size != record.published.size)
+        {
+            return Ok(false);
+        }
+        let mut bytes = Vec::new();
+        remote.download(folder, key, &head.version, &mut bytes)?;
+        if <[u8; 32]>::from(Sha256::digest(bytes)) != attempt {
+            return Ok(false);
+        }
+        record.unconfirmed = None;
+        record.published.version.clone_from(&head.version);
+        store_displaced_record(&self.connection, record)?;
+        Ok(true)
+    }
+
+    /// Merge the file that an upload displaced, if it had a predecessor to recover.
     fn merge_displaced(
         &mut self,
         remote: &dyn RemoteStorage,
         folder: &str,
-        record: &DisplacedRecord,
-    ) -> Result<bool, Error> {
+        record: &mut DisplacedRecord,
+    ) -> Result<DisplacedMerge, Error> {
         let Some(root) = &record.root else {
-            return Ok(false);
+            return Ok(DisplacedMerge::Absent);
         };
         let kind = record.written.kind;
         let text = record_pages::read(remote, folder, kind, root)?;
-        self.merge_incoming(
+        let merged = self.merge_incoming(
             kind,
             &record.published,
             &text,
@@ -2961,8 +3575,105 @@ impl Workspace {
                 written_paged: record.written_paged,
             },
             MergeIncomingContext::default(),
-        )?;
-        Ok(true)
+        );
+        if let Err(error) = &merged
+            && is_newer_file(error, &text)
+        {
+            if record.recovery.is_none() {
+                record.recovery = Some(DisplacedRecovery {
+                    expected: record.published.version.clone(),
+                    root: root.clone(),
+                });
+            }
+            return self.recover_displaced(remote, folder, record, error);
+        }
+        merged.map(|_| DisplacedMerge::Merged)
+    }
+
+    fn recover_displaced(
+        &mut self,
+        remote: &dyn RemoteStorage,
+        folder: &str,
+        record: &mut DisplacedRecord,
+        error: &Error,
+    ) -> Result<DisplacedMerge, Error> {
+        let key = &record.published.key;
+        let kind = record.written.kind;
+        // Each attempt carries the exact bytes it must restore. Persist that
+        // receipt before the write so a lost response can be retried by content.
+        for _ in 0..2 {
+            let Some(recovery) = &record.recovery else {
+                break;
+            };
+            store_displaced_record(&self.connection, record)?;
+            let restored = match remote.write(
+                folder,
+                key,
+                &record.published.name,
+                Some(&recovery.expected),
+                &mut Cursor::new(recovery.root.as_bytes()),
+            ) {
+                Ok(restored) => restored,
+                Err(RemoteError::PreconditionFailed {
+                    current: Some(head),
+                }) if head.version != recovery.expected => {
+                    // Drive may report the recovery write as a different head
+                    // if it lost the response and cannot confirm the checksum.
+                    let mut bytes = Vec::new();
+                    if head.file_id == record.published.file_id
+                        && head.size == recovery.root.len() as u64
+                    {
+                        remote.download(folder, key, &head.version, &mut bytes)?;
+                    }
+                    if bytes != recovery.root.as_bytes() {
+                        // A different head took over. Keep the old merge base for
+                        // an ordinary pull next pass.
+                        clear_displaced_record(&self.connection, kind, &key.id)?;
+                        return Ok(DisplacedMerge::HoldForNextListing);
+                    }
+                    *head
+                }
+                Err(RemoteError::PreconditionFailed { .. }) => {
+                    // Drive can return no head after a failed update while the
+                    // upload that was meant to be replaced is still current.
+                    return Err(RemoteError::Other(
+                        "could not confirm the current version while restoring a record".into(),
+                    )
+                    .into());
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if restored.file_id != record.published.file_id {
+                // The old file is gone. A content-identical replacement has no
+                // predecessor from the old file's history.
+                clear_displaced_record(&self.connection, kind, &key.id)?;
+                return Ok(DisplacedMerge::HoldForNextListing);
+            }
+            if let Some(root) = replaced_revision(
+                remote,
+                folder,
+                key,
+                &recovery.expected,
+                &restored.version,
+                RevisionHistory::Required,
+            )? {
+                record.recovery = Some(DisplacedRecovery {
+                    expected: restored.version,
+                    root,
+                });
+                store_displaced_record(&self.connection, record)?;
+            } else {
+                self.in_write_scope(|workspace| {
+                    if record.root.as_ref() == Some(&recovery.root) {
+                        workspace.skip(kind, &restored, error, UnreadableRecord::Newer, None)?;
+                    }
+                    clear_displaced_record(&workspace.connection, kind, &restored.key.id)
+                })?;
+                return Ok(DisplacedMerge::HoldForNextListing);
+            }
+        }
+        // Defer further recovery when the head keeps moving.
+        Ok(DisplacedMerge::HoldForNextListing)
     }
 
     fn download(
@@ -3249,6 +3960,7 @@ impl Workspace {
                             }
                             let is_layout = is_layout_file(kind, &file.key.id);
                             let mut collision = None;
+                            let mut missing_setup = None;
                             match workspace.merge_incoming(
                                 kind,
                                 &file,
@@ -3265,6 +3977,7 @@ impl Workspace {
                                     synced_before: Some(synced_before),
                                     field_defs: Some(&mut field_defs),
                                     deferred_status_settle: Some(&mut pending_status_settle),
+                                    missing_setup: Some(&mut missing_setup),
                                     defer_automation_check: true,
                                 },
                             ) {
@@ -3285,6 +3998,7 @@ impl Workspace {
                                         SyncKind::AutomationAgent
                                             | SyncKind::Automation
                                             | SyncKind::ProjectStatus
+                                            | SyncKind::TicketType
                                     ) {
                                         check_automations = true;
                                     }
@@ -3302,22 +4016,27 @@ impl Workspace {
                                     }
                                 }
                                 Err(Error::Remote(RemoteError::NotFound)) => {
+                                    let (state, reason) = match missing_setup {
+                                        Some(dependency) => {
+                                            let reason = dependency.description();
+                                            (UnreadableRecord::WaitingForSetup(dependency), reason)
+                                        }
+                                        None => (
+                                            UnreadableRecord::WaitingForDependency,
+                                            "Waiting for a record this file uses.",
+                                        ),
+                                    };
                                     workspace.skip(
                                         kind,
                                         &file,
-                                        &Error::SyncFile(
-                                            "Waiting for the record's evidence history pages."
-                                                .into(),
-                                        ),
-                                        UnreadableRecord::WaitingForPages,
+                                        &Error::SyncFile(reason.into()),
+                                        state,
                                         None,
                                     )?;
                                     known_local.mark_sync_file(kind, &file.key.id);
                                 }
                                 Err(error) if is_file_fault(&error) => {
-                                    let state = if matches!(error, Error::SyncFile(_))
-                                        && from_newer_version(&text)
-                                    {
+                                    let state = if is_newer_file(&error, &text) {
                                         UnreadableRecord::Newer
                                     } else {
                                         UnreadableRecord::Invalid
@@ -3346,7 +4065,7 @@ impl Workspace {
                                 &Error::SyncFile(
                                     "Waiting for the record's evidence history pages.".into(),
                                 ),
-                                UnreadableRecord::WaitingForPages,
+                                UnreadableRecord::WaitingForDependency,
                                 None,
                             )?;
                             known_local.mark_sync_file(kind, &file.key.id);
@@ -3357,9 +4076,7 @@ impl Workspace {
                             text,
                             error,
                         } => {
-                            let state = if matches!(error, Error::SyncFile(_))
-                                && from_newer_version(&text)
-                            {
+                            let state = if is_newer_file(&error, &text) {
                                 UnreadableRecord::Newer
                             } else {
                                 UnreadableRecord::Invalid
@@ -3455,7 +4172,9 @@ impl Workspace {
                 copy_ticket_entries(&view, &mut record);
             }
             for (field, remote) in fields {
-                if conflict_value(&record, &field).as_deref() == from_json(remote)?.as_ref() {
+                if conflict_value(&self.connection, &record, &field)?.as_deref()
+                    == from_json(remote)?.as_ref()
+                {
                     delete.execute(params![name(kind), &id, field])?;
                     withdrawn = true;
                 }
@@ -3546,7 +4265,7 @@ impl Workspace {
     /// A file only a newer ticketd reads is different: it is never replaced
     /// from here, and it is read again after each launch of the app (see
     /// `begin_session`), so this desktop takes it once it is updated.
-    /// A record waiting for pages is held from upload and retried every run.
+    /// A record waiting for another file is held from upload and retried every run.
     fn skip(
         &mut self,
         kind: SyncKind,
@@ -3561,7 +4280,7 @@ impl Workspace {
         seen.newer = state != UnreadableRecord::Invalid;
         // Which file was last synced stays as it was: nothing of this one
         // was merged, so once corrected it is still compared with that one.
-        if state != UnreadableRecord::WaitingForPages {
+        if state != UnreadableRecord::WaitingForDependency {
             seen.version = Some(file.version.clone());
         }
         store(&transaction, kind, id, &seen)?;
@@ -3590,6 +4309,12 @@ impl Workspace {
             "UPDATE sync_notices SET notice = json_set(notice, '$.collision_holder', json(?2)) WHERE cause = ?1",
             params![identity_collision_cause(kind, id), holder],
         )?;
+        if let UnreadableRecord::WaitingForSetup(dependency) = state {
+            transaction.execute(
+                "UPDATE sync_notices SET notice = json_set(notice, '$.setup_dependency', json(?2), '$.reason', ?3) WHERE cause = ?1",
+                params![cause, serde_json::to_string(&dependency)?, dependency.description()],
+            )?;
+        }
         transaction.commit()?;
         Ok(())
     }
@@ -3663,6 +4388,14 @@ impl Workspace {
                 status_origin,
                 merge_ctx.field_defs.as_deref_mut(),
             )?;
+            if let Some(dependency) =
+                crate::sync_files::missing_setup_definition(&workspace.connection, &remote)?
+            {
+                if let Some(missing) = merge_ctx.missing_setup.as_deref_mut() {
+                    *missing = Some(dependency);
+                }
+                return Err(RemoteError::NotFound.into());
+            }
             let waiting_for_attachment = kind == SyncKind::AttachmentTags
                 && stored.wanted.is_some()
                 && stored.applied.is_none();
@@ -3758,15 +4491,33 @@ impl Workspace {
                 && local
                     .as_ref()
                     .is_some_and(|record| record.fields.contains_key(FIELD_PROMOTION_FENCE));
-            let prior_status_source = (kind == SyncKind::Project)
-                .then(|| {
-                    local
-                        .as_ref()
-                        .map(|record| record.fields.get(PROJECT_STATUS_SOURCE).cloned())
-                })
-                .flatten();
-            let (mut merged, conflicts) = match local {
-                Some(local) => {
+            let type_was_trashed = kind == SyncKind::TicketType
+                && local.as_ref().is_some_and(|record| {
+                    record.fields.get("trashed") == Some(&SyncValue::Flag(true))
+                });
+            let prior_status_policy = if kind == SyncKind::Project {
+                local.as_ref().map(|record| (
+                    record.fields.get(PROJECT_STATUS_SOURCE).cloned(),
+                    record.fields.get("typed_tickets").cloned(),
+                ))
+            } else {
+                None
+            };
+            let same_status_pair = |left: &Fields, right: &Fields| {
+                STATUS_PAIR.into_iter().all(|field| left.get(field) == right.get(field))
+            };
+            let current_pair_matches_remote = local.as_ref()
+                .is_some_and(|local| same_status_pair(&local.fields, &remote.fields));
+            let local_visit = if kind == SyncKind::Ticket && current_pair_matches_remote
+                && crate::workflows::outcomes::tracks_visit(&workspace.connection, &remote.fields)?
+                && let Some(status) = crate::sync_files::text(&remote.fields, "status")
+            {
+                crate::workflows::outcomes::current_portable_visit(&workspace.connection, id, status)?
+            } else {
+                None
+            };
+            let (mut merged, mut conflicts) = match local {
+                Some(mut local) => {
                     if legacy_github_id
                         .as_deref()
                         .is_some_and(|number| !legacy_github_site_matches(&local, &remote, number))
@@ -3778,16 +4529,29 @@ impl Workspace {
                     // what each desktop did to them is a change to how they started.
                     // After a restore or a reconnect the difference may be between an
                     // old value and a newer one, so it goes to review.
-                    let first =
-                        (kind == SyncKind::ProjectStatus && base.is_none() && synced_before)
-                            .then(|| crate::statuses::first_record(&local))
-                            .flatten();
+                    let first = if base.is_none() && synced_before {
+                        match kind {
+                            SyncKind::Workflow | SyncKind::ProjectStatus => {
+                                crate::workflows::first_copy_record(&workspace.connection, id)?
+                                    .or_else(|| crate::statuses::first_record(&local))
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
                     // Likewise a tag's color before its first appearance file was
                     // Neutral. A desktop that has not synced may hold an older color.
                     let neutral = SyncValue::Text(TicketTagColor::Neutral.as_str().into());
                     let assume_neutral =
                         synced_before || local.fields.get("color") == Some(&neutral);
+                    if kind == SyncKind::WorkspaceInstructions {
+                        align_guide_choice_after_synced_trash(
+                            &workspace.connection, base, &mut local, incoming,
+                        )?;
+                    }
                     merge_records(
+                        Some(&workspace.connection),
                         compatible_base.as_ref().or(base).or(first.as_ref()),
                         &local,
                         incoming,
@@ -3856,13 +4620,37 @@ impl Workspace {
                     demoted = Some(other);
                 }
             }
-            let accepted_origin = status_origin.filter(|_| {
-                kind == SyncKind::Ticket
-                    && merged.fields.get("status") == remote.fields.get("status")
+            if let Some(dependency) =
+                crate::sync_files::missing_setup_definition(&workspace.connection, &merged)?
+            {
+                if let Some(missing) = merge_ctx.missing_setup.as_deref_mut() {
+                    *missing = Some(dependency);
+                }
+                return Err(RemoteError::NotFound.into());
+            }
+            let tracked_visit = kind == SyncKind::Ticket
+                && crate::workflows::outcomes::tracks_visit(&workspace.connection, &merged.fields)?;
+            let mut accepted_origin = status_origin.filter(|_| {
+                kind == SyncKind::Ticket && same_status_pair(&merged.fields, &remote.fields)
             });
-            // Review or Done can leave and return between syncs. The new origin
-            // is the only evidence when the status reaches the same kind again.
-            if !known_absent
+            if tracked_visit && let (Some(local), Some(remote)) = (local_visit.as_deref(), accepted_origin)
+                && local != remote
+            {
+                if stored.status_origin.as_deref() == Some(remote) {
+                    accepted_origin = None;
+                } else if stored.status_origin.as_deref() != Some(local)
+                    && !crate::workflow_runs::first_move_wins(&workspace.connection, id, local)?
+                {
+                    accepted_origin = None;
+                    conflicts.push(Conflict {
+                        field: STATUS_VISIT_CONFLICT.into(),
+                        base: stored.status_origin.clone().map(SyncValue::Text),
+                        local: Some(SyncValue::Text(local.into())),
+                        remote: Some(SyncValue::Text(remote.into())),
+                    });
+                }
+            }
+            if !tracked_visit && !known_absent
                 && let Some(origin) = accepted_origin
                 && stored.status_origin.as_deref() != Some(origin)
                 && let Some(kind @ ("In review" | "Done")) =
@@ -3870,6 +4658,13 @@ impl Workspace {
             {
                 crate::history::observe_synced_status(&workspace.connection, id, kind, origin)?;
             }
+            let type_choices = if kind == SyncKind::TicketType
+                && type_was_trashed != (merged.fields.get("trashed") == Some(&SyncValue::Flag(true)))
+            {
+                type_status_choices(&workspace.connection, id)?
+            } else {
+                Vec::new()
+            };
             let missing = workspace.apply_sync_record_with_context(
                 &merged,
                 ApplyContext {
@@ -3880,23 +4675,34 @@ impl Workspace {
                     defer_automation_check: merge_ctx.defer_automation_check,
                 },
             )?;
-            if let Some(pending) = merge_ctx.deferred_status_settle {
-                match kind {
-                    SyncKind::ProjectStatus => pending.statuses.push(id.to_owned()),
-                    SyncKind::Project
-                        if !known_absent
-                            && prior_status_source.as_ref().is_some_and(|before| {
-                                before.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
-                            }) =>
-                    {
-                        pending.projects.push(id.to_owned());
-                    }
-                    _ => {}
-                }
-            } else if settle_statuses(&workspace.connection, kind, id)?
-                && let Some(known) = merge_ctx.known_local.as_deref_mut()
+            if tracked_visit
+                && let Some(origin) = accepted_origin
+                && let Some(kind) = crate::sync_files::text(&merged.fields, "status")
             {
-                known.invalidate_sync_files();
+                crate::workflows::outcomes::observe_visit(
+                    &workspace.connection, id, kind,
+                    crate::sync_files::text(&merged.fields, PROJECT_STATUS), origin,
+                )?;
+            }
+            if !type_choices.is_empty() {
+                keep_type_status_choices(&workspace.connection, type_choices)?;
+                if let Some(known) = merge_ctx.known_local.as_deref_mut() {
+                    known.invalidate_sync_files();
+                }
+            }
+            if kind != SyncKind::Project
+                || (!known_absent && prior_status_policy.as_ref().is_some_and(|(source, typed)| {
+                    source.as_ref() != merged.fields.get(PROJECT_STATUS_SOURCE)
+                        || typed.as_ref() != merged.fields.get("typed_tickets")
+                }))
+            {
+                if let Some(pending) = merge_ctx.deferred_status_settle {
+                    pending.add(kind, id);
+                } else if settle_statuses(&workspace.connection, kind, id)?
+                    && let Some(known) = merge_ctx.known_local.as_deref_mut()
+                {
+                    known.invalidate_sync_files();
+                }
             }
             if kind == SyncKind::TicketField
                 && !had_field_fence
@@ -3928,8 +4734,6 @@ impl Workspace {
             // A removal that came with a record new to this desktop is old news
             // here: it is recorded as read.
             let noted = note_removals(connection, &merged, arrived.contains(id))?;
-            (stored.wanted, stored.applied) =
-                unapplied_record(connection, &merged, missing.is_empty() && noted, vocab)?;
             // A field already in review is settled when the other side changed it
             // again without a new conflict, or when it now holds the other value.
             let waiting = {
@@ -3951,17 +4755,27 @@ impl Workspace {
                 {
                     continue;
                 }
+                let obsolete_visit = field == STATUS_VISIT_CONFLICT
+                    && (!tracked_visit
+                        || !current_pair_matches_remote
+                        || accepted_origin.map(|origin| SyncValue::Text(origin.into())) == from_json(other.clone())?);
+                if field == STATUS_VISIT_CONFLICT && !obsolete_visit {
+                    continue;
+                }
                 let replaced_by_policy = kind == SyncKind::AutomationAgent
                     && command_policy_field(&field)
                     && conflicts
                         .iter()
                         .any(|conflict| conflict.field == COMMAND_POLICY);
-                let moved = base.is_some_and(|base| {
-                    conflict_value(base, &field) != conflict_value(incoming, &field)
-                });
-                if replaced_by_policy
+                let moved = match base {
+                    Some(base) => conflict_value(connection, base, &field)?
+                        != conflict_value(connection, incoming, &field)?,
+                    None => false,
+                };
+                if obsolete_visit
+                    || replaced_by_policy
                     || moved
-                    || conflict_value(&merged, &field).as_deref() == from_json(other)?.as_ref()
+                    || conflict_value(connection, &merged, &field)?.as_deref() == from_json(other)?.as_ref()
                 {
                     connection
                         .prepare_cached(
@@ -4022,6 +4836,9 @@ impl Workspace {
             {
                 mark_dirty(connection, dirty_kind(kind), id)?;
             }
+            (stored.wanted, stored.applied) = pending_record(
+                connection, &merged, Some(&published), missing.is_empty() && noted, vocab,
+            )?;
             stored.base = Some(published);
             store(connection, kind, id, &stored)?;
             withdraw_unreadable(connection, kind, id)?;
@@ -4040,8 +4857,8 @@ impl Workspace {
     }
 
     /// Apply again the records whose relationships waited for a record to arrive.
-    // ponytail: every waiting record is re-applied on every run; an Attachment link
-    // waits until Attachment rows sync. Index the awaited ids if this gets slow.
+    // Attachment links and other relationships still use this pass; a status
+    // alone is re-applied when its definition and the ticket's owner agree.
     fn retry_waiting(
         &mut self,
         arrived: &BTreeSet<String>,
@@ -4067,6 +4884,9 @@ impl Workspace {
                     workspace.applying_incoming(None, |workspace| {
                         let connection = &workspace.connection;
                         let mut stored = stored(connection, kind, &id)?;
+                        if still_waiting_for_status(connection, &stored)? {
+                            return Ok(());
+                        }
                         // A local layout edit while another layout waited is a real
                         // competing edit, even if the remote file did not change again.
                         if kind == SyncKind::TicketTagLayout
@@ -4076,8 +4896,13 @@ impl Workspace {
                                 find_record(connection, kind, &id)?,
                             )
                         {
-                            let (_, conflicts) =
-                                merge_records(Some(applied), &local, wanted, true)?;
+                            let (_, conflicts) = merge_records(
+                                Some(connection),
+                                Some(applied),
+                                &local,
+                                wanted,
+                                true,
+                            )?;
                             record_conflicts(connection, kind, &id, None, &conflicts)?;
                         }
                         // An Artifact whose Files had not arrived is not here at all yet.
@@ -4096,6 +4921,7 @@ impl Workspace {
                         {
                             let waiting = projected_copy(connection, waiting, Some(&vocab))?;
                             let (merged, conflicts) = merge_records(
+                                Some(connection),
                                 Some(&ticket_tags::empty_attachment(&id)),
                                 &wanted,
                                 &waiting,
@@ -4143,11 +4969,13 @@ impl Workspace {
                         }
                         let noted =
                             note_removals(&workspace.connection, &wanted, arrived.contains(&id))?;
-                        (stored.wanted, stored.applied) = if missing.is_empty() && noted {
-                            (None, None)
-                        } else {
-                            unapplied_record(&workspace.connection, &wanted, false, Some(&vocab))?
-                        };
+                        (stored.wanted, stored.applied) = pending_record(
+                            &workspace.connection,
+                            &wanted,
+                            stored.base.as_ref(),
+                            missing.is_empty() && noted,
+                            Some(&vocab),
+                        )?;
                         store(&workspace.connection, kind, &id, &stored)
                     })?;
                     if kind == SyncKind::TicketTagLayout {
@@ -4208,8 +5036,13 @@ impl Workspace {
                         &incoming,
                         Some(&vocab),
                     )?;
-                    let (merged, conflicts) =
-                        merge_records(Some(&base), &choices, &incoming, true)?;
+                    let (merged, conflicts) = merge_records(
+                        Some(&workspace.connection),
+                        Some(&base),
+                        &choices,
+                        &incoming,
+                        true,
+                    )?;
                     ticket_tags::copy_assignments(&mut local, &merged);
                     let missing = workspace.apply_sync_record_with_context(
                         &local,
@@ -4220,9 +5053,10 @@ impl Workspace {
                     )?;
                     let connection = &workspace.connection;
                     let noted = note_removals(connection, &local, false)?;
-                    (saved.wanted, saved.applied) = unapplied_record(
+                    (saved.wanted, saved.applied) = pending_record(
                         connection,
                         &local,
+                        saved.base.as_ref(),
                         missing.is_empty() && noted,
                         Some(&vocab),
                     )?;
@@ -4728,7 +5562,12 @@ impl Workspace {
                 Some(&mut label_cache),
             )? {
                 PreparedUpload::Skipped => tracker.step(),
-                PreparedUpload::Ready(payload) => prepared.push((dirty, payload)),
+                PreparedUpload::Ready(mut payload) => {
+                    if kind == SyncKind::Automation && !remote.capabilities().conditional_writes {
+                        self.record_automation_upload(&mut payload)?;
+                    }
+                    prepared.push((dirty, payload));
+                }
             }
         }
         if prepared.is_empty() {
@@ -4806,6 +5645,8 @@ impl Workspace {
                                 dirty,
                                 DisplacedRecord {
                                     root: None,
+                                    recovery: None,
+                                    unconfirmed: None,
                                     published: *file,
                                     written: local,
                                     written_origin: status_origin_of(&text).map(str::to_owned),
@@ -4912,6 +5753,22 @@ impl Workspace {
             self.clear_dirty(dirty)?;
             return Ok(PreparedUpload::Skipped);
         };
+        if matches!(
+            kind,
+            SyncKind::Ticket | SyncKind::ProjectStatus | SyncKind::Automation
+        ) {
+            let pending = stored
+                .wanted
+                .as_ref()
+                .map(|wanted| crate::sync_files::missing_setup_definition(&self.connection, wanted))
+                .transpose()?
+                .flatten();
+            if pending.is_some()
+                || crate::sync_files::missing_setup_definition(&self.connection, &local)?.is_some()
+            {
+                return Ok(PreparedUpload::Skipped);
+            }
+        }
         // The managed manifest publishes the identity before any assignments.
         if kind == SyncKind::AttachmentTags
             && !self
@@ -4947,14 +5804,23 @@ impl Workspace {
             Some(base) => base == &local,
             None => false,
         };
+        let tracked_visit = kind == SyncKind::Ticket
+            && crate::workflows::outcomes::tracks_visit(&self.connection, &local.fields)?;
         let status_origin = match (kind, local.fields.get("status")) {
+            (SyncKind::Ticket, Some(SyncValue::Text(status))) if tracked_visit => {
+                crate::workflows::outcomes::current_portable_visit(
+                    &self.connection,
+                    &local.id,
+                    status,
+                )?
+            }
             (SyncKind::Ticket, Some(SyncValue::Text(status))) => {
                 crate::history::current_status_origin(&self.connection, &local.id, status)?
             }
             _ => None,
         };
-        let new_review_origin = crate::sync_files::text(&local.fields, "status")
-            == Some("In review")
+        let new_review_origin = (tracked_visit
+            || crate::sync_files::text(&local.fields, "status") == Some("In review"))
             && status_origin != stored.status_origin;
         if stored.version.is_some() && same_contents && !stored.named && !new_review_origin {
             withdraw_oversized(&self.connection, kind, &dirty.id)?;
@@ -4998,7 +5864,45 @@ impl Workspace {
             text,
             ticket_format,
             page_evidence_history,
+            has_upload_receipt: false,
         })))
+    }
+
+    /// Record the exact attempted update before Drive can change its head.
+    fn record_automation_upload(&self, payload: &mut UploadPayload) -> Result<(), Error> {
+        let (Some(version), Some(file_id)) = (&payload.stored.version, &payload.stored.file) else {
+            return Ok(());
+        };
+        let Some(first_line) = payload.text.find('\n') else {
+            return Ok(());
+        };
+        payload.text.insert_str(
+            first_line + 1,
+            &format!("{AUTOMATION_UPLOAD_MARKER}{}\n", Uuid::new_v4()),
+        );
+        if payload.text.len() as u64 > MAX_FILE_BYTES {
+            return Ok(());
+        }
+        payload.has_upload_receipt = true;
+        store_displaced_record(
+            &self.connection,
+            &DisplacedRecord {
+                root: None,
+                recovery: None,
+                unconfirmed: Some(Sha256::digest(payload.text.as_bytes()).into()),
+                published: RemoteFile {
+                    key: RemoteKey::new(RemoteKind::Automation, &payload.id),
+                    name: payload.display_name.clone(),
+                    version: version.clone(),
+                    size: payload.text.len() as u64,
+                    file_id: file_id.clone(),
+                    created: payload.stored.file_created.clone().unwrap_or_default(),
+                },
+                written: payload.local.clone(),
+                written_origin: None,
+                written_paged: false,
+            },
+        )
     }
 
     fn notify_oversized(
@@ -5064,6 +5968,8 @@ impl Workspace {
                 if root.is_none() && found.is_ok() {
                     let record = DisplacedRecord {
                         root: None,
+                        recovery: None,
+                        unconfirmed: None,
                         published: *file,
                         written: local,
                         written_origin: status_origin_of(&text).map(str::to_owned),
@@ -5093,24 +5999,26 @@ impl Workspace {
                     withdraw_oversized(connection, kind, &dirty.id)?;
                     Ok(())
                 })?;
-                let record = DisplacedRecord {
+                let mut record = DisplacedRecord {
                     root,
+                    recovery: None,
+                    unconfirmed: None,
                     published: *file,
                     written: local,
                     written_origin: status_origin_of(&text).map(str::to_owned),
                     written_paged,
                 };
                 let merged =
-                    match found.and_then(|()| self.merge_displaced(remote, folder, &record)) {
+                    match found.and_then(|()| self.merge_displaced(remote, folder, &mut record)) {
                         Ok(merged) => merged,
-                        Err(error) if is_file_fault(&error) => false,
+                        Err(error) if is_file_fault(&error) => DisplacedMerge::Absent,
                         // The file is stored, so the next run goes on from here.
                         Err(error) => {
                             self.in_write_scope(|workspace| {
                                 store_displaced_record(&workspace.connection, &record)
                             })?;
                             return match error {
-                                // Pages of the displaced file have not arrived yet.
+                                // Another file needed by the displaced record has not arrived.
                                 Error::Remote(RemoteError::NotFound) => Ok(RecordUpload::Written),
                                 error => Err(error),
                             };
@@ -5123,7 +6031,7 @@ impl Workspace {
                             Some(&record.written),
                         )?);
                 }
-                if !merged {
+                if matches!(merged, DisplacedMerge::Absent) {
                     self.in_write_scope(|workspace| {
                         let connection = &workspace.connection;
                         let displaced = record.root.is_some();
@@ -5259,8 +6167,18 @@ impl Workspace {
         let mut fields = Vec::with_capacity(rows.len());
         for (field, base, remote, remote_device, detected_at, _, remote_changed_at) in rows {
             let local_changed_at = local_changed_by_field.remove(&field);
+            let local = if field == STATUS_VISIT_CONFLICT {
+                crate::workflows::outcomes::current_portable_visit(
+                    &self.connection,
+                    id,
+                    crate::sync_files::text(&record.fields, "status").unwrap_or_default(),
+                )?
+                .map(SyncValue::Text)
+            } else {
+                conflict_value(&self.connection, &record, &field)?.map(Cow::into_owned)
+            };
             fields.push(SyncConflictField {
-                local: conflict_value(&record, &field).map(Cow::into_owned),
+                local,
                 local_changed_at,
                 remote_changed_at,
                 field,
@@ -5289,6 +6207,7 @@ impl Workspace {
                 SyncKind::TodayTodo => "To-do".into(),
                 SyncKind::TodayTick => "To-do tick".into(),
                 SyncKind::ReviewDecision => "Review decision".into(),
+                SyncKind::PlanReview => "Plan review".into(),
                 SyncKind::ProjectField => self.connection.query_row(
                     "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
                       WHERE p.id = ?1",
@@ -5361,6 +6280,7 @@ impl Workspace {
             })
             .cloned()
             .collect();
+        let mut chosen_status_origin = None;
         for resolution in resolutions {
             let field = conflict
                 .fields
@@ -5370,6 +6290,19 @@ impl Workspace {
                 .ok_or(Error::SyncReviewChanged)?;
             if kind == SyncKind::Project && field.field == PROJECT_GUIDE_FIELD {
                 crate::projects::ensure_active(&self.connection, id)?;
+            }
+            if kind == SyncKind::Ticket && field.field == STATUS_VISIT_CONFLICT {
+                match &resolution.choice {
+                    SyncChoice::Local => {}
+                    SyncChoice::Remote => {
+                        let Some(SyncValue::Text(origin)) = &field.remote else {
+                            return Err(Error::SyncReviewChanged);
+                        };
+                        chosen_status_origin = Some(origin.clone());
+                    }
+                    SyncChoice::Edited(_) => return Err(Error::SyncReviewChanged),
+                }
+                continue;
             }
             match &resolution.choice {
                 SyncChoice::Local if kind == SyncKind::TicketTagLayout => {
@@ -5382,8 +6315,16 @@ impl Workspace {
                     apply_command_policy(&mut record.fields, field.remote.as_ref())?;
                     remote_grant = unrestricted_harness(&record.fields).map(str::to_owned);
                 }
+                SyncChoice::Remote
+                    if kind == SyncKind::Ticket
+                        && field.field == classification::CLASSIFICATION =>
+                {
+                    classification::Vocabulary::load(&self.connection)?
+                        .apply_resolution(&mut record.fields, field.remote.as_ref())?;
+                }
                 SyncChoice::Remote if kind == SyncKind::Ticket && field.field == "status" => {
                     apply_status(&mut record.fields, field.remote.as_ref())?;
+                    chosen_status_origin.clone_from(&stored.status_origin);
                 }
                 SyncChoice::Remote => {
                     set_at(&mut record, &field.field, field.remote.clone());
@@ -5395,6 +6336,7 @@ impl Workspace {
                                 field.field.as_str(),
                                 "anchor" | "pinned" | "original_pin" | "resolved_at"
                             ))
+                        || field.field == classification::CLASSIFICATION
                         || field.ticket_tag_group_id().is_some()
                         || ticket_tags::is_vocabulary(kind)
                         || matches!(
@@ -5456,8 +6398,50 @@ impl Workspace {
                     .into(),
             ));
         }
-        let missing = self.apply_sync_record(&record)?;
-        if matches!(kind, SyncKind::Project | SyncKind::ProjectStatus) {
+        // The other computer's step has the visit its move gave it, not the one this
+        // computer last uploaded.
+        if kind == SyncKind::Ticket
+            && resolutions.iter().any(|resolution| {
+                matches!(resolution.choice, SyncChoice::Remote)
+                    && matches!(resolution.field.as_str(), "status" | "project_status")
+            })
+            && let Some(status) = crate::sync_files::text(&record.fields, "status")
+            && let Some(origin) = crate::workflow_runs::move_into(
+                &self.connection,
+                id,
+                status,
+                crate::sync_files::text(&record.fields, PROJECT_STATUS),
+            )?
+        {
+            chosen_status_origin = Some(origin);
+        }
+        let missing = self.apply_sync_record_with_context(
+            &record,
+            ApplyContext {
+                status_origin: chosen_status_origin.as_deref(),
+                ..ApplyContext::default()
+            },
+        )?;
+        if kind == SyncKind::Ticket
+            && crate::workflows::outcomes::tracks_visit(&self.connection, &record.fields)?
+            && let Some(status) = crate::sync_files::text(&record.fields, "status")
+        {
+            if let Some(origin) = chosen_status_origin.as_deref() {
+                crate::workflows::outcomes::observe_visit(
+                    &self.connection,
+                    id,
+                    status,
+                    crate::sync_files::text(&record.fields, PROJECT_STATUS),
+                    origin,
+                )?;
+            }
+            mark_dirty(&self.connection, RecordKind::Ticket, id)?;
+        }
+
+        if matches!(
+            kind,
+            SyncKind::Project | SyncKind::ProjectStatus | SyncKind::TicketType | SyncKind::Workflow
+        ) {
             // Publish the chosen record and reconcile affected tickets as incoming data.
             self.applying_incoming(None, |workspace| {
                 settle_statuses(&workspace.connection, kind, id)
@@ -5641,7 +6625,7 @@ mod tests {
             ("field_20000000-0000-4000-8000-000000000002", number("12.5")),
         ]);
 
-        let (merged, conflicts) = merge_records(Some(&base), &local, &remote, true).unwrap();
+        let (merged, conflicts) = merge_records(None, Some(&base), &local, &remote, true).unwrap();
 
         assert_eq!(merged.fields[TEXT], text("Mine"));
         assert_eq!(merged.fields[CHOICES], set(&["a", "b", "c"]));
@@ -5678,7 +6662,7 @@ mod tests {
 
         // Every desktop keeps the same one of the two, without review.
         for (ours, theirs) in [(&local, &remote), (&remote, &local)] {
-            let (merged, conflicts) = merge_records(None, ours, theirs, true).unwrap();
+            let (merged, conflicts) = merge_records(None, None, ours, theirs, true).unwrap();
             assert_eq!(merged.fields, local.fields);
             assert_eq!(conflicts, []);
         }

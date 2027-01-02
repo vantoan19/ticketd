@@ -199,7 +199,7 @@ fn windows_verbatim_alias(text: &str) -> Option<String> {
     None
 }
 
-fn stored_path_variants(path: &str) -> Vec<String> {
+pub(crate) fn stored_path_variants(path: &str) -> Vec<String> {
     let mut variants = vec![path.to_owned()];
     if let Some(simplified) = simplify_windows_verbatim_str(path)
         && !variants.contains(&simplified)

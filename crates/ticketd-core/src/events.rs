@@ -34,7 +34,7 @@ const TICKET_FIELDS: [&str; 4] = ["title", "body", "project_id", "plan_id"];
 pub enum WorkspaceEventType {
     #[serde(rename = "ticket.created")]
     TicketCreated,
-    /// The title, description, project or plan changed.
+    /// The title, description, type, project or plan changed.
     #[serde(rename = "ticket.updated")]
     TicketUpdated,
     #[serde(rename = "ticket.status_changed")]
@@ -263,6 +263,16 @@ pub(crate) fn head(connection: &Connection) -> Result<i64, Error> {
 /// The created event takes the values the ticket ended up with. Call it at the end of
 /// such a write, inside its transaction, with the head read at its start.
 pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<(), Error> {
+    // Nor did filling it in move it: a type or Project it was made with did not bring it
+    // to its first step from elsewhere, so that step's Agent starts like for any new one.
+    connection
+        .prepare_cached(
+            "DELETE FROM workflow_visit_details WHERE came_with IS NOT NULL AND number IN (
+                 SELECT h.number FROM workspace_events e
+                   JOIN ticket_history h ON h.ticket_id = e.ticket_id
+                  WHERE e.id > ?1 AND e.type = 'ticket.created')",
+        )?
+        .execute([since])?;
     let can_fold: bool = connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM workspace_events WHERE id > ?1 AND type = 'ticket.created')
@@ -284,7 +294,12 @@ pub(crate) fn fold_into_creation(connection: &Connection, since: i64) -> Result<
     let created = created_values("tickets");
     connection
         .prepare_cached(&format!(
-            "UPDATE workspace_events SET current = (SELECT {created} FROM tickets WHERE tickets.id = ticket_id)
+            "UPDATE workspace_events SET current = (
+                 SELECT json_patch(json_patch({created}, CASE WHEN type_id IS NULL THEN '{{}}'
+                     ELSE json_object('ticket_type', type_id) END),
+                     CASE WHEN chosen_type IS NOT NULL AND assigned_agent_id IS NOT NULL
+                     THEN json_object('assigned_agent', assigned_agent_id) ELSE '{{}}' END)
+                   FROM tickets WHERE tickets.id = ticket_id)
              WHERE id > ?1 AND type = 'ticket.created'"
         ))?
         .execute([since])?;
@@ -401,6 +416,16 @@ impl Workspace {
     /// what it changes is logged with actor `automation`.
     pub fn act_for_automation(&mut self) -> Result<(), Error> {
         set_actor(&self.connection, Some(Acting::Automation))
+    }
+
+    /// Marks this connection as the CLI run by the Agent of the run `run_id`. An
+    /// Agent at a Workflow step writes as an Agent in a Chat does; any other run
+    /// writes as an Automation.
+    pub fn act_for_run(&mut self, run_id: &str) -> Result<(), Error> {
+        if crate::workflow_runs::is_step_run(&self.connection, run_id)? {
+            return Ok(());
+        }
+        self.act_for_automation()
     }
 
     /// The housekeeping a host runs at launch and once a day: removes replaced versions

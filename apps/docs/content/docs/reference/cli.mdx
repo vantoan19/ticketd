@@ -21,25 +21,57 @@ Check the exit status before parsing output: **`0`** succeeds, **`1`** is a runt
 | `backlinks REFERENCE`            | List incoming references with passages and Unicode scalar spans (`mention_start/end`).  |
 | `trash`, `restore`, `trash-list` | Move to trash, restore, and list trashed tickets.                                       |
 
+### Ticket types
+
+Use `ticketd types` to list Workspace ticket types and `ticketd types show NAME`
+to read one. Create and edit definitions in **Settings → Ticket types**.
+Add `--project PROJECT_ID` to either type command to read its effective Workflow
+for that Project in the `follows` field.
+Pass `--type NAME` to `create` or `change` to select a type, or `--clear-type`
+to `change` to remove it. A new ticket can take its starting description and
+default Agent from its type. Assigning the Agent starts no work.
+
+`show` includes the ticket's `ticket_type` and any `type_instructions` as JSON.
+Use `show REFERENCE --text` to read the description and type instructions in the
+terminal. Read the current instructions before working on a typed ticket.
+
+To assign one type to several tickets in one write, send
+`{"operation":"change_tickets","tickets":["FIRST_REFERENCE","SECOND_REFERENCE"],"ticket_type":"Bug"}`
+through `ticketd write` with a request ID. Use `null` to clear their types. To
+undo, send `{"operation":"undo_change_tickets","change":"CHANGE_RECEIPT"}`
+with the returned `value.change` and a new request ID.
+
 ## Statuses, fields and Agents
 
-| Command                                                          | Does                                                                                     |
-| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `workspace statuses`                                             | List Workspace statuses and ticket counts.                                               |
-| `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.             |
-| `project statuses PROJECT_ID`                                    | List a Project's statuses and which set it uses.                                         |
-| `project status use PROJECT_ID workspace\|copy\|built-in`        | Choose its workflow. Use `--preview` to see the impact.                                  |
-| `project status undo-use RECEIPT`                                | Restore the earlier workflow using the saved JSON output of `project status use`.        |
-| `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).   |
-| `workspace fields`                                               | List fields available across the Workspace.                                              |
-| `workspace field promote PROJECT_ID FIELD`                       | Make a Project field available across the Workspace and keep its values and options.     |
-| `workspace field add\|edit\|move\|delete\|restore NAME`          | Change a Workspace field. Use `delete NAME --preview` to count tickets with values.      |
-| `workspace field option add\|edit\|move\|delete\|restore`        | Change the options of a Workspace choice field.                                          |
-| `project fields PROJECT_ID`                                      | List a Project's fields.                                                                 |
-| `project field add\|edit\|move\|delete\|restore PROJECT_ID NAME` | Change them. `add --type` makes a field; without it, a field another Project uses joins. |
-| `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                    |
+| Command                                                          | Does                                                                                                  |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `workspace statuses`                                             | List Workspace statuses and ticket counts.                                                            |
+| `workspace status add\|edit\|move\|delete NAME`                  | Change Workspace statuses. Preview a deletion before choosing a replacement.                          |
+| `project statuses PROJECT_ID`                                    | List a Project's statuses and which set it uses.                                                      |
+| `workflows [--project PROJECT_ID]`                               | List Workflows. With a Project, list its effective Workflows, including its copies and kept statuses. |
+| `workflows [--project PROJECT_ID] show NAME`                     | Show the named Workflow and its steps. Use its ID when names repeat.                                  |
+| `project status use PROJECT_ID workspace\|copy\|built-in`        | Choose its workflow. Use `--preview` to see the impact.                                               |
+| `project status undo-use RECEIPT`                                | Restore the earlier workflow using the saved JSON output of `project status use`.                     |
+| `project status add\|edit\|move\|delete PROJECT_ID NAME`         | Change them (`delete` needs `--to` when tickets use it, except for the last Canceled).                |
+| `workspace fields`                                               | List fields available across the Workspace.                                                           |
+| `workspace field promote PROJECT_ID FIELD`                       | Make a Project field available across the Workspace and keep its values and options.                  |
+| `workspace field add\|edit\|move\|delete\|restore NAME`          | Change a Workspace field. Use `delete NAME --preview` to count tickets with values.                   |
+| `workspace field option add\|edit\|move\|delete\|restore`        | Change the options of a Workspace choice field.                                                       |
+| `project fields PROJECT_ID`                                      | List a Project's fields.                                                                              |
+| `project field add\|edit\|move\|delete\|restore PROJECT_ID NAME` | Change them. `add --type` makes a field; without it, a field another Project uses joins.              |
+| `project field option add\|edit\|move\|delete\|restore`          | Change the options of a choice field.                                                                 |
 
 `change --status` takes a status name or a kind. Tickets without a Project and Projects that follow the Workspace share the Workspace's statuses. Editing a status with `ticketd project status edit` copies the shared statuses into that Project before applying the edit.
+
+Use `ticketd change T-ABCD --outcome "Ship the fix"` to take a named outcome
+at the ticket’s current step. The Workspace checks the choice against the
+ticket’s current Workflow.
+
+In a Workflow Chat opened by **Assign and start**, use
+`ticketd work finish T-ABCD --outcome "Passed" --brief "What you did and checked"`.
+Add `--open-check "What you did not try"` for each open check.
+This takes the outcome, posts the Activity, and ends work in one write.
+Retrying the same report returns its original result.
 Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
 the Project leaves out. Restore a field with `ticketd project field restore PROJECT_ID NAME`.
 The Project keeps its earlier order, card settings and ticket type limits.
@@ -75,14 +107,35 @@ Pass `--plan PLAN_ID` in place of a ticket reference on `activity`, `evidence`, 
 | `inbox`    | Read followed-ticket updates and items needing attention.                                             |
 | `reminder` | `show`, `set`, `snooze`, and `dismiss` a ticket reminder.                                             |
 
+`list` and `search` accept repeatable `--type NAME_OR_ID` to match any of the
+selected ticket types. Add `--no-type` to include tickets without a type.
+
 ## Documents, Plans, Projects, and Chats
 
 | Command    | Does                                                                                                                                                                                                                            |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `document` | `create`, `show`, `read`, `change`, `recent`, `search`, `pins`, `pin`, `keep`, `tag`, `tags`, `link`, `link-ticket`, `unlink-ticket`, `create-ticket`, `references`, `incoming`, `backlinks`, `trash`, `trash-list`, `restore`. |
-| `plan`     | `create`, `list` (`--all`), `show`, `context` (`--bodies`), `add`, `remove`, `rename`, `purpose`, `spec`, `document`, `archive`, `reactivate`.                                                                                  |
+| `plan`     | `create`, `list` (`--all`), `show`, `context` (`--bodies`), `add`, `remove`, `rename`, `purpose`, `spec`, `document`, `archive`, `reactivate`, `review`, `report`.                                                              |
 | `project`  | `create` (`--remote`/`--no-remote`), `edit`, `show`, `list` (`--all`), `register`, `unregister`, `archive`, `reactivate`, `connect-source`.                                                                                     |
 | `chat`     | Inside a hosted Chat: `rename`, `link`, `unlink`, and `links` (see [Native Chats](/docs/agents/chats-and-automations)).                                                                                                         |
+
+### Report on a Plan reviewed once
+
+`ticketd plan review PLAN_ID` shows how a Plan is reviewed, its report and what
+changed since. The app chooses that and records your answer. The Agent that
+writes the report gives it once, after the last ticket is done:
+
+```sh
+ticketd plan report PLAN_ID --brief "All 12 rows export." \
+  --point "met|Keep line breaks|Before and now|file:FILE_ID" \
+  --point "met|Leave private rows out|Iris's check|T-AB12" \
+  --not-tried "on macOS"
+```
+
+A point begins with `met`, `failed` or `not_tried`, then says what was asked and
+what shows it. Its last part, which may be left out, names a ticket or
+`file:ID`, a File of the Plan or of one of its tickets. A Chat that is not the
+report's own is refused.
 
 ## Whiteboards
 
@@ -119,16 +172,16 @@ jq -n --arg ref "$ticket_ref" '{
 
 ## Guides, instructions, and files
 
-| Command                                       | Does                                                                                                                                                                                                                                      |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `skills list`, `skills get`, `skills install` | Read bundled version-matched guides or install the portable discovery skill.                                                                                                                                                              |
-| `instructions [TOPIC]`                        | Print the effective workflow guide or topic instructions (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`). Infers the Project from the current directory; `--project ID` or `--workspace` pins the scope. |
-| `instructions [TOPIC] --json`                 | Read exact Markdown, Document `id`, and opaque `revision` (`--guide DOCUMENT_ID` selects a guide). Defaults to Workspace scope; `--project ID` reads a Project's choices or topic.                                                        |
-| `instructions edit DOCUMENT_ID`               | Replace saved Markdown with `--expected-revision` and `--body-file` (`--topic` or `--guide`; `--project ID` and `--mode append\|replace` for a Project topic).                                                                            |
-| `instructions create`                         | Add a Project topic with `--topic`, `--project ID`, `--body-file` and optional `--mode`.                                                                                                                                                  |
-| `instructions mode`                           | Change a Project topic's `--mode` to `append` or `replace`.                                                                                                                                                                               |
-| `instructions set-guide`                      | Set a Project's guide with `--project ID` and one of `--guide DOCUMENT_ID`, `--inherit` or `--no-guide`.                                                                                                                                  |
-| `attachment`                                  | `add`, `list`, `link`, `detach`, `search`, `tag`, `tags`, `drive-add`, `drive-upload`.                                                                                                                                                    |
+| Command                                       | Does                                                                                                                                                                                                                                   |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `skills list`, `skills get`, `skills install` | Read bundled version-matched guides or install the portable discovery skill.                                                                                                                                                           |
+| `instructions [TOPIC]`                        | Print the effective agent guide or topic instructions (`tickets`, `updates`, `documents`, `files`, `evidence`, `plans`, `whiteboards`). Infers the Project from the current directory; `--project ID` or `--workspace` pins the scope. |
+| `instructions [TOPIC] --json`                 | Read exact Markdown, Document `id`, and opaque `revision` (`--guide DOCUMENT_ID` selects a guide). Defaults to Workspace scope; `--project ID` reads a Project's choices or topic.                                                     |
+| `instructions edit DOCUMENT_ID`               | Replace saved Markdown with `--expected-revision` and `--body-file` (`--topic` or `--guide`; `--project ID` and `--mode append\|replace` for a Project topic).                                                                         |
+| `instructions create`                         | Add a Project topic with `--topic`, `--project ID`, `--body-file` and optional `--mode`.                                                                                                                                               |
+| `instructions mode`                           | Change a Project topic's `--mode` to `append` or `replace`.                                                                                                                                                                            |
+| `instructions set-guide`                      | Set a Project's guide with `--project ID` and one of `--guide DOCUMENT_ID`, `--inherit` or `--no-guide`.                                                                                                                               |
+| `attachment`                                  | `add`, `list`, `link`, `detach`, `search`, `tag`, `tags`, `drive-add`, `drive-upload`.                                                                                                                                                 |
 
 ## Workspace
 

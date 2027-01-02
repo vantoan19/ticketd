@@ -20,6 +20,8 @@ import type { Plan, View } from "@/lib/api/plans";
 import { plural } from "@/lib/format";
 import { planAssignmentChoices } from "./plan-assignment";
 import { usePlanArchive, type PlanViewState } from "./usePlanView";
+import { planReviewRead } from "./review/reads";
+import { useRead } from "@/lib/workspace-reads";
 import "./plan-overview-panels.css";
 
 export function PlanOverviewWrapUp({
@@ -37,8 +39,19 @@ export function PlanOverviewWrapUp({
     pending: archiving,
     dialog,
   } = usePlanArchive(view.plan, state);
+  const review = useRead(planReviewRead, view.plan.id).value;
+  // A Plan reviewed once asks for its report and your answer before anything else.
+  // So does one whose work changed since, or with a change you asked for.
+  const waiting = Boolean(
+    review &&
+    (review.changed ||
+      review.request ||
+      (!review.accepted &&
+        (review.report?.current ||
+          (review.once && review.open.length === 0 && review.done > 0)))),
+  );
   const remaining = view.work?.wrap_up;
-  if (!remaining) return null;
+  if (!remaining || waiting) return null;
 
   const first = remaining[0];
   let description =

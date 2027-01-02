@@ -4,14 +4,15 @@
 
 use ticketd_core::{
     FieldType, MarkdownExportSource, ProjectStatus, ProjectStatusEdit, ProjectStatuses, Status,
-    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, Workspace,
+    StatusPlace, SyncKind, SyncRecord, SyncValue, TicketPatch, TicketTagColor, TypeEntries,
+    Workspace,
     sync::{
         SyncChoice, SyncResolution,
         remote::{RemoteKey, RemoteKind, RemoteStorage},
     },
 };
 
-use crate::support::sync_desks::Devices;
+use crate::{support::sync_desks::Devices, ticket_type_sync::create_type};
 
 /// Two desktops that share the Project "Press kit".
 struct Two {
@@ -286,6 +287,119 @@ fn a_ticket_moved_into_a_status_deleted_elsewhere_takes_the_default() {
             (&moved, is(Status::InProgress, "In progress")),
         ]);
     }
+}
+
+#[test]
+fn a_stranded_status_keeps_a_pending_ticket_type_removal() {
+    use std::io::Cursor;
+
+    let mut two = two();
+    two.add(0, "Drafting", Status::InProgress);
+    let reference = two.ticket(0, "Film the reel");
+    two.change(0, &reference, named("Drafting"));
+    let type_id = create_type(
+        &mut two.devices.workspaces[0],
+        "Video",
+        TypeEntries::default(),
+    );
+    two.settle(FIRST);
+    let id = two.devices.workspaces[0]
+        .show_ticket(&reference)
+        .unwrap()
+        .id;
+    let key = RemoteKey::new(RemoteKind::Ticket, &id);
+    let (_, untyped) = two.devices.desks.file(&key);
+    two.change(
+        0,
+        &reference,
+        TicketPatch {
+            ticket_type: Some(Some("Video".into())),
+            ..Default::default()
+        },
+    );
+    two.settle(FIRST);
+    assert_eq!(
+        two.devices.workspaces[1]
+            .show_ticket(&reference)
+            .unwrap()
+            .ticket_type
+            .unwrap()
+            .id,
+        type_id
+    );
+
+    two.change(
+        0,
+        &reference,
+        TicketPatch {
+            title: Some("Film the opening".into()),
+            ..Default::default()
+        },
+    );
+    two.devices
+        .remote
+        .write_unseen_before_next_update(&key, &untyped);
+    two.devices.sync(0);
+    // The outgoing title write displaced the untyped revision. Its removal
+    // has merged locally, but won't be published until the following pass.
+    let (_, content) = two.devices.desks.file(&key);
+    let written = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    assert_eq!(written.fields["type"], SyncValue::Text(type_id));
+    assert!(
+        two.devices.workspaces[0]
+            .show_ticket(&reference)
+            .unwrap()
+            .ticket_type
+            .is_none()
+    );
+
+    let status_id = two
+        .own(0)
+        .into_iter()
+        .find(|status| status.name == "Drafting")
+        .unwrap()
+        .id
+        .unwrap();
+    let status_key = RemoteKey::new(RemoteKind::ProjectStatus, &status_id);
+    let (version, content) = two.devices.desks.file(&status_key);
+    let mut trashed = SyncRecord::parse(std::str::from_utf8(&content).unwrap()).unwrap();
+    trashed
+        .fields
+        .insert("trashed".into(), SyncValue::Flag(true));
+    two.devices
+        .remote
+        .write(
+            &two.devices.folder,
+            &status_key,
+            &trashed.display_name(),
+            Some(&version),
+            &mut Cursor::new(trashed.to_markdown()),
+        )
+        .unwrap();
+
+    two.devices.sync(0);
+    assert_eq!(
+        two.shown(0, &reference),
+        is(Status::InProgress, "In progress")
+    );
+    let (_, content) = two.devices.desks.file(&key);
+    let content = std::str::from_utf8(&content).unwrap();
+    let published = SyncRecord::parse(content).unwrap();
+    assert!(!published.fields.contains_key("type"));
+    let original_format = std::str::from_utf8(&untyped)
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("format: "))
+        .unwrap();
+    assert!(content.lines().any(|line| line == original_format));
+    assert_eq!(
+        published.fields["project_status"],
+        SyncValue::Text(status_id)
+    );
+    assert_eq!(
+        published.fields["title"],
+        SyncValue::Text("Film the opening".into())
+    );
 }
 
 /// One desktop moves a ticket to another Project while the other puts it into a status of
@@ -1507,4 +1621,265 @@ fn explicit_project_source_waits_for_copied_definitions_without_uploading_a_subs
     two.settle([1, 0]);
     two.assert_same(&[(&ticket, is(Status::Todo, "Next"))]);
     assert_eq!(two.devices.desks.file(&ticket_key), uploaded);
+}
+
+const BUG_WORKFLOW: &str = "b036dc0c-70d0-4d27-885a-85d83380c15a";
+const BUG_STEP: &str = "b6731bfd-ff93-40a0-85cf-ecc948de42a2";
+
+fn named_workflow_fixture() -> (Devices, String) {
+    let mut devices = Devices::new(&["Desk", "Laptop"]);
+    let here = &mut devices.workspaces[0];
+    let bug =
+        super::ticket_type_sync::create_type(here, "Bug", ticketd_core::TypeEntries::default());
+    let workflow = SyncRecord::parse(&format!(
+        "---\nkind: workflow\nformat: 25\nid: {BUG_WORKFLOW}\nname: Bug Fixing\n---\n"
+    ))
+    .unwrap();
+    let step = SyncRecord::parse(&format!(
+        "---\nkind: project_status\nformat: 25\nid: {BUG_STEP}\nworkflow: {BUG_WORKFLOW}\nname: Triage\nstatus_kind: Todo\ncolor: teal\nposition: '0'\ndefault: true\nstart: true\n---\n"
+    ))
+    .unwrap();
+    let mut kind = here.export_sync_record(SyncKind::TicketType, &bug).unwrap();
+    kind.fields
+        .insert("workflow".into(), SyncValue::Text(BUG_WORKFLOW.into()));
+    for record in [workflow, step, kind] {
+        assert_eq!(here.apply_sync_record(&record).unwrap(), []);
+    }
+    (devices, bug)
+}
+
+#[test]
+fn named_workflow_ticket_waits_for_definitions_and_does_not_download_again_until_ready() {
+    use ticketd_core::sync::remote::RemoteOp;
+
+    let (mut devices, bug) = named_workflow_fixture();
+    let here = &mut devices.workspaces[0];
+    let ticket = here.create_ticket("Restore sign-in").unwrap();
+    let mut typed = here
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    typed.fields.insert("type".into(), SyncValue::Text(bug));
+    typed
+        .fields
+        .insert("project_status".into(), SyncValue::Text(BUG_STEP.into()));
+    assert_eq!(here.apply_sync_record(&typed).unwrap(), []);
+    devices.remote.reverse_listings(true);
+    devices.sync(0);
+
+    let workflow = RemoteKey::new(RemoteKind::Workflow, BUG_WORKFLOW);
+    let step = RemoteKey::new(RemoteKind::ProjectStatus, BUG_STEP);
+    assert!(devices.remote.remove_file(&devices.folder, &workflow));
+    assert!(devices.remote.remove_file(&devices.folder, &step));
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .is_err()
+    );
+
+    let calls = devices.remote.calls().len();
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert!(!devices.remote.calls()[calls..].contains(&RemoteOp::Download));
+    assert!(devices.remote.restore_file(&devices.folder, &workflow));
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .is_err()
+    );
+
+    assert!(devices.remote.restore_file(&devices.folder, &step));
+    assert_eq!(devices.sync(1).uploaded, 0);
+    let arrived = devices.workspaces[1]
+        .show_ticket(&ticket.reference)
+        .unwrap();
+    assert_eq!(arrived.ticket_type.unwrap().name, "Bug");
+    assert_eq!(arrived.project_status.unwrap().id, BUG_STEP);
+    let arrived_step = devices.workspaces[1]
+        .export_sync_record(SyncKind::ProjectStatus, BUG_STEP)
+        .unwrap();
+    assert_eq!(
+        arrived_step.fields.get("start"),
+        Some(&SyncValue::Flag(true))
+    );
+    assert!(devices.workspaces[1].dirty_records().unwrap().is_empty());
+    assert!(devices.workspaces[1].sync_notices().unwrap().is_empty());
+}
+
+#[test]
+fn named_workflow_step_merges_independent_edits_and_retains_both_conflicting_names() {
+    let (mut devices, _) = named_workflow_fixture();
+    devices.sync(0);
+    devices.sync(1);
+    let legacy = devices.workspaces[0]
+        .add_workspace_status(
+            "Ready to review",
+            Status::InReview,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Ready to review")
+        .unwrap()
+        .id
+        .unwrap();
+
+    let edit = |workspace: &mut Workspace, name, value| {
+        let mut record = workspace
+            .export_sync_record(SyncKind::ProjectStatus, BUG_STEP)
+            .unwrap();
+        record.fields.insert(name, value);
+        assert_eq!(workspace.apply_sync_record(&record).unwrap(), []);
+    };
+    edit(
+        &mut devices.workspaces[0],
+        "name".into(),
+        SyncValue::Text("Investigate".into()),
+    );
+    edit(
+        &mut devices.workspaces[1],
+        "color".into(),
+        SyncValue::Text("purple".into()),
+    );
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 0);
+    devices.sync(0);
+    for workspace in &devices.workspaces {
+        let record = workspace
+            .export_sync_record(SyncKind::ProjectStatus, BUG_STEP)
+            .unwrap();
+        assert_eq!(record.fields["name"], SyncValue::Text("Investigate".into()));
+        assert_eq!(record.fields["color"], SyncValue::Text("purple".into()));
+    }
+
+    let (_, legacy_file) = devices
+        .desks
+        .file(&RemoteKey::new(RemoteKind::ProjectStatus, legacy));
+    assert!(
+        std::str::from_utf8(&legacy_file)
+            .unwrap()
+            .contains("\nformat: 21\n")
+    );
+    edit(
+        &mut devices.workspaces[0],
+        "name".into(),
+        SyncValue::Text("Confirm".into()),
+    );
+    edit(
+        &mut devices.workspaces[1],
+        "name".into(),
+        SyncValue::Text("Reproduce".into()),
+    );
+    devices.sync(0);
+    assert_eq!(devices.sync(1).conflicts, 1);
+    let review = devices.workspaces[1]
+        .sync_conflict(SyncKind::ProjectStatus, BUG_STEP)
+        .unwrap();
+    assert_eq!(review.fields.len(), 1);
+    let field = &review.fields[0];
+    assert_eq!(field.field, "name");
+    assert_eq!(field.local, Some(SyncValue::Text("Reproduce".into())));
+    assert_eq!(field.remote, Some(SyncValue::Text("Confirm".into())));
+}
+
+#[test]
+fn older_writer_step_is_carried_without_losing_the_chosen_id() {
+    use std::io::Cursor;
+
+    let (mut devices, bug) = named_workflow_fixture();
+    let here = &mut devices.workspaces[0];
+    let legacy = here
+        .add_workspace_status("Legacy intake", Status::Todo, TicketTagColor::Teal, None)
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Legacy intake")
+        .unwrap()
+        .id
+        .unwrap();
+    let ticket = here.create_ticket("Restore sign-in").unwrap();
+    let mut typed = here
+        .export_sync_record(SyncKind::Ticket, &ticket.id)
+        .unwrap();
+    typed
+        .fields
+        .insert("type".into(), SyncValue::Text(bug.clone()));
+    typed
+        .fields
+        .insert("project_status".into(), SyncValue::Text(BUG_STEP.into()));
+    assert_eq!(here.apply_sync_record(&typed).unwrap(), []);
+    devices.sync(0);
+    devices.sync(1);
+
+    let key = RemoteKey::new(RemoteKind::Ticket, &ticket.id);
+    let (version, bytes) = devices.desks.file(&key);
+    let older = String::from_utf8(bytes).unwrap().replace(BUG_STEP, &legacy);
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &key,
+            "Older ticket writer.md",
+            Some(&version),
+            &mut Cursor::new(older.as_bytes()),
+        )
+        .unwrap();
+    let run = devices.sync(1);
+    assert_eq!((run.uploaded, run.conflicts, run.skipped), (0, 0, 0));
+    let reader = &mut devices.workspaces[1];
+    assert_eq!(
+        reader
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        BUG_STEP
+    );
+    assert!(reader.dirty_records().unwrap().is_empty());
+    reader
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                title: Some("Restore account sign-in".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(devices.sync(1).uploaded, 1);
+    let (_, saved) = devices.desks.file(&key);
+    let saved = SyncRecord::parse(std::str::from_utf8(&saved).unwrap()).unwrap();
+    assert_eq!(
+        saved.fields["project_status"],
+        SyncValue::Text(legacy.clone())
+    );
+
+    let type_key = RemoteKey::new(RemoteKind::TicketType, &bug);
+    let (version, bytes) = devices.desks.file(&type_key);
+    let mut type_record = SyncRecord::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    type_record.fields.remove("workflow");
+    devices
+        .remote
+        .write(
+            &devices.folder,
+            &type_key,
+            "Bug.md",
+            Some(&version),
+            &mut Cursor::new(type_record.to_markdown()),
+        )
+        .unwrap();
+    assert_eq!(devices.sync(1).uploaded, 0);
+    assert_eq!(
+        devices.workspaces[1]
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .project_status
+            .unwrap()
+            .id,
+        legacy
+    );
+    assert!(devices.workspaces[1].dirty_records().unwrap().is_empty());
+    assert_eq!(devices.sync(1).uploaded, 0);
 }

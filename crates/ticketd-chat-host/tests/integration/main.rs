@@ -7,6 +7,7 @@ mod addressed;
 mod advice;
 #[cfg(unix)]
 mod antigravity;
+mod builder;
 mod chat_guests;
 mod context;
 mod fake_adapter;

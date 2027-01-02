@@ -339,7 +339,13 @@ export const chatSummarySchema = z.object({
   project: projectRefSchema.nullish(),
   /** The linked tickets, in link order: the row's context item. */
   tickets: z
-    .array(z.object({ reference: z.string(), status: z.string() }))
+    .array(
+      z.object({
+        reference: z.string(),
+        status: z.string(),
+        project_status: projectStatusRefSchema.optional(),
+      }),
+    )
     .default([]),
   retention: retentionZodSchema,
   activity: activitySchema,
@@ -2066,6 +2072,8 @@ export interface ChatClient {
     new_design?: boolean;
     /** The Whiteboard board the Chat is started beside. */
     board?: string;
+    /** The template draft the Chat builds, and can change nothing else of. */
+    template_draft?: string;
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
     model?: string;
     effort?: string;

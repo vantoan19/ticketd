@@ -18,13 +18,16 @@ import { StepPanel } from "@/features/automations/StepPanel";
 import "@/features/automations/automations.css";
 import { agentsRead } from "@/features/agents/reads";
 import { ProjectIcon } from "@/features/projects/ProjectIcon";
+import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { AssignedFace } from "@/features/tickets/AssignedFace";
 import { CardValue } from "@/features/tickets/CardFields";
+import { DraftPropertyPicker } from "@/features/tickets/DraftPropertyPicker";
 import { FIELD_ICONS } from "@/features/tickets/field-look";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
 import "@/features/tickets/status-glyph.css";
 import "@/features/tickets/ticket-board.css";
 import { plansRead } from "@/features/tickets/ticket-workspace-reads";
+import { ticketTypeChoices } from "@/features/tickets/ticket-type-choices";
 import { toFailure } from "@/lib/api/bridge-failure";
 import {
   client as tickets,
@@ -49,9 +52,12 @@ import {
 } from "@/lib/workspace-reads";
 import { useRead } from "@/lib/workspace-reads/use-read";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { fieldAskedBy, fieldOffered } from "@/features/tickets/fields";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { aside, dragFrom, landing, moved, zoomOf } from "./drag";
 import "./workflow.css";
 import "./fields-studio.css";
+import { projectFieldsRead as fieldsRead } from "./fields-read";
 import { FieldPlacement, FieldSettings, type Saved } from "./FieldSettings";
 import { ShownValue, TypeNames, type Shown } from "./FieldLooks";
 import {
@@ -61,27 +67,24 @@ import {
   TYPES,
   freeName,
   isChoice,
+  placementNames,
+  type PlacementType,
 } from "./field-types";
 import { WorkflowNavigation } from "./navigation";
 
-const fieldsRead = read({
-  key: "project-fields",
-  call: client.list,
-  failure: "load the fields",
-});
 const excludedFieldsRead = read({
   key: "excluded-project-fields",
   call: client.excluded,
   failure: "load fields left out of the Project",
 });
-/** The ticket everything is shown on: the one the Project's list starts with. */
+/** The ticket everything is shown on: the first in the selected scope's list. */
 const sampleRead = read({
   key: "workflow-sample-ticket",
   call: async (project: string | null) => {
     const page = await tickets.findTicketRowPage({
       query: "",
       project,
-      unlinked: project === null,
+      unlinked: false,
       plan: null,
       status: null,
       tags: [],
@@ -145,6 +148,8 @@ export function FieldsStudio({
   const agents = useRead(agentsRead, null).value;
   const plans = useRead(plansRead, null).value;
   const vocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const workflow = useWorkflowSetup().value;
+  const [previewTypeId, setPreviewTypeId] = useState<string>();
   /** A move on show before the core has answered. */
   const [override, setOverride] = useState<ProjectFieldDetail[] | null>(null);
   const [selected, setSelected] = useState<string | null>(initialField ?? null);
@@ -185,12 +190,36 @@ export function FieldsStudio({
   const typeGroup = vocabulary?.groups.find(
     ({ name }) => name.toLowerCase() === "type",
   );
-  const types =
-    vocabulary?.tags.filter(({ group_id }) => group_id === typeGroup?.id) ?? [];
-  const typeGroupTags = typeGroup ? types : [];
-  const sampleTypes = typeGroupTags
-    .map(({ name }) => name)
-    .filter((name) => sample?.tags.includes(name));
+  const nativeTypes = workflow?.ticket_types ?? [];
+  const types: PlacementType[] = [
+    ...nativeTypes.map((type) => ({
+      value: type.id,
+      name: type.name,
+      color: type.color,
+      icon: type.icon ? { kind: "builtin" as const, glyph: type.icon } : null,
+    })),
+    ...(typeGroup
+      ? (vocabulary?.tags ?? [])
+          .filter(
+            (tag) => tag.group_id === typeGroup.id && !tag.converted_to_type,
+          )
+          .map((tag) => ({
+            value: tag.name,
+            name: tag.name,
+            color: tag.color,
+            icon: tag.icon,
+          }))
+      : []),
+  ];
+  const previewType =
+    previewTypeId === undefined
+      ? sample?.ticket_type
+      : nativeTypes.find(({ id }) => id === previewTypeId);
+  const legacySampleTypes = nativeTypes.length
+    ? []
+    : types
+        .map(({ value }) => value)
+        .filter((value) => sample?.tags.includes(value));
   const plan = plans?.find(({ id }) => id === sample?.plan_id);
   const agent =
     sample?.assigned_agent ??
@@ -202,15 +231,14 @@ export function FieldsStudio({
       : !!sample?.fields?.some(({ id }) => id === item.id);
   const keptExcluded = excluded.filter(held);
   // As on the ticket itself: fields for its type, and any field it has a value for.
+  const previewTicket = {
+    tags: sample?.tags ?? [],
+    ticket_type: previewType,
+  };
   const here = (item: ProjectFieldDetail) =>
-    !item.types.length ||
-    item.types.some((type) => sample?.tags.includes(type)) ||
-    held(item);
+    fieldOffered(item, previewTicket, held(item));
   const keptSample = (item: ProjectFieldDetail) =>
-    sample &&
-    held(item) &&
-    item.types.length > 0 &&
-    !item.types.some((type) => sample.tags.includes(type))
+    sample && held(item) && !fieldAskedBy(item, sample)
       ? sample.reference
       : null;
 
@@ -562,11 +590,21 @@ export function FieldsStudio({
   }
   // The tag groups every Project's tickets share.
   const groups = (vocabulary?.groups ?? [])
-    .filter((group) => group.scope.includes("tickets"))
+    .filter(
+      (group) =>
+        group.scope.includes("tickets") &&
+        (!nativeTypes.length || group !== typeGroup),
+    )
     .map((group) => group.name);
+  const typeCue = nativeTypes.length
+    ? " Type is available on every ticket."
+    : "";
   const everywhere = groups.length
     ? ` ${ENGLISH_LIST.format(groups)} ${groups.length === 1 ? "is" : "are"} ${project ? "in every Project" : "available on every ticket"}.`
     : "";
+  const sampleProject = sample
+    ? projects.find(({ id }) => id === sample.project_id)
+    : project;
   const status = (sample?.status ?? "In progress") as TicketStatus;
   const slot =
     drag &&
@@ -577,6 +615,33 @@ export function FieldsStudio({
 
   return (
     <div ref={body} className="flow-body wf-studio">
+      <div className="wf-preview-heading">
+        <p className="wf-scope-note">
+          {project
+            ? `Placement changes apply only to ${owner}. Workspace field definitions are shared.`
+            : "Workspace fields are available to tickets with or without a Project."}
+        </p>
+        {nativeTypes.length > 0 && (
+          <div className="wf-preview-choice">
+            <span aria-hidden="true">Show the fields on</span>
+            <DraftPropertyPicker
+              label="Show the fields on"
+              display={previewType?.name ?? "No type"}
+              icon={
+                previewType ? (
+                  <TicketTypeMark type={previewType} iconOnly />
+                ) : (
+                  <DesktopIcon name="Tag" size={14} />
+                )
+              }
+              selected={previewType?.id ?? ""}
+              options={ticketTypeChoices(nativeTypes)}
+              disabled={false}
+              onSelect={setPreviewTypeId}
+            />
+          </div>
+        )}
+      </div>
       <div
         className="wf-canvas"
         onClick={(event) => {
@@ -597,34 +662,39 @@ export function FieldsStudio({
               <dl className="wf-fixed">
                 <dt>Status</dt>
                 <dd>
-                  {sample?.project_status ? (
-                    <span
-                      className="wf-tone"
-                      data-color={sample.project_status.color}
-                    >
-                      <StatusIcon status={status} size={14} decorative />
-                    </span>
-                  ) : (
-                    <StatusIcon status={status} size={14} decorative />
-                  )}
+                  <StatusIcon
+                    status={status}
+                    own={sample?.project_status}
+                    size={14}
+                    decorative
+                  />
                   {sample?.project_status?.name ?? status}
                 </dd>
-                {sampleTypes.length > 0 && (
+                {(nativeTypes.length > 0 || legacySampleTypes.length > 0) && (
                   <>
                     <dt>Type</dt>
                     <dd>
-                      <TypeNames names={sampleTypes} types={types} />
+                      {previewType ? (
+                        <TicketTypeMark type={previewType} />
+                      ) : legacySampleTypes.length > 0 ? (
+                        <TypeNames values={legacySampleTypes} types={types} />
+                      ) : (
+                        "No type"
+                      )}
                     </dd>
                   </>
                 )}
                 <dt>Project</dt>
                 <dd>
-                  {project && (
+                  {sampleProject && (
                     <ProjectIcon
-                      project={{ id: project.id, title: project.name }}
+                      project={{
+                        id: sampleProject.id,
+                        title: sampleProject.name,
+                      }}
                     />
                   )}
-                  {project?.name ?? "No project"}
+                  {sampleProject?.name ?? "No project"}
                 </dd>
                 {plan && (
                   <>
@@ -681,7 +751,7 @@ export function FieldsStudio({
                           data-field-row={item.id}
                           aria-pressed={selected === item.id}
                           aria-disabled={readOnly || undefined}
-                          aria-label={`${item.name}, ${TYPE_LABELS[item.type]}${inherited(item) ? ", Workspace" : ""}${item.types.length ? `, only on ${item.types.join(", ")}` : ""}, ${index + 1} of ${fields.length}`}
+                          aria-label={`${item.name}, ${TYPE_LABELS[item.type]}${inherited(item) ? ", Workspace" : ""}${item.types.length ? `, only on ${placementNames(item.types, types).join(", ")}` : ""}, ${index + 1} of ${fields.length}`}
                           onPointerDown={(event) =>
                             grab(event, { id: item.id }, index)
                           }
@@ -740,7 +810,7 @@ export function FieldsStudio({
                           </span>
                           {item.types.length > 0 && (
                             <span className="wf-only">
-                              <TypeNames names={item.types} types={types} />
+                              <TypeNames values={item.types} types={types} />
                             </span>
                           )}
                         </button>
@@ -861,7 +931,7 @@ export function FieldsStudio({
             >
               <div className="board-card-container">
                 <span className="board-card-status wf-card-status">
-                  <StatusIcon status={status} decorative />
+                  <StatusIcon status={status} own={sample?.project_status} />
                 </span>
                 <Button variant="card" size="card" asChild>
                   <div>
@@ -929,7 +999,7 @@ export function FieldsStudio({
         <p className="wf-foot">
           {readOnly
             ? `${owner} is archived. Reactivate it to change its fields.`
-            : `Drag a field to move it.${everywhere}`}
+            : `Drag a field to move it.${typeCue}${everywhere}`}
         </p>
         <p className="sr-only" role="status">
           {said}
@@ -987,7 +1057,7 @@ export function FieldsStudio({
                   <p className="flow-panel-note">Placement in {owner}</p>
                   <FieldPlacement
                     field={field}
-                    types={typeGroupTags}
+                    types={types}
                     keptSample={keptSample(field)}
                     onEdit={(edit) =>
                       void change(() => client.edit(projectId, field.id, edit))
@@ -1018,7 +1088,7 @@ export function FieldsStudio({
               field={field}
               project={project}
               projects={projects}
-              types={typeGroupTags}
+              types={types}
               keptSample={keptSample(field)}
               isNew={fresh === field.id}
               confirmation={

@@ -1,9 +1,12 @@
+import { ticketPlaceSchema } from "./workflow-contract";
+import { ticketTypeRefSchema } from "./ticket-type-ref";
 import { projectStatusRefSchema } from "./project-status-ref";
 import { latestUpdateSchema } from "./progress";
+import { stepStateSchema } from "./steps";
 import { lazySchema } from "@/lib/api/lazy-schema";
 import { invoke, structured } from "@/lib/api/bridge-failure";
 import { publicationAttemptSchema } from "@/lib/api/publication";
-import { ticketStatuses } from "@/lib/statuses";
+import { ticketStatuses, type TicketStatus } from "@/lib/statuses";
 import { colorSchema } from "./ticket-tag-groups";
 import type { TicketFieldFilter } from "./bindings/TicketFieldFilter";
 import type { TicketSort } from "./bindings/TicketSort";
@@ -181,6 +184,11 @@ export type FieldInput = string | number | boolean | string[] | null;
 export const ticketSchema = lazySchema(() =>
   g.object({
     assigned_agent: assignedAgentSchema.optional(),
+    ticket_type: ticketTypeRefSchema.optional(),
+    place: ticketPlaceSchema.nullish(),
+    /** What goes on at the step, sent with the one ticket a page opens. */
+    step_state: stepStateSchema.optional(),
+    type_instructions: g.string().optional(),
     fields: g.array(fieldValueSchema).optional(),
     id: g.string(),
     /** Core's device-local insertion order; absent in older saved outcomes. */
@@ -251,8 +259,10 @@ const projectStatusSchema = lazySchema(() =>
 export type ProjectStatusColumn = Infer<typeof projectStatusSchema>;
 const boardStatusLayoutSchema = lazySchema(() =>
   g.object({
-    scope: g.enum(["workspace", "project", "kinds"]),
+    scope: g.enum(["workspace", "project", "workflow", "kinds"]),
     columns: g.array(projectStatusSchema),
+    filter_statuses: g.array(projectStatusSchema).optional(),
+    waiting: projectStatusSchema.optional(),
   }),
 );
 export type BoardStatusLayout = Infer<typeof boardStatusLayoutSchema>;
@@ -336,6 +346,8 @@ const ticketMetadataSchema = lazySchema(() =>
 const ticketRowSchema = lazySchema(() =>
   ticketMetadataSchema.extend({
     assigned_agent: ticketSchema.shape.assigned_agent,
+    ticket_type: ticketSchema.shape.ticket_type,
+    place: ticketSchema.shape.place,
     fields: ticketSchema.shape.fields,
     /** What a list sorted by a field ends this row with. */
     sort_value: g.string().optional(),
@@ -388,6 +400,10 @@ export type TicketTagGroupFilter = {
   tag_ids: string[];
   include_empty: boolean;
 };
+export type TicketTypeFilter = {
+  ids: string[];
+  include_empty: boolean;
+};
 export type FindFilter = {
   query: string;
   project: string | null;
@@ -396,6 +412,7 @@ export type FindFilter = {
   workspace_status_scope?: boolean;
   /** In a Board with named columns, only tickets in the fallback kind column. */
   board_unmapped_status?: boolean;
+  board_kind?: TicketStatus;
   plan: string | null;
   status: string | null;
   /** Project statuses by ID; a ticket passes with `status` or one of these. */
@@ -403,6 +420,7 @@ export type FindFilter = {
   tags: string[];
   tag_ids?: string[];
   tag_groups?: TicketTagGroupFilter[];
+  ticket_types?: TicketTypeFilter;
   availability: string | null;
   family: string | null;
   /** Only tickets a provider owns, or only local ones; null for all. */
@@ -412,7 +430,7 @@ export type FindFilter = {
   /** The order within `order`; unset is newest first. */
   sort?: TicketSort;
   /** "Workflow" pages through In progress, In review, Todo, Done, Canceled, Duplicate. */
-  order?: "Newest" | "Workflow";
+  order?: "Newest" | "Workflow" | "Type";
   limit: number;
   offset: number;
 };
@@ -436,6 +454,14 @@ export const statusCountsSchema = lazySchema(() =>
     project_statuses: g.record(g.string(), g.number()).optional(),
     unmapped_statuses: kindCountsSchema.optional(),
     layout: boardStatusLayoutSchema.optional(),
+    ticket_types: g
+      .array(
+        g.object({
+          ticket_type: ticketTypeRefSchema.nullable(),
+          count: g.number().int().nonnegative(),
+        }),
+      )
+      .optional(),
     ...kindCountsSchema.shape,
     /** Every ticket of the result, summed by the core. */
     total: g.number().int().nonnegative(),
@@ -554,6 +580,12 @@ const bootClient = {
           : invoke("list_plans", { limit, offset })),
       );
   },
+  async heldAgentFilterChoices(ids: string[]) {
+    return g
+      .array(assignedAgentSchema)
+      .parse(await invoke("held_agent_filter_choices", { ids }));
+  },
+
   async boardStatusLayout(filter: FindFilter) {
     return boardStatusLayoutSchema.parse(
       await invoke("board_status_layout", { filter }),
@@ -672,6 +704,8 @@ const bootClient = {
     requestId?: string,
     blockers: string[] = [],
     projectStatus?: string,
+    ticketType?: string | null,
+    fields?: Record<string, FieldInput>,
   ) {
     return ticketSchema.parse(
       await invoke("create_ticket", {
@@ -685,6 +719,8 @@ const bootClient = {
         ...(blockers.length > 0 && { blockers }),
         ...(requestId && { requestId }),
         ...(projectStatus && { projectStatus }),
+        ...(ticketType !== undefined && { ticketType }),
+        ...(fields && { fields }),
       }),
     );
   },
@@ -708,6 +744,8 @@ const bootClient = {
       /** A saved Agent's ID; null clears it. */
       assigned_agent?: string | null;
       expected_assigned_agent?: string | null;
+      /** The Workspace ticket type ID or name; null clears it. */
+      ticket_type?: string | null;
       /** Field values by field ID, and what each was when the person began. */
       fields?: Record<string, FieldInput>;
       expected_fields?: Record<string, FieldInput>;
@@ -1158,6 +1196,12 @@ const bootClient = {
   async removeCheckout(id: string, path: string) {
     return projectSchema.parse(await invoke("remove_checkout", { id, path }));
   },
+  async sendBackDestination(reference: string) {
+    return g
+      .string()
+      .parse(await invoke("send_back_destination", { reference }));
+  },
+
   async sendBack(
     reference: string,
     brief: string,

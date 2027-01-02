@@ -41,6 +41,17 @@ export const planEventSchema = g.discriminatedUnion("kind", [
   g.object({ ...planEventCommon, kind: g.literal("plan_purpose_changed") }),
   g.object({
     ...planEventCommon,
+    kind: g.literal("plan_review_chosen"),
+    once: g.boolean(),
+  }),
+  g.object({ ...planEventCommon, kind: g.literal("plan_result_accepted") }),
+  g.object({
+    ...planEventCommon,
+    kind: g.literal("plan_change_asked"),
+    reference: g.string(),
+  }),
+  g.object({
+    ...planEventCommon,
     kind: g.literal("plan_spec_changed"),
     from: g.string().nullable(),
     to: g.string().nullable(),

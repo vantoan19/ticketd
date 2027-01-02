@@ -16,8 +16,10 @@ import type {
   StatusCounts,
   ProjectField,
   TicketTagGroupFilter,
+  TicketTypeFilter,
 } from "@/lib/api/client";
-import { conditionLabel, type FieldChoice } from "./field-views";
+import type { TicketTypeRef } from "@/lib/api/ticket-type-ref";
+import { AGENT, conditionLabel, type FieldChoice } from "./field-views";
 import type { TicketTagVocabulary } from "@/lib/api/ticket-tag-groups";
 import { spring } from "@/lib/motion-tokens";
 import {
@@ -51,6 +53,10 @@ export type TicketFiltersProps = {
   setStatus: (value: string) => void;
   tags: string;
   setTags: (value: string) => void;
+  types?: readonly TicketTypeRef[] | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  typeFilter?: TicketTypeFilter | undefined;
+  setTypeFilter?: (value: TicketTypeFilter | undefined) => void;
   tagGroups: TicketTagGroupFilter[];
   setTagGroups: (value: TicketTagGroupFilter[]) => void;
   tagVocabulary:
@@ -58,7 +64,7 @@ export type TicketFiltersProps = {
         groups: Pick<TicketTagVocabulary["groups"][number], "id" | "name">[];
         tags: Pick<
           TicketTagVocabulary["tags"][number],
-          "id" | "name" | "group_id"
+          "id" | "name" | "group_id" | "converted_to_type"
         >[];
       }
     | undefined;
@@ -130,11 +136,12 @@ function dimensions(
     Status: p.navigation.kind !== "progress",
     Availability: p.navigation.kind !== "ready",
     Plan: !p.navigation.plan,
+    Type: Boolean(p.types?.length || p.typeFilter),
     Tags: true,
     Parent: true,
   } satisfies Record<BuiltInDimension, boolean>;
   const planName = (id: string) =>
-    p.plans.find((item) => item.id === id)?.name ?? id;
+    p.plans.find((item) => item.id === id)?.name ?? "Deleted";
   const chips: {
     dimension: Dimension;
     label?: string;
@@ -164,21 +171,45 @@ function dimensions(
       value: planName(p.plan),
       clear: () => update(p.setPlan, ""),
     });
-  for (const group of p.tagVocabulary?.groups ?? []) {
-    const selected = p.tagGroups.find((item) => item.group_id === group.id);
-    if (!selected) continue;
-    const labels =
-      p.tagVocabulary?.tags
-        .filter((tag) => selected.tag_ids.includes(tag.id))
-        .map((tag) => tag.name) ?? [];
-    if (selected.include_empty) labels.push(`no ${group.name.toLowerCase()}`);
+  if (p.typeFilter) {
+    const labels = p.typeFilter.ids.map(
+      (id) =>
+        p.types?.find((type) => type.id === id)?.name ??
+        (p.types ? "Deleted" : "Saved type"),
+    );
+    if (p.typeFilter.include_empty)
+      labels.push(labels.length ? "no type" : "No type");
     chips.push({
-      dimension: groupDimension(group.id),
-      label: group.name,
-      value: formatTagFilterValues(labels, "or"),
+      dimension: "Type",
+      value: formatTagFilterValues([...new Set(labels)], "or"),
+      clear: () => {
+        p.setTypeFilter?.(undefined);
+        p.resetPaging();
+      },
+    });
+  }
+  for (const selected of p.tagGroups) {
+    const group = p.tagVocabulary?.groups.find(
+      ({ id }) => id === selected.group_id,
+    );
+    const labels = selected.tag_ids.map(
+      (id) =>
+        p.tagVocabulary?.tags.find(
+          (tag) => tag.id === id && tag.group_id === selected.group_id,
+        )?.name ?? "Deleted",
+    );
+    if (selected.include_empty && group)
+      labels.push(`no ${group.name.toLowerCase()}`);
+    chips.push({
+      dimension: groupDimension(selected.group_id),
+      label:
+        group?.name === "Type" && shown.Type
+          ? "Type tags"
+          : (group?.name ?? "Tags"),
+      value: formatTagFilterValues([...new Set(labels)], "or") || "Deleted",
       clear: () => {
         p.setTagGroups(
-          p.tagGroups.filter((item) => item.group_id !== group.id),
+          p.tagGroups.filter((item) => item.group_id !== selected.group_id),
         );
         p.resetPaging();
       },
@@ -187,15 +218,17 @@ function dimensions(
   for (const choice of p.fieldChoices) {
     const field = p.fields.find(({ id }) => id === choice.field);
     const missing = p.fieldMissing(choice.field);
-    const labels = choice.conditions
-      .map((condition) => conditionLabel(field, condition, agentName))
-      .filter(Boolean);
+    const type = choice.field === AGENT ? "agent" : field?.type;
+    const labels = choice.conditions.map(
+      (condition) =>
+        conditionLabel(field, condition, agentName, type) || "Deleted",
+    );
     chips.push({
       dimension: `field:${choice.field}`,
       label: field?.name ?? choice.name,
       value: missing
         ? missing.charAt(0).toUpperCase() + missing.slice(1)
-        : formatTagFilterValues(labels, "or") || "Option deleted",
+        : formatTagFilterValues([...new Set(labels)], "or") || "Deleted",
       clear: () => {
         p.setFieldChoices(
           p.fieldChoices.filter((item) => item.field !== choice.field),
@@ -208,7 +241,19 @@ function dimensions(
   if (tagList.length)
     chips.push({
       dimension: "Tags",
-      value: formatTagFilterValues(tagList, "and"),
+      value: formatTagFilterValues(
+        [
+          ...new Set(
+            tagList.map((name) =>
+              !p.tagVocabulary ||
+              p.tagVocabulary.tags.some((tag) => tag.name === name)
+                ? name
+                : "Deleted",
+            ),
+          ),
+        ],
+        "and",
+      ),
       clear: () => update(p.setTags, ""),
     });
   if (p.family)
@@ -288,7 +333,13 @@ function FiltersMenu(
     );
   };
   return (
-    <DropdownMenu open={menu.open} onOpenChange={menu.setOpen}>
+    <DropdownMenu
+      open={menu.open}
+      onOpenChange={(open) => {
+        applied.onOpenChange?.(open);
+        menu.setOpen(open);
+      }}
+    >
       <DropdownMenuTrigger asChild>
         <PaneHeaderButton
           icon={<DesktopIcon name="ListFilter" />}

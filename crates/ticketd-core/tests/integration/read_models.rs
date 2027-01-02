@@ -92,6 +92,7 @@ fn attention_the_old_way(workspace: &Workspace) -> InboxAttention {
         closed_chat_tickets: Vec::new(),
         closed_today_todos: Vec::new(),
         open_today_ticket_todos: Vec::new(),
+        needs_info: Vec::new(),
     }
 }
 
@@ -1196,6 +1197,7 @@ fn a_ticket_row_says_what_the_full_ticket_says_without_its_body() {
                     TicketRow {
                         project_status: None,
                         assigned_agent: None,
+                        ticket_type: None,
                         fields: ticket.fields,
                         local_number: ticket.local_number.unwrap(),
                         tags: ticket.tags,

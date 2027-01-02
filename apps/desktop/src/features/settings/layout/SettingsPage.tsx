@@ -108,9 +108,18 @@ export function SettingsPage({
   useEffect(() => {
     const root = shell.current;
     if (hidden || !focusTitle || !root) return;
+    const pageDocument = root.ownerDocument;
+    const pageWindow = pageDocument.defaultView;
+    if (!pageWindow) return;
+    let focusedPanel: HTMLElement | null = null;
+    const rememberPanel = (target: EventTarget | null) => {
+      if (target instanceof Element && root.contains(target))
+        focusedPanel = target.closest<HTMLElement>(".flow-panel");
+    };
     const track = (event: FocusEvent) => {
       inside.current =
         event.target instanceof Node && root.contains(event.target);
+      rememberPanel(event.target);
     };
     // A click on empty space puts focus nowhere on purpose; a click on a
     // control that is already focused fires no focus event; a removed control
@@ -123,22 +132,33 @@ export function SettingsPage({
             )
           : null;
       inside.current = !!control && root.contains(control);
+      rememberPanel(control);
     };
     const repair = () => {
-      const active = document.activeElement;
-      if (!inside.current || (active && active !== document.body)) return;
+      if (!root.isConnected || !inside.current) return;
+      const active = pageDocument.activeElement;
+      if (active && active !== pageDocument.body) return;
       // A popover or menu that just closed stays mounted, inert, while it
       // leaves, and the browser has already dropped its focus on the body.
       // Radix returns that focus to the opener when the exit ends, and moves
       // it nowhere if the page took it first. The portals observer below
       // repairs what is still on the body after the overlay is gone.
       if (
-        document.querySelector(
+        pageDocument.querySelector(
           '[data-slot$="content"][data-state="closed"][inert]',
         )
       )
         return;
+      const panel =
+        focusedPanel &&
+        root.contains(focusedPanel) &&
+        !focusedPanel.closest("[hidden], [inert]")
+          ? focusedPanel
+          : null;
+      if (panel && !panel.hasAttribute("tabindex")) panel.tabIndex = -1;
       const target =
+        panel?.querySelector<HTMLElement>("[data-focus-target]") ??
+        panel ??
         root.querySelector<HTMLElement>("[data-focus-target]") ??
         heading.current;
       target?.focus({ preventScroll: true });
@@ -147,22 +167,23 @@ export function SettingsPage({
     // A dialog's portal is a child of the body: its removal is the moment the
     // confirm button's focus is lost, when the page may already have changed.
     // The dialog returns focus to its opener a tick later; repair only what
-    // that leaves on the body.
-    let later: ReturnType<typeof setTimeout> | undefined;
+    // that leaves on the body. The window owns the delay so it ends when the
+    // document closes, even if React has not unmounted the page yet.
+    let later = 0;
     const portals = new MutationObserver(() => {
-      clearTimeout(later);
-      later = setTimeout(repair, 50);
+      pageWindow.clearTimeout(later);
+      if (root.isConnected) later = pageWindow.setTimeout(repair, 50);
     });
     // Capture, so these run before the shell's own handlers below.
-    document.addEventListener("focusin", track, true);
-    document.addEventListener("pointerdown", press, true);
+    pageDocument.addEventListener("focusin", track, true);
+    pageDocument.addEventListener("pointerdown", press, true);
     observer.observe(root, { childList: true, subtree: true });
-    portals.observe(document.body, { childList: true });
+    portals.observe(pageDocument.body, { childList: true });
     return () => {
       portals.disconnect();
-      clearTimeout(later);
-      document.removeEventListener("focusin", track, true);
-      document.removeEventListener("pointerdown", press, true);
+      pageWindow.clearTimeout(later);
+      pageDocument.removeEventListener("focusin", track, true);
+      pageDocument.removeEventListener("pointerdown", press, true);
       observer.disconnect();
     };
   }, [hidden, focusTitle]);

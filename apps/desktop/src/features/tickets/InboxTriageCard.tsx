@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -44,6 +45,7 @@ import {
   ariaKeyShortcuts,
 } from "@/lib/shortcuts";
 import { reviewCheckSummary } from "./acceptance-section";
+import { OpenChecks } from "./TicketReviewProof";
 import { BlockerList } from "./BlockerList";
 import { Snooze } from "./Snooze";
 import { selectedReviewNumber, useInboxTriage } from "./inbox-triage-context";
@@ -61,9 +63,13 @@ import {
   orderPrerequisiteBlockers,
   unresolvedPrerequisiteBlockers,
   useTicketReviewDecision,
+  completeReviewOutcome,
+  restoreReviewOutcome,
   type ReviewPrerequisite,
   type TicketReviewDecision,
 } from "./use-ticket-review-decision";
+import { CheckAgainButton } from "./CheckAgain";
+import { CHANGED_AFTER_CHECK, outdatedLine } from "./check-words";
 import { TicketSendBackForm } from "./TicketSendBackForm";
 import {
   reviewClosingSource,
@@ -243,11 +249,16 @@ function InboxTriage({
     reviewDecision?.decision?.kind === "sent back"
       ? reviewDecision.decision
       : null;
-  const [completed, setCompleted] = useState<number | null>(null);
+  const [completed, setCompleted] = useState<{
+    entryId: number;
+    ticket: Ticket;
+  } | null>(null);
   const showCompletion =
+    completed !== null &&
     isReview &&
-    ticket?.status === "Done" &&
-    completed === (ticket.status_history_number ?? 0);
+    entry?.id === completed.entryId &&
+    (ticket?.status_history_number ?? 0) <=
+      (completed.ticket.status_history_number ?? 0);
   const showResult = !!sentBack || showCompletion;
   useLayoutEffect(() => {
     if (drafting) sendField.current?.focus();
@@ -310,10 +321,12 @@ function InboxTriage({
     ? unresolvedPrerequisiteBlockers(record)
     : [];
   const openBlockerCount = openBlockers.length;
-  const summaryBrief =
-    isReview && shown.markdown
-      ? reviewCheckSummary(brief).summary.trim()
-      : brief;
+  const checks = isReview && shown.markdown ? reviewCheckSummary(brief) : null;
+  const summaryBrief = checks ? checks.summary.trim() : brief;
+  const previewStatus = ticket ?? {
+    status: activeReview ? "In review" : (entry?.to_value ?? ""),
+    project_status: entry?.to_project_status,
+  };
   const previewText =
     activeReview && report === null
       ? "No review report is available for this cycle."
@@ -375,47 +388,40 @@ function InboxTriage({
       return;
     }
     if (primaryReason || !reference) return;
+    if (isReview && reviewDecision && !reviewDecision.canMove) return;
     const id = crypto.randomUUID();
     const undoId = crypto.randomUUID();
     if (isReview) {
       if (!activeReview || reviewNumber === undefined) return;
       let completionNumber = 0;
+      let decisionId: string | undefined;
       let restoredNumber: number | undefined;
       void perform(
         (written) =>
           `Moved ${reference} to ${written ? statusWord(written) : "Done"}`,
         async () => {
-          const updated = await completeTicketReview(
-            reference,
-            reviewNumber,
-            id,
-          );
+          const result = ticket
+            ? await completeReviewOutcome(ticket, reviewNumber, id)
+            : {
+                ticket: await completeTicketReview(reference, reviewNumber, id),
+                decisionId: undefined,
+              };
+          const updated = result.ticket;
+          decisionId = result.decisionId;
           completionNumber = updated.status_history_number ?? 0;
-          setCompleted(completionNumber);
-          const plan = entry.review_cycle?.plan_id;
-          if (
-            plan &&
-            attention?.entries.some(
-              (candidate) =>
-                candidate.id !== entry.id &&
-                candidate.review_cycle?.plan_id === plan,
-            )
-          )
-            triage?.nextPlanReview?.(entry);
+          setCompleted({ entryId: entry.id, ticket: updated });
           return updated;
         },
         // The Ticket the Undo wrote is reported at once; the Inbox's own record
         // that this review needs you again follows, and fails on its own.
         async () => {
-          const restored = await client.changeTicket(
+          const restored = await restoreReviewOutcome(
             reference,
-            {
-              status: "In review",
-              expected_status: "Done",
-              expected_status_history_number: completionNumber,
-            },
+            completionNumber,
             undoId,
+            decisionId,
           );
+          setCompleted(null);
           restoredNumber = restored.status_history_number;
           if (restoredNumber !== undefined) onReviewRestored?.(restoredNumber);
           return restored;
@@ -513,8 +519,11 @@ function InboxTriage({
     : isReminder
       ? reminderReason
       : blocked;
+  const outdated = activeReview ? reviewDecision?.outdated : null;
+  // No way on from this review: there is no move to offer.
+  const noMove = activeReview && !!reviewDecision && !reviewDecision.moveLabel;
   const primaryLabel = isReview
-    ? "Move to Done"
+    ? (reviewDecision?.moveLabel ?? "Move to Done")
     : isReminder
       ? "Clear reminder"
       : "Mark read";
@@ -637,22 +646,33 @@ function InboxTriage({
       <div className="inbox-triage-card" data-mark={agent ? "" : undefined}>
         <div className="inbox-triage-header">
           <div className="inbox-triage-context" data-slot="triage-context">
-            {agent && <HarnessMark harness={harness} name={agent} decorative />}
+            {entry?.agent_id ? (
+              <RecordAgentFace id={entry.agent_id} />
+            ) : (
+              agent && <HarnessMark harness={harness} name={agent} decorative />
+            )}
             <span className="font-medium">
               {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
             </span>
             {activeReview && <span aria-hidden="true">·</span>}
-            {!isReminder && (
-              <span>
-                {activeReview
-                  ? "In review"
-                  : isReview
-                    ? (ticket?.status ?? "")
-                    : entry?.kind === "activity"
-                      ? "posted an update"
-                      : "changed the status"}
-              </span>
-            )}
+            {!isReminder &&
+              (isReview ? (
+                <span className="inbox-triage-status">
+                  <StatusIcon
+                    status={previewStatus.status}
+                    own={previewStatus.project_status}
+                    size={14}
+                    decorative
+                  />
+                  {statusWord(previewStatus)}
+                </span>
+              ) : (
+                <span>
+                  {entry?.kind === "activity"
+                    ? "posted an update"
+                    : "changed the status"}
+                </span>
+              ))}
             <span>·</span>
             <Time value={report?.reported_at ?? entry?.timestamp ?? ""} />
           </div>
@@ -687,6 +707,16 @@ function InboxTriage({
         ) : (
           <Skeleton className="mt-2 h-12 w-full" />
         )}
+        {ready && (outdated || checks) && (
+          <OpenChecks
+            checks={[
+              ...(outdated
+                ? [CHANGED_AFTER_CHECK, outdatedLine(outdated)]
+                : []),
+              ...(checks?.checks ?? []),
+            ]}
+          />
+        )}
         {!proofInHeader && evidencePreview}
         {proof && (
           <Button
@@ -719,9 +749,18 @@ function InboxTriage({
           <TicketSendBackForm
             field={sendField}
             brief={draft.brief}
+            label={reviewDecision.sendLabel}
+            changed={reviewDecision.sendChanged}
+            instead={reviewDecision.sendInstead}
             sourceName={
               ticket?.source?.ownership === "external"
                 ? ticket.source.provider_name
+                : undefined
+            }
+            destination={reviewDecision.returnDestination.value}
+            retryDestination={
+              reviewDecision.returnDestination.failure
+                ? reviewDecision.returnDestination.retry
                 : undefined
             }
             pending={reviewDecision.pending}
@@ -744,8 +783,8 @@ function InboxTriage({
               >
                 <p className="font-medium">
                   {sentBack
-                    ? `Asked for a change · ${ticket?.status === "In progress" ? statusWord(ticket) : "In progress"}`
-                    : `Moved to ${ticket ? statusWord(ticket) : "Done"}`}
+                    ? `Asked for a change · ${sentBack.destination}`
+                    : `Moved to ${completed ? statusWord(completed.ticket) : "Done"}`}
                 </p>
                 {sentBack && (
                   <p className="whitespace-pre-wrap">{sentBack.brief}</p>
@@ -825,7 +864,15 @@ function InboxTriage({
                       )}
                       onClick={reviewDecision.openSendBack}
                     >
-                      Ask for a change
+                      {reviewDecision.sendLabel}
+                    </Button>
+                  )}
+                  {showCompletion && entry && triage?.nextPlanReview && (
+                    <Button
+                      size="compact"
+                      onClick={() => triage.nextPlanReview?.(entry)}
+                    >
+                      Next review
                     </Button>
                   )}
                   {!showResult && reviewSource && (
@@ -835,8 +882,15 @@ function InboxTriage({
                       </SourceLink>
                     </Button>
                   )}
+                  {!showResult && outdated && ticket && (
+                    // Wrapped like the main button, or the footer greys it.
+                    <span>
+                      <CheckAgainButton ticket={ticket} />
+                    </span>
+                  )}
                   {!showResult &&
                     !reviewSource &&
+                    !noMove &&
                     (isReview || isReminder || !read) && (
                       <Tooltip
                         content={

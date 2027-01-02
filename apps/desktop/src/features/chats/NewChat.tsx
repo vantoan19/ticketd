@@ -176,7 +176,21 @@ export function NewChat({
   draftId = NEW_CHAT,
   home,
   compose,
+  suggestions,
+  only,
+  guide,
 }: {
+  suggestions?: readonly Suggestion[];
+  /** The only apps this Chat can start with, when not all can. */
+  only?: readonly string[];
+  /** A page that words New Chat itself and starts in a folder ticketd keeps. */
+  guide?: {
+    heading: ReactNode;
+    placeholder: string;
+    /** Above the message box, and below it. */
+    above: ReactNode;
+    below: ReactNode;
+  };
   projects?: readonly Project[] | undefined;
   /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
   home?: HomeProfile & {
@@ -272,7 +286,7 @@ export function NewChat({
         ? start.folder
         : pendingCreate
           ? pendingCreate.request.folder
-          : inTab
+          : inTab || guide
             ? null
             : rememberedFolder(),
     check: Boolean(start || !pendingCreate),
@@ -535,7 +549,8 @@ export function NewChat({
         }))
     : [];
   const isColdPending = !harnesses && coldPendingHarnesses.length > 0;
-  const found = harnesses ?? coldPendingHarnesses;
+  const listed = harnesses ?? coldPendingHarnesses;
+  const found = only ? listed.filter(({ id }) => only.includes(id)) : listed;
   const [accountCatalog, setAccountCatalog] = useState<{
     accounts: CodexAccount[];
     defaultAccount: string | null;
@@ -883,6 +898,7 @@ export function NewChat({
       // A tab waits for its Chat even while another one is on screen.
       if (
         inTab ||
+        guide ||
         (input.current?.isConnected &&
           !input.current.closest('[hidden], [data-single="list"]'))
       )
@@ -1049,7 +1065,7 @@ export function NewChat({
       aria-labelledby="chat-heading"
       data-in-tab={inTab ? "" : undefined}
     >
-      <div className="detail-header" data-chat-header="">
+      <div className={guide ? "hidden" : "detail-header"} data-chat-header="">
         <div className="detail-title-group">
           {!crumb && single && !expanded && !beside && (
             <IconButton label="Back to Chats" onClick={onReturn}>
@@ -1106,8 +1122,13 @@ export function NewChat({
             ) : home ? (
               <AgentHomeIntro home={home} />
             ) : (
-              <h2>{compose?.heading ?? "What should we work on?"}</h2>
+              <h2>
+                {guide?.heading ??
+                  compose?.heading ??
+                  "What should we work on?"}
+              </h2>
             )}
+            {guide?.above}
             <div
               className="chat-new-composer"
               onKeyDown={(event) => {
@@ -1139,11 +1160,13 @@ export function NewChat({
                   autoFocus={!resting}
                   inputRef={input}
                   placeholder={
-                    inTab
-                      ? `Message ${harness?.name ?? "Codex"}`
-                      : home
-                        ? `Message ${home.name}…`
-                        : "Describe a task or ask a question"
+                    guide
+                      ? guide.placeholder
+                      : inTab
+                        ? `Message ${harness?.name ?? "Codex"}`
+                        : home
+                          ? `Message ${home.name}…`
+                          : "Describe a task or ask a question"
                   }
                   draft={draft}
                   onText={(text) => {
@@ -1179,7 +1202,12 @@ export function NewChat({
                         setHarnessId(id);
                         if (!home) rememberHarness(id);
                       }}
-                      options={offered}
+                      // A page that words New Chat itself sets what it may do.
+                      options={
+                        guide && offered
+                          ? { ...offered, permission: undefined }
+                          : offered
+                      }
                       pick={pick}
                       onPick={choosePick}
                       catalogsByHarness={catalogsByHarness}
@@ -1369,12 +1397,12 @@ export function NewChat({
                 }}
               />
             )}
-            <div className="chat-chips">
+            <div className={guide ? "hidden" : "chat-chips"}>
               <div
                 className="flex min-w-0 max-w-full items-center gap-1"
                 data-chat-folder=""
               >
-                {(!home || displayFolder) && (
+                {!guide && (!home || displayFolder) && (
                   <DropdownMenu
                     onOpenChange={(open) => {
                       if (open)
@@ -1546,7 +1574,7 @@ export function NewChat({
                     />
                   )
                 ))}
-              {!inTab && (
+              {!inTab && !guide && (
                 <>
                   {currentLinks.map((record) => (
                     <RecordChip
@@ -1614,6 +1642,7 @@ export function NewChat({
               </p>
             )}
             {!inTab &&
+              !guide &&
               codex &&
               !accountsOpen &&
               accountAgent?.status === "ready" &&
@@ -1632,6 +1661,7 @@ export function NewChat({
             {/* Suggestions or the harness's notice, never both: the notice's
               actions come next in Tab order. */}
             {!inTab &&
+              !guide &&
               found.length > 0 &&
               (!codex || accountAgent?.status !== "ready") &&
               (Boolean(accountId) ||
@@ -1681,12 +1711,15 @@ export function NewChat({
                   </IconButton>
                 </div>
               )}
+            {guide?.below}
             {!inTab &&
+              !guide &&
               !design &&
               typed.trim() === "" &&
               !saving &&
               !harnessProblem && (
                 <Suggestions
+                  supplied={suggestions}
                   folder={folder}
                   linked={links.flatMap((record) =>
                     record.kind === "ticket" ? [record.id] : [],
@@ -1736,6 +1769,19 @@ export function NewChat({
             {shownFailure && (
               <FailureAlert
                 size="compact"
+                actions={
+                  shownFailure.code === "disk_nearly_full" &&
+                  goToSettings && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => goToSettings("files")}
+                    >
+                      Open Storage
+                    </Button>
+                  )
+                }
                 failure={
                   pendingCreate?.failure &&
                   pendingCreate.preparedWorktree?.path === displayFolder

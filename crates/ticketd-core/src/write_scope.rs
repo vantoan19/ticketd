@@ -463,7 +463,12 @@ fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Re
     // A write may create a ticket and then fill it in; it counts as one creation. Folding
     // requires at least a `ticket.created` plus one follow-up event after `open.head`.
     let result = result.and_then(|value| {
-        if events::head(connection)? >= open.head.saturating_add(2) {
+        let head = events::head(connection)?;
+        if head > open.head {
+            crate::workflow_runs::note_born(connection, open.head)?;
+            crate::workflow_runs::follow_blockers(connection, open.head)?;
+        }
+        if head >= open.head.saturating_add(2) {
             events::fold_into_creation(connection, open.head)?;
         }
         Ok(value)
@@ -501,6 +506,18 @@ impl Workspace {
         let frame = push_savepoint_frame(&self.connection);
         let result = operation(self);
         finish_savepoint(&self.connection, frame, result)
+    }
+
+    /// Runs `operation` to learn what it answers, and takes back everything it wrote.
+    pub(crate) fn in_trial<T>(
+        &mut self,
+        operation: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.connection.execute_batch(OPEN)?;
+        let frame = push_savepoint_frame(&self.connection);
+        let result = operation(self);
+        roll_back(&self.connection, frame);
+        result
     }
 
     /// Keeps domain writes and their replay receipt in one atomic transaction.

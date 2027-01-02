@@ -13,6 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import type { Project, Ticket } from "@/lib/api/client";
 import type { ProjectFieldDetail } from "@/lib/api/project-fields";
+import type { TicketType } from "@/lib/api/ticket-types";
 import { fakeChangeSignal } from "@/lib/workspace-reads/fake-signal";
 import { compactFixture } from "@/test/ticket-row-fixtures";
 import { TestReads } from "@/lib/workspace-reads/testing";
@@ -59,6 +60,7 @@ const def = (
 
 let fields: ProjectFieldDetail[];
 let typeTags: string[];
+let ticketTypes: TicketType[];
 let groups: { id: string; name: string; scope?: string[] }[];
 const sample = compactFixture({
   id: "t1",
@@ -77,7 +79,7 @@ const sample = compactFixture({
 const writes = () =>
   bridge.calls.filter(
     ([command]) =>
-      !/^(project_fields|excluded_project_fields|find_ticket_rows|agent_list|ticket_tag_vocabulary|list_plans|project_icon)$/.test(
+      !/^(project_fields|excluded_project_fields|workflow_setup|find_ticket_rows|agent_list|ticket_tag_vocabulary|list_plans|project_icon)$/.test(
         command,
       ),
   );
@@ -88,9 +90,11 @@ beforeEach(() => {
     def("w", "Word count", { type: "number", tickets: 5 }),
   ];
   typeTags = ["bug", "task"];
+  ticketTypes = [];
   groups = [{ id: "g", name: "Type" }];
   bridge.calls = [];
   bridge.answer = (command) => {
+    if (command === "workflow_setup") return { ticket_types: ticketTypes };
     if (command === "excluded_project_fields") return [];
     if (command === "find_ticket_rows")
       return { rows: [sample], next_offset: null };
@@ -98,7 +102,14 @@ beforeEach(() => {
     if (command === "ticket_tag_vocabulary")
       return {
         groups,
-        tags: typeTags.map((name) => ({ id: name, name, group_id: "g" })),
+        tags: typeTags.map((name) => ({
+          id: name,
+          name,
+          group_id: "g",
+          ...(ticketTypes.some((type) => type.name.toLowerCase() === name) && {
+            converted_to_type: true,
+          }),
+        })),
         read_only: false,
       };
     if (/^delete_/.test(command))
@@ -506,6 +517,85 @@ test("Shows on starts at All tickets and lists the ticket types", async () => {
   expect(written()).toEqual([
     ["edit_project_field", { projectId: "p1", field: "h", types: [] }],
   ]);
+});
+
+test("Fields shows and edits the same stable ticket type placement as Ticket types", async () => {
+  const bug = {
+    id: "236c297b-7059-48f6-b4de-2f35a01b4719",
+    name: "Incident",
+    color: "red" as const,
+    icon: "bug",
+    about: "",
+    description: "",
+    instructions: "",
+    agent_id: null,
+    workflow_id: null,
+  };
+  ticketTypes = [bug];
+  // Its tag stays in the vocabulary, marked as converted: it is not a second choice.
+  typeTags = ["incident", "task"];
+  fields = [def("h", "Headline", { types: [bug.id, "task"] })];
+
+  await open();
+  await press(/^Headline, Text, only on Incident, task/);
+  await userEvent.click(
+    screen.getByRole("button", { name: "Shows on: Incident, task" }),
+  );
+  const incident = await screen.findByRole("menuitemcheckbox", {
+    name: "Incident",
+  });
+  expect(incident.getAttribute("aria-checked")).toBe("true");
+  expect(
+    screen.queryByRole("menuitemcheckbox", { name: "incident" }),
+  ).toBeNull();
+  await userEvent.click(incident);
+  expect(written()).toEqual([
+    ["edit_project_field", { projectId: "p1", field: "h", types: ["task"] }],
+  ]);
+});
+
+test("the type picker previews fields while keeping the sample ticket's values", async () => {
+  const incident: TicketType = {
+    id: "236c297b-7059-48f6-b4de-2f35a01b4719",
+    name: "Incident",
+    color: "red",
+    icon: "bug",
+    about: "",
+    description: "",
+    instructions: "",
+    agent_id: null,
+    workflow_id: null,
+  };
+  typeTags = [];
+  groups = [];
+  ticketTypes = [incident];
+  fields = [
+    def("h", "Headline", { types: [incident.id] }),
+    def("w", "Word count", { type: "number", types: [incident.id] }),
+  ];
+  await open();
+
+  const preview = screen.getByRole("region", { name: /On the ticket/ });
+  expect(within(preview).getByText("No type")).toBeTruthy();
+  expect(screen.getByText(/Type is available on every ticket/)).toBeTruthy();
+  expect(screen.getByText("Show the fields on")).toBeTruthy();
+  expect(row(/^Headline, Text/).textContent).toContain("Not on this ticket");
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+
+  await press(/^Word count, Number/);
+  expect(screen.getByText("T-KQ1 has a value and keeps it.")).toBeTruthy();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Show the fields on: No type" }),
+  );
+  await userEvent.click(
+    await screen.findByRole("option", { name: "Incident" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Show the fields on: Incident" }),
+  ).toBeTruthy();
+  expect(row(/^Headline, Text/).textContent).toContain("Paper you can feel");
+  expect(row(/^Word count, Number/).textContent).toContain("450");
+  expect(writes()).toEqual([]);
 });
 
 test("Shows on is left out when there are no ticket types", async () => {

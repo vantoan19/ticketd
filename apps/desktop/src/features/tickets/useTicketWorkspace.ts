@@ -8,7 +8,10 @@ import {
   type FieldChoice,
   type ListSort,
 } from "./field-views";
-import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
+import {
+  tagVocabularyForCollection,
+  type TicketTagVocabulary,
+} from "@/lib/api/ticket-tag-groups";
 import { combineGithubIntegration } from "@/lib/api/github";
 import { useGithubChecks } from "@/features/settings/github-checks";
 import {
@@ -31,6 +34,8 @@ import {
   layoutBoardColumns,
   projectBoardColumns,
   statusColumnsFor,
+  STATUS_NAME_FILTER,
+  type BoardColumnSource,
 } from "./board-columns";
 import {
   boardStatusLayoutRead,
@@ -46,6 +51,7 @@ import {
   type BrowseTicket,
   type Ticket,
   type TicketTagGroupFilter,
+  type TicketTypeFilter,
 } from "@/lib/api/client";
 import {
   sourcesClient,
@@ -60,6 +66,7 @@ import {
   usePreferences,
 } from "@/lib/preferences";
 import { describeFailure } from "@/lib/api/describe-failure";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { useWorkspaceChange } from "@/lib/workspace-change";
 import {
   skip,
@@ -75,6 +82,7 @@ import {
 import {
   PAGE_SIZE,
   githubRepositoriesRead,
+  heldAgentFilterChoicesRead,
   plansRead,
   projectsRead,
   sourceCatalogRead,
@@ -85,6 +93,7 @@ import {
   type TicketListArgs,
 } from "./ticket-workspace-reads";
 import type { MentionTarget } from "./Backlinks";
+import type { NewTicketProperties } from "./CreateTicketDialog";
 import type { PlaceStore } from "@/app/navigation";
 import type { ReadingPlace } from "./reading-place";
 import { useSteady } from "@/lib/steady";
@@ -160,12 +169,17 @@ async function readPages(filter: FindFilter, pages: number) {
   return [...new Map(tickets.map((ticket) => [ticket.id, ticket])).values()];
 }
 type Filters = TicketsPlace["filters"];
-/** The status filter holds a kind, or one Project status by its ID. */
-function statusCriteria(status: string) {
+/** The status filter holds a kind, one step ID, or a name shared by several steps. */
+function statusCriteria(status: string, source = builtInBoardColumns) {
   const kind = ticketStatuses.find((known) => known === status);
+  const ids = status.startsWith(STATUS_NAME_FILTER)
+    ? columnById(source, status).matchingIds
+    : status && !kind
+      ? [status]
+      : undefined;
   return {
     status: kind ?? null,
-    ...(status && !kind && { project_statuses: [status] }),
+    ...(ids?.length && { project_statuses: [...ids] }),
   };
 }
 
@@ -219,7 +233,7 @@ function tagCriteria(
   for (const name of names) {
     const id = definitions?.find((tag) => tag.name === name)?.id;
     if (id) tagIds.push(id);
-    else unmatchedNames.push(name);
+    else if (definitions === undefined) unmatchedNames.push(name);
   }
   return {
     tags: unmatchedNames,
@@ -227,6 +241,25 @@ function tagCriteria(
     ...(groups.length > 0 && { tag_groups: groups }),
   };
 }
+function activeTagGroups(
+  choices: TicketTagGroupFilter[],
+  vocabulary: TicketTagVocabulary | undefined,
+) {
+  if (!vocabulary || !choices.length) return choices;
+  // A workspace edit can remove a group or move one of its choices.
+  return choices.flatMap((choice) => {
+    if (!vocabulary.groups.some(({ id }) => id === choice.group_id)) return [];
+    const ids = choice.tag_ids.filter((id) =>
+      vocabulary.tags.some(
+        (tag) => tag.id === id && tag.group_id === choice.group_id,
+      ),
+    );
+    return ids.length || choice.include_empty
+      ? [{ ...choice, tag_ids: ids }]
+      : [];
+  });
+}
+
 const EMPTY_SOURCES: SourceEntry[] = [];
 const EMPTY_PROJECTS: Project[] = [];
 const EMPTY_PLANS: {
@@ -286,7 +319,7 @@ export function useTicketWorkspace(
 ) {
   const places = memory?.places;
   const active = memory?.active ?? true;
-  const { ticketLayout } = usePreferences();
+  const { ticketLayout, ticketGrouping } = usePreferences();
   const projectsState = useRead(projectsRead, undefined);
   const plansState = useRead(plansRead, undefined);
   const projects = projectsState.value ?? EMPTY_PROJECTS;
@@ -369,6 +402,44 @@ export function useTicketWorkspace(
   const resetPaging = useCallback(() => setPages(1), []);
   const [plan, setPlanFilter] = useState("");
   const [statusKept, setStatusFilter] = useState("");
+  const [tags, setTagsFilter] = useState("");
+  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
+    [],
+  );
+  const [typeFilter, setTypeFilterState] = useState<TicketTypeFilter>();
+  const [typeControlsOpen, setTypeControlsOpen] = useState(false);
+  const types = useWorkflowSetup(
+    active &&
+      navigation.kind !== "trash" &&
+      Boolean(
+        typeControlsOpen ||
+        typeFilter ||
+        statusKept ||
+        ticketGrouping === "type",
+      ),
+  ).value?.ticket_types;
+  const typeFilterActive = Boolean(
+    typeFilter?.include_empty ||
+    typeFilter?.ids.some(
+      (id) => !types || types.some((type) => type.id === id),
+    ),
+  );
+  const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
+  const tagVocabulary = useMemo(
+    () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
+    [sharedVocabulary],
+  );
+  const tagGroups = useMemo(
+    () => activeTagGroups(groupChoices, tagVocabulary),
+    [groupChoices, tagVocabulary],
+  );
+  const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
+  const tagFilters = useMemo(
+    () => tagCriteria(tags, tagGroups, tagDefinitions),
+    [tags, tagGroups, tagDefinitions],
+  );
+  const activePlan =
+    plan && (!plansKnown || plans.some(({ id }) => id === plan)) ? plan : "";
   const broadStatusScope = navigation.kind !== "trash" && filter === "all";
   const statusNeedsScope =
     Boolean(statusKept) && !ticketStatuses.some((kind) => kind === statusKept);
@@ -391,10 +462,29 @@ export function useTicketWorkspace(
     readsWorkspaceCatalog ? undefined : skip,
   );
   const readsBoardLayout =
-    broadStatusScope && Boolean(workspaceStatusCatalog.value?.length);
+    navigation.kind !== "trash" &&
+    Boolean(
+      (statusNeedsScope && (broadStatusScope || types?.length)) ||
+      typeFilter ||
+      (typeControlsOpen && types?.length) ||
+      (broadStatusScope && activePlan) ||
+      (broadStatusScope &&
+        (workspaceStatusCatalog.value?.length ||
+          tagFilters.tags.length ||
+          tagFilters.tag_ids?.length ||
+          tagFilters.tag_groups?.length)),
+    );
   const boardStatusLayout = useRead(
     boardStatusLayoutRead,
-    readsBoardLayout ? statusLayoutFilter(plan) : skip,
+    readsBoardLayout
+      ? {
+          ...statusLayoutFilter(activePlan),
+          project: filter === "all" || unlinked ? null : filter,
+          unlinked,
+          ...tagFilters,
+          ...(typeFilter && { ticket_types: typeFilter }),
+        }
+      : skip,
   );
   const needsWorkspaceCatalog =
     readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
@@ -427,10 +517,21 @@ export function useTicketWorkspace(
     projects,
     workspaceStatusCatalog.value,
   );
-  const scopedStatuses = broadStatusScope
-    ? boardStatusLayout.value?.columns
-    : ownStatuses;
-  const matchingStatus = scopedStatuses?.some(({ id }) => id === statusKept);
+  const readColumnSource = useMemo<BoardColumnSource | undefined>(
+    () =>
+      boardStatusLayout.value
+        ? layoutBoardColumns(boardStatusLayout.value)
+        : undefined,
+    [boardStatusLayout.value],
+  );
+  const selectedStatus =
+    readColumnSource && columnById(readColumnSource, statusKept);
+  const matchingStatus = readColumnSource
+    ? selectedStatus?.kind !== statusKept &&
+      Boolean(
+        selectedStatus?.kind && ticketStatuses.includes(selectedStatus.kind),
+      )
+    : ownStatuses?.some(({ id }) => id === statusKept);
   const statusScopeReady = layoutReady && projectsKnown;
   const status = !statusNeedsScope || matchingStatus ? statusKept : "";
   const savedStatusName =
@@ -438,43 +539,25 @@ export function useTicketWorkspace(
       ? (localStatusName ??
         workspaceStatusCatalog.value?.find(({ id }) => id === statusKept)?.name)
       : undefined;
-  const statusFilter =
-    status ||
-    (!statusScopeReady || needsWorkspaceCatalog || savedStatusName
-      ? statusKept
-      : "");
+  const statusFilter = statusKept;
+  const statusNameUnknown =
+    readsWorkspaceCatalog && workspaceStatusCatalog.value === undefined;
   const statusMissing =
     statusScopeReady && statusFilter && !status
       ? {
-          name: savedStatusName ?? "Saved status",
-          reason: "Unavailable in this view",
+          name:
+            savedStatusName ??
+            (statusFilter.startsWith(STATUS_NAME_FILTER)
+              ? statusFilter.slice(STATUS_NAME_FILTER.length)
+              : statusNameUnknown
+                ? "Saved status"
+                : "Status"),
+          reason:
+            savedStatusName || statusNameUnknown
+              ? "Unavailable in this view"
+              : "Deleted",
         }
       : undefined;
-  const [tags, setTagsFilter] = useState("");
-  const [groupChoices, setTagGroupChoices] = useState<TicketTagGroupFilter[]>(
-    [],
-  );
-  const sharedVocabulary = useRead(ticketTagVocabularyRead, null).value;
-  const tagVocabulary = useMemo(
-    () => tagVocabularyForCollection(sharedVocabulary, "tickets"),
-    [sharedVocabulary],
-  );
-  const tagGroups = useMemo(() => {
-    if (!tagVocabulary || !groupChoices.length) return groupChoices;
-    // A workspace edit can remove a group or move one of its choices.
-    return groupChoices.flatMap((choice) => {
-      if (!tagVocabulary.groups.some(({ id }) => id === choice.group_id))
-        return [];
-      const ids = choice.tag_ids.filter((id) =>
-        tagVocabulary.tags.some(
-          (tag) => tag.id === id && tag.group_id === choice.group_id,
-        ),
-      );
-      return ids.length || choice.include_empty
-        ? [{ ...choice, tag_ids: ids }]
-        : [];
-    });
-  }, [groupChoices, tagVocabulary]);
   const [availability, setAvailabilityFilter] = useState("");
   const [family, setFamilyFilter] = useState("");
   const [fieldChoices, setFieldChoiceState] = useState<FieldChoice[]>([]);
@@ -698,6 +781,10 @@ export function useTicketWorkspace(
     () => wrapFilterSetter(setTagGroupChoices),
     [wrapFilterSetter],
   );
+  const setTypeFilter = useMemo(
+    () => wrapFilterSetter(setTypeFilterState),
+    [wrapFilterSetter],
+  );
   const setAvailability = useMemo(
     () => wrapFilterSetter(setAvailabilityFilter),
     [wrapFilterSetter],
@@ -761,6 +848,7 @@ export function useTicketWorkspace(
       availability,
       tags,
       tagGroups: groupChoices,
+      ...(typeFilter && { typeFilter }),
       family,
       source,
       // Kept only when there is one, so a place without field filters is as before.
@@ -773,6 +861,7 @@ export function useTicketWorkspace(
     availability,
     tags,
     groupChoices,
+    typeFilter,
     family,
     source,
     fieldChoices,
@@ -788,6 +877,7 @@ export function useTicketWorkspace(
       availability,
       tags,
       tagGroups: groupChoices,
+      ...(typeFilter && { typeFilter }),
       family,
       source,
     };
@@ -825,6 +915,7 @@ export function useTicketWorkspace(
     availability,
     tags,
     groupChoices,
+    typeFilter,
     family,
     source,
     selected,
@@ -937,6 +1028,7 @@ export function useTicketWorkspace(
     setAvailabilityFilter(filters.availability);
     setTagsFilter(filters.tags);
     setTagGroupChoices(filters.tagGroups);
+    setTypeFilterState(filters.typeFilter);
     setFamilyFilter(filters.family);
     setFieldChoiceState(filters.fieldChoices ?? []);
     setSourceFilter(filters.source);
@@ -975,11 +1067,6 @@ export function useTicketWorkspace(
   const layout = trash
     ? "list"
     : (navigation.plan && planLayout) || ticketLayout;
-  const tagDefinitions = tags ? tagVocabulary?.tags : undefined;
-  const tagFilters = useMemo(
-    () => tagCriteria(tags, tagGroups, tagDefinitions),
-    [tags, tagGroups, tagDefinitions],
-  );
   const workspaceFields = useContext(WorkspaceFieldColumns);
   const missingField = useCallback(
     (id: string) =>
@@ -1003,6 +1090,18 @@ export function useTicketWorkspace(
       fieldChoices.some(({ field }) => field === AGENT)
       ? null
       : skip,
+  ).value;
+  const heldChoiceIds =
+    fieldChoices
+      .find(({ field }) => field === AGENT)
+      ?.conditions.filter(
+        ({ is, value }) =>
+          is === "equals" && !savedAgents?.some(({ id }) => id === value),
+      )
+      .map(({ value }) => value) ?? [];
+  const heldChoices = useRead(
+    heldAgentFilterChoicesRead,
+    savedAgents && heldChoiceIds.length ? heldChoiceIds : skip,
   ).value;
   // Each Project keeps its own order. A Plan's lists keep the usual one.
   const { ticketSort } = usePreferences();
@@ -1033,9 +1132,10 @@ export function useTicketWorkspace(
       query,
       project: filter === "all" || filter === "unlinked" ? null : filter,
       unlinked: filter === "unlinked",
-      plan: plan || null,
-      ...statusCriteria(status),
+      plan: activePlan || null,
+      ...statusCriteria(status, readColumnSource),
       ...tagFilters,
+      ...(typeFilter && { ticket_types: typeFilter }),
       availability: availability || null,
       family: family || null,
       source: sourceCriterion(source),
@@ -1050,9 +1150,11 @@ export function useTicketWorkspace(
     [
       query,
       filter,
-      plan,
+      activePlan,
       status,
+      readColumnSource,
       tagFilters,
+      typeFilter,
       availability,
       family,
       source,
@@ -1061,19 +1163,46 @@ export function useTicketWorkspace(
       sortDescending,
     ],
   );
+  const canGroupByType = layout === "list" && !trash && !!types?.length;
+  const groupedByType = canGroupByType && ticketGrouping === "type";
+  function setGrouping(next: "status" | "type") {
+    if (!setPreference("ticketGrouping", next))
+      setError(
+        "Couldn't remember how tickets are grouped. This window can't store preferences right now.",
+      );
+    resetPaging();
+  }
+  const listFilterArgs = useMemo<FindFilter>(
+    () => (groupedByType ? { ...filterArgs, order: "Type" } : filterArgs),
+    [filterArgs, groupedByType],
+  );
   const boardLimits = useCallback(() => parts.current.board?.limits, []);
   const boardActive =
     active &&
     layout === "board" &&
     (!navigation.plan || planView === "tickets");
+  // Only a saved named status needs its scope resolved before querying the list.
+  const listActive =
+    (layout !== "board" || trash) &&
+    (!statusNeedsScope ||
+      (layoutReady && (needsWorkspaceLayout || projectsKnown)));
+  const statusCountsState = useRead(
+    statusCountsRead,
+    trash || !listActive ? skip : listFilterArgs,
+    { keepPreviousData: true },
+  );
+  const listLayout = statusCountsState.current
+    ? statusCountsState.value?.layout
+    : undefined;
   const scopeColumnSource = useMemo(
     () =>
-      boardStatusLayout.value
-        ? layoutBoardColumns(boardStatusLayout.value)
+      readColumnSource ??
+      (listLayout
+        ? layoutBoardColumns(listLayout)
         : ownStatuses?.length
           ? projectBoardColumns(ownStatuses)
-          : builtInBoardColumns,
-    [boardStatusLayout.value, ownStatuses],
+          : builtInBoardColumns),
+    [readColumnSource, listLayout, ownStatuses],
   );
   const board = useTicketBoard(
     filterArgs,
@@ -1188,13 +1317,15 @@ export function useTicketWorkspace(
     clearReveal,
   ]);
   const listArgs = useMemo<TicketListArgs>(
-    () => (trash ? { trash: true } : { trash: false, filter: filterArgs }),
-    [trash, filterArgs],
+    () => (trash ? { trash: true } : { trash: false, filter: listFilterArgs }),
+    [trash, listFilterArgs],
   );
   // What the scope alone would list, so a filtered list can say "N of M".
-  const unfiltered = useMemo<FindFilter>(
-    () => ({
-      ...filterArgs,
+  const unfiltered = useMemo<FindFilter>(() => {
+    const scope = { ...filterArgs };
+    delete scope.ticket_types;
+    return {
+      ...scope,
       query: "",
       plan: scopePlan || null,
       status: scopeKind === "progress" ? "In progress" : null,
@@ -1206,34 +1337,33 @@ export function useTicketWorkspace(
       availability: scopeKind === "ready" ? "Ready" : null,
       family: null,
       order: "Workflow",
-    }),
-    [filterArgs, scopePlan, scopeKind],
-  );
+    };
+  }, [filterArgs, scopePlan, scopeKind]);
   const scoped = useMemo(
     () =>
       JSON.stringify({ ...unfiltered, order: 0 }) ===
-      JSON.stringify({ ...filterArgs, order: 0 }),
-    [unfiltered, filterArgs],
+      JSON.stringify({
+        ...filterArgs,
+        order: 0,
+        ...(!typeFilterActive && { ticket_types: undefined }),
+      }),
+    [unfiltered, filterArgs, typeFilterActive],
   );
-  // Only a saved named status needs its scope resolved before querying the list.
-  const listActive =
-    (layout !== "board" || trash) &&
-    (!statusNeedsScope ||
-      (layoutReady && (needsWorkspaceLayout || projectsKnown)));
   const ticketListState = usePagedRead(ticketListRead, listArgs, {
     active: listActive,
     keepPreviousData: true,
   });
-  const statusCountsState = useRead(
-    statusCountsRead,
-    trash || !listActive ? skip : filterArgs,
-    { keepPreviousData: true },
-  );
   const showAvailabilityCounts =
     !trash && (!scopePlan || planView === "tickets");
-  const statusKind = filterArgs.project_statuses?.[0]
-    ? columnById(columnSource, filterArgs.project_statuses[0]).kind
-    : filterArgs.status;
+  const exactKinds =
+    filterArgs.project_statuses?.map(
+      (id) => columnById(columnSource, id).kind,
+    ) ?? [];
+  const [firstKind] = exactKinds;
+  const statusKind =
+    firstKind && exactKinds.every((kind) => kind === firstKind)
+      ? firstKind
+      : filterArgs.status;
   const readyAvailabilityPossible =
     showAvailabilityCounts && (statusKind === null || statusKind === "Todo");
   const blockedStatusKind =
@@ -1305,24 +1435,22 @@ export function useTicketWorkspace(
     [layout, board.columns],
   );
   const tickets = layout === "board" ? boardTickets : listTickets;
-  // Saved Agents, and each removed one that a loaded ticket still has.
-  // ponytail: loaded tickets only; listing every held Agent needs a core read.
+  // Include retained choices of saved filters even when those tickets are off this page.
   const agents = useMemo(() => {
     if (!savedAgents) return savedAgents;
     const removed = new Map(
-      tickets.flatMap(({ assigned_agent: held }) =>
-        held && !held.available
-          ? [
-              [
-                held.id,
-                { ...held, name: `${assignedName(held)} (unavailable)` },
-              ],
-            ]
-          : [],
-      ),
+      [
+        ...(heldChoices ?? []),
+        ...tickets.flatMap(({ assigned_agent }) =>
+          assigned_agent && !assigned_agent.available ? [assigned_agent] : [],
+        ),
+      ].map((held) => [
+        held.id,
+        { ...held, name: `${assignedName(held)} (unavailable)` },
+      ]),
     );
     return [...savedAgents, ...removed.values()];
-  }, [savedAgents, tickets]);
+  }, [heldChoices, savedAgents, tickets]);
   // The counts describe the whole filtered result; they are null in Trash,
   // which lists tickets flat. On Board, column totals authoritatively sum counts.
   const boardCounts = useMemo<StatusCounts | null>(() => {
@@ -1350,10 +1478,9 @@ export function useTicketWorkspace(
     }
     next.total = summed;
     if (Object.keys(exact).length) next.project_statuses = exact;
-    if (readsBoardLayout && board.source?.defaultColumn)
-      next.unmapped_statuses = unmapped;
+    if (board.source?.defaultColumn) next.unmapped_statuses = unmapped;
     return next;
-  }, [layout, board.columns, board.source, readsBoardLayout]);
+  }, [layout, board.columns, board.source]);
   const counts = trash
     ? null
     : layout === "board"
@@ -1658,9 +1785,9 @@ export function useTicketWorkspace(
     keepOpen = false,
     requestId?: string,
     followCreated?: boolean,
-    blockers: string[] = [],
-    projectStatus?: string,
+    properties: NewTicketProperties = {},
   ) {
+    const { blockers, projectStatus, ticketType, fields } = properties;
     const ticket = await client.createTicket(
       title,
       body,
@@ -1672,6 +1799,8 @@ export function useTicketWorkspace(
       requestId,
       blockers,
       projectStatus,
+      ticketType || undefined,
+      fields,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });
@@ -1722,6 +1851,23 @@ export function useTicketWorkspace(
     const index = tickets.findIndex((item) => item.reference === reference);
     const ticket = tickets[index];
     if (!ticket) return null;
+    if (groupedByType) {
+      const type = ticket.ticket_type;
+      const group = tickets.filter((item) => item.ticket_type?.id === type?.id);
+      const count =
+        counts?.ticket_types?.find(
+          ({ ticket_type }) => ticket_type?.id === type?.id,
+        )?.count ?? 0;
+      return {
+        index: index + 1,
+        total,
+        statusGroup: {
+          status: type?.name ?? "No type",
+          index: group.findIndex((item) => item.reference === reference) + 1,
+          total: Math.max(group.length, count),
+        },
+      };
+    }
     const column = columnById(columnSource, columnSource.columnOf(ticket));
     const group = tickets.filter(
       (item) => columnSource.columnOf(item) === column.id,
@@ -1761,14 +1907,13 @@ export function useTicketWorkspace(
   // A decision needs the queue before the write can remove its row from the
   // results. Read beyond the loaded page only when the review count requires it.
   async function readReviewQueue(fresh = false) {
-    const [chosen] = filterArgs.project_statuses ?? [];
-    const kind = chosen
-      ? columnById(columnSource, chosen).kind
-      : filterArgs.status;
-    if (trash || (kind && kind !== "In review")) return [];
-    const reviewFilter = chosen
-      ? filterArgs
-      : { ...filterArgs, status: "In review" };
+    if (trash || (statusKind && statusKind !== "In review")) return [];
+    const reviewFilter: FindFilter =
+      exactKinds.length > 1
+        ? { ...filterArgs, board_kind: "In review" }
+        : exactKinds.length
+          ? filterArgs
+          : { ...filterArgs, status: "In review" };
     if (fresh) {
       const { total } = await client.countTickets(reviewFilter);
       return readPages(reviewFilter, Math.ceil(total / PAGE_SIZE));
@@ -1825,6 +1970,7 @@ export function useTicketWorkspace(
     setAvailabilityFilter(navigation.kind === "ready" ? "Ready" : "");
     setTagsFilter("");
     setTagGroupChoices([]);
+    setTypeFilterState(undefined);
     setFamilyFilter("");
     setFieldChoiceState([]);
     setPages(1);
@@ -1968,14 +2114,17 @@ export function useTicketWorkspace(
       order: "Workflow",
     };
     const definitions = kept.tags ? tagVocabulary?.tags : undefined;
-    const savedStatus = statusCriteria(kept.status);
+    const groups = activeTagGroups(kept.tagGroups, tagVocabulary);
+    const savedStatus = statusCriteria(kept.status, readColumnSource);
+    const savedExact = Boolean(kept.status && !savedStatus.status);
     const narrowing: [keyof Filters, Partial<FindFilter>][] = [
       ["query", { query: kept.query, order: "Newest" }],
       ["plan", { plan: kept.plan || null }],
       ["status", savedStatus],
       ["availability", { availability: kept.availability || null }],
       ["tags", tagCriteria(kept.tags, [], definitions)],
-      ["tagGroups", tagCriteria("", kept.tagGroups, undefined)],
+      ["tagGroups", tagCriteria("", groups, undefined)],
+      ["typeFilter", kept.typeFilter ? { ticket_types: kept.typeFilter } : {}],
       ["family", { family: kept.family || null }],
       [
         "fieldChoices",
@@ -2002,38 +2151,51 @@ export function useTicketWorkspace(
           );
           return items.length > 0;
         };
-        const matchesPlan = kept.plan
-          ? matches({ plan: kept.plan })
-          : Promise.resolve(true);
-        const found = await Promise.all(
-          narrowed.map(async ([name, criteria]) => {
-            if (name === "plan") return (await matchesPlan) ? null : name;
-            if (name === "status" && savedStatus.project_statuses) {
-              const shownPlan = (await matchesPlan) ? kept.plan : "";
-              if (jumpToken.current !== token) return null;
-              const destination = statusLayoutFilter(shownPlan);
-              // Retry a transient layout failure before deciding whether the status applies.
-              const layout = await client
-                .boardStatusLayout(destination)
-                .catch(() =>
-                  jumpToken.current === token &&
-                  revisionNow.current === startedAtRevision
-                    ? client.boardStatusLayout(destination)
-                    : null,
-                )
-                .catch(() => null);
-              if (
-                jumpToken.current !== token ||
-                !layout?.columns.some(({ id }) => id === kept.status)
-              )
-                return null;
-            }
-            return (await matches(criteria)) ? null : name;
-          }),
-        );
+        const found = (
+          await Promise.all(
+            narrowed.map(async ([name, criteria]) => {
+              if (name === "status" && savedExact) return null;
+              return (await matches(criteria)) ? null : name;
+            }),
+          )
+        ).filter((name) => name !== null);
+        if (jumpToken.current !== token) return;
+        if (savedExact) {
+          const destination = {
+            ...statusLayoutFilter(found.includes("plan") ? "" : kept.plan),
+            ...(!found.includes("typeFilter") &&
+              kept.typeFilter && { ticket_types: kept.typeFilter }),
+            ...tagCriteria(
+              found.includes("tags") ? "" : kept.tags,
+              found.includes("tagGroups") ? [] : groups,
+              definitions,
+            ),
+          };
+          // Retry a transient layout failure before deciding whether the status applies.
+          const layout = await client
+            .boardStatusLayout(destination)
+            .catch(() =>
+              jumpToken.current === token &&
+              revisionNow.current === startedAtRevision
+                ? client.boardStatusLayout(destination)
+                : null,
+            )
+            .catch(() => null);
+          if (jumpToken.current === token && layout) {
+            const source = layoutBoardColumns(layout);
+            const chosen = columnById(source, kept.status);
+            const criteria = statusCriteria(kept.status, source);
+            if (
+              chosen.kind !== kept.status &&
+              criteria.project_statuses?.length &&
+              !(await matches(criteria))
+            )
+              found.push("status");
+          }
+        }
         if (jumpToken.current !== token) return;
         if (revisionNow.current === startedAtRevision) {
-          hiding = found.filter((name) => name !== null);
+          hiding = found;
           break;
         }
       }
@@ -2079,6 +2241,12 @@ export function useTicketWorkspace(
     columnSource,
     statusFilter,
     statusMissing,
+    tagGroupSelections: groupChoices,
+    types,
+    setTypeControlsOpen,
+    typeFilter,
+    typeFilterActive,
+    setTypeFilter,
     statusLayout: {
       ready: layoutReady,
       failure: layoutFailure,
@@ -2156,6 +2324,9 @@ export function useTicketWorkspace(
     counts,
     scopeTotal,
     total,
+    canGroupByType,
+    groupedByType,
+    setGrouping,
     grouped: !trash && !query,
     position,
     positionFor,

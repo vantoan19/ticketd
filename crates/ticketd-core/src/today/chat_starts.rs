@@ -250,12 +250,43 @@ impl Workspace {
         collaborator: Option<&str>,
         expected_status: Option<crate::Status>,
     ) -> Result<(), Error> {
+        self.check_ticket_start_with_visit(
+            ticket,
+            own_chat,
+            handoff_chat,
+            collaborator,
+            expected_status,
+            None,
+        )
+    }
+
+    /// A person may start configured work with open blockers, on the visit they saw.
+    pub fn check_ticket_start_with_visit(
+        &self,
+        ticket: &str,
+        own_chat: Option<&str>,
+        handoff_chat: Option<&str>,
+        collaborator: Option<&str>,
+        expected_status: Option<crate::Status>,
+        visit: Option<&str>,
+    ) -> Result<(), Error> {
+        if let Some(visit) = visit {
+            let reference: String = self.connection.query_row(
+                "SELECT reference FROM tickets WHERE id = ?1",
+                [ticket],
+                |row| row.get(0),
+            )?;
+            let current = self.show_ticket(&reference)?;
+            if crate::workflow_chat_task(&current).is_none_or(|(current, _)| current != visit) {
+                return Err(Error::TicketChanged(reference));
+            }
+        }
         let idle = super::choices::idle_ticket_sql("?2", "NULL", "?4");
         let sql = format!(
             "SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.id = ?1 AND t.trashed = 0
              AND (t.status = ?6 OR (?6 IS NULL AND t.status IN ('Todo', 'In progress') AND NOT {}))
-             AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
-                            WHERE d.dependent_id = t.id AND (?4 IS NULL OR b.trashed = 0) AND {})
+             AND (?7 OR NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
+                            WHERE d.dependent_id = t.id AND (?4 IS NULL OR b.trashed = 0) AND {}))
              AND {idle}
              AND NOT EXISTS(SELECT 1 FROM today_todos x
                             WHERE json_extract(x.payload, '$.target.kind') = 'ticket'
@@ -283,6 +314,7 @@ impl Workspace {
                 collaborator,
                 workspace_generation(&self.connection)?,
                 expected_status.map(|status| status.to_string()),
+                visit.is_some(),
             ],
             |row| row.get::<_, bool>(0),
         )? {

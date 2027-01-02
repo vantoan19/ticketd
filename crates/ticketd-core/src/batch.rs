@@ -548,7 +548,9 @@ impl Workspace {
                         ticket.availability = crate::readiness::judge(
                             ticket.status,
                             ticket.trashed,
-                            held,
+                            held || ticket.project_status.as_ref().is_some_and(|status| {
+                                status.id == crate::statuses::NEEDS_INFO_STATUS_ID
+                            }),
                             ticket.prerequisites.iter().map(|blocker| blocker.status),
                         )
                         .indicator();

@@ -58,6 +58,8 @@ pub enum TicketOrder {
     /// Workflow order of status (In progress, In review, Todo, Done, Canceled, Duplicate), then
     /// descending reference. A list grouped by status pages through this order.
     Workflow,
+    /// Ticket type in Settings order, then the chosen sort. Untyped tickets come last.
+    Type,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -67,6 +69,60 @@ pub struct TicketTagGroupFilter {
     pub group_id: String,
     pub tag_ids: Vec<String>,
     pub include_empty: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TicketTypeFilter {
+    pub ids: Vec<String>,
+    pub include_empty: bool,
+}
+
+pub(crate) fn active_type_ids(
+    connection: &Connection,
+    types: &TicketTypeFilter,
+) -> Result<Vec<String>, Error> {
+    if types.ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = serde_json::to_string(&types.ids)?;
+    let mut statement = connection.prepare_cached(
+        "SELECT id FROM ticket_types WHERE trashed = 0 AND id IN (SELECT value FROM json_each(?1))",
+    )?;
+    Ok(statement
+        .query_map([ids], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?)
+}
+
+pub(crate) fn push_type_condition(
+    sql: &mut String,
+    values: &mut Vec<Value>,
+    active: &[String],
+    include_empty: bool,
+) -> Result<(), Error> {
+    match (active, include_empty) {
+        ([], false) => {}
+        ([], true) => sql.push_str(" AND t.type_id IS NULL"),
+        ([only], false) => {
+            sql.push_str(" AND t.type_id = ?");
+            values.push(only.clone().into());
+        }
+        (_, include_empty) => {
+            sql.push_str(" AND (t.type_id IN (SELECT value FROM json_each(?))");
+            values.push(serde_json::to_string(active)?.into());
+            if include_empty {
+                sql.push_str(" OR t.type_id IS NULL");
+            }
+            sql.push(')');
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Serialize)]
+pub struct TicketTypeCount {
+    pub ticket_type: Option<crate::TicketTypeRef>,
+    pub count: u64,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -84,12 +140,19 @@ pub struct TicketFilter {
     /// Keep only tickets of the selected kind outside the Board's named status groups.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub board_unmapped_status: bool,
+    /// Intersect the view's status filter with a Board's ordinary kind lane.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub board_kind: Option<Status>,
     /// Project statuses by ID; a ticket passes with the kind above or one of these.
     pub project_statuses: Vec<String>,
     pub tags: Vec<String>,
     /// Individual tag identities remain valid across membership and appearance changes.
     pub tag_ids: Vec<String>,
     pub tag_groups: Vec<TicketTagGroupFilter>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ticket_types: Option<TicketTypeFilter>,
     pub availability: Option<Availability>,
     pub family: Option<String>,
     /// Only externally owned tickets of one provider, or only local ones.
@@ -112,10 +175,12 @@ impl Default for TicketFilter {
             plan: None,
             status: None,
             board_unmapped_status: false,
+            board_kind: None,
             project_statuses: vec![],
             tags: vec![],
             tag_ids: vec![],
             tag_groups: vec![],
+            ticket_types: None,
             availability: None,
             family: None,
             source: None,
@@ -174,6 +239,9 @@ pub struct TicketRow {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assigned_agent: Option<crate::AssignedAgent>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_type: Option<crate::TicketTypeRef>,
     /// The values of its fields, left out when it has none.
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -394,7 +462,7 @@ fn trigram_hits(phrase: &str, include_activities: bool) -> String {
 pub(crate) fn trashed_column(order: TicketOrder) -> &'static str {
     match order {
         TicketOrder::Newest => "+t.trashed",
-        TicketOrder::Workflow => "t.trashed",
+        TicketOrder::Workflow | TicketOrder::Type => "t.trashed",
     }
 }
 
@@ -405,10 +473,12 @@ fn has_non_status_filters(filter: &TicketFilter) -> bool {
         || filter.workspace_status_scope
         || filter.plan.is_some()
         || filter.board_unmapped_status
+        || filter.board_kind.is_some()
         || !filter.project_statuses.is_empty()
         || !filter.tags.is_empty()
         || !filter.tag_ids.is_empty()
         || !filter.tag_groups.is_empty()
+        || filter.ticket_types.is_some()
         || filter.availability.is_some()
         || filter.family.is_some()
         || filter.source.is_some()
@@ -424,7 +494,8 @@ fn is_updated_desc(filter: &TicketFilter) -> bool {
 }
 
 fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketOrder {
-    if !has_project_statuses
+    if filter.order != TicketOrder::Type
+        && !has_project_statuses
         && filter.status.is_some()
         && filter.project_statuses.is_empty()
         && ((filter.sort.is_none() && filter.fields.is_empty()) || is_updated_desc(filter))
@@ -436,7 +507,13 @@ fn effective_order(filter: &TicketFilter, has_project_statuses: bool) -> TicketO
 }
 
 fn trashed_column_for(filter: &TicketFilter, order: TicketOrder) -> &'static str {
-    if filter.plan.is_some() || (is_updated_desc(filter) && filter.project.is_none()) {
+    if filter.plan.is_some()
+        || (is_updated_desc(filter) && filter.project.is_none())
+        || filter
+            .ticket_types
+            .as_ref()
+            .is_some_and(|types| !types.include_empty && !types.ids.is_empty())
+    {
         "t.trashed"
     } else {
         trashed_column(order)
@@ -449,7 +526,7 @@ fn simple_order_clauses(
     sorted: &crate::field_views::Sorted,
 ) -> (String, String) {
     match order {
-        TicketOrder::Newest => (
+        TicketOrder::Newest | TicketOrder::Type => (
             format!(" ORDER BY {}", sorted.order),
             format!(" ORDER BY {}", rewrite_outer_order(&sorted.outer_order)),
         ),
@@ -466,39 +543,59 @@ fn simple_order_clauses(
     }
 }
 
+struct PageOrder {
+    workflow_layout: Option<crate::status_columns::BoardStatusLayout>,
+    has_types: bool,
+}
+
 /// Builds the `WITH page AS MATERIALIZED (...)` prefix and the outer `ORDER BY ...` suffix,
 /// appending any workflow-order bind parameters to `values` (before `LIMIT ? OFFSET ?`).
 fn page_cte_sql(
     connection: &Connection,
     filter: &TicketFilter,
     sorted: &crate::field_views::Sorted,
-    workflow_layout: Option<&crate::status_columns::BoardStatusLayout>,
+    groups: &PageOrder,
     conditions: &str,
     include_sort_value: bool,
     values: &mut Vec<Value>,
 ) -> Result<(String, String), Error> {
-    let order = effective_order(filter, workflow_layout.is_some());
+    let order = if filter.order == TicketOrder::Type && !groups.has_types {
+        TicketOrder::Newest
+    } else {
+        effective_order(filter, groups.workflow_layout.is_some())
+    };
     let trashed = trashed_column_for(filter, order);
-    if order == TicketOrder::Workflow
-        && let Some(layout) = workflow_layout
-    {
+    let grouped_order = match (order, groups.workflow_layout.as_ref()) {
+        (TicketOrder::Workflow, Some(layout)) => Some((
+            crate::status_columns::workflow_order_sql(
+                connection,
+                filter,
+                layout,
+                &sorted.order,
+                values,
+            )?,
+            "",
+        )),
+        (TicketOrder::Type, _) => Some((
+            format!(
+                " ORDER BY ty.id IS NULL, ty.position, ty.name COLLATE NOCASE, ty.id, {}",
+                sorted.order
+            ),
+            " LEFT JOIN ticket_types ty ON ty.id = t.type_id",
+        )),
+        _ => None,
+    };
+    if let Some((order_sql, join)) = grouped_order {
         let forward = if include_sort_value {
             sorted.value_keys
         } else {
             ""
         };
-        let order_sql = crate::status_columns::workflow_order_sql(
-            connection,
-            filter,
-            layout,
-            &sorted.order,
-            values,
-        )?;
         let cte = format!(
             "WITH page AS MATERIALIZED ( \
                  SELECT _rowid{forward}, ROW_NUMBER() OVER () AS _pos FROM ( \
                      SELECT t.rowid AS _rowid{} \
-                       FROM tickets t{} \
+                       FROM tickets t{}{join} \
                       WHERE {trashed} = 0{conditions}{order_sql} LIMIT ? OFFSET ? \
                  ) \
              )",
@@ -519,17 +616,27 @@ fn page_cte_sql(
     }
 }
 
-fn resolve_workflow_layout(
+fn resolve_page_order(
+    workspace: &Workspace,
     connection: &Connection,
     filter: &TicketFilter,
     presence: crate::hydrate::TablePresence,
-) -> Result<Option<crate::status_columns::BoardStatusLayout>, Error> {
-    if filter.order == TicketOrder::Workflow && presence.project_statuses {
-        let layout = crate::status_columns::board_layout(connection, filter)?;
-        Ok((!layout.columns.is_empty()).then_some(layout))
+) -> Result<PageOrder, Error> {
+    let workflow_layout = if filter.order == TicketOrder::Workflow && presence.project_statuses {
+        let layout = crate::status_columns::board_layout(
+            workspace,
+            connection,
+            filter,
+            presence.ticket_types,
+        )?;
+        (!layout.columns.is_empty()).then_some(layout)
     } else {
-        Ok(None)
-    }
+        None
+    };
+    Ok(PageOrder {
+        workflow_layout,
+        has_types: presence.ticket_types,
+    })
 }
 
 const SPARSE_STATUS_PROBE_LIMIT: i64 = 512;
@@ -682,6 +789,7 @@ struct FilterPresence {
     external_ownership: bool,
     dependencies: bool,
     ticket_tags: bool,
+    ticket_types: bool,
 }
 
 impl From<crate::hydrate::TablePresence> for FilterPresence {
@@ -691,6 +799,7 @@ impl From<crate::hydrate::TablePresence> for FilterPresence {
             external_ownership: presence.external_ownership,
             dependencies: presence.dependencies,
             ticket_tags: presence.ticket_tags,
+            ticket_types: presence.ticket_types,
         }
     }
 }
@@ -702,7 +811,8 @@ impl FilterPresence {
                 "SELECT EXISTS(SELECT 1 FROM activities),
                         EXISTS(SELECT 1 FROM external_ownership),
                         EXISTS(SELECT 1 FROM dependencies),
-                        EXISTS(SELECT 1 FROM ticket_tags)",
+                        EXISTS(SELECT 1 FROM ticket_tags),
+                        EXISTS(SELECT 1 FROM ticket_types WHERE trashed = 0)",
             )?
             .query_row([], |row| {
                 Ok(Self {
@@ -710,6 +820,7 @@ impl FilterPresence {
                     external_ownership: row.get(1)?,
                     dependencies: row.get(2)?,
                     ticket_tags: row.get(3)?,
+                    ticket_types: row.get(4)?,
                 })
             })?)
     }
@@ -769,8 +880,13 @@ fn metadata_columns_with(presence: crate::hydrate::TablePresence) -> String {
     } else {
         "NULL"
     };
+    let type_col = if presence.ticket_types {
+        "t.type_id"
+    } else {
+        "NULL"
+    };
     format!(
-        "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {status_col}",
+        "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, {status_col}, {type_col}",
         crate::readiness::indicator_sql_with(
             "t",
             presence.external_ownership,
@@ -779,9 +895,9 @@ fn metadata_columns_with(presence: crate::hydrate::TablePresence) -> String {
     )
 }
 
-fn ticket_metadata_raw_from_row(
-    row: &rusqlite::Row<'_>,
-) -> rusqlite::Result<(TicketMetadata, Option<String>)> {
+type MetadataRow = (TicketMetadata, Option<String>, Option<String>);
+
+fn ticket_metadata_raw_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MetadataRow> {
     let status: String = row.get(3)?;
     Ok((
         TicketMetadata {
@@ -805,6 +921,7 @@ fn ticket_metadata_raw_from_row(
             prerequisites: None,
         },
         row.get(9)?,
+        row.get(10)?,
     ))
 }
 
@@ -1047,19 +1164,39 @@ impl Workspace {
         }
         if filter.workspace_status_scope {
             sql.push_str(&crate::status_columns::workspace_scope_condition(
+                self,
                 &self.connection,
+                filter,
+                &mut values,
             )?);
         }
         if let Some(plan) = &filter.plan {
             sql.push_str(" AND t.plan_id = ?");
             values.push(plan.clone().into());
         }
+        if let Some(kind) = filter.board_kind {
+            sql.push_str(&crate::status_columns::board_kind_condition());
+            values.push(kind.to_string().into());
+        }
         if filter.status.is_some() || !filter.project_statuses.is_empty() {
-            let (any, more) = crate::status_columns::condition(&self.connection, filter)?;
+            let (any, more) = crate::status_columns::condition(self, &self.connection, filter)?;
             sql.push_str(&any);
             values.extend(more);
         }
-        let has_ticket_tags = presence.is_none_or(|p| p.ticket_tags);
+        if let Some(types) = &filter.ticket_types {
+            let active = active_type_ids(&self.connection, types)?;
+            push_type_condition(&mut sql, &mut values, &active, types.include_empty)?;
+        }
+        let aliases = if presence.is_none_or(|p| p.ticket_types)
+            && (!filter.tags.is_empty()
+                || !filter.tag_ids.is_empty()
+                || !filter.tag_groups.is_empty())
+        {
+            crate::workflows::tag_conversion::aliases(&self.connection)?
+        } else {
+            Default::default()
+        };
+        let has_ticket_tags = !aliases.is_empty() || presence.is_none_or(|p| p.ticket_tags);
         let mut required_tags: Vec<String> = Vec::new();
         let mut positive_groups: Vec<Vec<String>> = Vec::new();
         let mut tags_impossible = false;
@@ -1142,7 +1279,39 @@ impl Workspace {
                         excluded.push(tag_name);
                     }
                 }
-                if group.include_empty {
+                if wanted
+                    .iter()
+                    .chain(&excluded)
+                    .any(|name| aliases.contains_key(name))
+                {
+                    let wanted_types = wanted
+                        .iter()
+                        .filter_map(|name| aliases.get(name))
+                        .collect::<Vec<_>>();
+                    let all_types = wanted
+                        .iter()
+                        .chain(&excluded)
+                        .filter_map(|name| aliases.get(name))
+                        .collect::<Vec<_>>();
+                    sql.push_str(
+                        " AND (COALESCE(t.type_id IN (SELECT value FROM json_each(?)), 0)
+                        OR EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id
+                                   AND tt.tag_name IN (SELECT value FROM json_each(?)))",
+                    );
+                    values.push(serde_json::to_string(&wanted_types)?.into());
+                    values.push(serde_json::to_string(&wanted)?.into());
+                    if group.include_empty {
+                        let all_tags = wanted.iter().chain(&excluded).collect::<Vec<_>>();
+                        sql.push_str(
+                            " OR (NOT COALESCE(t.type_id IN (SELECT value FROM json_each(?)), 0)
+                            AND NOT EXISTS (SELECT 1 FROM ticket_tags tt WHERE tt.ticket_id = t.id
+                                            AND tt.tag_name IN (SELECT value FROM json_each(?))))",
+                        );
+                        values.push(serde_json::to_string(&all_types)?.into());
+                        values.push(serde_json::to_string(&all_tags)?.into());
+                    }
+                    sql.push(')');
+                } else if group.include_empty {
                     // Each ticket holds at most one tag per group, so matching `wanted` or empty
                     // is equivalent to holding none of the remaining tags in this group.
                     match excluded.as_slice() {
@@ -1169,6 +1338,15 @@ impl Workspace {
                 }
             }
         }
+        required_tags.retain(|name| {
+            if let Some(id) = aliases.get(name) {
+                sql.push_str(" AND t.type_id = ?");
+                values.push(id.clone().into());
+                false
+            } else {
+                true
+            }
+        });
         if tags_impossible {
             sql.push_str(" AND 0");
         } else if !required_tags.is_empty() || !positive_groups.is_empty() {
@@ -1349,8 +1527,8 @@ impl Workspace {
             "t.id, t.reference, t.title, t.status, t.body, t.project_id, t.plan_id, t.trashed, \
              {indicator}, t.number AS local_number, {meta_cols}"
         );
-        let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
-        let has_workflow_columns = workflow_layout.is_some();
+        let page_order = resolve_page_order(self, connection, filter, presence)?;
+        let has_workflow_columns = page_order.workflow_layout.is_some();
         let limit = i64::from(filter.limit.clamp(1, 100));
         let offset = i64::from(filter.offset);
         let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
@@ -1366,7 +1544,8 @@ impl Workspace {
             workflow_bucketed_inlined_sql(&outer_columns, &activity_join, &buckets)
         } else if let Some(status) = filter.status
             && !has_non_status_filters(filter)
-            && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+            && (filter.order == TicketOrder::Newest
+                || (filter.order == TicketOrder::Workflow && !has_workflow_columns))
         {
             let status_name = status.to_string();
             let probe = probe_status_count(connection, &status_name)?;
@@ -1387,7 +1566,7 @@ impl Workspace {
                 connection,
                 filter,
                 &sorted,
-                workflow_layout.as_ref(),
+                &page_order,
                 &conditions,
                 false,
                 &mut values,
@@ -1455,15 +1634,20 @@ impl Workspace {
         let offset = i64::from(filter.offset);
         read_scope::run(&self.connection, |connection| {
             let presence = crate::hydrate::TablePresence::probe(connection)?;
-            let workflow_layout = resolve_workflow_layout(connection, filter, presence)?;
-            let has_workflow_columns = workflow_layout.is_some();
+            let page_order = resolve_page_order(self, connection, filter, presence)?;
+            let has_workflow_columns = page_order.workflow_layout.is_some();
             let status_col = if presence.project_statuses {
                 "t.project_status_id"
             } else {
                 "NULL"
             };
+            let type_col = if presence.ticket_types {
+                "t.type_id"
+            } else {
+                "NULL"
+            };
             let base_columns = format!(
-                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}",
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}, {type_col}",
                 crate::readiness::indicator_sql_with(
                     "t",
                     presence.external_ownership,
@@ -1488,7 +1672,8 @@ impl Workspace {
                 workflow_bucketed_inlined_sql(&columns, "", &buckets)
             } else if let Some(status) = filter.status
                 && !has_non_status_filters(filter)
-                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+                && (filter.order == TicketOrder::Newest
+                    || (filter.order == TicketOrder::Workflow && !has_workflow_columns))
             {
                 let status_name = status.to_string();
                 let probe = probe_status_count(connection, &status_name)?;
@@ -1505,6 +1690,21 @@ impl Workspace {
                     fixed_status_inlined_sql(&columns, "", use_index),
                     vec![status_name.into(), fetch_limit.into(), offset.into()],
                 )
+            } else if (filter.order == TicketOrder::Newest
+                || (filter.order == TicketOrder::Type && !presence.ticket_types))
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+            {
+                // The number order already bounds this read. Joining and sorting a
+                // materialized page adds work without limiting any other reads.
+                (
+                    format!(
+                        "SELECT {base_columns}, NULL FROM tickets t \
+                         WHERE {} = 0 ORDER BY t.number DESC LIMIT ? OFFSET ?",
+                        trashed_column(TicketOrder::Newest),
+                    ),
+                    vec![fetch_limit.into(), offset.into()],
+                )
             } else {
                 let (conditions, mut values) =
                     self.filter_conditions_with(filter, Some(presence.into()), false)?;
@@ -1513,7 +1713,7 @@ impl Workspace {
                     connection,
                     filter,
                     &sorted,
-                    workflow_layout.as_ref(),
+                    &page_order,
                     &conditions,
                     true,
                     &mut values,
@@ -1554,6 +1754,7 @@ impl Workspace {
                             local_number: row.get(9)?,
                             project_status: None,
                             assigned_agent: row.get(11)?,
+                            ticket_type: None,
                             fields: Vec::new(),
                             tags: Vec::new(),
                             latest_update: None,
@@ -1564,9 +1765,10 @@ impl Workspace {
                             first_unresolved: None,
                             publication_pending: false,
                             cover_image: None,
-                            sort_value: row.get(12)?,
+                            sort_value: row.get(13)?,
                         },
                         row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<String>>(12)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1574,13 +1776,21 @@ impl Workspace {
             let next_offset =
                 (pairs.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
             let take = pairs.len().min(limit as usize);
+            let type_refs = crate::workflows::list_refs(
+                connection,
+                pairs
+                    .iter()
+                    .take(take)
+                    .filter_map(|(_, _, id)| id.as_deref()),
+            )?;
             let mut rows = Vec::with_capacity(take);
             let mut stored_status_ids = if presence.project_statuses {
                 Vec::with_capacity(take)
             } else {
                 Vec::new()
             };
-            for (row, stored_status_id) in pairs.into_iter().take(take) {
+            for (mut row, stored_status_id, type_id) in pairs.into_iter().take(take) {
+                row.ticket_type = type_id.and_then(|id| type_refs.get(&id).cloned());
                 rows.push(row);
                 if presence.project_statuses {
                     stored_status_ids.push(stored_status_id);
@@ -1590,9 +1800,18 @@ impl Workspace {
                 let keys: Vec<_> = rows
                     .iter()
                     .zip(&stored_status_ids)
-                    .map(|(row, stored)| (row.project_id.as_deref(), row.status, stored.as_deref()))
+                    .map(|(row, stored)| {
+                        (
+                            row.project_id.as_deref(),
+                            row.ticket_type
+                                .as_ref()
+                                .map(|ticket_type| ticket_type.id.as_str()),
+                            row.status,
+                            stored.as_deref(),
+                        )
+                    })
                     .collect();
-                let refs = crate::statuses::hydrate_refs(connection, &keys)?;
+                let refs = crate::statuses::hydrate_typed_refs(connection, &keys)?;
                 for (row, status_ref) in rows.iter_mut().zip(refs) {
                     row.project_status = status_ref;
                 }
@@ -1625,8 +1844,8 @@ impl Workspace {
     ) -> Result<TicketMetadataPage, Error> {
         read_scope::run(&self.connection, |tx| {
             let presence = crate::hydrate::TablePresence::probe(tx)?;
-            let workflow_layout = resolve_workflow_layout(tx, filter, presence)?;
-            let has_workflow_columns = workflow_layout.is_some();
+            let page_order = resolve_page_order(self, tx, filter, presence)?;
+            let has_workflow_columns = page_order.workflow_layout.is_some();
             let columns = metadata_columns_with(presence);
             let limit = i64::from(filter.limit.clamp(1, 100));
             let offset = i64::from(filter.offset);
@@ -1648,7 +1867,8 @@ impl Workspace {
             } else if selection.is_none()
                 && let Some(status) = filter.status
                 && !has_non_status_filters(filter)
-                && (filter.order == TicketOrder::Newest || !has_workflow_columns)
+                && (filter.order == TicketOrder::Newest
+                    || (filter.order == TicketOrder::Workflow && !has_workflow_columns))
             {
                 let status_name = status.to_string();
                 let probe = probe_status_count(tx, &status_name)?;
@@ -1687,7 +1907,7 @@ impl Workspace {
                     tx,
                     filter,
                     &sorted,
-                    workflow_layout.as_ref(),
+                    &page_order,
                     &conditions,
                     false,
                     &mut values,
@@ -1714,21 +1934,26 @@ impl Workspace {
             } else {
                 Vec::new()
             };
-            for (item, stored_status_id) in pairs {
+            for (item, stored_status_id, type_id) in pairs {
                 items.push(item);
                 if presence.project_statuses {
-                    stored_status_ids.push(stored_status_id);
+                    stored_status_ids.push((stored_status_id, type_id));
                 }
             }
             if !items.is_empty() && presence.project_statuses {
                 let keys: Vec<_> = items
                     .iter()
                     .zip(&stored_status_ids)
-                    .map(|(item, stored)| {
-                        (item.project_id.as_deref(), item.status, stored.as_deref())
+                    .map(|(item, (stored, type_id))| {
+                        (
+                            item.project_id.as_deref(),
+                            type_id.as_deref(),
+                            item.status,
+                            stored.as_deref(),
+                        )
                     })
                     .collect();
-                let refs = crate::statuses::hydrate_refs(tx, &keys)?;
+                let refs = crate::statuses::hydrate_typed_refs(tx, &keys)?;
                 for (item, status_ref) in items.iter_mut().zip(refs) {
                     item.project_status = status_ref;
                 }
@@ -1800,6 +2025,32 @@ impl Workspace {
                 counts.add(status.parse()?, count);
             }
             Ok(counts)
+        })
+    }
+
+    /// Counts over the same filter as the rows, in their group order.
+    pub fn count_ticket_types(&self, filter: &TicketFilter) -> Result<Vec<TicketTypeCount>, Error> {
+        read_scope::run(&self.connection, |connection| {
+            let (conditions, values) = self.filter_conditions(filter)?;
+            let mut statement = connection.prepare_cached(&format!(
+                "WITH grouped AS (
+                    SELECT t.type_id, COUNT(*) AS count FROM tickets t
+                     WHERE t.trashed = 0{conditions} GROUP BY t.type_id
+                )
+                SELECT CASE WHEN ty.id IS NOT NULL THEN
+                    json_object('id', ty.id, 'name', ty.name, 'icon', ty.icon, 'color', ty.color)
+                END, grouped.count FROM grouped
+                LEFT JOIN ticket_types ty ON ty.id = grouped.type_id
+                ORDER BY ty.id IS NULL, ty.position, ty.name COLLATE NOCASE, ty.id"
+            ))?;
+            Ok(statement
+                .query_map(params_from_iter(values), |row| {
+                    Ok(TicketTypeCount {
+                        ticket_type: row.get(0)?,
+                        count: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?)
         })
     }
 
@@ -1902,9 +2153,55 @@ impl Workspace {
 }
 
 #[cfg(test)]
+#[path = "search_typed_board_tests.rs"]
+mod typed_board_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::document_links::query_plan_tests::inspect_query_plans;
+
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    pub(super) fn instructions<T>(workspace: &Workspace, query: impl FnOnce() -> T) -> (T, usize) {
+        let instructions = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&instructions);
+        workspace.connection.progress_handler(
+            1,
+            Some(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                false
+            }),
+        );
+        let result = query();
+        workspace
+            .connection
+            .progress_handler(0, None::<fn() -> bool>);
+        (result, instructions.load(Ordering::Relaxed))
+    }
+
+    #[test]
+    fn a_workspace_with_no_types_uses_the_same_page_queries_for_type_grouping() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
+        workspace.create_ticket("No type yet").unwrap();
+        let base = TicketFilter::default();
+        let grouped = TicketFilter {
+            order: TicketOrder::Type,
+            ..base.clone()
+        };
+        let (rows, existing_queries) =
+            inspect_query_plans(&workspace, |workspace| workspace.find_ticket_rows(&base)).unwrap();
+        let (grouped_rows, grouped_queries) =
+            inspect_query_plans(&workspace, |workspace| workspace.find_ticket_rows(&grouped))
+                .unwrap();
+
+        assert_eq!(rows[0].reference, grouped_rows[0].reference);
+        assert_eq!(existing_queries, grouped_queries);
+    }
 
     #[test]
     fn workspace_workflow_counts_use_the_kind_index_when_every_project_follows_it() {
@@ -1913,9 +2210,17 @@ mod tests {
         let project = workspace
             .create_project("Press kit", dir.path().to_str().unwrap())
             .unwrap();
-        workspace.create_ticket("A Workspace ticket").unwrap();
-        workspace
+        let workspace_ticket = workspace.create_ticket("A Workspace ticket").unwrap();
+        let project_ticket = workspace
             .create_ticket_in_project("A Project ticket", Some(&project.id))
+            .unwrap();
+        let waiting = crate::statuses::NEEDS_INFO_STATUS_ID;
+        workspace
+            .connection
+            .execute(
+                "UPDATE tickets SET project_status_id = ?1 WHERE id = ?2",
+                (waiting, &project_ticket.id),
+            )
             .unwrap();
         let filter = TicketFilter {
             workspace_status_scope: true,
@@ -1924,13 +2229,59 @@ mod tests {
 
         let (summary, trace) =
             inspect_query_plans(&workspace, |w| w.count_board_with_layout(&filter)).unwrap();
-        assert_eq!(summary.counts.total(), 2);
+        assert_eq!(summary.counts.todo, 2);
+        assert_eq!(summary.unmapped_statuses.todo, 1);
+        assert_eq!(summary.project_statuses, [(waiting.to_owned(), 1)].into());
         trace.assert_matching_statements(
             "Workspace workflow counts",
             |sql| sql.contains("GROUP BY t.status"),
-            &["COVERING INDEX tickets_trashed_status"],
-            &["CORRELATED SCALAR SUBQUERY"],
+            &[
+                "COVERING INDEX tickets_trashed_status",
+                "tickets_waiting_for_answer",
+            ],
+            &["CORRELATED SCALAR SUBQUERY", "USE TEMP B-TREE"],
             &[],
+        );
+
+        let filtered = workspace
+            .count_board_with_layout(&TicketFilter {
+                query: "Workspace".into(),
+                ..filter.clone()
+            })
+            .unwrap();
+        assert_eq!(filtered.counts.todo, 1);
+        assert_eq!(filtered.unmapped_statuses.todo, 1);
+        assert!(filtered.project_statuses.is_empty());
+
+        let namesake = workspace
+            .add_workspace_status(
+                "Needs info",
+                Status::Todo,
+                crate::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == "Needs info")
+            .unwrap()
+            .id
+            .unwrap();
+        workspace
+            .change_ticket(
+                &workspace_ticket.reference,
+                crate::TicketPatch {
+                    project_status: Some(namesake.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let summary = workspace.count_board_with_layout(&filter).unwrap();
+        assert_eq!(summary.counts.todo, 2);
+        assert_eq!(summary.unmapped_statuses.todo, 0);
+        assert_eq!(
+            summary.project_statuses,
+            [(waiting.to_owned(), 1), (namesake.clone(), 1)].into()
         );
 
         workspace
@@ -1942,55 +2293,80 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(
-            workspace
-                .count_board_with_layout(&filter)
-                .unwrap()
-                .counts
-                .total(),
-            1
-        );
+        let summary = workspace.count_board_with_layout(&filter).unwrap();
+        assert_eq!(summary.counts.todo, 1);
+        assert_eq!(summary.unmapped_statuses.todo, 0);
+        assert_eq!(summary.project_statuses, [(namesake, 1)].into());
     }
 
     #[test]
     fn ordinary_ticket_pages_use_less_database_work_without_statuses_or_fields() {
-        use std::sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        };
-
         let dir = tempfile::tempdir().unwrap();
         let mut workspace = Workspace::open(dir.path().join("rows.sqlite3")).unwrap();
         for index in 0..50 {
             workspace.create_ticket(&format!("Ticket {index}")).unwrap();
         }
-
-        let instructions = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&instructions);
-        workspace.connection.progress_handler(
-            100,
-            Some(move || {
-                counter.fetch_add(100, Ordering::Relaxed);
-                false
-            }),
-        );
-        let page = workspace
-            .find_ticket_row_page(&TicketFilter::default())
-            .unwrap();
-        workspace
-            .connection
-            .progress_handler(0, None::<fn() -> bool>);
-
-        assert_eq!(page.rows.len(), 50);
+        let everyday = workspace.workflow_setup().unwrap().workflows.remove(0).id;
+        let rename = crate::SetupRequest {
+            changes: vec![crate::SetupChange::SaveWorkflow {
+                id: Some(everyday),
+                from: None,
+                name: Some("Office".into()),
+                about: None,
+            }],
+            basis: None,
+            moves: Default::default(),
+        };
+        let measurements = |workspace: &Workspace| {
+            let (page, page_cost) = instructions(workspace, || {
+                workspace
+                    .find_ticket_row_page(&TicketFilter::default())
+                    .unwrap()
+            });
+            let (setup, setup_cost) =
+                instructions(workspace, || workspace.workflow_setup().unwrap());
+            let (preview, preview_cost) =
+                instructions(workspace, || workspace.preview_setup(&rename).unwrap());
+            assert_eq!(setup.workflows.len(), 1);
+            assert_eq!(preview.affected_tickets, 0);
+            assert_eq!(page.rows.len(), 50);
+            assert!(
+                page.rows
+                    .iter()
+                    .all(|row| row.project_status.is_none() && row.fields.is_empty())
+            );
+            (page_cost, setup_cost, preview_cost)
+        };
+        let (small_page, small_setup, small_preview) = measurements(&workspace);
+        workspace.connection.execute_batch(
+            "WITH RECURSIVE series(n) AS (VALUES (51) UNION ALL SELECT n + 1 FROM series WHERE n < 10000)
+             INSERT INTO tickets (id, reference, title, status)
+             SELECT printf('perf-fixture-%05d', n), printf('T-VP%d', n), 'Scale fixture', 'Todo'
+             FROM series",
+        ).unwrap();
+        let (page, setup, preview) = measurements(&workspace);
+        let (_, trace) = inspect_query_plans(&workspace, |workspace| {
+            workspace.find_ticket_row_page(&TicketFilter::default())
+        })
+        .unwrap();
+        trace.assert_sql_absent("FROM workflows");
+        trace.assert_sql_absent("JOIN workflows");
+        trace.assert_sql_absent("workflow_steps");
+        let (_, rename_trace) =
+            inspect_query_plans(&workspace, |workspace| workspace.preview_setup(&rename)).unwrap();
+        rename_trace.assert_sql_absent("FROM tickets");
+        rename_trace.assert_sql_absent("JOIN tickets");
         assert!(
-            page.rows
-                .iter()
-                .all(|row| row.project_status.is_none() && row.fields.is_empty())
+            page < 9_000 && page <= small_page + small_page / 10,
+            "a 50-row page used {small_page} SQLite instructions at 50 tickets and {page} at 10,000"
         );
-        let instructions = instructions.load(Ordering::Relaxed);
-        assert!(
-            instructions < 9_000,
-            "empty status and field projections brought the page to {instructions} SQLite instructions"
+        assert_eq!(
+            setup, small_setup,
+            "setup definitions must not scale with tickets"
+        );
+        assert_eq!(
+            preview, small_preview,
+            "a rename preview must not scale with tickets"
         );
     }
 

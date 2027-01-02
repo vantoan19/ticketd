@@ -228,13 +228,13 @@ it("opens a saved Document in modal Capture, autosaves edits, and closes on Esca
       <button>Open guide</button>
       <DocumentEditor
         initial={initial}
-        modalCapture={{ title: "Workflow guide", icon: BookOpen }}
+        modalCapture={{ title: "Agent guide", icon: BookOpen }}
         onClose={close}
       />
     </>,
   );
 
-  const dialog = screen.getByRole("dialog", { name: "Workflow guide" });
+  const dialog = screen.getByRole("dialog", { name: "Agent guide" });
   expect(screen.queryByRole("button", { name: "Open guide" })).toBeNull();
   const title = screen.getByRole("textbox", { name: "Title" });
   const body = screen.getByRole("textbox", { name: "Your thought" });

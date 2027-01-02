@@ -231,3 +231,37 @@ it("a group clear choice stays searchable alongside creating a tag with that nam
   expect(onToggle).toHaveBeenCalledWith("no phase", true);
   expect(onGroupChange).not.toHaveBeenCalled();
 });
+
+it.each(["documents", "files"] as const)(
+  "a ticket conversion leaves the tag selectable for %s",
+  async (collection) => {
+    vi.mocked(invoke).mockResolvedValue({
+      groups: [{ id: "legacy-group", name: "Type", scope: ["tickets"] }],
+      tags: [
+        {
+          id: "bug-tag",
+          name: "bug",
+          group_id: "legacy-group",
+          converted_to_type: true,
+        },
+      ],
+      read_only: false,
+    });
+    const onToggle = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SavedItemTagPicker
+        collection={collection}
+        names={[]}
+        onToggle={onToggle}
+        onGroupChange={vi.fn()}
+      >
+        <Button>Add tag</Button>
+      </SavedItemTagPicker>,
+      { wrapper: TestReads },
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add tag" }));
+    await user.click(await screen.findByRole("option", { name: "bug" }));
+    expect(onToggle).toHaveBeenCalledWith("bug", true);
+  },
+);

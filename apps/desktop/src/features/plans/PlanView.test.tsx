@@ -283,6 +283,7 @@ beforeEach(() => {
       case "list_projects":
         return [];
       case "attachment_workspace_id":
+      case "board_status_layout":
       case "plan_flow":
       case "plan_record":
       case "plan_record_feed":

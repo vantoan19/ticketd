@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import type { ProjectStatusColumn } from "@/lib/api/client";
 import { invoke } from "@tauri-apps/api/core";
 import { beaconWireSource, githubWireSource } from "@/test/source-fixtures";
@@ -50,10 +51,12 @@ let saved: AutomationDefinition | undefined;
 const open = async (
   patch: Partial<Automation> = {},
   workspaceStatuses?: ProjectStatusColumn[],
+  workflow?: WorkflowSetup,
 ) => {
   saved = undefined;
   render(
     <EditorUnderTest
+      workflow={workflow}
       automation={{
         id: "automation-1",
         name: "Triage",
@@ -713,4 +716,83 @@ test("a dormant private status keeps its Automation label and stays out of choic
   ).toBeNull();
   expect(within(list).getByRole("option", { name: "In review" })).toBeTruthy();
   expect(saved).toBeUndefined();
+});
+
+test("type trigger and condition save the live type ID and show its name on the card", async () => {
+  const steps = await open({}, undefined, {
+    follows: [],
+    workflows: [],
+    ticket_types: [
+      {
+        id: "fix",
+        name: "Bug",
+        color: "red",
+        icon: "Bug",
+        about: "",
+        description: "",
+        instructions: "",
+        agent_id: null,
+        workflow_id: null,
+      },
+    ],
+  });
+  const panel = await start(
+    steps,
+    "Ticket type changed",
+    "When the ticket type changes",
+  );
+  expect(saved?.trigger).toEqual({ kind: "ticket_type_changed", to: null });
+  await choose(
+    within(panel).getByRole("button", { name: "To: Choose a ticket type" }),
+    "Bug",
+  );
+  await choose(
+    within(panel).getByRole("button", { name: "Add condition" }),
+    "Ticket type",
+  );
+  await choose(
+    within(panel).getByRole("button", { name: "Ticket type is" }),
+    "Bug",
+  );
+  expect(saved?.trigger).toEqual({ kind: "ticket_type_changed", to: "fix" });
+  expect(saved?.conditions).toEqual([{ kind: "ticket_type", any_of: ["fix"] }]);
+  expect(within(steps).getByText("Only tickets of type Bug")).toBeTruthy();
+});
+
+test("an Automation card names the deleted status it referenced", async () => {
+  const steps = await open({
+    trigger: {
+      kind: "status_changed",
+      to: "In review",
+      from: null,
+      to_project_status: "ready",
+    },
+    deleted_statuses: { ready: "Ready to try" },
+    steps: [
+      {
+        id: "move",
+        kind: "change_ticket",
+        change: {
+          action: "set_status",
+          status: "In review",
+          project_status: "ready",
+        },
+      },
+      {
+        id: "check",
+        kind: "if",
+        checks: [
+          {
+            kind: "status",
+            status: "In review",
+            project_status: "ready",
+            is: true,
+          },
+        ],
+        yes: [],
+        no: [],
+      },
+    ],
+  });
+  expect(within(steps).getAllByText("Ready to try, deleted")).toHaveLength(3);
 });

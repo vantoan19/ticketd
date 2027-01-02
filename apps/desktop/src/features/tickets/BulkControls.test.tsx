@@ -12,9 +12,19 @@ import { MotionProvider } from "@/components/ui/motion";
 import type { Ticket } from "@/lib/api/client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { BulkControls } from "./BulkControls";
-import type { BulkEdit } from "./useBulkEdit";
+import { useBulkEdit, type BulkEdit } from "./useBulkEdit";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
+import { ticketTypesClient } from "@/lib/api/ticket-types";
 
-afterEach(cleanup);
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  invoke.mockReset();
+});
 
 function makeBulk(overrides: Partial<BulkEdit> = {}): BulkEdit {
   return {
@@ -22,6 +32,7 @@ function makeBulk(overrides: Partial<BulkEdit> = {}): BulkEdit {
     pending: false,
     failure: null,
     notice: "",
+    noticeUndo: undefined,
     bindView: vi.fn(),
     isCurrentView: () => true,
     retry: vi.fn(),
@@ -32,6 +43,7 @@ function makeBulk(overrides: Partial<BulkEdit> = {}): BulkEdit {
     toggle: vi.fn(),
     applyStatus: vi.fn(),
     applyOrganization: vi.fn(),
+    applyType: vi.fn(),
     ...overrides,
   };
 }
@@ -103,6 +115,94 @@ const visibleTicket: Ticket = {
   children: [],
   prerequisites: [],
 };
+
+test("setting the type of 30 selected tickets sends one write and offers one Undo", async () => {
+  const bug = { id: "bug", name: "Bug", icon: "bug", color: "red" } as const;
+  const selection = Array.from({ length: 30 }, (_, i) => `T-KQ${i + 1}`);
+  const original = selection.map((reference, i) => ({
+    ...visibleTicket,
+    reference,
+    id: String(i + 1),
+  }));
+  const changed = original.map((ticket) => ({ ...ticket, ticket_type: bug }));
+  invoke.mockImplementation(async (command) =>
+    command === "workflow_setup"
+      ? {
+          ticket_types: [
+            {
+              ...bug,
+              about: "",
+              description: "",
+              agent_id: null,
+              instructions: "",
+            },
+          ],
+        }
+      : [],
+  );
+  const change = vi.spyOn(ticketTypesClient, "moveTickets").mockResolvedValue({
+    kind: "applied",
+    change: "type-change",
+    tickets: changed,
+  });
+  const undo = vi
+    .spyOn(ticketTypesClient, "undoChangeTickets")
+    .mockResolvedValue({
+      tickets: original,
+      skipped_tickets: [],
+    });
+  const report = vi.fn(async () => {});
+  function Harness() {
+    const bulk = useBulkEdit(report);
+    return (
+      <>
+        <button type="button" onClick={() => bulk.selectAll(selection)}>
+          Select tickets
+        </button>
+        <BulkControls
+          bulk={bulk}
+          visible={original.slice(0, 3)}
+          total={30}
+          matchingReferences={async () => selection}
+          projects={[]}
+          plans={[]}
+        />
+      </>
+    );
+  }
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <MotionProvider>
+          <TicketMoveProvider>
+            <Harness />
+          </TicketMoveProvider>
+        </MotionProvider>
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Select tickets" }));
+  fireEvent.keyDown(
+    await screen.findByRole("button", { name: "Type of selected tickets" }),
+    {
+      key: "Enter",
+    },
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Bug" }));
+  const undoButton = await screen.findByRole("button", { name: "Undo" });
+  expect(change).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+    tickets: selection,
+    to: { kind: "type", id: bug.id },
+  });
+  expect(report).toHaveBeenCalledWith(changed);
+  fireEvent.click(undoButton);
+  await act(async () => {});
+  expect(undo).toHaveBeenCalledExactlyOnceWith(
+    expect.any(String),
+    "type-change",
+  );
+  expect(report).toHaveBeenLastCalledWith(original);
+});
 
 test("Select all matching ignores a late answer after the selection guard expires", async () => {
   let resolveMatching: (refs: string[]) => void = () => {};

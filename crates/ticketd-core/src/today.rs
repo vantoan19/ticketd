@@ -1341,7 +1341,7 @@ impl Workspace {
              SELECT t.reference FROM busy JOIN tickets t ON t.id = busy.id
              WHERE t.trashed = 0 AND t.status IN ('Todo', 'In progress')
              UNION
-             SELECT t.reference FROM automation_runs r JOIN tickets t ON t.id = r.ticket_id
+             SELECT t.reference FROM automation_runs r CROSS JOIN tickets t ON t.id = r.ticket_id
              WHERE t.trashed = 0 AND r.status IN ('queued', 'running')",
         )?;
         let device = crate::chats::journal::workspace_generation(&self.connection)?;
@@ -1531,11 +1531,13 @@ impl Workspace {
                                 id,
                                 created_at: due_at.clone(),
                                 actor: None,
+                                agent_id: None,
                                 device_label: None,
                                 checkout_label: None,
                                 channel: None,
                                 source_label: None,
                                 work_action: None,
+                                outcome: None,
                             },
                             added_day: None,
                             seen_completion: None,

@@ -1,3 +1,6 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
+import { TicketTypeDisclosure } from "@/features/ticket-types/TicketTypeDisclosure";
+import { useTicketTypeDescriptions } from "@/features/ticket-types/use-ticket-type-descriptions";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
 import { SourceIcon } from "@/features/settings/sources/SourceIcon";
 import { useNowSelector } from "@/lib/use-now";
@@ -64,7 +67,7 @@ import {
 } from "./open-ticket/use-ticket-record";
 import { useStickyRows } from "./use-sticky-rows";
 import { revealAfterLayout } from "./reveal-after-layout";
-import { groupTickets } from "./ticket-groups";
+import { groupTickets, groupTicketsByType } from "./ticket-groups";
 import type { BoardColumnSource } from "./board-columns";
 import { statusWord } from "@/lib/statuses";
 import {
@@ -323,6 +326,8 @@ type TicketListRowProps = {
   selectable: boolean;
   selectionDisabled: boolean;
   grouped: boolean;
+  typeInHeader: boolean;
+  typeDescription: string | undefined;
   headerSaysWord: boolean;
   unreadUpdate: boolean;
   scope: RowScope;
@@ -438,6 +443,8 @@ const TicketListRow = memo(function TicketListRow({
   selectable,
   selectionDisabled,
   grouped,
+  typeInHeader,
+  typeDescription,
   headerSaysWord,
   unreadUpdate,
   scope,
@@ -475,6 +482,13 @@ const TicketListRow = memo(function TicketListRow({
     if (present) focus.focus(ticket.id);
   };
   const primaryTag = tags?.primary;
+  const compactType = typeInHeader ? undefined : ticket.ticket_type;
+  // A legacy primary tag also uses the status lane. With a ticket type there,
+  // let the tag join the other tags.
+  const laneTags =
+    !navigator && compactType && primaryTag?.icon
+      ? [primaryTag, ...(tags?.lane ?? [])]
+      : tags?.lane;
   const hasAgentSignal = agents.length > 0;
   const warningId = `ticket-work-warning-${ticket.id}`;
   const descriptionId = `ticket-pr-attention-${ticket.id}`;
@@ -621,6 +635,16 @@ const TicketListRow = memo(function TicketListRow({
             )}
           </button>
         </RowMenu>
+        {compactType && (
+          <span className="ticket-list-type">
+            <TicketTypeDisclosure
+              type={compactType}
+              description={typeDescription}
+              glyphSize={15}
+              keyboard={keyboard}
+            />
+          </span>
+        )}
         {navigator && (
           <RowDetails
             {...details}
@@ -646,7 +670,7 @@ const TicketListRow = memo(function TicketListRow({
             )}
           </span>
         )}
-        {!navigator && primaryTag?.icon && (
+        {!navigator && !compactType && primaryTag?.icon && (
           <span className="ticket-list-primary-icon ticket-primary-icon">
             <Reference aria-hidden data-tag-reference="" />
             <TicketTagPill
@@ -657,9 +681,9 @@ const TicketListRow = memo(function TicketListRow({
             />
           </span>
         )}
-        {!navigator && !!tags?.lane.length && (
+        {!navigator && !!laneTags?.length && (
           <span className="ticket-row-tags-lane">
-            <RowTags tags={tags.lane} ledger keyboard={keyboard} />
+            <RowTags tags={laneTags} ledger keyboard={keyboard} />
           </span>
         )}
         {rowAction && <span className="ticket-row-action">{action}</span>}
@@ -688,6 +712,7 @@ export function TicketList({
   hideSharedContext = false,
   rowAction,
   grouping,
+  typeGrouping,
   singleStatus = false,
   trashView = false,
   simple = true,
@@ -748,6 +773,10 @@ export function TicketList({
    * Group the rows by status, with the counts of the whole result and an Add
    * action per group. Without it the list is flat and each row names its status.
    */
+  typeGrouping?: {
+    counts: NonNullable<StatusCounts["ticket_types"]>;
+    onAdd?: (type: string | null, trigger: HTMLButtonElement) => void;
+  };
   grouping?: {
     counts: StatusCounts;
     /** One Project's statuses, when the list is of that Project. */
@@ -756,6 +785,8 @@ export function TicketList({
     done?: { open: boolean; onOpenChange: (open: boolean) => void };
     /** Omit to hide the per-group Add action (a read-only scope). */
     onAdd?: (status: string, trigger: HTMLButtonElement) => void;
+    /** A new ticket could not start at these steps; Duplicate still acts. */
+    noNewTickets?: boolean;
   };
   /**
    * The view lists one status (Ready, In progress, or a status filter): no
@@ -817,6 +848,9 @@ export function TicketList({
     known,
     bulkSelection,
     scopeKey,
+  );
+  const typeDescriptions = useTicketTypeDescriptions(
+    visible && sticky.tickets.some(({ ticket_type }) => !!ticket_type),
   );
   const pullRequestAttention = usePullRequestAttention(sticky.tickets);
   // A held row shows the newest copy known of its Ticket. Only the open
@@ -880,29 +914,42 @@ export function TicketList({
   // Groups and rows share one list so a row that changes group keeps its
   // element and the list keeps its scroll position.
   const groupingCounts = grouping?.counts;
+  const typeCounts = typeGrouping?.counts;
   const groupingSource = grouping?.source;
   const groupingDoneOpen = grouping?.done?.open;
   const entries = useMemo<
     (
-      | { header: ReturnType<typeof groupTickets>[number] }
+      | {
+          header: ReturnType<
+            typeof groupTickets | typeof groupTicketsByType
+          >[number];
+        }
       | { ticket: BrowseTicket }
     )[]
   >(
     () =>
-      groupingCounts && !singleStatus
-        ? groupTickets(
-            sticky.tickets,
-            groupingCounts,
-            sticky.placed,
-            groupingSource,
-          ).flatMap((group) => [
-            { header: group },
-            ...(group.kind === "Done" && groupingDoneOpen === false
-              ? []
-              : group.tickets.map((ticket) => ({ ticket }))),
-          ])
-        : sticky.tickets.map((ticket) => ({ ticket })),
+      typeCounts
+        ? groupTicketsByType(sticky.tickets, typeCounts, sticky.placed).flatMap(
+            (group) => [
+              { header: group },
+              ...group.tickets.map((ticket) => ({ ticket })),
+            ],
+          )
+        : groupingCounts && !singleStatus
+          ? groupTickets(
+              sticky.tickets,
+              groupingCounts,
+              sticky.placed,
+              groupingSource,
+            ).flatMap((group) => [
+              { header: group },
+              ...(group.kind === "Done" && groupingDoneOpen === false
+                ? []
+                : group.tickets.map((ticket) => ({ ticket }))),
+            ])
+          : sticky.tickets.map((ticket) => ({ ticket })),
     [
+      typeCounts,
       groupingCounts,
       groupingSource,
       groupingDoneOpen,
@@ -1124,7 +1171,9 @@ export function TicketList({
       {/* Once the last rows are leaving, the list's own padding closes with them. */}
       <ul
         className="ticket-rows"
-        data-grouped={Boolean(grouping && !singleStatus) || undefined}
+        data-grouped={
+          Boolean(typeGrouping || (grouping && !singleStatus)) || undefined
+        }
         data-empty={entries.length === 0 || undefined}
         data-primary-artwork={primaryHasIcons || undefined}
         data-trash={trashView || undefined}
@@ -1164,6 +1213,8 @@ export function TicketList({
                 count,
                 tickets: shown,
               } = entry.header;
+              const groupType =
+                "type" in entry.header ? entry.header.type : undefined;
               const done = kind === "Done" ? grouping?.done : undefined;
               const fallback = grouping?.source?.columns.some(
                 (column) => column.id === status && column.unmapped,
@@ -1206,7 +1257,17 @@ export function TicketList({
                       </h2>
                     ) : (
                       <>
-                        <StatusIcon status={kind} color={color} decorative />
+                        {kind ? (
+                          <StatusIcon status={kind} color={color} decorative />
+                        ) : groupType ? (
+                          <TicketTypeDisclosure
+                            type={groupType}
+                            description={typeDescriptions.get(groupType.id)}
+                            glyphSize={15}
+                          />
+                        ) : (
+                          <DesktopIcon name="CircleDashed" size={14} />
+                        )}
                         <h2>{name}</h2>
                         {/* Always the group's total, never the part shown (list R-09). */}
                         {/* The noun sits outside Count so the number alone crossfades. */}
@@ -1222,25 +1283,50 @@ export function TicketList({
                         <CrossfadeText>{`· ${ready} ready`}</CrossfadeText>
                       </span>
                     )}
-                    {grouping?.onAdd && !fallback && (
-                      // Revealed on header hover or focus; it stays in the tab order.
+                    {typeGrouping?.onAdd && groupType !== undefined && (
                       <span className="ticket-group-add">
                         <IconButton
-                          // The Duplicate group's action names what it opens (R-03).
                           label={
-                            status === "Duplicate"
-                              ? "Mark a ticket as duplicate…"
-                              : `Add ${name} ticket`
+                            groupType
+                              ? `Add ${name} ticket`
+                              : "Add ticket without a type"
                           }
                           data-project-add=""
                           onClick={(event) =>
-                            grouping.onAdd?.(status, event.currentTarget)
+                            typeGrouping.onAdd?.(
+                              groupType?.id ?? null,
+                              event.currentTarget,
+                            )
                           }
                         >
                           <DesktopIcon name="Plus" />
                         </IconButton>
                       </span>
                     )}
+                    {grouping?.onAdd &&
+                      !fallback &&
+                      (!grouping.noNewTickets || status === "Duplicate") &&
+                      !grouping.source?.columns.some(
+                        (column) => column.id === status && column.waiting,
+                      ) && (
+                        // Revealed on header hover or focus; it stays in the tab order.
+                        <span className="ticket-group-add">
+                          <IconButton
+                            // The Duplicate group's action names what it opens (R-03).
+                            label={
+                              status === "Duplicate"
+                                ? "Mark a ticket as duplicate…"
+                                : `Add ${name} ticket`
+                            }
+                            data-project-add=""
+                            onClick={(event) =>
+                              grouping.onAdd?.(status, event.currentTarget)
+                            }
+                          >
+                            <DesktopIcon name="Plus" />
+                          </IconButton>
+                        </span>
+                      )}
                   </m.li>
                 </Item>
               );
@@ -1284,6 +1370,12 @@ export function TicketList({
                 selectable={selectable}
                 selectionDisabled={selectionDisabled}
                 grouped={Boolean(grouping && !singleStatus)}
+                typeInHeader={Boolean(typeGrouping)}
+                typeDescription={
+                  !typeGrouping && ticket.ticket_type
+                    ? typeDescriptions.get(ticket.ticket_type.id)
+                    : undefined
+                }
                 headerSaysWord={Boolean(
                   grouping?.source?.defaultColumn &&
                   !singleStatus &&
@@ -1454,7 +1546,13 @@ const RowFace = memo(function RowFace({
         {!headerSaysWord && statusWord(ticket) !== ticket.status && (
           // Read by the row's status glyph, which already has the word.
           <span className="ticket-row-own" aria-hidden="true">
-            {statusWord(ticket)}
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              size={12}
+              decorative
+            />
+            <span>{statusWord(ticket)}</span>
           </span>
         )}
         {unreadUpdate && (
@@ -1465,6 +1563,9 @@ const RowFace = memo(function RowFace({
           >
             <StatusDot tone="unread" size={6} />
           </span>
+        )}
+        {ticket.ticket_type && (
+          <span className="sr-only">{ticket.ticket_type.name}</span>
         )}
         <SourcePill ticket={ticket} showOnRowFocus={!details.prAttention} />
       </span>
@@ -1534,6 +1635,9 @@ function RowDetails({
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
   const update = progressSummary(ticket);
   const editingHarness = useEditingHarness();
+  const writerId = update?.origin?.agent_id;
+  const writerName =
+    (writerId && update?.origin?.actor) || update?.editing_agent;
   const harness = editingHarness(update?.editing_agent);
   const due = reminderDue;
   const live = linkedTicketSignal(chat);
@@ -1595,6 +1699,8 @@ function RowDetails({
           {!hasAgentSignal &&
             (label === "Working" && chat ? (
               <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
+            ) : (!label || label === "Ready for review") && writerId ? (
+              <RecordAgentFace id={writerId} />
             ) : (!label || label === "Ready for review") && harness ? (
               <HarnessMark
                 harness={harness}
@@ -1615,7 +1721,7 @@ function RowDetails({
               showState &&
               (label ||
                 (update
-                  ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
+                  ? `${writerName ?? "You"} · ${progressBrief(update.brief.text)}`
                   : contextLabel))
             )}
           </span>
@@ -1649,7 +1755,9 @@ function RowDetails({
                         name={chat.harness_name}
                       />
                     ) : label === "Ready for review" ? (
-                      harness ? (
+                      writerId ? (
+                        <RecordAgentFace id={writerId} />
+                      ) : harness ? (
                         <HarnessMark
                           harness={harness}
                           name={update?.editing_agent ?? ""}
@@ -1694,18 +1802,16 @@ function RowDetails({
       )}
       {!navigator && !simple && (
         <span className="ticket-row-update">
-          {update?.editing_agent ? (
+          {writerName ? (
             <>
-              {harness ? (
-                <HarnessMark
-                  harness={harness}
-                  name={update.editing_agent}
-                  decorative
-                />
+              {writerId ? (
+                <RecordAgentFace id={writerId} />
+              ) : harness ? (
+                <HarnessMark harness={harness} name={writerName} decorative />
               ) : (
                 <DesktopIcon name="Bot" size={12} />
               )}
-              <span>{update.editing_agent}:</span>
+              <span>{writerName}:</span>
               <span className="ticket-row-update-brief">
                 {progressBrief(update.brief.text)}
                 {update.brief.truncated ? "…" : ""}

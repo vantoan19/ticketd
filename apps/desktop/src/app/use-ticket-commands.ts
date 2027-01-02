@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isConvertedTicketTag } from "@/lib/api/ticket-tag-groups";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   TicketTagColor,
   TicketTagIcon,
@@ -10,6 +19,15 @@ import {
   type Ticket,
 } from "@/lib/api/client";
 import { inboxClient } from "@/lib/api/inbox";
+import { toFailure } from "@/lib/api/bridge-failure";
+import {
+  outcomeDecisions,
+  type DuplicateDecision,
+  type StepDecision,
+  type SubmitDuplicateOutcome,
+} from "@/lib/api/outcome-decisions";
+import { NEEDS_INFO_STATUS_ID, type Way } from "@/lib/api/workflow-contract";
+import { workflowDecision } from "@/features/tickets/ticket-outcomes";
 import { failureText } from "@/lib/api/describe-failure";
 import { planAssignmentChoices } from "@/features/plans/plan-assignment";
 import {
@@ -22,6 +40,7 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   externalSource,
   ticketStatusOptions,
+  ticketStatusChoices,
 } from "@/features/tickets/ticket-source";
 import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import {
@@ -30,6 +49,8 @@ import {
 } from "@/features/tickets/board-columns";
 import { statusWord } from "@/lib/statuses";
 import { reminderPresets } from "@/features/tickets/reminder-presets";
+import { TicketMoveContext } from "@/features/workflow/ticket-move-controller";
+import { ticketTypeUndo } from "@/features/tickets/ticket-type-undo";
 import type { TicketCommandScope } from "@/lib/ticket-command-actions";
 import {
   ordinaryTagChoice,
@@ -49,6 +70,10 @@ type Option = {
   /** A status choice: what it writes, and the icon's kind. */
   status?: BoardColumnSpec;
   artwork?: TicketTagIcon | null;
+  way?: Way;
+  meta?: string;
+  disabled?: boolean;
+  reason?: string;
 };
 export function useTicketCommands({
   reference,
@@ -74,6 +99,7 @@ export function useTicketCommands({
   /** The write report, with the Ticket the write returned. */
   refresh: (returned?: Ticket) => Promise<void>;
 }) {
+  const move = useContext(TicketMoveContext);
   const workspaceStatuses = useWorkspaceStatusColumns();
   const [target, setTarget] = useState<Ticket | null>(null);
   const [tags, setTags] = useState<string[]>([]);
@@ -105,6 +131,12 @@ export function useTicketCommands({
   );
   const pending = pendingOpening === opening;
   const [duplicate, setDuplicate] = useState(false);
+  const [duplicateOutcome, setDuplicateOutcome] = useState<StepDecision | null>(
+    null,
+  );
+  const outcomeAttempt = useRef<{ key: string; requestId: string } | null>(
+    null,
+  );
   const [leaving, setLeaving] = useState<string | null>(null);
   const blocked =
     editingBlockedReason(useWorkspaceState()) !== null ||
@@ -184,26 +216,91 @@ export function useTicketCommands({
   const flowing = duplicate || leaving !== null;
   const ticket =
     (flowing ? flowTicket : null) ??
-    initialTicket ??
-    (target?.reference === reference ? target : null);
+    (initialTicket && "body" in initialTicket ? initialTicket : null) ??
+    (target?.reference === reference ? target : null) ??
+    initialTicket;
+  const workflows = useWorkflowSetup(
+    open && scope === "Status" && !!ticket?.place,
+  ).value?.workflows;
   const presets = reminderPresets(new Date());
   let options: Option[] = [];
   if (ticket) {
-    if (scope === "Status")
-      options = ticketStatusOptions(ticket, projects, workspaceStatuses).map(
-        (status) => ({
-          value: status.id,
-          label:
-            status.id === "Duplicate"
-              ? ticket.status === "Duplicate"
-                ? "Change canonical ticket…"
-                : "Mark as duplicate…"
-              : status.name,
-          selected: (ticket.project_status?.id ?? ticket.status) === status.id,
-          color: status.color,
-          status,
-        }),
-      );
+    if (scope === "Status") {
+      const place = ticket.place;
+      const ways = place?.visit
+        ? (place.ways ?? []).filter(({ to }) =>
+            ticketStatusChoices(ticket).includes(to.kind),
+          )
+        : [];
+      const next = ways.map((way) => ({
+        value: `outcome:${way.outcome}`,
+        label: way.name,
+        group: "Next",
+        groupId: "outcomes",
+        meta: way.instead
+          ? `${way.to.name} instead · saved step removed`
+          : way.to.name,
+        status: way.to,
+        way,
+      }));
+      const ordinary = ticketStatusOptions(
+        ticket,
+        projects,
+        workspaceStatuses,
+        workflows,
+      )
+        .filter(
+          ({ id }) => id !== NEEDS_INFO_STATUS_ID || place?.step.id === id,
+        )
+        .map((status) => {
+          const selected =
+            (ticket.project_status?.id ?? ticket.status) === status.id;
+          const restricted =
+            place?.step.only_outcomes ||
+            place?.step.id === NEEDS_INFO_STATUS_ID;
+          const disabled =
+            !selected &&
+            !!restricted &&
+            status.kind !== "Canceled" &&
+            status.kind !== "Duplicate" &&
+            !ways.some(({ to }) => to.id === status.id);
+          // As the Board's card menu: its source does not take this status.
+          const owner =
+            !selected &&
+            status.kind !== ticket.status &&
+            !ticketStatusChoices(ticket).includes(status.kind)
+              ? externalSource(ticket)
+              : null;
+          return {
+            value: status.id,
+            label:
+              status.id === "Duplicate"
+                ? ticket.status === "Duplicate"
+                  ? "Change canonical ticket…"
+                  : "Mark as duplicate…"
+                : status.name,
+            selected,
+            color: status.color,
+            status,
+            ...(next.length && {
+              group: "Other statuses",
+              groupId: "statuses",
+            }),
+            ...(owner && {
+              disabled: true,
+              reason: `Status choices follow ${owner.provider_name}.`,
+            }),
+            ...(disabled && {
+              disabled,
+              reason:
+                place?.step.id === NEEDS_INFO_STATUS_ID
+                  ? "Answer to return to the workflow."
+                  : `Choose one of the outcomes for ${place?.step.name}.`,
+            }),
+          };
+        });
+      options = [...next, ...ordinary];
+    }
     if (scope === "Project")
       options = [
         ...projectAssignmentChoices(projects, ticket.project_id).map(
@@ -221,7 +318,7 @@ export function useTicketCommands({
     if (scope === "Plan")
       options = planAssignmentChoices(plans, ticket.plan_id);
     if (scope === "Tags" && tagRead.vocabulary)
-      options = ticketTagChoices(ticket.tags, tags, tagRead.vocabulary);
+      options = ticketTagChoices(ticket.tags, tags, tagRead.vocabulary, true);
     if (scope === "Reminder")
       options = [
         ...presets.map((p) => ({ value: p.key, label: p.label })),
@@ -237,6 +334,7 @@ export function useTicketCommands({
     scope === "Tags" &&
     tagRead.vocabulary &&
     query.trim() &&
+    !isConvertedTicketTag(tagRead.vocabulary, query) &&
     !options.some(
       (option) => option.label.toLowerCase() === query.trim().toLowerCase(),
     )
@@ -304,7 +402,56 @@ export function useTicketCommands({
       return;
     }
 
+    const option = options.find((entry) => entry.value === value);
+    if (option?.disabled) return;
+    const way = scope === "Status" ? option?.way : undefined;
+    const outcome = way && workflowDecision(subject, way);
+    if (way && outcome) {
+      if (way.to.kind === "Duplicate") {
+        setFlowTicket(subject);
+        setDuplicateOutcome(outcome);
+        close();
+        setDuplicate(true);
+      } else {
+        const key = JSON.stringify([subject.reference, outcome]);
+        if (outcomeAttempt.current?.key !== key)
+          outcomeAttempt.current = { key, requestId: crypto.randomUUID() };
+        const requestId = outcomeAttempt.current.requestId;
+        setPendingOpening(opening);
+        try {
+          const result = await decideOutcome(
+            subject.reference,
+            outcome,
+            requestId,
+          );
+          outcomeAttempt.current = null;
+          if (currentOpening.current === opening) close();
+          await refresh(result);
+        } catch (reason) {
+          const failure = toFailure(reason);
+          const message = failureText(failure, `choose ${way.name}`);
+          if (
+            failure.code === "conflict" ||
+            failure.code === "review_changed"
+          ) {
+            outcomeAttempt.current = null;
+            if (currentOpening.current === opening) close();
+            await refresh();
+          } else if (currentOpening.current === opening) {
+            setError(message);
+            setRetry(() => () => void apply(value));
+          }
+          line.show({ message, tone: "error" });
+        } finally {
+          setPendingOpening((current) =>
+            current === opening ? null : current,
+          );
+        }
+      }
+      return;
+    }
     if (scope === "Status" && value === "Duplicate") {
+      setDuplicateOutcome(null);
       setFlowTicket(subject);
       close();
       setDuplicate(true);
@@ -322,6 +469,49 @@ export function useTicketCommands({
       return;
     }
     const reference = subject.reference;
+    if (scope === "Project" && move) {
+      const destination =
+        projects.find((project) => project.id === value)?.name ?? "No project";
+      const requestId = crypto.randomUUID();
+      const previousStatus = statusWord(subject);
+      close();
+      async function moveTicket() {
+        try {
+          const result = await move?.({
+            requestId,
+            tickets: [reference],
+            to: { kind: "project", id: value || null },
+            title: `Move ${reference} to ${destination}?`,
+            label: "Move ticket",
+          });
+          if (!result) return;
+          const written = result.tickets.find(
+            (item) => item.reference === reference,
+          );
+          const message =
+            written && statusWord(written) !== previousStatus
+              ? `Moved to ${destination}. ${previousStatus} is now ${statusWord(written)}.`
+              : `Moved ${reference} to ${destination}`;
+          line.show({
+            message,
+            undo: ticketTypeUndo(
+              result.change,
+              (tickets) => refresh(tickets?.[0]),
+              line,
+            ),
+          });
+          await refresh(written);
+        } catch (reason) {
+          line.show({
+            message: failureText(reason, `move ${reference} to ${destination}`),
+            tone: "error",
+            action: { label: "Retry", run: moveTicket },
+          });
+        }
+      }
+      await moveTicket();
+      return;
+    }
     let forward: () => Promise<Ticket | void>;
     let undo: (() => Promise<Ticket | void>) | undefined;
     let message: string | undefined;
@@ -332,6 +522,7 @@ export function useTicketCommands({
           subject,
           projects,
           workspaceStatuses,
+          workflows,
         ).find((status) => status.id === value);
         const own = chosen && namedStatus(chosen);
         let saved: Ticket | undefined;
@@ -522,10 +713,52 @@ export function useTicketCommands({
       setPendingOpening((pending) => (pending === opening ? null : pending));
     }
   }
+  async function decideOutcome(
+    reference: string,
+    action: StepDecision,
+    requestId: string,
+    duplicate?: DuplicateDecision,
+  ) {
+    const result = await outcomeDecisions.decide(
+      reference,
+      action,
+      requestId,
+      undefined,
+      duplicate,
+    );
+    const undo = crypto.randomUUID();
+    line.show({
+      message: `Moved ${reference} to ${statusWord(result.ticket)}`,
+      undo: async () =>
+        refresh(
+          await outcomeDecisions.undo(reference, result.decision_id, undo),
+        ),
+    });
+    return result.ticket;
+  }
+
+  function submitDuplicate(
+    reference: string,
+    action: StepDecision,
+  ): SubmitDuplicateOutcome {
+    return (review, requestId) =>
+      decideOutcome(reference, action, requestId, review);
+  }
+
+  function prepareDuplicateOutcome(
+    value: string,
+  ): SubmitDuplicateOutcome | undefined {
+    const way = options.find((option) => option.value === value)?.way;
+    if (!ticket || way?.to.kind !== "Duplicate" || blocked) return undefined;
+    const action = workflowDecision(ticket, way);
+    return action && submitDuplicate(ticket.reference, action);
+  }
+
   return {
     ticket,
     options,
-    tagGroups: scope === "Tags" ? groupTagOptions(options) : [],
+    optionGroups:
+      scope === "Tags" || scope === "Status" ? groupOptions(options) : [],
     projectHint: archivedMatch ? archivedProjectHint(archivedMatch) : undefined,
     apply,
     blocked,
@@ -535,18 +768,26 @@ export function useTicketCommands({
     retry: retry ?? (scope === "Tags" && tagRead.error ? tagRead.retry : null),
     duplicate,
     setDuplicate,
+    prepareDuplicateOutcome,
+    applyDuplicateOutcome:
+      duplicateOutcome && flowTicket
+        ? submitDuplicate(flowTicket.reference, duplicateOutcome)
+        : undefined,
     leaving,
     // `leaving` is what a choice saves; the question says its name.
     leavingName:
       flowTicket &&
-      ticketStatusOptions(flowTicket, projects, workspaceStatuses).find(
-        ({ id }) => id === leaving,
-      )?.name,
+      ticketStatusOptions(
+        flowTicket,
+        projects,
+        workspaceStatuses,
+        workflows,
+      ).find(({ id }) => id === leaving)?.name,
     setLeaving,
   };
 }
 
-function groupTagOptions(options: Option[]) {
+function groupOptions(options: Option[]) {
   const groups = new Map<
     string,
     { heading: string | undefined; options: Option[] }

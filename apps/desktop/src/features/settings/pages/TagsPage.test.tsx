@@ -1175,3 +1175,39 @@ test.each([
     }
   },
 );
+
+test("Tags keeps converted definitions for Documents and Files while hiding ticket-only aliases", async () => {
+  invoke.mockResolvedValue({
+    ...empty,
+    groups: [{ id: "type", name: "Type", scope: ["tickets"] }],
+    tags: [
+      {
+        id: "a",
+        name: "ticket-only",
+        group_id: "type",
+        converted_to_type: true,
+      },
+      {
+        id: "b",
+        name: "shared",
+        group_id: "type",
+        converted_to_type: true,
+        document_usage_count: 1,
+        file_usage_count: 2,
+      },
+      { id: "c", name: "ordinary", group_id: "type", usage_count: 3 },
+    ],
+  });
+  render(
+    <TestReads>
+      <TagsPage />
+    </TestReads>,
+  );
+  const tags = await screen.findByRole("list", { name: "Type" });
+  expect(within(tags).queryByText("ticket-only")).toBeNull();
+  const shared = within(tags).getByText("shared").closest('[role="listitem"]');
+  expect(shared?.textContent).toContain("Documents 1");
+  expect(shared?.textContent).toContain("Files 2");
+  expect(shared?.textContent).not.toContain("Tickets 0");
+  expect(within(tags).getByText("Tickets 3")).toBeTruthy();
+});

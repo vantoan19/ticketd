@@ -4,10 +4,11 @@
 //! and `GIT_TERMINAL_PROMPT=0` inside the Chat's validated execution folder.
 //! Nothing here ever passes shell strings or automatically pushes to remotes.
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::Output;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
+use ticketd_core::{Hooks, git_command};
 
 use crate::chats::ChatFailure;
 use crate::folder_probe::{self, Branch};
@@ -19,24 +20,6 @@ const URL_COMPONENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'.')
     .remove(b'~');
-
-const INHERITED_GIT_ENV: [&str; 15] = [
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_CONFIG",
-    "GIT_CONFIG_PARAMETERS",
-    "GIT_CONFIG_COUNT",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_IMPLICIT_WORK_TREE",
-    "GIT_GRAFT_FILE",
-    "GIT_INDEX_FILE",
-    "GIT_NO_REPLACE_OBJECTS",
-    "GIT_REPLACE_REF_BASE",
-    "GIT_PREFIX",
-    "GIT_SHALLOW_FILE",
-    "GIT_COMMON_DIR",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatGitStatus {
@@ -89,28 +72,9 @@ pub(crate) fn git_failure(message: impl Into<String>) -> ChatFailure {
     }
 }
 
-fn git_command(folder: &Path) -> Command {
-    let mut command = Command::new("git");
-    command
-        .current_dir(folder)
-        .stdin(Stdio::null())
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C");
-    for name in INHERITED_GIT_ENV {
-        command.env_remove(name);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    command
-}
-
 fn run_git(folder: &Path, args: &[&str]) -> Result<Output, ChatFailure> {
-    git_command(folder)
-        .args(args)
-        .output()
+    git_command(folder, Hooks::On)
+        .and_then(|mut command| command.args(args).output())
         .map_err(|error| git_failure(format!("Could not run Git: {error}")))
 }
 
@@ -549,7 +513,8 @@ mod tests {
     use super::*;
 
     fn git(dir: &Path, args: &[&str]) -> String {
-        let output = git_command(dir)
+        let output = git_command(dir, Hooks::On)
+            .expect("git command should be prepared")
             .args(args)
             .output()
             .expect("git should execute");

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deterministic synthetic Workspace generator for ticketd speed scenes (zero real data).
 // Produces a realistic benchmark shape (~1,500 tickets, ~900 Documents, ~7,800 files,
-// 56 Chats with the largest having ~17,150 steps and >50% from sub-agents) and supports --scale 3.
+// 56 Chats with the largest having ~17,150 steps and >50% from sub-agents) and supports --scale 3 and --scale 7.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -286,6 +286,83 @@ function ensureScratchRepo(repoDir) {
   return repoDir;
 }
 
+function seedBoardWorkflows(db, rng) {
+  const workflow = db.prepare(
+    "INSERT INTO workflows (id, name, position) VALUES (?, ?, ?)",
+  );
+  const step = db.prepare(
+    "INSERT INTO project_statuses (id, project_id, name, kind, color, position, is_default) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  );
+  const start = db.prepare(
+    "INSERT INTO workflow_steps (status_id, start) VALUES (?, ?)",
+  );
+  const type = db.prepare(
+    "INSERT INTO ticket_types (id, key, name, workflow_id, position) VALUES (?, ?, ?, ?, ?)",
+  );
+  const kinds = [
+    "Todo",
+    "Todo",
+    "In progress",
+    "In progress",
+    "In progress",
+    "In review",
+    "In review",
+    "Done",
+    "Canceled",
+  ];
+  const labels = [
+    "Triage",
+    "Queued",
+    "Reproduce",
+    "Fixing",
+    "Verify the reproduction in the previous release",
+    "Check",
+    "Review",
+    "Fixed",
+    "Canceled",
+  ];
+  const workflows = Array.from({ length: 10 }, (_, index) => {
+    const id = genUuid(rng);
+    workflow.run(
+      id,
+      index === 0 ? "Bug Fixing" : `Workflow ${index + 1}`,
+      index,
+    );
+    const steps = kinds.map((kind, position) => {
+      const stepId = genUuid(rng);
+      step.run(
+        stepId,
+        id,
+        index === 0 ? labels[position] : `${labels[position]} ${index + 1}`,
+        kind,
+        position % 2 === 0 ? "teal" : "orange",
+        position,
+        Number(kinds.indexOf(kind) === position),
+      );
+      start.run(stepId, Number(position === 0));
+      return { id: stepId, kind };
+    });
+    return { id, steps };
+  });
+  const names = [
+    "Bug",
+    "Feature",
+    "Maintenance",
+    "Research",
+    "Design",
+    "Documentation",
+    "Support",
+    "Release",
+  ];
+  const types = names.map((name, index) => {
+    const id = genUuid(rng);
+    const followed = workflows[index];
+    type.run(id, name.toLowerCase(), name, followed.id, index);
+    return { id, name, steps: followed.steps };
+  });
+  return { types, workflow: workflows[0], firstStep: labels[0] };
+}
+
 /**
  * Generates a complete, deterministic, zero-real-data ticketd Workspace.
  */
@@ -315,7 +392,7 @@ export async function generateWorkspace({
   const baseMs = Date.parse("2026-10-01T08:00:00.000Z");
 
   const counts = {
-    projects: 4,
+    projects: scale >= 7 ? 20 : 4,
     plans: Math.max(2, Math.round(25 * scale)),
     tickets: Math.max(20, Math.round(1500 * scale)),
     documents: Math.max(15, Math.round(900 * scale)),
@@ -358,6 +435,7 @@ export async function generateWorkspace({
   let busiestChatTitle = "Alpha Launch Implementation Stream";
   let historyNumber = 0;
 
+  let boardFixture;
   db.exec("BEGIN");
   try {
     // Fix workspace device code and counter so references match T-SY1..T-SYN cleanly.
@@ -394,7 +472,7 @@ export async function generateWorkspace({
       const projPath =
         i === 0 ? repoDir : path.join(resolvedOut, `project-${i + 1}`);
       if (i > 0) fs.mkdirSync(projPath, { recursive: true });
-      insertProject.run(id, projectNames[i], projPath);
+      insertProject.run(id, projectNames[i] ?? `Project ${i + 1}`, projPath);
       insertCheckout.run(id, projPath);
       projectIds.push(id);
     }
@@ -483,11 +561,25 @@ export async function generateWorkspace({
       planIds.push(id);
     }
 
+    // Scale 7 exercises title/step rendering and owner pairs across 10,500 tickets.
+    const hasWorkflowStorage = db
+      .prepare(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'workflow_steps') AS found",
+      )
+      .get().found;
+    if (scale >= 7 && hasWorkflowStorage)
+      boardFixture = seedBoardWorkflows(db, rng);
+
     // 5. Tickets
     const tickets = [];
     const insertTicket = db.prepare(
       "INSERT INTO tickets (number, id, reference, title, status, body, project_id, plan_id, trashed, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     );
+    const insertTypedTicket =
+      boardFixture &&
+      db.prepare(
+        "INSERT INTO tickets (number, id, reference, title, status, body, project_id, plan_id, trashed, updated_at, chosen_type, type_id, project_status_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      );
     const insertTicketTag = db.prepare(
       "INSERT OR IGNORE INTO ticket_tags (ticket_id, tag_name) VALUES (?, ?)",
     );
@@ -533,7 +625,7 @@ export async function generateWorkspace({
         `- Confirm ${pick(rng, ADJECTIVES)} ${pick(rng, NOUNS)} stays isolated.`,
       ].join("\n");
 
-      insertTicket.run(
+      const fields = [
         number,
         id,
         reference,
@@ -544,7 +636,25 @@ export async function generateWorkspace({
         planId,
         trashed,
         updatedAt,
-      );
+      ];
+      if (boardFixture && insertTypedTicket) {
+        const slot =
+          ((i % projectIds.length) + Math.floor(i / projectIds.length)) %
+          (boardFixture.types.length + 1);
+        const chosen = boardFixture.types[slot];
+        const destinations =
+          chosen?.steps.filter((step) => step.kind === status) ?? [];
+        const exact =
+          i % 4 !== 0 ? destinations[i % destinations.length] : null;
+        insertTypedTicket.run(
+          ...fields,
+          chosen?.id ?? null,
+          chosen?.id ?? null,
+          exact?.id ?? null,
+        );
+      } else {
+        insertTicket.run(...fields);
+      }
       insertTicketTag.run(id, TAG_NAMES[i % TAG_NAMES.length]);
       if (i % 2 === 0) {
         insertTicketTag.run(id, TAG_NAMES[(i + 3) % TAG_NAMES.length]);
@@ -1162,6 +1272,12 @@ export async function generateWorkspace({
     featuredPlanName,
     featuredTicketRef,
     featuredDocId,
+    ...(boardFixture && {
+      workflowBoard: {
+        type: boardFixture.types[0].name,
+        firstStep: boardFixture.firstStep,
+      },
+    }),
     counts: {
       ...counts,
       historyRows: historyNumber,
@@ -1199,7 +1315,7 @@ if (
   }
   if (!opts.outDir || !opts.cliPath) {
     console.error(
-      "Usage: node benchmarks/scenes/generate-workspace.mjs --out <dir> --cli <path-to-ticketd> [--scale 1|3] [--seed N] [--no-files]",
+      "Usage: node benchmarks/scenes/generate-workspace.mjs --out <dir> --cli <path-to-ticketd> [--scale 1|3|7] [--seed N] [--no-files]",
     );
     process.exit(2);
   }

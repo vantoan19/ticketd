@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -51,8 +52,15 @@ import type { Project } from "@/lib/api/client";
 import type { Plan } from "@/lib/api/plans";
 import { BlockerList } from "./BlockerList";
 import { RailRow, TicketRailToggle } from "./RailSection";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
+import {
+  EVERYDAY_WORKFLOW_ID,
+  NEEDS_INFO_STATUS_ID,
+} from "@/lib/api/workflow-contract";
 import { StatusIcon } from "./StatusIcon";
 import { TicketCommandPicker } from "./TicketCommandPicker";
+import { TicketTypeProperty } from "./TicketTypeProperty";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { statusWord } from "@/lib/statuses";
 import { LinkedChats } from "@/features/chats/LinkedChats";
 import { useLinkedChats } from "@/features/chats/chat-contexts";
@@ -371,6 +379,9 @@ export function TicketContextLine({
   const [propertiesOpen, setPropertiesOpen] = useState(true);
   const propertiesId = useId();
   const readOnly = ticket.trashed;
+  const workflowSetup = useWorkflowSetup().value;
+  const ticketTypes = workflowSetup?.ticket_types ?? [];
+  const openWorkflow = useContext(WorkflowNavigation);
   const picker = { ticket, projects, plans, refresh: changed };
   const picking = useAgentPicking();
   const [allFields, setAllFields] = useState(false);
@@ -393,8 +404,9 @@ export function TicketContextLine({
   // The type has its own property; the other tags keep the Tags row.
   const tagged = tagsFor(ticket.tags);
   const types = tagged.filter((tag) => tag.group === "Type");
+  const hasTicketTypes = ticketTypes.length > 0 || !!ticket.ticket_type;
   const otherTags = tagged
-    .filter((tag) => tag.group !== "Type")
+    .filter((tag) => hasTicketTypes || tag.group !== "Type")
     .map((tag) => tag.name);
   const chips: ReactElement[] = [];
   const addRow = (label: string, control: ReactElement, tone?: "muted") => {
@@ -412,7 +424,13 @@ export function TicketContextLine({
       scope="Status"
       trigger={
         <RailRow
-          icon={<StatusIcon status={ticket.status} decorative />}
+          icon={
+            <StatusIcon
+              status={ticket.status}
+              own={ticket.project_status}
+              decorative
+            />
+          }
           className={rail ? "ticket-rail-field" : undefined}
           aria-label={`Status: ${statusWord(ticket)}`}
           aria-keyshortcuts={ariaKeyShortcuts("ticket-status")}
@@ -435,7 +453,40 @@ export function TicketContextLine({
       }
     />,
   );
-  if (types.length > 0) {
+  const place = ticket.place;
+  if (place && openWorkflow) {
+    addRow(
+      "Workflow",
+      <RailRow
+        icon={<DesktopIcon name="Workflow" size={14} />}
+        onClick={() => {
+          const step =
+            place.step.id === NEEDS_INFO_STATUS_ID
+              ? place.returns_to?.id
+              : place.step.id;
+          if (ticket.project_id && place.workflow.id === ticket.project_id) {
+            openWorkflow(ticket.project_id, step);
+          } else {
+            openWorkflow({
+              destination: {
+                id: place.workflow.id,
+                ...(step && { step }),
+                projectId:
+                  place.workflow.id === EVERYDAY_WORKFLOW_ID
+                    ? null
+                    : ticket.project_id,
+              },
+            });
+          }
+        }}
+      >
+        {place.workflow.name}
+      </RailRow>,
+    );
+  }
+  if (hasTicketTypes) {
+    addRow("Type", <TicketTypeProperty types={ticketTypes} rail={rail} />);
+  } else if (types.length > 0) {
     addRow(
       "Type",
       <span className="ticket-type-value">

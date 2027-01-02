@@ -1120,7 +1120,7 @@
   color: inherit;
 }
 .ui-button:is(:disabled, [aria-disabled="true"]) .ui-button-key-hint {
-  color: inherit;
+  color: var(--disabled-foreground);
 }
 .ui-input,
 .ui-select {

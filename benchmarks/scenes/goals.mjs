@@ -1,4 +1,4 @@
-// The eleven speed goals from the specification, plus median aggregation and comparison table rendering.
+// Speed goals, median aggregation and comparison table rendering.
 
 export const SPEC_GOALS = [
   {
@@ -22,6 +22,22 @@ export const SPEC_GOALS = [
     scene: "interact",
     label: "Opening a page, ticket or Chat for the first time",
     target: 400,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "workflow_board_first_max_ms",
+    scene: "workflow-board",
+    label: "All tickets, open Board and filter by type (slowest first page)",
+    target: 400,
+    unit: "ms",
+    decimals: 0,
+  },
+  {
+    id: "workflow_board_return_ms",
+    scene: "workflow-board",
+    label: "Return to a Board filtered by type",
+    target: 150,
     unit: "ms",
     decimals: 0,
   },

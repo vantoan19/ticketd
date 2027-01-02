@@ -1,6 +1,6 @@
 # Sync file format
 
-Workspace sync writes every ticket, Document, Plan, project, Project status, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's workflow guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
+Workspace sync writes every ticket, Document, Plan, project, Project status, Workflow, Ticket Type, ticket field, field option, Project field, board, note, Automation, Automation agent and saved Agent memory as one Markdown file. A Workspace with tag groups or customized tags also writes its group layout and individual tag appearance files. A managed Attachment with tags has a separate assignment record. The Workspace's agent guide choice and recorded creation origins have their own files. Today to-dos, ticks, and decisions about review cycles each have separate files. This page is the convention for those files. The converter is `crates/ticketd-core/src/sync_files.rs`; it reads and writes files as text and knows nothing about where they are stored.
 
 ## Files
 
@@ -8,10 +8,12 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, tic
 | ----------------------- | ------------------------- | ----------------------------------------------------- |
 | Ticket                  | `tickets/`                | The Ticket reference and title: `T-KQ43 Fix login.md` |
 | Document                | `documents/`              | The title, or `Untitled.md`                           |
-| Workflow guide choice   | `workspace_instructions/` | `Workflow guide.md`                                   |
+| Agent guide choice      | `workspace_instructions/` | `Workflow guide.md`                                   |
 | Plan                    | `plans/`                  | The name                                              |
 | Project                 | `projects/`               | The name                                              |
 | Project status          | `project_statuses/`       | The name                                              |
+| Workflow                | `workflows/`              | The name                                              |
+| Ticket Type             | `ticket_types/`           | The name                                              |
 | Ticket field            | `ticket_fields/`          | The name                                              |
 | Field option            | `ticket_field_options/`   | The name                                              |
 | Project field           | `project_fields/`         | The field's name                                      |
@@ -29,6 +31,7 @@ Workspace sync writes every ticket, Document, Plan, project, Project status, tic
 | To-do                   | `today_todos/`            | `To-do` and its GUID                                  |
 | Tick                    | `today_ticks/`            | `To-do tick` and its GUID                             |
 | Review decision         | `inbox_review_decisions/` | `Review decision` and the GUID of the status change   |
+| Plan review fact        | `plan_reviews/`           | `Plan review` and its GUID                            |
 
 The file name is a readable label. Characters a file system or a Drive listing would not show as typed (`/ \ : * ? " < > |` and control characters) are dropped, each run of them and of spaces becomes one space, and a name longer than 80 characters is cut at a word and ends with `…`. It changes when the title does, may repeat, and is never used to find a record. A record's identity is its GUID, which never changes: it is the `id` field of the header, and ticketd also sets it as a property on the Drive file, which is how a file is found. A file that has no such property, such as one created by hand in the folder, is not a record.
 
@@ -70,11 +73,11 @@ Reproduced with an expired session cookie.
 
 The same record always produces the same bytes, so a file changes only when its record does.
 
-- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. An otherwise unconfigured Project uses format 4. An explicit Project status source uses format 21. A Document with only a summary uses format 5. A Document with a role and the Workspace Workflow guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, and a Document with the `today` instructions role uses format 22, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that references to Workspace statuses use format 21. The same protection applies while a referenced definition is missing and to tickets in Projects with an explicit Workspace or built-in choice. Workspace status definitions and Workspace field placements also use format 21. A Ticket returns to its earlier format once none of these conditions apply. An Automation that names a Project status or reacts to an assigned Agent uses format 20. A status origin carrying `today_day` uses format 23. An Automation agent with connector requests uses format 24. Other records use their earlier encoding or format 1.
+- `kind` comes first, then `format`, then `id`. A ticket with an external source uses format 3. An otherwise unconfigured Project uses format 4. An explicit Project status source uses format 21. A Document with only a summary uses format 5. A Document with a role and the Workspace Agent guide choice use format 6. Grouped Ticket selections use format 7. A tag appearance uses format 9 when its icon is a built-in glyph other than `bug`, `pen_tool`, `sparkles`, `flask_conical` and `wrench`, and format 1 for an image, no icon or one of those five. Explicit group scope in the layout, grouped Document selections, and Tickets whose assignments use a change to Tickets scope use format 8. A Plan that has any Plan update, Implementation evidence, event section or file, and a Document whose Details belong to a Plan update, use format 10; a Plan with none of these stays format 1. A Project topic Document uses format 11 whenever it carries `project`, and a Project uses format 11 whenever it carries `workflow_guide`. A ticketd that does not know the format leaves the file alone. A Document with the `whiteboards` instructions role uses format 19, and a Document with the `today` instructions role uses format 22, so an earlier ticketd leaves it alone instead of replacing it for a role it does not know. An Agent memory file uses format 14. A Discussion file uses format 16, or 18 when it is on an Artifact or has an Artifact as an outcome. An Artifact file uses format 17. A Ticket with `project_status`, `duplicate_restore_project_status`, `assigned_agent` or `fields` uses format 20, except that references to Workspace statuses use format 21. The same protection applies while a referenced definition is missing and to tickets in Projects with an explicit Workspace or built-in choice. Workspace status definitions and Workspace field placements also use format 21. A Ticket returns to its earlier format once none of these conditions apply. An Automation that names a Project status or reacts to an assigned Agent uses format 20. A status origin carrying `today_day` uses format 23. An Automation agent with connector requests uses format 24. Workflow data uses format 25. Other records use their earlier encoding or format 1.
 - Fields appear in the order of the tables below. A field with no value is left out, except that a true-or-false field is always written and a file that carries grouped tags writes `group_values: []` when none are assigned.
 - Every text value is a double-quoted YAML string on one line. A whole number is written bare. Lists are written one item per line, sorted.
 - Times are RFC 3339 instants.
-- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The comment also lets a desktop spot a new review cycle when a ticket leaves and returns to review between syncs. The ordinary header fields and file identity are independent of these comments.
+- A file written to storage also carries `# synced from:` with the writing desktop's name and Ticket references beside ticket GUIDs. A Drive Automation update also carries an ignored `# upload attempt:` comment so sync can identify the uploaded revision after a lost response. A ticket can carry a `# status origin:` comment with the GUID of the recorded transition that set its current status. The comment also lets a desktop spot a new review cycle when a ticket leaves and returns to review between syncs. The ordinary header fields and file identity are independent of these comments.
 - The text after the header is the record's Markdown followed by one line break.
 - A text line that starts with `<!-- ticketd:` is written with a leading backslash, and one leading backslash is removed when reading, so text can never be mistaken for a section marker.
 - Lines end with a line feed. Line breaks inside the Markdown text are kept as they are.
@@ -109,11 +112,47 @@ A file is rejected as a whole, with the reason, when:
 
 A desktop does not write a file larger than 8 MiB either: the record stays on that desktop with a Needs attention notice naming it, and uploads once it is short enough. The device list and the Attachment list are not read when they are larger than that; the run stops and names the file.
 
-A rejected file changes nothing in the Workspace, and the desktop records a Needs attention notice that names the file and the reason. The next change made to that record in ticketd replaces the file. The notice goes once the file reads again; on the desktop that replaced it, the notice instead stays in the Inbox as already read and no longer counts towards Needs attention. It says the file could not be read, why, and that the earlier file is in Drive's version history, since nothing else records what the replaced file held. There is one exception: a file with a `format` this version does not read was written by a newer ticketd and is never replaced by a desktop that cannot read it. Changes made to that record on such a desktop wait, and its sync status stays Needs attention, until it runs a ticketd that reads the file or the file is corrected; the file is read again each time the app starts. The format number is the only mark of a newer ticketd: an unknown field or section marker in a format this version reads is rejected like any other mistake and replaced by the next change. A ticketd version that adds a field or a section marker therefore raises `format`; a test in `sync_files.rs` pins the fields and markers of the current number. A new kind of record in a folder of its own does not raise it: a ticketd from before that kind does not look in the folder, so it never reads such a file. Automations and Automation agents joined format 1 this way. A field added to a kind of file that no released ticketd has written does not raise it either, since no ticketd that cannot read the field has ever written that file; `any_command` joined the Automation agent file this way. A new form of value in an existing field (such as the `<GUID> <n>` item of `parent_removed`) is rejected by older versions in the same way and also requires raising `format`; the test does not pin value forms, so nothing fails to remind of it.
+A rejected file changes nothing in the Workspace, and the desktop records a Needs attention notice that names the file and the reason. The next change made to that record in ticketd replaces the file. The notice goes once the file reads again; on the desktop that replaced it, the notice instead stays in the Inbox as already read and no longer counts towards Needs attention. It says the file could not be read, why, and that the earlier file is in Drive's version history, since nothing else records what the replaced file held. A file with a newer `format` or an Automation definition with a newer `schema_version` is protected from replacement. Local changes to a protected record wait and its sync status stays Needs attention. The desktop tries the file again when it changes in the folder or the app restarts. An unknown field or section marker in a supported format is still treated as an invalid edit. A ticketd version that adds a field or a section marker therefore raises `format`; a test in `sync_files.rs` pins the fields and markers of the current number. A new kind of record in a folder of its own does not raise it: a ticketd from before that kind does not look in the folder, so it never reads such a file. Automations and Automation agents joined format 1 this way. A field added to a kind of file that no released ticketd has written does not raise it either, since no ticketd that cannot read the field has ever written that file; `any_command` joined the Automation agent file this way. A new form of value in an existing field (such as the `<GUID> <n>` item of `parent_removed`) is rejected by older versions in the same way and also requires raising `format`; the test does not pin value forms, so nothing fails to remind of it.
 
 When a file uses a legacy GitHub issue ID already held by an issue at a different site, ticketd leaves the file and the Workspace record in place. Local changes to that record wait until the file is corrected or removed.
 
 A file that disappears from the folder is not a deletion. The next sync run of a desktop that had synced it writes it again. The file a desktop then finds is another Drive file than the one it last synced, made later, and is merged against the last-synced copy like any change. Only a file made earlier than the one last synced (an old file restored from Drive's trash), or one whose creation time cannot be compared, is taken to share no history: every field whose value differs goes to Needs review and nothing is replaced silently.
+
+## Workflow format 25
+
+Format 25 applies to a paged Ticket's root as well as its record. The first format-25 reader preserved workflow entries it could read in the last-synced copy. Upgrading adopts saved type choices, type-to-workflow links and step starts without creating an upload. A device that can store named Workflows advertises `named_workflows: true` in the device registry, independently of its maximum readable file format.
+
+| File          | Format-25 entries                                                                                                                                                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ticket        | `type` for a chosen Ticket Type GUID. A type inferred from a tag adds no entry.                                                                                                                                                           |
+| Project       | `typed_tickets: types` limits Project statuses to tickets without a type.                                                                                                                                                                 |
+| Status        | `workflow` names the owning Workflow by GUID. `start` is an explicit Boolean. Its absence keeps the inherited start behavior.                                                                                                             |
+| Record origin | `outcome` keeps the ID and name together. `agent` is a saved Agent GUID, `revision` is text, `looked_at` records what the Agent reviewed, and `waited_for` lists blocking ticket GUIDs. An Activity origin can carry `work_action: stop`. |
+| Automation    | Definition schema 3 requires format 25. A reader checks the schema version before trying to interpret the definition.                                                                                                                     |
+
+A Plan review fact uses `kind: plan_review` and format 25 in `plan_reviews/`. It carries `plan` (the Plan GUID), `created_at` and `fact`, a JSON value whose `kind` is `choice`, `report`, `accepted` or `undone`. A fact is written once and never changed, so there is nothing to merge. A step's `always_asks: true` says that its review asks a person also in a Plan reviewed once.
+
+A Workflow definition uses `kind: workflow` in `workflows/`. It carries a required `name` and optional `about`, `project`, `copy_of`, `position` and `trashed`. The Project and original Workflow use GUIDs. Deleting a Workflow keeps its file with `trashed: true`. Each field merges independently. Everyday needs no Workflow file until its definition changes.
+
+A Ticket Type definition uses `kind: ticket_type` and lives under `ticket_types/`. Its GUID is derived from the immutable lowercase name recorded in `key`. Two desktops that create the same type independently share one identity. `name` carries its current name. `about`, `icon`, `color`, `position`, `description`, `agent` and `instructions` travel with the definition. `workflow` holds the GUID of the named Workflow it follows. An absent `workflow` means Everyday. Deleting it retains the record with `trashed: true`. Tickets that still name a trashed definition display no type.
+
+Sync applies Type definitions before Tickets. A Ticket with a chosen Type waits for its definition if it arrives first. A person editing the Ticket file by hand can use the type's name. Sync checks the name and writes its GUID. Competing assignments to one Ticket go to Needs review. When the chosen type is cleared, the Ticket returns to its earlier format if no other field requires format 25.
+
+Each `in_<Project GUID>` on a Ticket Type is that Project’s Workflow GUID or `own`, and merges independently. A Project file carries `typed_tickets: types` when its private or built-in status choice applies to untyped tickets and types that explicitly choose `own`. The marker uses format 25. Earlier format-25 readers retain these choices alongside the local projection, and the Workspace adopts them without scheduling an upload.
+
+Each `says_<Project GUID>` on a Ticket Type is text that only that Project’s tickets of the type read, in place of `instructions`. A template added to one Project writes it. Each one merges independently and is at most 64 KiB.
+
+A Project copy stores the Project in `project` and the original Workflow in `copy_of`. Both the copy and its steps have stable IDs across devices. A desktop that created the same copy offline compares each incoming definition with the copy’s original contents so independent edits merge.
+
+A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to step fields such as `about`, `says`, `always_asks` and `who`.
+
+The whole `who` field merges together. It is absent for an unconfigured step, or contains `you`, `holder`, `nobody` or a mapping with the saved `agent` GUID, `starts` and `access`. A mapping from a template may also carry `asks_for` until the person grants that access. `says` carries the step's instructions. Older format-25 readers retain these fields in the sync base, and an upgrade adopts them without scheduling an upload.
+
+A configured step's status-origin header travels with the status kind and exact step choice. The origin keeps the result ID and name, any associated update ID and the visit. A same-kind step change or a later arrival at the same step can change that origin. Needs info uses a shared fixed status GUID and has no separate definition file. Its origin records the step that asked.
+
+A sync pass applies Workflow, step and type definitions before dependent tickets. A Workflow-owned step waits for its owner to arrive. A ticket with a chosen type waits for the type, its named Workflow and any explicit step definition. A known but incompatible step remains the ticket's intended choice. The receiving desktop displays that kind in the effective Workflow and uses the original step again when it becomes valid. That display reconciliation creates neither an upload nor an Automation event.
+
+The device registry advertises the highest supported record format as `reads`. An entry without `reads` is from a reader of format 24 or earlier. Publishing the capability does not rewrite ordinary records.
 
 ## Relationships
 
@@ -136,8 +175,8 @@ Every relationship is written in exactly one file, as the GUID of the other reco
 | Supporting Document               | The Activity: `document`                           |
 | Originating Activity              | The Document: `origin_activity`                    |
 | Originating Plan update           | The Document: `origin_plan_update`                 |
-| Workflow guide in use             | The Workspace instructions file: `guide`           |
-| Project's Workflow guide choice   | The Project: `workflow_guide`                      |
+| Agent guide in use                | The Workspace instructions file: `guide`           |
+| Project's Agent guide choice      | The Project: `workflow_guide`                      |
 | Project topic scope               | The Document: `project`                            |
 
 A file may arrive before a record it names. The relationship is then left out and reported; applying the same file again after the other record arrives completes it. Mentions and links inside Markdown text resolve once their target is present.
@@ -375,7 +414,7 @@ The item and the fact can arrive in either order.
 | `today_wall_day`    | The originating device's wall-clock Today date, present only when it is earlier than `today_day`  |
 | `today_predecessor` | Optional GUID of the previous observed transition into or out of Done for this ticket             |
 
-A status origin uses format 23 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
+A Workflow result's move and Activity origins carry the same saved Agent GUID in `agent`, with the creation name in `actor`. When a status or Activity origin carries this GUID or an outcome, it uses format 25. A status origin otherwise uses format 23 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
 
 Past reads a ticket's numbered transitions in their recorded order on each effective day, even when the clock moved back and the intermediate ticket states never synced. An origin can supersede its predecessor for the same effective day even if the predecessor's file arrives later or has no order. A later local observation can supersede a snapshot with no origin on the same day. Independent transitions with the same number use the origin GUID to settle ties. An unnumbered transition with no known successor is compared by its wall-clock time.
 
@@ -418,13 +457,13 @@ cleared and its GUID and Markdown preserved.
 
 ### Workspace instructions
 
-The workflow guide choice has `kind: workspace_instructions` and uses the fixed GUID `9d943266-7ac1-491a-ac3f-8244d48f7e14`. The file has no text after the header.
+The agent guide choice has `kind: workspace_instructions` and uses the fixed GUID `9d943266-7ac1-491a-ac3f-8244d48f7e14`. The file has no text after the header.
 
-| Field   | Value                                                                                                                                                  |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `guide` | The GUID of the workflow guide in use, or `"trashed <GUID>"` for a guide awaiting Restore. When omitted, there is no guide in use or awaiting Restore. |
+| Field   | Value                                                                                                                                               |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guide` | The GUID of the agent guide in use, or `"trashed <GUID>"` for a guide awaiting Restore. When omitted, there is no guide in use or awaiting Restore. |
 
-The field merges as one value and goes to Needs review when desktops make different choices. The file is first written when the choice changes. A choice waits for its live workflow guide to arrive. Trashing the guide in use clears the choice on each desktop, whichever file arrives first. The Restore action becomes available when the Document's Trash arrives. A plain Restore leaves no guide chosen.
+The field merges as one value and goes to Needs review when desktops make different choices. The file is first written when the choice changes. A choice waits for its live agent guide to arrive. Trashing the guide in use clears the choice on each desktop, whichever file arrives first. The Restore action becomes available when the Document's Trash arrives. A plain Restore leaves no guide chosen.
 
 ### Plan
 
@@ -440,12 +479,12 @@ The text after the header is the Plan's purpose. After it come the Plan's Activi
 
 ### Project
 
-| Field            | Value                                                                                                                                                                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`           | Required, not blank.                                                                                                                                                                                                                            |
-| `archived`       | Whether the Project is archived.                                                                                                                                                                                                                |
-| `workflow_guide` | The Project's choice (format 11). Omitted for **Use Workspace default**. A Workflow guide Document GUID selects that guide. `"none"` means **No guide**. `"trashed <GUID>"` means **No guide** with a previously chosen guide awaiting Restore. |
-| `status_source`  | Format 21. `workspace`, `private`, or `built_in`. If omitted, Projects with live private definitions use them and other Projects follow the Workspace.                                                                                          |
+| Field            | Value                                                                                                                                                                                                                                         |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`           | Required, not blank.                                                                                                                                                                                                                          |
+| `archived`       | Whether the Project is archived.                                                                                                                                                                                                              |
+| `workflow_guide` | The Project's choice (format 11). Omitted for **Use Workspace default**. An Agent guide Document GUID selects that guide. `"none"` means **No guide**. `"trashed <GUID>"` means **No guide** with a previously chosen guide awaiting Restore. |
+| `status_source`  | Format 21. `workspace`, `private`, or `built_in`. If omitted, Projects with live private definitions use them and other Projects follow the Workspace.                                                                                        |
 
 A Project file has no text after its header. Files in formats 1 through 3 omit
 `archived` and are read as Active. Archive and reactivation merge as changes to
@@ -458,7 +497,7 @@ another source stay dormant. A ticket may wait for its chosen status when the
 Project choice and definitions arrive separately.
 
 `workflow_guide` merges as one field. Different concurrent choices go to Needs
-review. A choice by GUID waits for its live Workflow guide Document. Trashing
+review. A choice by GUID waits for its live Agent guide Document. Trashing
 the selected guide sets the Project to **No guide** with its former guide ID
 recorded. This also converges if the `"trashed <GUID>"` choice arrives before
 the Document's Trash. The choice suppresses the guide immediately and enables
@@ -501,7 +540,7 @@ The body is the note's Markdown. When two desktops change `board`, `x`, `y`, `wi
 
 ### Project status
 
-One file per status. A Project owns a format 1 definition. A Workspace owns a format 21 definition with `workspace: true`. The two owners are mutually exclusive. A legacy definition with neither owner stays dormant. An existing owned status keeps its owner across sync.
+One file per status. A Project owns a format 1 definition. The Workspace owns a format 21 definition with `workspace: true`. A named Workflow owns a format 25 definition with its GUID in `workflow`. An explicit `start` also requires format 25. The owner fields are mutually exclusive. A legacy definition without an owner stays dormant. An existing owned status keeps its owner across sync.
 
 | Field         | Value                                                     |
 | ------------- | --------------------------------------------------------- |

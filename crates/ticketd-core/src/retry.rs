@@ -619,6 +619,10 @@ write_requests! {
         /// The Project status it starts in, of the same kind as `status`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_status: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket_type: Option<String>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        fields: std::collections::BTreeMap<String, serde_json::Value>,
     } => {
         let mut tickets = workspace.apply_batch_following(
             vec![
@@ -634,6 +638,8 @@ write_requests! {
                             body: Some(body),
                             status: Some(status),
                             project_status,
+                            ticket_type: ticket_type.map(Some),
+                            fields,
                             plan_id: plan_id.map(Some),
                             ..Default::default()
                         },
@@ -651,6 +657,25 @@ write_requests! {
                 .ok_or_else(|| Error::InvalidBatch("missing creation result".into()))?,
         )
     },
+    [DesktopOnly]
+    ChangeSetup {
+        request: crate::SetupRequest,
+    } => WriteResult::SetupAnswer(workspace.change_setup_in(&request)?),
+    [DesktopOnly]
+    UndoSetup {
+        change: String,
+    } => WriteResult::SetupUndone(workspace.undo_setup_in(&change)?),
+    [RequiresId]
+    ChangeTickets {
+        tickets: Vec<String>,
+        ticket_type: Option<String>,
+    } => WriteResult::ChangedTickets(workspace.change_tickets_in(&crate::ChangeTicketsRequest {
+        tickets, ticket_type,
+    })?),
+    [RequiresId]
+    UndoChangeTickets {
+        change: String,
+    } => WriteResult::UndoneTickets(workspace.undo_change_tickets_in(&change)?),
     ChangeTicket {
         reference: String,
         patch: TicketPatch,
@@ -663,6 +688,19 @@ write_requests! {
     } => {
         WriteResult::Ticket(workspace.apply_ticket_change(&reference, change)?)
     },
+    [RequiresId] DecideStep {
+        reference: String,
+        decision: crate::TakeWorkflowOutcome,
+        duplicate: Option<crate::WorkflowDuplicateDecision>,
+    } => WriteResult::WorkflowDecision(crate::workflows::outcomes::decide_step(
+        workspace, &reference, decision, duplicate,
+    )?),
+    [RequiresId] UndoDecideStep {
+        reference: String,
+        decided: String,
+    } => WriteResult::Ticket(crate::workflows::outcomes::undo_decide_step(
+        workspace, &reference, &decided,
+    )?),
     [RequiresId] SendBack {
         reference: String,
         brief: String,
@@ -981,8 +1019,13 @@ pub enum WriteResult {
     },
     Ticket(Ticket),
     Tickets(Vec<Ticket>),
+    SetupAnswer(crate::SetupAnswer),
+    SetupUndone(crate::SetupUndone),
+    ChangedTickets(crate::ChangedTickets),
+    UndoneTickets(crate::UndoneTickets),
     PlanTicketMove(PlanTicketMove),
     SendBack(crate::SendBackOutcome),
+    WorkflowDecision(crate::WorkflowDecision),
     TicketTag(crate::TicketTag),
     TicketTagMove(crate::AppliedTicketTagMove),
     Activity(Activity),
@@ -1119,6 +1162,14 @@ impl Workspace {
         request_id: Option<&str>,
         request: WriteRequest,
     ) -> Result<WriteResult, Error> {
+        if matches!(
+            request,
+            WriteRequest::ChangeSetup { .. } | WriteRequest::UndoSetup { .. }
+        ) {
+            return Err(Error::TicketType(
+                "change the ticket types in the app".into(),
+            ));
+        }
         if request.preparation() == WritePreparation::DesktopOnly
             || matches!(
                 request,
