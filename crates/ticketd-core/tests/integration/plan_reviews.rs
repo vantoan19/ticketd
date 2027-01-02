@@ -1421,18 +1421,15 @@ fn the_plans_folder_holds_the_work_of_every_done_ticket() {
 fn a_report_does_not_start_when_the_work_of_two_tickets_clashes() {
     let (desk, action) = report_over_two_branches("list.txt", "list.txt");
 
-    assert_eq!(action, RunAction::Ended);
+    let RunAction::End(RunEnd::NeedsAttention { reason }) = action else {
+        panic!("the start stops: {action:?}");
+    };
+    assert!(reason.contains("don't clash"), "{reason}");
     let writing = desk
         .workspace
         .plan_review(&desk.plan)
         .unwrap()
         .writing
         .expect("it says why it stopped");
-    assert!(
-        writing
-            .stopped
-            .as_deref()
-            .is_some_and(|words| words.contains("don't clash")),
-        "{writing:?}"
-    );
+    assert_eq!(writing.stopped.as_deref(), Some(reason.as_str()));
 }
