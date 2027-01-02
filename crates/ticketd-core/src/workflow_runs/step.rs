@@ -552,9 +552,9 @@ fn first_message(
         None => place.ways.clone(),
     };
     message.push_str(&format!(
-        "\n\nWhen you are done, give exactly one result:\n{}\nIn the brief, say what you did, \
-         what proves it. List what you did not try under a `## Open checks` heading, \
-         one `- [ ]` line each.",
+        "\n\nWhen you are done, give exactly one result:\n{}\nIn the brief, say what you did and \
+         what proves it, and start no line of it with `#`. For each thing you did not try, \
+         add `--open-check \"…\"` to the command.",
         result_command(reference, &ways)
     ));
     let own = agent.settings.instructions.trim();
@@ -894,6 +894,9 @@ impl Workspace {
                 Some(_) if outdated => Standing::Waits {
                     reason: Reason::Outdated,
                 },
+                Some(_) if start::arriving(&self.connection, &ticket.id, &place.step.id)? => {
+                    Standing::Open
+                }
                 Some(agent) => Standing::Waits {
                     reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
                 },

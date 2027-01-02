@@ -69,6 +69,7 @@ ticket’s current Workflow.
 
 In a Workflow Chat opened by **Assign and start**, use
 `ticketd work finish T-ABCD --outcome "Passed" --brief "What you did and checked"`.
+Add `--open-check "What you did not try"` for each open check.
 This takes the outcome, posts the Activity, and ends work in one write.
 Retrying the same report returns its original result.
 Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields

@@ -66,6 +66,7 @@ import type { Project } from "@/lib/api/client";
 import { invoke } from "@/lib/api/bridge-failure";
 import { useOpenTicket } from "./open-ticket";
 import { showsDecisionCardInPlan } from "./ticket-outcomes";
+import { useStepState } from "./step-state";
 import { TicketDecisionCard, type DecisionFocus } from "./TicketDecisionCard";
 import {
   useTicketReviewDecision,
@@ -201,6 +202,11 @@ export function TicketPage({
   );
   const [addTrigger, setAddTrigger] = useState<HTMLButtonElement | null>(null);
   const ticketRuns = useTicketRuns(ticket.reference, active);
+  // The step's card already says why its own run stopped and starts it again.
+  const stepState = useStepState(ticket, active);
+  const onStepCard =
+    stepState?.standing.kind === "stopped" ? stepState.run : undefined;
+  const noticeRuns = ticketRuns.runs.filter((run) => run.id !== onStepCard);
   // Pages stay mounted while hidden and the shared scrollers keep their
   // offset, so showing a ticket starts its document at the top.
   const page = useRef<HTMLDivElement>(null);
@@ -280,9 +286,7 @@ export function TicketPage({
   const unavailable = active && source ? unavailableNotice(source) : null;
   const hasUnresolvedPublication =
     active && ticket.publication?.state === "unresolved";
-  const waitingRuns = active
-    ? ticketRuns.runs.filter((run) => run.needs_you)
-    : [];
+  const waitingRuns = active ? noticeRuns.filter((run) => run.needs_you) : [];
   const activeNotices: Array<{ key: string; label: string }> = [
     ...(hasConflict ? [{ key: "conflict", label: "Sync conflict" }] : []),
     ...(hasUnresolvedPublication
@@ -553,6 +557,7 @@ export function TicketPage({
       {active && (
         <RunNotices
           {...ticketRuns}
+          runs={noticeRuns}
           primary={primaryNoticeKey?.startsWith("run:") ?? false}
           visibleCount={visibleRunsCount}
         />
