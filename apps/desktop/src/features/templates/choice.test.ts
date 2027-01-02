@@ -16,13 +16,16 @@ it("says which topic keeps the words already written here", () => {
       },
     ],
   } as unknown as TemplatePreview;
-  const template = { data: { types: [] } } as unknown as Template;
+  const template = {
+    data: { types: [], workflows: [], agents: [] },
+  } as unknown as Template;
 
   expect(dialogRows(preview, template)).toEqual([
     {
       part: "instructions",
       label: "Instructions",
       added: "",
+      names: [],
       notes: ["Your instructions for evidence keep their own text."],
     },
   ]);
