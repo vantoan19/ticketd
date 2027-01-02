@@ -1,8 +1,9 @@
 /** The two panels beside the line: one status, and where a deleted one's tickets go. */
-import { useId, type ReactNode } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { RadioGroup } from "radix-ui";
 import { chooseOnClick } from "./choose-on-click";
 import { Button } from "@/components/ui/button";
+import { Disclosure } from "@/components/ui/disclosure";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -52,10 +53,16 @@ export function StepSettings({
   starts,
   outcomes,
   who,
+  disclosure,
 }: {
   starts: ReactNode;
   outcomes?: ReactNode;
   who?: ReactNode;
+  disclosure?: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    nameInput: Ref<HTMLInputElement>;
+  };
   project: string;
   item: Step;
   name: string;
@@ -71,11 +78,12 @@ export function StepSettings({
   onDelete: () => void;
 }) {
   const id = useId();
-  return (
+  const details = (
     <>
       <label className="flow-panel-section">
         <span>Name</span>
         <Input
+          ref={disclosure?.nameInput}
           value={name}
           placeholder="Name this status"
           maxLength={80}
@@ -179,6 +187,27 @@ export function StepSettings({
             several Projects.
           </small>
         </label>
+      )}
+    </>
+  );
+  return (
+    <>
+      {disclosure ? (
+        <Disclosure
+          iconSize={12}
+          label={
+            <>
+              <span>Name, kind and color</span>
+              <span className="text-muted-foreground">{item.kind}</span>
+            </>
+          }
+          open={disclosure.open}
+          onOpenChange={disclosure.onOpenChange}
+        >
+          {details}
+        </Disclosure>
+      ) : (
+        details
       )}
       {outcomes}
       {who}
