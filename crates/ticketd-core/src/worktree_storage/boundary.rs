@@ -1,7 +1,7 @@
 //! Visit a checkout's own entries without descending through filesystem boundaries.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -23,6 +23,46 @@ pub(crate) enum Entry {
     Mount,
     Special,
     Unreadable,
+}
+
+/// Finds Git repositories that have no `.git` entry, such as a bare mirror or a
+/// separate Git directory: folders that hold `HEAD`, `objects` and `refs`.
+#[derive(Default)]
+pub(crate) struct BareRepositories(HashMap<PathBuf, u8>);
+
+const REPOSITORY_PARTS: [&str; 3] = ["HEAD", "objects", "refs"];
+const WHOLE_REPOSITORY: u8 = 0b111;
+
+/// The bit of `REPOSITORY_PARTS` that this entry stands for, or zero.
+fn repository_part(name: &std::ffi::OsStr, entry: &Entry) -> u8 {
+    let mut parts = REPOSITORY_PARTS.iter();
+    let Some(index) = parts.position(|part| name.eq_ignore_ascii_case(part)) else {
+        return 0;
+    };
+    // HEAD is a file or a link; objects and refs are folders, possibly linked.
+    let fits = match entry {
+        Entry::Directory => index != 0,
+        Entry::File { .. } => index == 0,
+        _ => true,
+    };
+    u8::from(fits) << index
+}
+
+impl BareRepositories {
+    pub(crate) fn see(&mut self, path: &Path, entry: &Entry) {
+        let Some(name) = path.file_name() else {
+            return;
+        };
+        let part = repository_part(name, entry);
+        if part != 0 {
+            let folder = path.parent().unwrap_or(Path::new(""));
+            *self.0.entry(folder.to_owned()).or_default() |= part;
+        }
+    }
+
+    pub(crate) fn found(&self) -> bool {
+        self.0.values().any(|&parts| parts == WHOLE_REPOSITORY)
+    }
 }
 
 fn walk_workers() -> usize {
@@ -246,6 +286,9 @@ mod native {
     ) -> io::Result<()> {
         let dir = child_directory(parent, name, mount)?
             .ok_or_else(|| io::Error::other("the folder crosses a mount"))?;
+        if is_bare_repository(&dir, mount)? {
+            return Err(io::Error::other("a nested Git repository appeared"));
+        }
         for entry in Dir::read_from(&dir)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -266,6 +309,18 @@ mod native {
         }
         fs::unlinkat(parent, name, AtFlags::REMOVEDIR)?;
         Ok(())
+    }
+
+    fn is_bare_repository(dir: &File, mount: &Mount) -> io::Result<bool> {
+        let mut parts = 0;
+        for name in REPOSITORY_PARTS {
+            match classify(dir, &CString::new(name)?, mount) {
+                Ok(entry) => parts |= repository_part(OsStr::new(name), &entry),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(parts == WHOLE_REPOSITORY)
     }
 
     const FILE_FLAGS: OFlags = OFlags::RDONLY

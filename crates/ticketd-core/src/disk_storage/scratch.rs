@@ -8,7 +8,7 @@ use super::{Inspection, StorageDepth, StorageEntryReview, StorageFreed, StorageI
 use crate::{
     Error, Workspace, WorktreeRemovalBlocker,
     managed_worktrees::FileIdentity,
-    worktree_storage::boundary::{self, Entry},
+    worktree_storage::boundary::{self, BareRepositories, Entry},
 };
 
 pub(crate) fn scratch_id(root: &Path, child: &Path) -> Option<Uuid> {
@@ -43,6 +43,7 @@ impl Folder {
         let mut total = 0u64;
         let mut paths = Vec::new();
         let mut blocker = None;
+        let mut bare = BareRepositories::default();
         boundary::walk(
             &path,
             |path| !path.ancestors().skip(1).any(is_git_entry),
@@ -52,6 +53,7 @@ impl Folder {
                     blocker = Some(UnsupportedSubmodule);
                     return;
                 }
+                bare.see(path, &entry);
                 let mut digest = Sha256::new();
                 match entry {
                     Entry::Directory => digest.update(b"directory"),
@@ -92,6 +94,9 @@ impl Folder {
         .map_err(|_| FilesystemBoundary)?;
         if let Some(blocker) = blocker {
             return Err(blocker);
+        }
+        if bare.found() {
+            return Err(UnsupportedSubmodule);
         }
         if !self.unchanged() {
             return Err(Unverified);
@@ -277,7 +282,7 @@ impl Workspace {
 
     /// The cleanup may remove a trusted scratch folder only with an atomic
     /// empty-directory removal. A zero-byte file or an empty child still stays.
-    pub(super) fn tidy_empty_chat_folder(&self, id: Uuid) -> Result<(), Error> {
+    pub(super) fn tidy_empty_chat_folder(&mut self, id: Uuid) -> Result<(), Error> {
         let Ok(folder) = self.chat_storage_folder(id)? else {
             return Ok(());
         };

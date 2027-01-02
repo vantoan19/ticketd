@@ -26,7 +26,7 @@ use crate::{
     git::{Hooks, command},
     worktree_storage::{
         self,
-        boundary::{self, Entry},
+        boundary::{self, BareRepositories, Entry},
     },
 };
 
@@ -1156,6 +1156,7 @@ fn checkout_boundaries(root: &Path, remove_junctions: bool) -> Result<u64, Workt
     let mut size = 0_u64;
     let mut complete = true;
     let mut nested_git = false;
+    let mut bare = BareRepositories::default();
     #[cfg(windows)]
     let mut junctions = Vec::new();
     boundary::walk(
@@ -1171,6 +1172,7 @@ fn checkout_boundaries(root: &Path, remove_junctions: bool) -> Result<u64, Workt
                 }
                 return;
             }
+            bare.see(path, &entry);
             match entry {
                 Entry::Directory => {}
                 Entry::File {
@@ -1195,7 +1197,7 @@ fn checkout_boundaries(root: &Path, remove_junctions: bool) -> Result<u64, Workt
     if !complete {
         return Err(FilesystemBoundary);
     }
-    if nested_git {
+    if nested_git || bare.found() {
         return Err(WorktreeRemovalBlocker::UnsupportedSubmodule);
     }
     #[cfg(windows)]
@@ -1227,6 +1229,7 @@ fn filesystem_state(
     let mut entries = Vec::new();
     let mut complete = true;
     let mut nested_git = false;
+    let mut bare = BareRepositories::default();
     boundary::walk(
         root,
         |path| !path.ancestors().skip(1).any(is_git_entry),
@@ -1242,6 +1245,7 @@ fn filesystem_state(
                 }
                 return;
             }
+            bare.see(path, &entry);
             let mut digest = Sha256::new();
             match entry {
                 Entry::Directory => {
@@ -1299,7 +1303,7 @@ fn filesystem_state(
     if !complete {
         return Err(FilesystemBoundary);
     }
-    if nested_git {
+    if nested_git || bare.found() {
         return Err(WorktreeRemovalBlocker::UnsupportedSubmodule);
     }
     entries.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
