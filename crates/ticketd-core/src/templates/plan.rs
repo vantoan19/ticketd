@@ -351,18 +351,19 @@ impl Planner<'_> {
                 let instructions = self
                     .has(TemplatePart::Instructions)
                     .then(|| {
-                        self.template
-                            .instructions
-                            .iter()
-                            .filter(|item| {
-                                item.read_for
-                                    .as_deref()
-                                    .is_some_and(|name| name_key(name) == key)
-                            })
-                            .map(|item| item.body.as_str())
-                            .collect::<Vec<_>>()
-                            .join("\n\n")
+                        let own = self.template.instructions.iter().filter(|item| {
+                            item.read_for
+                                .as_deref()
+                                .is_some_and(|name| name_key(name) == key)
+                        });
+                        Ok::<_, Error>(
+                            own.chain(self.for_new_types()?)
+                                .map(|item| item.body.as_str())
+                                .collect::<Vec<_>>()
+                                .join("\n\n"),
+                        )
                     })
+                    .transpose()?
                     .filter(|value| !value.is_empty());
                 self.changes.push(SetupChange::SaveType {
                     id: None,
@@ -646,11 +647,18 @@ impl Planner<'_> {
         Ok(tags)
     }
 
-    fn instructions(&mut self) -> Result<Vec<Instruction>, Error> {
-        if !self.has(TemplatePart::Instructions) || self.template.instructions.is_empty() {
-            return Ok(Vec::new());
-        }
-        let titles = instruction_titles(&self.workspace.connection)?;
+    /// What is read for every ticket and is not a topic's: the template's Agent guide.
+    fn for_every_ticket(&self) -> impl Iterator<Item = &TemplateInstruction> {
+        self.template.instructions.iter().filter(|named| {
+            named.read_for.as_deref().is_none_or(|target| {
+                matches!(name_key(target).as_str(), "every ticket" | "all")
+            }) && topics::named(&named.name).is_none()
+        })
+    }
+
+    /// Which of those becomes the guide. There is room for one, and none where a
+    /// person chose a guide, or chose to have none.
+    fn new_guide(&self) -> Result<Option<&TemplateInstruction>, Error> {
         let guide = self.workspace.effective_workflow_guide(self.scope)?;
         let has_trashed_guide: bool = match self.scope {
             Some(project) => self.workspace.connection.query_row(
@@ -664,10 +672,53 @@ impl Planner<'_> {
                 |row| row.get(0),
             )?,
         };
-        let can_select = guide.guide.is_none()
-            && !has_trashed_guide
-            && !matches!(guide.source, EffectiveGuideSource::ProjectNone { .. });
-        let mut selected = false;
+        if guide.guide.is_some()
+            || has_trashed_guide
+            || matches!(guide.source, EffectiveGuideSource::ProjectNone { .. })
+        {
+            return Ok(None);
+        }
+        let titles = instruction_titles(&self.workspace.connection)?;
+        Ok(self
+            .for_every_ticket()
+            .find(|named| !titles.contains(&name_key(&named.name))))
+    }
+
+    /// The words for every ticket that won't be the guide, so that the template's
+    /// new types carry them instead of nobody reading them.
+    fn for_new_types(&self) -> Result<Vec<&TemplateInstruction>, Error> {
+        if !self.has(TemplatePart::Instructions) {
+            return Ok(Vec::new());
+        }
+        let read = self
+            .workspace
+            .effective_workflow_guide(self.scope)?
+            .guide
+            .map(|guide| guide.body.trim().to_owned());
+        let new_guide = self.new_guide()?;
+        Ok(self
+            .for_every_ticket()
+            .filter(|named| {
+                !new_guide.is_some_and(|guide| std::ptr::eq(guide, *named))
+                    && read.as_deref() != Some(named.body.trim())
+            })
+            .collect())
+    }
+
+    fn instructions(&mut self) -> Result<Vec<Instruction>, Error> {
+        if !self.has(TemplatePart::Instructions) || self.template.instructions.is_empty() {
+            return Ok(Vec::new());
+        }
+        let titles = instruction_titles(&self.workspace.connection)?;
+        let new_guide = self.new_guide()?.map(|named| name_key(&named.name));
+        let carried: BTreeSet<_> = if self.new_types.is_empty() {
+            BTreeSet::new()
+        } else {
+            self.for_new_types()?
+                .iter()
+                .map(|named| name_key(&named.name))
+                .collect()
+        };
         let mut instructions = Vec::new();
         let mut of_topics = Vec::new();
         for named in &self.template.instructions {
@@ -699,6 +750,18 @@ impl Planner<'_> {
                 of_topics.push((topic, named));
                 continue;
             }
+            if carried.contains(&name_key(&named.name)) {
+                note(
+                    &mut self.added,
+                    TemplatePart::Instructions,
+                    &named.name,
+                    json!({"ticket_types": self.new_types, "body": named.body}),
+                );
+                // Saved as a Document too, unless one already has the name.
+                if titles.contains(&name_key(&named.name)) {
+                    continue;
+                }
+            }
             if titles.contains(&name_key(&named.name)) {
                 note(
                     &mut self.existing,
@@ -708,18 +771,19 @@ impl Planner<'_> {
                 );
                 continue;
             }
-            let use_guide = can_select && !selected;
-            selected |= use_guide;
+            let use_guide = new_guide.as_deref() == Some(name_key(&named.name).as_str());
             let instruction = Instruction {
                 named: named.clone(),
                 use_guide,
             };
-            note(
-                &mut self.added,
-                TemplatePart::Instructions,
-                &named.name,
-                serde_json::to_value(&instruction)?,
-            );
+            if !carried.contains(&name_key(&named.name)) {
+                note(
+                    &mut self.added,
+                    TemplatePart::Instructions,
+                    &named.name,
+                    serde_json::to_value(&instruction)?,
+                );
+            }
             instructions.push(instruction);
         }
         let topics::Planned { fills, lines } =

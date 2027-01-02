@@ -7,7 +7,7 @@ use std::{
 use clap::{Args, Subcommand, ValueEnum};
 use ticketd_core::{
     Template, TemplateApply, TemplateChoice, TemplateFrom, TemplatePart, TemplatePreview,
-    TemplateSource, TemplateWriter, Workspace,
+    TemplateSource, TemplateWriter, Workspace, built_in_templates,
 };
 use uuid::Uuid;
 
@@ -102,16 +102,18 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: DraftCommand,
     },
+    /// The templates that ship with ticketd: who each is for and what it holds
+    List,
     /// Review what can be added to the Workspace or Project
     Preview {
-        /// Path to a ticketd template JSON file, or - for stdin.
+        /// A template's path, - for stdin, or a `file` of `template list`.
         file: String,
         #[command(flatten)]
         selection: Selection,
     },
     /// Add exactly what the reviewed preview shows
     Apply {
-        /// Path to the same ticketd template JSON file, or - for stdin.
+        /// The same file as in the preview.
         file: String,
         #[command(flatten)]
         selection: Selection,
@@ -185,7 +187,61 @@ pub(crate) struct ArgsForTemplate {
     pub(crate) command: Command,
 }
 
+const BUILT_IN: &str = "built-in:";
+
+/// Each built-in template as its file says it, under the name `preview` takes.
+fn built_ins() -> Result<Vec<(String, serde_json::Value)>, Box<dyn std::error::Error>> {
+    built_in_templates()
+        .iter()
+        .map(|file| {
+            let data: serde_json::Value = serde_json::from_str(file)?;
+            let name = data["name"].as_str().unwrap_or_default();
+            let short = name.to_lowercase().replace(' ', "-");
+            Ok((format!("{BUILT_IN}{short}"), data))
+        })
+        .collect()
+}
+
+fn list(output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+    let listed: Vec<_> = built_ins()?
+        .into_iter()
+        .map(|(file, data)| {
+            let each = |part: &str, keys: &[&str]| -> Vec<serde_json::Value> {
+                data[part]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|entry| {
+                        keys.iter()
+                            .map(|key| ((*key).to_owned(), entry[*key].clone()))
+                            .collect::<serde_json::Map<_, _>>()
+                            .into()
+                    })
+                    .collect()
+            };
+            serde_json::json!({
+                "file": file,
+                "name": data["name"],
+                "for": data["for"],
+                "category": data["category"],
+                "types": each("types", &["name", "about", "workflow"]),
+                "agents": each("agents", &["name", "role", "runs_with"]),
+            })
+        })
+        .collect();
+    output::write_json(output, &listed)
+}
+
 fn read_template(file: &str) -> Result<Template, Box<dyn std::error::Error>> {
+    if file.starts_with(BUILT_IN) {
+        let (_, data) = built_ins()?
+            .into_iter()
+            .find(|(name, _)| name == file)
+            .ok_or_else(|| {
+                format!("No template is called {file:?}. See `ticketd template list`.")
+            })?;
+        return Ok(Template::read(&serde_json::to_vec(&data)?)?);
+    }
     Ok(if file == "-" {
         Template::read_from(std::io::stdin().lock())?
     } else {
@@ -335,6 +391,7 @@ pub(crate) fn run(
             save(args, output)
         }
         Command::Draft { command } => draft(command, origin, output),
+        Command::List => list(output),
         Command::Preview { file, selection } => {
             let template = read_template(&file)?;
             let workspace = open_current()?;

@@ -71,3 +71,22 @@ test("says which topic keeps the words already written here", () => {
     },
   ]);
 });
+
+test("words for every ticket that only the new types read say so", () => {
+  const preview = {
+    added: [
+      {
+        part: "instructions",
+        name: "Agent guide",
+        detail: { ticket_types: ["Release"], body: "A person publishes." },
+      },
+    ],
+    existing: [],
+    unavailable: [],
+    conflicts: [],
+  } as unknown as TemplatePreview;
+
+  expect(dialogRows(preview, template).map(({ added }) => added)).toEqual([
+    "Agent guide for the new types",
+  ]);
+});

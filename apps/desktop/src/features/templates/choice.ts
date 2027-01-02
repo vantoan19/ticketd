@@ -49,6 +49,18 @@ export function dialogRows(preview: TemplatePreview, template: Template) {
     );
     // A note for every type is said once, not as a second list of types.
     if (part === "instructions") {
+      // Words for every ticket that only this template's types will read.
+      const carried = new Set(
+        preview.added
+          .filter(
+            ({ detail }) =>
+              (detail as { ticket_types?: unknown } | null)?.ticket_types,
+          )
+          .map(({ name }) => name),
+      );
+      added = added.map((name) =>
+        carried.has(name) ? `${name} for the new types` : name,
+      );
       const each = added.filter((name) => types.includes(name));
       if (each.length > 2)
         added = [

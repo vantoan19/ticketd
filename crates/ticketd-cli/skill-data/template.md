@@ -5,6 +5,16 @@ does each step, fields, tags, instructions and Agents. In the builder's Chat you
 whole template as one JSON object and save it as the draft. It adds nothing to the
 Workspace; the person decides that.
 
+## Templates that ship
+
+Four come with ticketd: **Software Development** (develop features, fix bugs and verify each
+change), **Product Manager** (turn customer feedback into decisions and scope), **UI
+Designer** (explore a journey and hand off an approved version) and **Copywriter** (draft and
+fact-check copy before publication). `ticketd template list` says who each is for, its ticket
+types and its Agents, and `ticketd template preview built-in:copywriter` shows everything one
+would add. Only a person adds one. Each adds its own types beside the others; where the
+Workspace already has an Agent guide, the new types carry the template's words instead.
+
 ## Work
 
 1. `ticketd template draft show` prints the draft, its `revision` and what is `missing`.

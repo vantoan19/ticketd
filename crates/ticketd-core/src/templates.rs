@@ -29,7 +29,11 @@ pub use save::{TemplateFrom, TemplateSource};
 
 /// The templates that ship with ticketd, each as the text of its file, so the
 /// app and the command line read them the same way as any other file.
-const BUILT_IN: &[&str] = &[];
+const BUILT_IN: &[&str] = &[
+    include_str!("templates/built-in/product-manager.ticketd.json"),
+    include_str!("templates/built-in/ui-designer.ticketd.json"),
+    include_str!("templates/built-in/copywriter.ticketd.json"),
+];
 
 pub fn built_in_templates() -> &'static [&'static str] {
     BUILT_IN
