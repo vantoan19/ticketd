@@ -84,7 +84,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION],
+    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -195,6 +195,10 @@ pub struct TypeEntries {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// The Project that alone gets `instructions`. Only a template sets this.
+    #[serde(skip)]
+    #[cfg_attr(feature = "desktop-bindings", ts(skip))]
+    pub instructions_in: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -412,7 +416,7 @@ pub struct UndoneTickets {
     pub skipped_tickets: Vec<String>,
 }
 
-const TYPE_COLUMNS: &str = "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects";
+const TYPE_COLUMNS: &str = "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects, project_instructions";
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct StoredType {
@@ -420,6 +424,9 @@ struct StoredType {
     key: String,
     #[serde(default)]
     projects: BTreeMap<String, String>,
+    /// Words a template gave one Project's tickets of this type, by Project ID.
+    #[serde(default)]
+    project_instructions: BTreeMap<String, String>,
     position: i64,
     trashed: bool,
 }
@@ -452,6 +459,15 @@ fn stored_type(row: &Row<'_>) -> rusqlite::Result<StoredType> {
                 Box::new(error),
             )
         })?,
+        project_instructions: serde_json::from_str(&row.get::<_, String>(14)?).map_err(
+            |error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    14,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+            },
+        )?,
         position: row.get(6)?,
         trashed: row.get(10)?,
     })
@@ -561,7 +577,9 @@ pub(crate) fn list_ref_sql(row: &str, has_types: bool) -> String {
 pub(crate) fn instructions_sql(row: &str) -> String {
     format!(
         "CASE WHEN {row}.type_id IS NOT NULL THEN
-           (SELECT NULLIF(ty.instructions, '') FROM ticket_types ty
+           (SELECT NULLIF(COALESCE(
+               json_extract(ty.project_instructions, '$.\"' || {row}.project_id || '\"'),
+               ty.instructions), '') FROM ticket_types ty
             WHERE ty.id = {row}.type_id AND ty.trashed = 0) END"
     )
 }
@@ -684,6 +702,7 @@ fn save_type(
             },
             key,
             projects: BTreeMap::new(),
+            project_instructions: BTreeMap::new(),
             position,
             trashed: false,
         }
@@ -699,10 +718,17 @@ fn save_type(
     if let Some(color) = entries.color {
         ticket_type.color = color;
     }
+    let instructions = match &entries.instructions_in {
+        Some(project) => target
+            .project_instructions
+            .entry(project.clone())
+            .or_default(),
+        None => &mut ticket_type.instructions,
+    };
     for (entry, target) in [
         (&entries.about, &mut ticket_type.about),
         (&entries.description, &mut ticket_type.description),
-        (&entries.instructions, &mut ticket_type.instructions),
+        (&entries.instructions, instructions),
     ] {
         if let Some(text) = entry {
             if text.len() > 64 * 1024 {
@@ -739,16 +765,17 @@ fn store_type(connection: &Connection, stored: &StoredType) -> Result<(), Error>
     let ticket_type = &stored.ticket_type;
     connection.prepare_cached(
         "INSERT INTO ticket_types
-            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            (id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects, project_instructions)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(id) DO UPDATE SET name=excluded.name, about=excluded.about, icon=excluded.icon,
              color=excluded.color, position=excluded.position, description=excluded.description,
              agent_id=excluded.agent_id, instructions=excluded.instructions, trashed=excluded.trashed,
-             workflow_id=excluded.workflow_id, took_tags=excluded.took_tags, projects=excluded.projects"
+             workflow_id=excluded.workflow_id, took_tags=excluded.took_tags, projects=excluded.projects,
+             project_instructions=excluded.project_instructions"
     )?.execute(params![
         ticket_type.id, stored.key, ticket_type.name, ticket_type.about, ticket_type.icon,
         ticket_type.color.as_str(), stored.position, ticket_type.description, ticket_type.agent_id,
-        ticket_type.instructions, stored.trashed, ticket_type.workflow_id, serde_json::to_string(&ticket_type.took_tags)?, serde_json::to_string(&stored.projects)?,
+        ticket_type.instructions, stored.trashed, ticket_type.workflow_id, serde_json::to_string(&ticket_type.took_tags)?, serde_json::to_string(&stored.projects)?, serde_json::to_string(&stored.project_instructions)?,
     ])?;
     Ok(())
 }

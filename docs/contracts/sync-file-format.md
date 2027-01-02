@@ -137,6 +137,8 @@ Sync applies Type definitions before Tickets. A Ticket with a chosen Type waits 
 
 Each `in_<Project GUID>` on a Ticket Type is that Project’s Workflow GUID or `own`, and merges independently. A Project file carries `typed_tickets: types` when its private or built-in status choice applies to untyped tickets and types that explicitly choose `own`. The marker uses format 25. Earlier format-25 readers retain these choices alongside the local projection, and the Workspace adopts them without scheduling an upload.
 
+Each `says_<Project GUID>` on a Ticket Type is text that only that Project’s tickets of the type read, in place of `instructions`. A template added to one Project writes it. Each one merges independently and is at most 64 KiB.
+
 A Project copy stores the Project in `project` and the original Workflow in `copy_of`. Both the copy and its steps have stable IDs across devices. A desktop that created the same copy offline compares each incoming definition with the copy’s original contents so independent edits merge.
 
 A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to step fields such as `about`, `says`, `always_asks` and `who`.
