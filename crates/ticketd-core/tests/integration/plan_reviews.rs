@@ -102,6 +102,14 @@ fn an_agent_cannot_stop_a_review_from_always_asking() {
     open().change_setup("quiet-in-the-app", &request).unwrap();
 }
 
+fn set_status(workspace: &mut Workspace, ticket: &str, status: Status) {
+    let patch = TicketPatch {
+        status: Some(status),
+        ..Default::default()
+    };
+    workspace.change_ticket(ticket, patch).unwrap();
+}
+
 /// A Bug of the Plan that waits at the check.
 fn at_check(desk: &mut Desk, title: &str) -> String {
     let reference = desk
@@ -831,6 +839,38 @@ fn closing_the_last_ticket_starts_the_report_once_where_it_is_switched_on() {
             .unwrap();
     }
     assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
+}
+
+#[test]
+fn the_report_starts_however_the_last_open_ticket_stops_being_open() {
+    type Close = fn(&mut Workspace, &str);
+    let ways: [(&str, Close); 4] = [
+        ("canceled", |workspace, ticket| {
+            set_status(workspace, ticket, Status::Canceled)
+        }),
+        ("duplicate", |workspace, ticket| {
+            set_status(workspace, ticket, Status::Duplicate)
+        }),
+        ("trashed", |workspace, ticket| {
+            workspace.set_trashed(ticket, true, None).unwrap();
+        }),
+        ("taken out of the Plan", |workspace, ticket| {
+            workspace.set_plan(ticket, None, None).unwrap();
+        }),
+    ];
+    for (way, close) in ways {
+        let mut desk = desk(false);
+        due(&mut desk);
+        let last = at_check(&mut desk, "Still open");
+        assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0, "{way}");
+
+        close(&mut desk.workspace, &last);
+        desk.workspace.queue_step_arrivals().unwrap();
+
+        let writing = desk.workspace.plan_review(&desk.plan).unwrap().writing;
+        assert!(writing.is_some_and(|writing| writing.starting), "{way}");
+        assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0, "{way}");
+    }
 }
 
 #[test]

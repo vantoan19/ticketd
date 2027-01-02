@@ -763,6 +763,104 @@ fn switching_a_step_off_ends_what_is_in_line_and_leaves_the_work() {
     assert!(f.take().is_empty());
 }
 
+/// Makes the Backlog step one of whoever has the ticket, and moves Folio's ticket
+/// there behind an open blocker, so that Folio's return is in line.
+fn return_in_line(workspace: &mut Workspace, at: &Steps, ticket: &str) -> String {
+    setup(
+        workspace,
+        "holder",
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": at.backlog,
+            "entries": {"who": {"kind": "holder"}}}]),
+    );
+    let blocker = workspace.create_ticket("Blocks it").unwrap().reference;
+    workspace.add_dependency(&blocker, ticket, None).unwrap();
+    workspace
+        .change_ticket(
+            ticket,
+            TicketPatch {
+                assigned_agent: Some(Some(at.folio.clone())),
+                project_status: Some(at.backlog.clone()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace.queue_step_arrivals().unwrap();
+    assert_eq!(standing(workspace, ticket), behind(Behind::Blockers));
+    blocker
+}
+
+#[test]
+fn a_switch_taken_back_ends_the_return_that_is_in_line() {
+    for taken_back in ["switched off", "less access"] {
+        let mut f = Fixture::with("edit");
+        let ticket = f.arrived();
+        let run = f.take().remove(0);
+        f.work(&ticket, &run, "Fixed");
+        return_in_line(&mut f.workspace, &f.at, &ticket);
+
+        if taken_back == "less access" {
+            let who = owner(&f.at.folio, "read");
+            setup(
+                &mut f.workspace,
+                "less",
+                serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": f.at.fix,
+                    "entries": {"who": who}}]),
+            );
+        } else {
+            let fix = f.at.fix.clone();
+            f.workspace
+                .switch_steps(std::slice::from_ref(&fix), false)
+                .unwrap();
+        }
+
+        assert!(
+            !matches!(f.standing(&ticket), Standing::InLine { .. }),
+            "{taken_back}"
+        );
+    }
+}
+
+#[test]
+fn a_return_never_starts_with_more_access_than_is_allowed_now() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let at = steps(&mut devices.workspaces[0], "edit");
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix the cache").unwrap().reference;
+    move_to(studio, &ticket, &at.fix);
+    studio.queue_step_arrivals().unwrap();
+    let first = studio.start_automation_runs_at(2, Some(LATER)).unwrap();
+    let first = first[0].id.clone();
+    studio.advance_automation_run(&first, None).unwrap();
+    let failed = StepOutcome::Failed {
+        reason: "It broke.".into(),
+    };
+    studio.advance_automation_run(&first, Some(failed)).unwrap();
+    let blocker = return_in_line(studio, &at, &ticket);
+    devices.sync(0);
+    devices.sync(1);
+
+    // The other computer lowers the step's access, which reaches here by sync.
+    setup(
+        &mut devices.workspaces[1],
+        "less",
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": at.fix,
+            "entries": {"who": owner(&at.folio, "read")}}]),
+    );
+    devices.sync(1);
+    devices.sync(0);
+
+    let studio = &mut devices.workspaces[0];
+    move_to(studio, &blocker, &at.done);
+    let taken = studio.start_automation_runs_at(2, Some(LATER)).unwrap();
+    assert_eq!(taken.len(), 1, "the return is still in line");
+    let next = studio.advance_automation_run(&taken[0].id, None).unwrap();
+    assert_eq!(next, RunAction::Ended);
+    assert!(!matches!(
+        standing(studio, &ticket),
+        Standing::Working { .. }
+    ));
+}
+
 #[test]
 fn only_the_app_switches_a_step() {
     let mut f = Fixture::new();

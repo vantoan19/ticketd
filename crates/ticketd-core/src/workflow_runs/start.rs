@@ -204,6 +204,7 @@ pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), E
                     crate::events::head(connection)?
                 ],
             )?;
+            end_returns_not_allowed(connection)?;
         }
         None => switch_off(connection, step)?,
     }
@@ -222,6 +223,47 @@ pub(crate) fn switch_off(connection: &Connection, step: &str) -> Result<(), Erro
         .collect::<Result<Vec<_>, _>>()?;
     for run in queued {
         end(connection, &run, Cause::TurnedOff)?;
+    }
+    end_returns_not_allowed(connection)
+}
+
+/// Whether a step that began this Agent on the ticket is still switched on here, with
+/// at least this access.
+pub(super) fn return_allowed(
+    connection: &Connection,
+    ticket: &str,
+    agent: &str,
+    access: StepAccess,
+) -> Result<bool, Error> {
+    Ok(began(connection, ticket, agent)?
+        .into_iter()
+        .any(|(allowed, _)| rank(access) <= rank(allowed)))
+}
+
+/// A start in line for work that came back to whoever has the ticket carries the
+/// holder step's ID, so a switch that no longer allows it is found by its Agent.
+fn end_returns_not_allowed(connection: &Connection) -> Result<(), Error> {
+    let returns = connection
+        .prepare_cached(
+            "SELECT r.id, r.ticket_id, s.agent_id, s.access
+               FROM automation_runs r
+               JOIN workflow_step_runs s ON s.run_id = r.id
+               JOIN workflow_steps w ON w.status_id = r.step_id
+              WHERE r.status = 'queued' AND r.by_hand = 0 AND w.who = ?1",
+        )?
+        .query_map([serde_json::to_string(&StepWho::Holder)?], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (run, ticket, agent, access) in returns {
+        if !return_allowed(connection, &ticket, &agent, serde_json::from_str(&access)?)? {
+            end(connection, &run, Cause::TurnedOff)?;
+        }
     }
     Ok(())
 }
@@ -338,6 +380,7 @@ impl Workspace {
             waiting::from_sync(scope, cursor)?;
             // The latest move of each ticket decides: an earlier one is history.
             let mut latest = std::collections::BTreeMap::<String, WorkspaceEvent>::new();
+            let mut taken_out = Vec::new();
             loop {
                 let events = crate::events::after(scope, cursor, 500)?;
                 let Some(last) = events.last() else { break };
@@ -348,6 +391,14 @@ impl Workspace {
                         WorkspaceEventType::TicketCreated | WorkspaceEventType::TicketStatusChanged
                     ) {
                         latest.insert(event.ticket_id.clone(), event);
+                    } else if matches!(event.actor, WorkspaceActor::Person | WorkspaceActor::Sync)
+                        && let Some(plan) = event
+                            .previous
+                            .as_ref()
+                            .and_then(|previous| previous.get("plan_id")?.as_str())
+                    {
+                        // Only `ticket.updated` names the Plan a ticket was taken out of.
+                        taken_out.push((plan.to_owned(), event));
                     }
                 }
             }
@@ -362,6 +413,11 @@ impl Workspace {
                 if matches!(event.actor, WorkspaceActor::Person | WorkspaceActor::Sync)
                     && super::report::arrive(scope, event)?
                 {
+                    made += 1;
+                }
+            }
+            for (plan, event) in &taken_out {
+                if super::report::changed(scope, plan, event.id, &event.at)? {
                     made += 1;
                 }
             }
@@ -393,6 +449,19 @@ fn returning(
     let Some(assigned) = ticket.assigned_agent.as_ref().map(|agent| &agent.id) else {
         return Ok(None);
     };
+    Ok(began(connection, &ticket.id, assigned)?
+        .into_iter()
+        .next()
+        .map(|(access, after)| (assigned.clone(), access, after)))
+}
+
+/// The steps still switched on here that began this Agent on the ticket, latest start
+/// first: the access of each, and the event after which its moves count.
+fn began(
+    connection: &Connection,
+    ticket: &str,
+    agent: &str,
+) -> Result<Vec<(StepAccess, i64)>, Error> {
     let mut statement = connection.prepare_cached(
         "SELECT r.step_id FROM automation_runs r
            JOIN workflow_step_runs s ON s.run_id = r.id
@@ -400,17 +469,18 @@ fn returning(
           ORDER BY r.rowid DESC",
     )?;
     let steps = statement
-        .query_map(params![ticket.id, assigned], |row| row.get::<_, String>(0))?
+        .query_map(params![ticket, agent], |row| row.get::<_, String>(0))?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut found = Vec::new();
     for step in steps {
-        if let Some((agent, access)) = by_itself(step_who(connection, &step)?.as_ref())
-            && agent == assigned
-            && let Some(after) = switched_on(connection, &step, agent, access)?
+        if let Some((own, access)) = by_itself(step_who(connection, &step)?.as_ref())
+            && own == agent
+            && let Some(after) = switched_on(connection, &step, own, access)?
         {
-            return Ok(Some((agent.to_owned(), access, after)));
+            found.push((access, after));
         }
     }
-    Ok(None)
+    Ok(found)
 }
 
 /// Who made the latest move of a ticket, or its creation.

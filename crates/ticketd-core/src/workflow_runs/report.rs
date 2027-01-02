@@ -160,35 +160,63 @@ pub(crate) fn follow_review_choice(
     Ok(())
 }
 
-/// A ticket of a Plan moved on this computer. If that closed the last open ticket, the
-/// report starts, once for each such list.
+/// A ticket of a Plan moved on this computer.
 pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error> {
-    let moved: Option<(Option<String>, String)> = connection
-        .prepare_cached("SELECT plan_id, status FROM tickets WHERE id = ?1 AND trashed = 0")?
-        .query_row([&event.ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
-    let Some((Some(plan), status)) = moved else {
-        return Ok(false);
-    };
-    if status != Status::Done.to_string() {
-        return Ok(false);
+    let plan: Option<String> = connection
+        .prepare_cached("SELECT plan_id FROM tickets WHERE id = ?1 AND trashed = 0")?
+        .query_row([&event.ticket_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    match plan {
+        Some(plan) => changed(connection, &plan, event.id, &event.at),
+        None => Ok(false),
     }
-    let Some((agent, after)) = switched_on(connection, &plan)? else {
+}
+
+/// A ticket went to the Trash on this computer, which the event log does not say.
+pub(crate) fn trashed(connection: &Connection, ticket: &str) -> Result<(), Error> {
+    use crate::events::Acting;
+    match crate::events::actor(connection)? {
+        None | Some(Acting::Sync) => {}
+        Some(Acting::Automation | Acting::StatusSetup | Acting::Silent) => return Ok(()),
+    }
+    let plan: Option<String> = connection
+        .prepare_cached("SELECT plan_id FROM tickets WHERE id = ?1")?
+        .query_row([ticket], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if let Some(plan) = plan {
+        // Every change before this one is older than it, so it counts as the next.
+        let event = crate::events::head(connection)? + 1;
+        changed(connection, &plan, event, "now")?;
+    }
+    Ok(())
+}
+
+/// A Plan's tickets changed on this computer: a move, the Trash, or one taken out. If
+/// none is open now, the report starts, once for each such list.
+pub(crate) fn changed(
+    connection: &Connection,
+    plan: &str,
+    event: i64,
+    at: &str,
+) -> Result<bool, Error> {
+    let Some((agent, after)) = switched_on(connection, plan)? else {
         return Ok(false);
     };
-    if event.id <= after
-        || crate::plans::ensure_active(connection, &plan).is_err()
-        || crate::plan_reviews::ensure_report_due(connection, &plan).is_err()
+    if event <= after
+        || crate::plans::ensure_active(connection, plan).is_err()
+        || crate::plan_reviews::ensure_report_due(connection, plan).is_err()
     {
         return Ok(false);
     }
-    let list = crate::plan_reviews::ticket_list(connection, &plan)?;
+    let list = crate::plan_reviews::ticket_list(connection, plan)?;
     let started: bool = connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM plan_report_runs WHERE plan_id = ?1 AND list = ?2)",
         )?
         .query_row(params![plan, list], |row| row.get(0))?;
-    if started || crate::plan_reviews::reported(connection, &plan)? {
+    if started || crate::plan_reviews::reported(connection, plan)? {
         return Ok(false);
     }
     let agent = match step_agent(connection, &agent) {
@@ -198,7 +226,7 @@ pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<
     if !runs_unattended(&agent) {
         return Ok(false);
     }
-    queue(connection, &plan, &agent, &list, Some(event))?;
+    queue(connection, plan, &agent, &list, Some((event, at)))?;
     Ok(true)
 }
 
@@ -242,7 +270,8 @@ fn queue(
     plan: &str,
     agent: &AutomationAgent,
     list: &str,
-    by_itself: Option<&WorkspaceEvent>,
+    // The event and time of the change that started it.
+    by_itself: Option<(i64, &str)>,
 ) -> Result<String, Error> {
     let run = Uuid::new_v4().to_string();
     connection.execute(
@@ -256,10 +285,10 @@ fn queue(
             run,
             plan,
             agent.settings.name,
-            by_itself.map_or(crate::events::head(connection)?, |event| event.id),
+            by_itself.map_or(crate::events::head(connection)?, |(event, _)| event),
             serde_json::to_string(&definition(&agent.settings.name, &agent.id, None))?,
             by_itself.is_none(),
-            by_itself.map(|event| &event.at),
+            by_itself.map(|(_, at)| at),
         ],
     )?;
     connection.execute(
