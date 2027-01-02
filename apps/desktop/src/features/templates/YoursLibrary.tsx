@@ -37,7 +37,12 @@ type Shown =
  * somebody sent, and the ones you keep. `page` replaces the library while one
  * is open.
  */
-export function useYours(projects: readonly Project[], meta: SettingsPageMeta) {
+export function useYours(
+  projects: readonly Project[],
+  meta: SettingsPageMeta,
+  others: readonly Template[],
+  onOpen: (id: string) => void,
+) {
   const saved = useSavedTemplates();
   const [shown, setShown] = useState<Shown | null>(null);
   const [dialog, setDialog] = useState<"save" | "open" | null>(null);
@@ -102,6 +107,11 @@ export function useYours(projects: readonly Project[], meta: SettingsPageMeta) {
         projects={projects}
         meta={meta}
         onBack={() => setShown(null)}
+        others={others}
+        onOpen={(id) => {
+          setShown(null);
+          onOpen(id);
+        }}
         banner={
           shown.kind === "file" && (
             <OpenedFrom

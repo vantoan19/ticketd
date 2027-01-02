@@ -27,7 +27,7 @@ export function TemplatesPage({
   const templates = library.value ?? [];
   const chosen = templates.find(({ id }) => id === open);
   const meta = sectionMeta("templates");
-  const yours = useYours(projects, meta);
+  const yours = useYours(projects, meta, templates, setOpen);
 
   if (yours.page) return yours.page;
   if (chosen)

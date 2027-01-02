@@ -38,12 +38,15 @@ const file = JSON.stringify({
 const link = "https://mori.invalid/team";
 
 /** The bridge, with the kept templates it remembers. */
-function bridge(opened: unknown = { kind: "read", file }) {
+function bridge(
+  opened: unknown = { kind: "read", file },
+  library: string[] = [],
+) {
   let kept: { id: string; file: string }[] = [];
   invoke.mockImplementation(async (command, args) => {
     switch (command) {
       case "template_library":
-        return [];
+        return library;
       case "saved_templates":
         return kept;
       case "workflow_setup":
@@ -147,6 +150,28 @@ test("an opened file adds nothing until it is kept; yours can be shared, deleted
   expect(
     await screen.findByRole("button", { name: /Mori ships/ }),
   ).toBeTruthy();
+});
+
+test("an opened file offers ticketd's own templates under it", async () => {
+  const builtIn = JSON.stringify({
+    ticketd: "template",
+    format: 1,
+    name: "DevOps",
+    version: 1,
+    author: "ticketd",
+    types: [{ name: "Release" }],
+  });
+  bridge(undefined, [builtIn]);
+  open.mockResolvedValue("/tmp/mori.ticketd.json");
+  page();
+  fireEvent.click(await screen.findByRole("button", { name: "Open a file…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose a file…" }));
+  const more = await screen.findByRole("region", { name: "More from ticketd" });
+
+  fireEvent.click(within(more).getByRole("button", { name: /DevOps/ }));
+
+  expect(screen.queryByText(/Nothing was added yet/)).toBeNull();
+  expect(screen.getByRole("radio", { name: "Release" })).toBeTruthy();
 });
 
 test.each([
