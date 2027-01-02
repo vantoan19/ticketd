@@ -7,6 +7,7 @@ import { sectionMeta } from "@/features/settings/settings-sections";
 import type { Project } from "@/lib/api/client";
 import { takeAskedTemplate } from "./added";
 import { useBuilder } from "./builder/useBuilder";
+import { CompareDialog } from "./CompareDialog";
 import { useTemplateLibrary } from "./api";
 import { RouteArt } from "./RouteArt";
 import { CATEGORIES, type Template } from "./template-file";
@@ -29,7 +30,15 @@ export function TemplatesPage({
   const chosen = templates.find(({ id }) => id === open);
   const meta = sectionMeta("templates");
   const builder = useBuilder(projects);
-  const yours = useYours(projects, meta, templates, setOpen, builder);
+  const [comparing, setComparing] = useState(false);
+  const yours = useYours(
+    projects,
+    meta,
+    templates,
+    setOpen,
+    builder,
+    templates.length > 1 ? () => setComparing(true) : undefined,
+  );
 
   if (builder.page) return builder.page;
   if (yours.page) return yours.page;
@@ -96,6 +105,16 @@ export function TemplatesPage({
           last={!words && category === ALL && builder.tile}
         />
         {yours.dialogs}
+        {comparing && (
+          <CompareDialog
+            templates={templates}
+            onClose={() => setComparing(false)}
+            onOpen={(id) => {
+              setComparing(false);
+              setOpen(id);
+            }}
+          />
+        )}
         {library.value &&
           category !== YOURS &&
           !shown.length &&

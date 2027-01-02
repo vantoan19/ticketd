@@ -29,6 +29,7 @@ const step = g.object({
   start: g.boolean().optional(),
   color: color.optional(),
   who: who.optional(),
+  about: g.string().optional(),
   on: names,
   back: names,
   pause: names,

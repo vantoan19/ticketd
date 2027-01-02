@@ -1,0 +1,88 @@
+/* Two templates side by side. */
+.tpl-pair {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
+  margin: 0;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+
+.tpl-pair > * {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0;
+  border-block-start: 1px solid var(--hairline);
+}
+
+.tpl-pair > dd {
+  padding-inline-start: 24px;
+}
+
+.tpl-pair > :nth-child(-n + 3) {
+  padding-block: 0 16px;
+  border: 0;
+}
+
+.tpl-pair > dt {
+  color: var(--muted-foreground);
+}
+
+.tpl-pair .route {
+  border-radius: var(--radius-card);
+}
+
+.tpl-pair-pick {
+  display: grid;
+  gap: 8px;
+}
+
+.tpl-pair-pick [role="combobox"] {
+  width: 100%;
+}
+
+.tpl-pair-who,
+.tpl-pair-types {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.tpl-pair-who > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tpl-pair b {
+  display: block;
+  font-size: var(--text-row);
+  font-weight: 500;
+  line-height: var(--text-row-line);
+}
+
+.tpl-pair small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: inherit;
+}
+
+@media (max-width: 767px) {
+  .tpl-pair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+
+  .tpl-pair > dt {
+    grid-column: 1 / -1;
+    padding-block: 12px 2px;
+  }
+
+  .tpl-pair > dt:first-child {
+    display: none;
+  }
+
+  .tpl-pair > dd {
+    padding: 0 0 12px;
+    border: 0;
+  }
+}
