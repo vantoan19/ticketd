@@ -130,7 +130,6 @@ export function LinkedChats({
                         word: statusLabel(top.status),
                         detail: null,
                       }}
-                      activity={top.activity}
                     />
                   </>
                 )}
@@ -224,7 +223,6 @@ export function LinkedChats({
                         word: statusLabel(chat.status),
                         detail: null,
                       }}
-                      activity={chat.activity}
                     />
                   </span>
                 </DropdownMenuItem>

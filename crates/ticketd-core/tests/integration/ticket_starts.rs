@@ -144,6 +144,8 @@ fn a_start_works_from_its_first_message_until_the_turn_ends() {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt".into(),

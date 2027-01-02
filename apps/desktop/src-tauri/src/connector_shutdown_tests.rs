@@ -109,6 +109,8 @@ async fn desktop_shutdown_gives_a_dispatched_program_change_time_to_reply() {
                         turn_id: "test-turn".into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     }],
                 )?;
                 Ok(ChangeOwner {

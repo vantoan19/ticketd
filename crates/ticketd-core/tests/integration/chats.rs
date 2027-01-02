@@ -65,6 +65,8 @@ fn start_turn(workspace: &mut Workspace, chat: &Chat, text: &str, turn: &str) ->
                     turn_id: turn.into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: attempt,
@@ -1588,6 +1590,8 @@ fn saved_input_possible_submission_acknowledgment_processing_and_outcome_are_sep
                     turn_id: "turn-1".into(),
                     native_turn_id: Some("native-7".into()),
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt-1".into(),
@@ -1613,6 +1617,8 @@ fn saved_input_possible_submission_acknowledgment_processing_and_outcome_are_sep
                 turn_id: "turn-2".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         ),
         Err(Error::Chat(_))
@@ -2658,6 +2664,8 @@ fn a_submission_its_turn_processed_stays_received_when_contact_is_lost() {
                     turn_id: "t1".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "a1".into(),
@@ -3018,6 +3026,8 @@ fn every_combination_of_delivery_decision_and_later_observation_has_one_standing
                             turn_id: id("turn"),
                             native_turn_id: None,
                             origin: None,
+                            harness: None,
+                            native_session_id: None,
                         },
                     );
                     observe(
@@ -3285,6 +3295,8 @@ fn adjacent_turns_credit_only_their_own_tagged_writes_at_the_same_millisecond() 
                 turn_id: "second".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             },
             ChatObservation::SubmissionProcessing {
                 attempt_id: "attempt-second".into(),
@@ -4622,6 +4634,8 @@ fn a_turn_the_harness_started_says_so_and_a_stop_of_sub_agents_with_no_turn_is_c
                         by: ticketd_core::ChatTurnStarter::Harness,
                         sub_agent: Some("task_a".into()),
                     }),
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubAgentsStopped {
                     notice_id: "stopped-1".into(),
@@ -4803,6 +4817,8 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
                     by: ticketd_core::ChatTurnStarter::Harness,
                     sub_agent: Some("task_a".into()),
                 }),
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -4815,6 +4831,25 @@ fn the_chat_list_shows_a_harness_started_active_turn_with_its_origin() {
     let origin = active.origin.as_ref().expect("labelled");
     assert_eq!(origin.by, ticketd_core::ChatTurnStarter::Harness);
     assert_eq!(origin.sub_agent.as_deref(), Some("task_a"));
+}
+
+#[test]
+fn a_chat_list_reads_a_running_turn_as_the_chat_itself_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    start_turn(&mut workspace, &chat, "Fix the login", "turn-1");
+
+    let running = workspace.chat(&chat.id).unwrap().active_turn;
+    let turn = running.as_ref().expect("the Turn runs");
+    assert_eq!(
+        (turn.harness.as_str(), turn.model.as_deref()),
+        (chat.harness.as_str(), None)
+    );
+
+    let listed = workspace.list_chats(ChatListFilter::Active).unwrap();
+    let summaries = workspace.chat_summaries(ChatListFilter::Active).unwrap();
+    assert_eq!(listed[0].active_turn, running);
+    assert_eq!(summaries[0].chat.active_turn, running);
 }
 
 #[test]
@@ -7888,31 +7923,36 @@ fn a_scheduled_continue_survives_reopen_fires_once_and_respects_all_cancel_rules
         wait >= Duration::from_secs(1859) && wait <= Duration::from_secs(1861),
         "{wait:?}"
     );
-    assert!(
-        workspace
-            .take_due_chat_continues_at(base)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(workspace.chat_continues_due_at(base).unwrap().is_empty());
+    assert!(!workspace.take_due_chat_continue_at(&chat.id, base).unwrap());
 
-    // Fires atomically once when due (and immediately if overdue).
+    // Listing takes nothing; each due time is taken once, also by two windows.
     let overdue = base + ChronoDuration::minutes(35);
     assert_eq!(
         workspace.next_chat_continue_due_in_at(overdue).unwrap(),
         Some(Duration::ZERO)
     );
-    assert_eq!(
-        workspace.take_due_chat_continues_at(overdue).unwrap(),
-        vec![chat.id.clone()]
-    );
-    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
-    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    let mut other_window = Workspace::open(&path).unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            workspace.chat_continues_due_at(overdue).unwrap(),
+            std::slice::from_ref(&chat.id)
+        );
+    }
     assert!(
         workspace
-            .take_due_chat_continues_at(overdue)
+            .take_due_chat_continue_at(&chat.id, overdue)
             .unwrap()
-            .is_empty()
     );
+    assert!(
+        !other_window
+            .take_due_chat_continue_at(&chat.id, overdue)
+            .unwrap()
+    );
+    drop(other_window);
+    assert_eq!(workspace.chat(&chat.id).unwrap().continue_at, None);
+    assert!(!workspace.any_chat_continue_scheduled().unwrap());
+    assert!(workspace.chat_continues_due_at(overdue).unwrap().is_empty());
 
     // Cancel rule 1: explicit cancel.
     workspace
@@ -7990,6 +8030,8 @@ fn a_scheduled_continue_survives_reopen_fires_once_and_respects_all_cancel_rules
                     by: ChatTurnStarter::TicketdContinue,
                     sub_agent: None,
                 }),
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -8089,12 +8131,13 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     start_turn_with_native(&mut workspace, &codex_chat, &u2.id, "turn-2", "codex-t2").unwrap();
     // While turn-2 is active, u2 is still editable because turn-1 is already finished.
     let targets = workspace.chat_branch_targets(&codex_chat.id).unwrap();
-    assert_eq!(targets.get(&u1.id), Some(&ChatBranchTarget::NewSession));
+    assert_eq!(targets.get(&u1.id), Some(&new_session("codex")));
     assert_eq!(
         targets.get(&u2.id),
         Some(&ChatBranchTarget::Fork {
             session: "codex-sess-1".into(),
             up_to: "codex-t1".into(),
+            on: branch_home("codex"),
         })
     );
     assert!(!targets.contains_key(&steer.id));
@@ -8132,7 +8175,7 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
             .chat_branch_targets(&codex_chat.id)
             .unwrap()
             .get(&u3.id),
-        Some(&ChatBranchTarget::NewSession)
+        Some(&new_session("codex"))
     );
 
     // Claude Code: historical turns without branch_point_id omit Edit; recorded UUIDs enable Fork.
@@ -8163,7 +8206,7 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     let claude_targets = workspace.chat_branch_targets(&claude_chat.id).unwrap();
     assert_eq!(
         claude_targets.get(&cu1.id),
-        Some(&ChatBranchTarget::NewSession)
+        Some(&new_session("claude-code"))
     );
     assert!(!claude_targets.contains_key(&cu2.id));
 
@@ -8187,6 +8230,7 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
         Some(&ChatBranchTarget::Fork {
             session: "claude-sess-1".into(),
             up_to: "uuid-ct-2-end".into(),
+            on: branch_home("claude-code"),
         })
     );
 
@@ -8285,6 +8329,19 @@ fn branch_points_respect_harness_support_inclusive_turns_fresh_sessions_and_stee
     )));
 }
 
+fn branch_home(harness: &str) -> ticketd_core::ChatBranchHome {
+    ticketd_core::ChatBranchHome {
+        harness: harness.into(),
+        codex_account: None,
+    }
+}
+
+fn new_session(harness: &str) -> ticketd_core::ChatBranchTarget {
+    ticketd_core::ChatBranchTarget::NewSession {
+        on: branch_home(harness),
+    }
+}
+
 fn start_turn_with_native(
     workspace: &mut Workspace,
     chat: &Chat,
@@ -8309,6 +8366,8 @@ fn start_turn_with_native(
                 turn_id: turn_id.to_owned(),
                 native_turn_id: Some(native_turn_id.to_owned()),
                 origin: None,
+                harness: None,
+                native_session_id: None,
             },
             ChatObservation::SubmissionProcessing {
                 attempt_id,

@@ -21,7 +21,7 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use crate::AddressSource;
 use crate::StopReason;
 use crate::monitor::HarnessMonitor;
-use crate::supervisor::{Command, CommandSender, Reply, Sources, Supervisor, bounded_close};
+use crate::supervisor::{Command, CommandSender, Reply, Route, Sources, Supervisor, bounded_close};
 use crate::unattended::{UnattendedChat, set_aside_first_message};
 use crate::{
     ContextUsage, EventKind, HarnessAdapter, HarnessCommand, HarnessRuntime, HarnessSettings,
@@ -118,6 +118,8 @@ pub enum HostError {
         "The harness did not confirm the message to the sub-agent. Check its transcript before sending it again."
     )]
     SubAgentInputUnconfirmed,
+    #[error("The destination sign-in changed or could not be verified. Review it and send again.")]
+    HandoverAccountChanged,
     #[error("the Chat is already starting its harness")]
     Busy,
     #[error("the Chat is working; try again when it has finished")]
@@ -168,6 +170,7 @@ impl PromptOutcome {
                 | HostError::SubAgentInputRefused(_)
                 | HostError::SubAgentInputRejected(_)
                 | HostError::SubAgentInputUnconfirmed
+                | HostError::HandoverAccountChanged
                 | HostError::Busy
                 | HostError::Working
                 | HostError::Restoring
@@ -197,6 +200,9 @@ pub(crate) fn is_refusal(error: &Error) -> bool {
             | Error::ChatNotFound(_)
             | Error::ChatTrashed(_)
             | Error::ChatSubmissionUnresolved(_)
+            | Error::ChatHandoverPending(_)
+            | Error::HandoverWaits { .. }
+            | Error::RestartScheduled { .. }
             | Error::RequestConflict(_)
             | Error::UploadLimit { .. }
             | Error::NotFound(_)
@@ -317,6 +323,13 @@ pub struct ChatLive {
     pub stop: Option<StopState>,
     /// Stop can retry cleanup of a retained harness even if the Chat has gone idle.
     pub can_retry_stop: bool,
+    /// A pending handover holds the Chat: nothing starts or feeds a Turn in it.
+    pub held: bool,
+    /// Held, with no work left that this Chat's program reports: the moment to ask for
+    /// its release.
+    pub held_idle: bool,
+    /// What the pending handover still waits for, as last asked. Empty without one.
+    pub outstanding: Vec<crate::OutstandingWork>,
     pub problem: Option<ChatProblem>,
     /// The live session's last context report; a new session starts without one.
     pub context: Option<ContextReport>,
@@ -333,6 +346,8 @@ impl ChatLive {
         Self {
             activity: Activity::Idle,
             running: false,
+            held_idle: false,
+            outstanding: Vec::new(),
             sub_agents: 0,
             background_tasks: 0,
             sub_agent_starting: false,
@@ -349,6 +364,7 @@ impl ChatLive {
             interactions: Vec::new(),
             stop: None,
             can_retry_stop: false,
+            held: false,
             problem: None,
             context: None,
             settings: None,
@@ -422,6 +438,15 @@ pub(crate) struct OwnedClose {
 #[derive(Clone)]
 pub struct ChatHost {
     inner: Arc<Inner>,
+}
+
+#[derive(Clone)]
+pub(crate) struct WeakChatHost(std::sync::Weak<Inner>);
+
+impl WeakChatHost {
+    pub(crate) fn upgrade(&self) -> Option<ChatHost> {
+        self.0.upgrade().map(|inner| ChatHost { inner })
+    }
 }
 
 pub(crate) type FindCli = fn() -> Option<std::path::PathBuf>;
@@ -543,6 +568,7 @@ struct Inner {
     adapters: HashMap<&'static str, Arc<dyn HarnessAdapter>>,
     monitor: Arc<HarnessMonitor>,
     chats: Mutex<HashMap<String, CommandSender>>,
+    handover_turns: crate::handover::HandoverTurns,
     journal_rebind: RwLock<()>,
     /// The settings of each Chat that is running unattended, read when its
     /// supervisor starts.
@@ -578,6 +604,10 @@ pub(crate) struct HostLifecycle {
     // the Chat, its settings and its queue from the current Workspace.
     retired_permission_runtimes: Mutex<HashMap<String, RetiredRuntime>>,
     pending_open_cleanup: Mutex<HashSet<String>>,
+    /// Lost programs of ordinary Chats whose exit isn't confirmed yet. Unlike a retired
+    /// one, they don't keep the Chat from opening again.
+    lost_runtimes: Mutex<HashMap<String, Vec<Arc<dyn HarnessRuntime>>>>,
+    pub(crate) handovers: crate::handover::HandoverSignals,
 }
 
 impl HostLifecycle {
@@ -746,6 +776,53 @@ impl HostLifecycle {
         self.restoring.load(Ordering::SeqCst) || self.quitting.load(Ordering::SeqCst)
     }
 
+    /// Keeps the handle of a program ticketd lost contact with and closes it in the
+    /// background. One whose exit isn't confirmed stays here to be closed again.
+    pub(crate) fn keep_lost_runtime(
+        self: &Arc<Self>,
+        chat_id: &str,
+        handle: Arc<dyn HarnessRuntime>,
+    ) {
+        self.lost_runtimes()
+            .entry(chat_id.to_owned())
+            .or_default()
+            .push(handle);
+        let lifecycle = Arc::clone(self);
+        let chat_id = chat_id.to_owned();
+        tokio::spawn(async move { lifecycle.close_lost_runtimes(&chat_id).await });
+    }
+
+    fn lost_runtimes(&self) -> MutexGuard<'_, HashMap<String, Vec<Arc<dyn HarnessRuntime>>>> {
+        self.lost_runtimes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Closes this Chat's lost programs again, and answers why one is still not
+    /// confirmed to have exited.
+    pub(crate) async fn close_lost_runtimes(&self, chat_id: &str) -> Option<String> {
+        let lost = self
+            .lost_runtimes()
+            .get(chat_id)
+            .cloned()
+            .unwrap_or_default();
+        let mut unconfirmed = None;
+        for handle in lost {
+            if let Some(reason) = bounded_close(handle.as_ref()).await {
+                unconfirmed = Some(reason);
+                continue;
+            }
+            let mut all = self.lost_runtimes();
+            if let Some(kept) = all.get_mut(chat_id) {
+                kept.retain(|other| !Arc::ptr_eq(other, &handle));
+                if kept.is_empty() {
+                    all.remove(chat_id);
+                }
+            }
+        }
+        unconfirmed
+    }
+
     pub(crate) async fn close_retired_permission_runtime(&self, chat_id: &str) -> Option<String> {
         let previous = self.retired_permission_runtimes().get(chat_id)?.clone();
         self.close_retired_runtime(chat_id, previous).await
@@ -782,6 +859,8 @@ impl HostLifecycle {
 /// Inputs for non-destructively forking a harness session through an inclusive turn/message boundary.
 #[derive(Debug, Clone)]
 pub struct BranchSessionRequest {
+    /// The Chat the source session belongs to: the program opened on it is marked there.
+    pub source_chat_id: String,
     pub harness: String,
     pub codex_account: Option<ticketd_core::CodexAccount>,
     pub working_directory: std::path::PathBuf,
@@ -948,6 +1027,8 @@ impl ChatHost {
                 "could not reconcile worktrees at startup"
             );
         }
+        // Before any command is served.
+        lifecycle.load_holds(workspace)?;
         let persistence = crate::persistence::Persistence::new(
             open_workspace.clone(),
             lifecycle.clone(),
@@ -955,7 +1036,7 @@ impl ChatHost {
             store,
         );
         let monitor = Arc::new(HarnessMonitor::new(adapters.clone(), locator));
-        Ok(Self {
+        let host = Self {
             inner: Arc::new(Inner {
                 open_workspace,
                 persistence,
@@ -970,12 +1051,15 @@ impl ChatHost {
                 monitor,
                 chats: Mutex::new(HashMap::new()),
                 journal_rebind: RwLock::new(()),
+                handover_turns: Default::default(),
                 unattended: Mutex::new(HashMap::new()),
                 automation_control: Control::default(),
                 closing_agents: Mutex::new(HashMap::new()),
                 lifecycle,
             }),
-        })
+        };
+        host.start_handover_loop();
+        Ok(host)
     }
 
     /// Deep device-local monitor owning readiness, usage, coalesced options/skills
@@ -1303,6 +1387,7 @@ impl ChatHost {
         branch: BranchSessionRequest,
     ) -> Result<NativeSessionId, HostError> {
         let BranchSessionRequest {
+            source_chat_id,
             harness,
             codex_account,
             working_directory,
@@ -1312,6 +1397,10 @@ impl ChatHost {
             recorded_settings,
         } = branch;
         self.serving()?;
+        // A branch opens a program on the source's session, which a handover is closing.
+        if let Some(held) = self.inner.lifecycle.advice_stops().held(&source_chat_id) {
+            return Err(ticketd_core::Error::ChatHandoverPending(held.to_owned()).into());
+        }
         let adapter = self
             .inner
             .adapters
@@ -1348,7 +1437,23 @@ impl ChatHost {
             taken_over: false,
             design_tool: false,
         };
-        let mut opened = adapter.open(request).await.map_err(HostError::Harness)?;
+        let open_workspace = self.inner.open_workspace.clone();
+        let marks = tokio::task::spawn_blocking(move || {
+            Ok::<_, HostError>(open_workspace()?.chat_program_marks(&source_chat_id)?)
+        })
+        .await
+        .map_err(|error| {
+            HostError::Harness(Problem {
+                kind: ProblemKind::Other,
+                message: error.to_string(),
+                detail: None,
+                resets_at: None,
+            })
+        })??;
+        let mut opened = crate::stdio::OPENING_CHAT_MARKS
+            .scope(marks, adapter.open(request))
+            .await
+            .map_err(HostError::Harness)?;
         let result = timeout(Duration::from_secs(30), async {
             while let Some(event) = opened.events.recv().await {
                 if let EventKind::SessionIdentified { native_session } = event.kind {
@@ -1595,10 +1700,17 @@ impl ChatHost {
         .await
     }
 
-    /// Continues a Chat after a claimed usage-limit reset: dispatches queued messages if
-    /// any wait, or sends one short continuation prompt without saving a user message.
-    pub async fn continue_after_limit(&self, chat_id: &str) -> Result<(), HostError> {
-        self.ask(chat_id, Command::ContinueAfterLimit).await
+    /// Runs the Chat's usage-limit restart that is due at `now`: dispatches queued
+    /// messages if any wait, or sends one short continuation prompt without saving a
+    /// user message. The Chat takes the restart itself, so one held by a handoff keeps
+    /// it and one with nothing due does nothing.
+    pub async fn continue_after_limit(
+        &self,
+        chat_id: &str,
+        now: std::time::SystemTime,
+    ) -> Result<(), HostError> {
+        self.ask(chat_id, |reply| Command::ContinueAfterLimit(now, reply))
+            .await
     }
 
     /// Continue an interrupted turn once, if it is still the Chat's current work.
@@ -1803,7 +1915,22 @@ impl ChatHost {
         // stopping another step of the run. Keep the interrupt ahead of storage.
         self.stop_with_advisers(chat_id, self.ask(chat_id, Command::Stop))
             .await?;
-        let unconfirmed = self.ask(chat_id, Command::Trash).await?;
+        // No step or Continue of its handover runs while the Chat is trashed.
+        let _turn = self.handover_turns().take(chat_id).await;
+        let open = self.has_open_handover(chat_id).await;
+        let trashed = self.ask(chat_id, Command::Trash).await;
+        // Trash cancels a pending handover, so the Chat is not held if it comes back.
+        let cancelled = open && !self.has_open_handover(chat_id).await;
+        if self.sync_hold(chat_id).await {
+            self.tell_supervisor(chat_id).await;
+        }
+        if cancelled {
+            self.inner_lifecycle().handovers.discard_stop(chat_id);
+            // The handover may have moved the Chat to its destination and back, so
+            // the next request must reach a supervisor of the program it names now.
+            self.replace_after_give_back(chat_id).await;
+        }
+        let unconfirmed = trashed?;
         let chat = chat_id.to_owned();
         let open = self.inner.open_workspace.clone();
         // The turn has ended: what is only in the folder is saved before it goes.
@@ -1818,6 +1945,32 @@ impl ChatHost {
         Ok(unconfirmed)
     }
 
+    pub(crate) fn inner_lifecycle(&self) -> &HostLifecycle {
+        &self.inner.lifecycle
+    }
+
+    /// For a task of the host's own, which must not keep it alive.
+    pub(crate) fn downgrade(&self) -> WeakChatHost {
+        WeakChatHost(Arc::downgrade(&self.inner))
+    }
+
+    pub(crate) fn handover_turns(&self) -> &crate::handover::HandoverTurns {
+        &self.inner.handover_turns
+    }
+
+    pub(crate) fn adapter(&self, harness_id: &str) -> Option<Arc<dyn HarnessAdapter>> {
+        self.inner.adapters.get(harness_id).cloned()
+    }
+
+    /// Tells the Chat's supervisor, when it has one, that its hold changed.
+    pub(crate) async fn tell_supervisor(&self, chat_id: &str) {
+        let sender = self.chats().get(chat_id).cloned();
+        if let Some(sender) = sender {
+            // A supervisor that has gone has nothing scheduled.
+            let _ = Self::ask_sender(sender, Command::HandoverChanged).await;
+        }
+    }
+
     pub(crate) async fn stop_input(
         &self,
         chat_id: &str,
@@ -1830,14 +1983,31 @@ impl ChatHost {
         .await
     }
 
+    /// Lets an existing supervisor publish a saved history change without probing
+    /// for work or starting a supervisor for a Chat nobody is viewing.
+    pub(crate) async fn notify_history_changed(&self, chat_id: &str) {
+        let sender = self.chats().get(chat_id).cloned();
+        if let Some(sender) = sender {
+            let _ = sender.send(Command::HistoryChanged).await;
+        }
+    }
+
     /// Publishes Chat changes written directly through the core (title, links, folder,
     /// archive, restore) to attached views.
     pub async fn notify_changed(&self, chat_id: &str) -> Result<(), HostError> {
+        if self.sync_hold(chat_id).await {
+            self.tell_supervisor(chat_id).await;
+        }
         self.routed_sender(chat_id, None, false)
             .await?
             .send(Command::Changed)
             .await
-            .map_err(|_| HostError::Quitting)
+            .map_err(|_| HostError::Quitting)?;
+        // What the person just did may be the last thing a handoff waited for.
+        if self.advice_stops().held(chat_id).is_some() {
+            self.inner.lifecycle.handovers.look_at(chat_id);
+        }
+        Ok(())
     }
 
     /// After the Chat's links were changed through the core: a live session is given the
@@ -1972,6 +2142,7 @@ impl ChatHost {
     pub fn cancel_quit(&self) {
         self.inner.persistence.resume_drain();
         self.inner.lifecycle.quitting.store(false, Ordering::SeqCst);
+        self.check_open_handovers();
     }
 
     /// Before the workspace is replaced by a backup: refuses every request that would
@@ -1999,10 +2170,18 @@ impl ChatHost {
 
     /// The restore is over, whether or not it replaced anything; requests are served again.
     pub fn finish_restore(&self) {
+        // A restored backup has no handover; a refused restore keeps the old ones.
+        let loaded = self
+            .workspace()
+            .and_then(|mut core| Ok(self.inner.lifecycle.load_holds(&mut core)?));
+        if loaded.is_err() {
+            tracing::warn!("could not load pending handoffs after a restore");
+        }
         self.inner
             .lifecycle
             .restoring
             .store(false, Ordering::SeqCst);
+        self.check_open_handovers();
     }
 
     /// Whether Chats are served: `Err` says why not (quitting, restoring, turned off).
@@ -2010,7 +2189,7 @@ impl ChatHost {
         self.inner.lifecycle.serving()
     }
 
-    async fn ask<T>(
+    pub(crate) async fn ask<T>(
         &self,
         chat_id: &str,
         command: impl FnOnce(Reply<T>) -> Command,
@@ -2018,7 +2197,7 @@ impl ChatHost {
         Self::ask_sender(self.routed_sender(chat_id, None, false).await?, command).await
     }
 
-    async fn ask_sender<T>(
+    pub(crate) async fn ask_sender<T>(
         sender: CommandSender,
         command: impl FnOnce(Reply<T>) -> Command,
     ) -> Result<T, HostError> {
@@ -2124,6 +2303,7 @@ impl ChatHost {
             self.closing_agents().clear();
         }
         self.inner.persistence.resume_on_workspace(&mut workspace)?;
+        self.inner.lifecycle.load_holds(&mut workspace)?;
         Ok(())
     }
 
@@ -2282,6 +2462,17 @@ impl ChatHost {
         adapter: Option<Arc<dyn HarnessAdapter>>,
         unattended: Option<Arc<UnattendedChat>>,
     ) -> CommandSender {
+        self.spawn_on(chat, adapter, unattended, Route::new())
+    }
+
+    fn spawn_on(
+        &self,
+        chat: &ticketd_core::Chat,
+        adapter: Option<Arc<dyn HarnessAdapter>>,
+        unattended: Option<Arc<UnattendedChat>>,
+        route: Route,
+    ) -> CommandSender {
+        self.start_handover_loop();
         Supervisor::spawn(
             chat,
             self.inner.persistence.clone(),
@@ -2300,7 +2491,60 @@ impl ChatHost {
             self.inner.monitor.clone(),
             unattended,
             self.inner.lifecycle.clone(),
+            route,
         )
+    }
+
+    /// Gives the Chat a fresh supervisor for the program its saved binding names now:
+    /// the same Chat, none of the last program's state. No command is lost or run twice.
+    /// The caller has changed the binding and seen that the old one has no program.
+    pub(crate) async fn replace_supervisor(
+        &self,
+        chat_id: &str,
+    ) -> Result<CommandSender, HostError> {
+        let generation = self.workspace_generation();
+        let id = chat_id.to_owned();
+        let chat = self
+            .route_io(move |host| Ok(host.workspace()?.chat(&id)?))
+            .await?;
+        let mut route = Route::new();
+        route.sender = route.sender.with_ordinary_workspace(Some(generation));
+        // Everyone who asks from here on waits in the new mailbox.
+        let old = {
+            let mut chats = self.chats();
+            self.check_route_workspace(generation)?;
+            if let Some(old) = chats.get(chat_id) {
+                route.sender.count_stops_with(old);
+            }
+            chats.insert(chat_id.to_owned(), route.sender.clone())
+        };
+        if let Some(old) = old {
+            let retired = timeout(SHUTDOWN_TIMEOUT, old.retire_into(&route.sender))
+                .await
+                .ok()
+                .flatten();
+            let Some(retired) = retired else {
+                // The old one may still run its program, so it stays the way to it.
+                // Once it has gone, dropping the mailbox lets the next request start over.
+                if !old.is_closed() {
+                    let mut chats = self.chats();
+                    if chats
+                        .get(chat_id)
+                        .is_some_and(|held| held.same_route(&route.sender))
+                    {
+                        chats.insert(chat_id.to_owned(), old.clone());
+                        old.take_back(route.mailbox);
+                    }
+                }
+                return Err(Error::Chat("The Chat did not finish in time.".to_owned()).into());
+            };
+            route.mailbox.inherit(retired.commands);
+            route.accepted_stop_epoch = retired.accepted_stop_epoch;
+        }
+        let adapter = self.inner.adapters.get(chat.harness.as_str()).cloned();
+        let fresh = self.spawn_on(&chat, adapter, None, route);
+        self.inner.lifecycle.handovers.stale().remove(chat_id);
+        Ok(fresh)
     }
 
     /// The registration for a run that can still work in this Chat.
@@ -3614,5 +3858,38 @@ mod tests {
         assert!(host.taking_over().contains_key(&chat_id));
         drop(gate);
         assert!(host.taking_over().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_route_fetched_before_a_replacement_reaches_the_new_supervisor() {
+        use crate::testing::FakeAdapter;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.sqlite3");
+        let chat = Workspace::open(&path)
+            .unwrap()
+            .create_chat(
+                None,
+                ticketd_core::NewChat {
+                    title: None,
+                    harness: "codex".into(),
+                    execution_folder: dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap();
+        let host = ChatHost::new(
+            crate::test_hooks::warm_opener(&path),
+            vec![Arc::new(FakeAdapter::codex())],
+        )
+        .unwrap();
+        let old = host.sender(&chat.id).unwrap();
+
+        host.replace_supervisor(&chat.id).await.unwrap();
+
+        ChatHost::ask_sender(old, Command::HandoverChanged)
+            .await
+            .unwrap();
     }
 }

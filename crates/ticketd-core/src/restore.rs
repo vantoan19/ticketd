@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     ChatJournalCutoff, Error, SettledChatJournalCutoff, Workspace, backup, backup_archive,
-    backup_review, chats::QUEUED_CHAT_INPUT, default_path, session,
+    backup_review, chats::UNSENT_CHAT_INPUT, default_path, session,
 };
 
 /// The installed Workspace's safety copy (when a Workspace existed at the
@@ -138,8 +138,8 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
         [],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-    let queued = if has_sub_agent_input {
-        QUEUED_CHAT_INPUT
+    let unsent = if has_sub_agent_input {
+        UNSENT_CHAT_INPUT
     } else {
         LEGACY_QUEUED_CHAT_INPUT
     };
@@ -148,11 +148,17 @@ fn pause_restored_chat_queues(staged: &Connection) -> Result<(), Error> {
     } else {
         ""
     };
+    // A held message waits for the person, so it pauses nothing.
+    let not_held = if backup::table_exists(staged, "chat_held_messages")? {
+        "AND NOT EXISTS (SELECT 1 FROM chat_held_messages h WHERE h.message_id = m.id)"
+    } else {
+        ""
+    };
     staged.execute(
         &format!(
             "UPDATE chats SET queue_paused = 1 WHERE queue_paused = 0 AND EXISTS (
                 SELECT 1 FROM chat_messages m
-                WHERE m.chat_id = chats.id AND {queued} {unheld}
+                WHERE m.chat_id = chats.id AND {unsent} {not_held} {unheld}
             )"
         ),
         [],
@@ -376,6 +382,7 @@ impl Workspace {
         // Whoever was writing an attempt is not writing into this copy.
         crate::artifacts::attempts::end_restored(&restored)?;
         crate::connector_calls::end_restored(&restored)?;
+        crate::chats::handover::end_restored(&restored)?;
         // For the same reason it joins its sync folder as a device of its own.
         if backup::table_exists(&restored, "sync_state")? {
             restored.execute("UPDATE sync_state SET device_id = NULL", [])?;

@@ -408,6 +408,8 @@ fn recorded_work_reaches_an_independent_workspace(
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "seed".into(),

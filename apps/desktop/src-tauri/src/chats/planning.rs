@@ -6,14 +6,14 @@ use ticketd_chat_host::{HostError, ProblemKind, SendMode, StartSettings, TurnEnd
 use ticketd_core::{
     AutomationAgentTools, ChatTurnState, InstructionTopic, NewChat,
     today::{
-        DaySuggestion, PlanningAction, PlanningConversation, PlanningHelper, PlanningSettings,
-        PlanningTurn,
+        DaySuggestion, HandoverPlanningOpening, PlanningAction, PlanningConversation,
+        PlanningHelper, PlanningSettings, PlanningTurn,
     },
 };
 use uuid::Uuid;
 
 use super::{
-    Answer, ChatFailure, Chats, Outcome, failed, managed_chat_folders,
+    Answer, ChatFailure, Chats, Outcome, failed, lock, managed_chat_folders,
     today::{Recipient, TodayGiveInput},
 };
 
@@ -113,6 +113,8 @@ impl Chats {
         let _start = self.planning_starts.lock().await;
         let host = self.host()?;
         let now = Local::now();
+        #[cfg(test)]
+        let now = lock(&self.planning_now).unwrap_or(now);
         let (chat, claim, prompt, agent_id, model, harness) = {
             let mut workspace = self.workspace()?;
             let day = workspace.today_day(now)?;
@@ -138,7 +140,7 @@ impl Chats {
                     .clone()
                     .map(|id| PlanningHelper::App { id }))
                 .ok_or_else(|| failed("Choose a helper first."))?;
-            let (helper, harness, agent) = match helper {
+            let (helper, configured_harness, agent) = match helper {
                 PlanningHelper::Agent { ref id } => match workspace.agent(id) {
                     Ok(agent) => (
                         helper,
@@ -156,6 +158,11 @@ impl Chats {
                 },
                 PlanningHelper::App { ref id } => (helper.clone(), id.clone(), None),
             };
+            // The day's Chat can switch Harness without changing the helper's profile.
+            let existing = workspace.find_planning_chat(day, &helper)?;
+            let harness = existing
+                .as_ref()
+                .map_or(configured_harness, |chat| chat.harness.clone());
             if automatic && harness == "antigravity" {
                 return Ok(String::new());
             }
@@ -169,18 +176,44 @@ impl Chats {
                     turn.chat_id
                 )));
             }
-            let folder = managed_chat_folders(&workspace)?.join(Uuid::new_v4().to_string());
-            let chat = workspace.planning_chat(
-                day,
-                &helper,
-                NewChat {
-                    title: Some(format!("Plan for {}", day.format("%A"))),
-                    harness: harness.clone(),
-                    execution_folder: folder.to_string_lossy().into_owned(),
-                    folder_managed: true,
-                    links: Vec::new(),
-                },
-            )?;
+            let chat = match existing {
+                Some(chat) => chat,
+                None => {
+                    let folder = managed_chat_folders(&workspace)?.join(Uuid::new_v4().to_string());
+                    workspace.planning_chat(
+                        day,
+                        &helper,
+                        NewChat {
+                            title: Some(format!("Plan for {}", day.format("%A"))),
+                            harness: harness.clone(),
+                            execution_folder: folder.to_string_lossy().into_owned(),
+                            folder_managed: true,
+                            links: Vec::new(),
+                        },
+                    )?
+                }
+            };
+            // A concurrent change can give this helper an existing Chat before creation.
+            if chat.harness != harness {
+                if automatic && chat.harness == "antigravity" {
+                    return Ok(String::new());
+                }
+                self.check_agent_app(&chat.harness)?;
+            }
+            let harness = chat.harness.clone();
+            // Nothing plans in a Chat that is changing hands. The weekday plan asks again
+            // on its next tick, without a word, and is not done for the day.
+            if let Some(pending) = workspace.open_chat_handover(&chat.id)? {
+                if automatic {
+                    return Ok(String::new());
+                }
+                return Err(ChatFailure {
+                    code: "chat_handover_pending",
+                    message: ticketd_core::Error::ChatHandoverPending(pending.id).to_string(),
+                    prepared_worktree: None,
+                    restart_at: None,
+                });
+            }
             std::fs::create_dir_all(&chat.execution_folder)
                 .map_err(|error| failed(error.to_string()))?;
 
@@ -254,7 +287,7 @@ impl Chats {
                 return Err(error.into());
             }
             let agent_id = agent.as_ref().map(|agent| agent.id.clone());
-            let model = agent.and_then(|agent| agent.runs_with.model);
+            let model = agent.and_then(|agent| agent.model_on(&harness));
             (chat, claim, prompt, agent_id, model, harness)
         };
         let service = self.clone();
@@ -286,39 +319,63 @@ impl Chats {
                 )
                 .await
             };
-            let state = match result {
-                Ok(TurnEnd::Finished) => "finished",
-                Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
-                | Err(HostError::Quitting) => "interrupted",
-                Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
-                Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
-                    "limit"
-                }
-                _ => match service
-                    .workspace()
-                    .and_then(|workspace| Ok(workspace.chat_latest_turn(&chat.id)?))
-                {
-                    Ok(Some(turn)) if turn.problem.as_deref() == Some("quota_exhausted") => "limit",
-                    _ => "failed",
-                },
-            };
-            if state == "finished"
-                && let Err(error) = service.dispatch_planning_actions(&chat.id, &claim).await
-            {
-                tracing::warn!(
-                    error_kind = error.code,
-                    "could not carry out the planning requests"
-                );
-            }
-            if let Ok(mut workspace) = service.workspace()
-                && let Err(error) = workspace.finish_planning_turn(&claim, state)
-            {
-                tracing::warn!(%error, "could not save the planning outcome");
-            }
-            crate::wake::CHANGED.notify();
+            service.settle_planning(&chat.id, &claim, result).await;
         });
         crate::wake::CHANGED.notify();
         Ok(started)
+    }
+
+    /// Saves how a planning Turn ended, after what it asked for is carried out.
+    async fn settle_planning(
+        self: &Arc<Self>,
+        chat_id: &str,
+        claim: &str,
+        result: Result<TurnEnd, HostError>,
+    ) {
+        let state = match result {
+            Ok(TurnEnd::Finished) => "finished",
+            Ok(TurnEnd::Stopped(Some(ticketd_chat_host::StopReason::Quit)))
+            | Err(HostError::Quitting) => "interrupted",
+            Ok(TurnEnd::TakenOver | TurnEnd::Stopped(_)) => "stopped",
+            Err(HostError::Harness(problem)) if problem.kind == ProblemKind::QuotaExhausted => {
+                "limit"
+            }
+            _ => match self
+                .workspace()
+                .and_then(|workspace| Ok(workspace.chat_latest_turn(chat_id)?))
+            {
+                Ok(Some(turn)) if turn.problem.as_deref() == Some("quota_exhausted") => "limit",
+                _ => "failed",
+            },
+        };
+        if state == "finished"
+            && let Err(error) = self.dispatch_planning_actions(chat_id, claim).await
+        {
+            tracing::warn!(
+                error_kind = error.code,
+                "could not carry out the planning requests"
+            );
+        }
+        // Retrying the final write must not carry out the Turn's requests again.
+        for attempt in 1..=5 {
+            let saved = self
+                .workspace()
+                .and_then(|mut workspace| Ok(workspace.finish_planning_turn(claim, state)?));
+            #[cfg(test)]
+            self.planning_finish_attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match saved {
+                Ok(()) => break,
+                Err(error) if attempt == 5 => {
+                    tracing::warn!(
+                        error_kind = error.code,
+                        "could not save the planning outcome"
+                    );
+                }
+                Err(_) => tokio::time::sleep(Duration::from_millis(500)).await,
+            }
+        }
+        crate::wake::CHANGED.notify();
     }
 
     async fn dispatch_planning_actions(self: &Arc<Self>, chat: &str, claim: &str) -> Outcome<()> {
@@ -392,23 +449,71 @@ impl Chats {
         .await?;
         host.send(chat_id, Some(claim), prompt, SendMode::Auto)
             .await?;
+        self.planning_turn_end(host, chat_id, claim, latest.map(|turn| turn.id))
+            .await
+    }
+
+    /// The Chat host sends a handoff's message by itself, perhaps hours after the
+    /// person did, so the planning Turns such messages began are looked for whenever
+    /// the Chats changed, also after ticketd was reopened.
+    pub(super) fn follow_planning_openings(self: &Arc<Self>) {
+        let openings = match self
+            .workspace()
+            .and_then(|workspace| Ok(workspace.handover_planning_openings()?))
+        {
+            Ok(openings) => openings,
+            // The next change reads again.
+            Err(failure) => {
+                tracing::debug!(code = %failure.code, "planning Turns could not be read");
+                return;
+            }
+        };
+        for opening in openings {
+            if lock(&self.followed_openings).insert(opening.claim.clone()) {
+                self.follow_planning_opening(opening);
+            }
+        }
+    }
+
+    /// Follows a planning Turn that the opening of a handoff is, as one the person wrote
+    /// on Antigravity is followed.
+    fn follow_planning_opening(self: &Arc<Self>, opening: HandoverPlanningOpening) {
+        let service = self.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Ok(host) = service.host() {
+                let result = service
+                    .planning_turn_end(
+                        &host,
+                        &opening.chat_id,
+                        &opening.claim,
+                        opening.earlier_turn,
+                    )
+                    .await;
+                service
+                    .settle_planning(&opening.chat_id, &opening.claim, result)
+                    .await;
+            }
+            // A later scan can recover a claim if this watcher could not save it.
+            lock(&service.followed_openings).remove(&opening.claim);
+        });
+    }
+
+    /// Waits for the end of the planning Turn that follows `earlier`. It goes on while
+    /// the Workspace can't be read, so a read that fails is tried again here too.
+    async fn planning_turn_end(
+        &self,
+        host: &ticketd_chat_host::ChatHost,
+        chat_id: &str,
+        claim: &str,
+        earlier: Option<String>,
+    ) -> Result<TurnEnd, HostError> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
         loop {
-            let workspace = self.workspace().map_err(planning_host_error)?;
-            if !workspace.planning_has_claim(chat_id, claim)? {
-                return Ok(TurnEnd::TakenOver);
-            }
-            if let Some(turn) = workspace.chat_latest_turn(chat_id)?
-                && latest.as_ref().is_none_or(|earlier| earlier.id != turn.id)
-            {
-                match turn.state {
-                    ChatTurnState::Active => {}
-                    ChatTurnState::Completed => return Ok(TurnEnd::Finished),
-                    _ => {
-                        return Ok(TurnEnd::Failed {
-                            detail: turn.detail.unwrap_or_default(),
-                        });
-                    }
+            match self.ended_planning_turn(chat_id, claim, earlier.as_deref()) {
+                Ok(Some(end)) => return Ok(end),
+                Ok(None) => {}
+                Err(failure) => {
+                    tracing::debug!(code = %failure.code, "the planning Turn could not be read");
                 }
             }
             if tokio::time::Instant::now() >= deadline {
@@ -417,6 +522,28 @@ impl Chats {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
+    }
+
+    fn ended_planning_turn(
+        &self,
+        chat_id: &str,
+        claim: &str,
+        earlier: Option<&str>,
+    ) -> Outcome<Option<TurnEnd>> {
+        let workspace = self.workspace()?;
+        if !workspace.planning_has_claim(chat_id, claim)? {
+            return Ok(Some(TurnEnd::TakenOver));
+        }
+        let turn = workspace
+            .chat_latest_turn(chat_id)?
+            .filter(|turn| earlier != Some(turn.id.as_str()));
+        Ok(turn.and_then(|turn| match turn.state {
+            ChatTurnState::Active => None,
+            ChatTurnState::Completed => Some(TurnEnd::Finished),
+            _ => Some(TurnEnd::Failed {
+                detail: turn.detail.unwrap_or_default(),
+            }),
+        }))
     }
 
     pub(crate) async fn stop_today_planning(&self, day: NaiveDate) -> Outcome<()> {
@@ -456,6 +583,9 @@ pub(crate) async fn tend_planning(chats: Arc<Chats>) {
             workspace.archive_planning_chats(day)?;
             Ok(workspace.planning_weekday_due(now)?)
         })();
+        if recovered {
+            chats.follow_planning_openings();
+        }
         if matches!(due, Ok(true))
             && let Err(error) = chats.start_today_planning(None, true).await
         {

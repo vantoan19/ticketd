@@ -2,6 +2,8 @@
 //! each side: the lead on Claude Code, the adviser on Codex.
 #![allow(clippy::unwrap_used, clippy::panic)] // test setup and assertions
 
+mod handover;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
@@ -584,7 +586,7 @@ fn a_second_agent_addressed_under_a_project_may_still_be_told_its_advisers() {
         .unwrap()
         .id;
     let addressed = AddressedInput {
-        participant: format!("{lead}/project:p1"),
+        participant: Some(format!("{lead}/project:p1")),
         sections: vec![ContextSection {
             id: format!("agent:{lead}:defaults"),
             version: "1".into(),
@@ -792,6 +794,45 @@ async fn stopping_the_lead_withdraws_advice_and_no_late_reply_counts() {
     assert_eq!(f.core().advice("a1").unwrap().answer, None);
     assert_eq!(interrupts(&f.lead), 1);
     assert_eq!(submits(&f.adviser).len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn advice_sent_into_a_held_chat_waits_in_its_queue() {
+    let f = Fixture::new();
+    f.ask_lead().await;
+    f.request("a1").unwrap();
+    // The adviser's Chat exists before anything is sent into it; the next tick sends.
+    let adviser_chat = f
+        .core()
+        .dispatch_advice(1_000, ticketd_core::ADVICE_TIMEOUT_MS, |_| false)
+        .unwrap()
+        .remove(0)
+        .chat_id;
+    let begin = ticketd_core::BeginHandover {
+        cancel_restart: None,
+        request_id: "handover".into(),
+        chat_id: adviser_chat.clone(),
+        to: ticketd_core::HandoverTo {
+            agent_id: Some(f.payments.clone()),
+            harness: Some("claude-code".into()),
+            ..ticketd_core::HandoverTo::default()
+        },
+        timing: ticketd_core::HandoverTiming::AfterTurn,
+    };
+    crate::settle::hold(&f.host, &f.path, begin).await;
+
+    f.tick().await;
+
+    let queued: Vec<String> = f
+        .core()
+        .chat_queue(&adviser_chat)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.text)
+        .collect();
+    assert_eq!(queued, ["Is the retry idempotent?"]);
+    assert_eq!(submits(&f.adviser).len(), 0);
+    assert_eq!(f.adviser.opens().len(), 0);
 }
 
 #[tokio::test(start_paused = true)]

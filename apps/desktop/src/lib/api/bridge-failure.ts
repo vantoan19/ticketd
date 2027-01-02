@@ -108,6 +108,8 @@ export const failureCodes = [
   "linear_source_account_changed",
   "linear_publication_unavailable",
   "question_queue_full",
+  // Planning asked for in a Chat that is changing hands.
+  "chat_handover_pending",
   "failed",
 ] as const;
 export type FailureCode = (typeof failureCodes)[number];
@@ -124,6 +126,8 @@ export const chatFailureCodes = [
   "document_source_not_saved",
   "contact_lost",
   "unconfirmed",
+  "restart_scheduled",
+  "handover_account_changed",
 ] as const;
 export type ChatFailureCode =
   (typeof chatFailureCodes)[number] | "unrecognized";

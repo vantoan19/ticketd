@@ -61,6 +61,8 @@ impl Sent {
                 attempt_id: attempt.clone(),
             },
             ChatObservation::TurnStarted {
+                harness: None,
+                native_session_id: None,
                 turn_id: turn.into(),
                 native_turn_id: None,
                 origin: None,
@@ -301,6 +303,8 @@ fn an_answer_closes_the_question_and_its_turn_may_save() {
             attempt_id: "answered".into(),
         },
         ChatObservation::TurnStarted {
+            harness: None,
+            native_session_id: None,
             turn_id: "2".into(),
             native_turn_id: None,
             origin: None,
@@ -378,6 +382,8 @@ fn opening_a_design_after_an_answer_lists_the_exchange_apart_from_replyable_comm
                 attempt_id: "answered".into(),
             },
             ChatObservation::TurnStarted {
+                harness: None,
+                native_session_id: None,
                 turn_id: "2".into(),
                 native_turn_id: None,
                 origin: None,
@@ -414,6 +420,8 @@ fn a_failed_answer_goes_again_and_is_said_once() {
             attempt_id: "answered".into(),
         },
         ChatObservation::TurnStarted {
+            harness: None,
+            native_session_id: None,
             turn_id: "2".into(),
             native_turn_id: None,
             origin: None,

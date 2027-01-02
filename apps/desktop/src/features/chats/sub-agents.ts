@@ -6,6 +6,7 @@ import type {
 import {
   SUB_AGENT_ENDS_WITH_TURN,
   SUB_AGENT_WORDS,
+  lastOf,
   turns,
   type TranscriptPart,
 } from "@/features/chats/model";
@@ -33,6 +34,8 @@ export type SubAgentEndedSummary = (
 /** What the sub-agent's view derives from its Chat and transcript. */
 export type SubAgentViewData = {
   agent: SubAgent;
+  /** The Harness that ran it. */
+  harness: Pick<ChatState["harness"], "id" | "name" | "mark_id">;
   /** The sub-agents above it, outermost first: the crumbs between the Chat and it. */
   ancestors: SubAgent[];
   /** The Chat as its transcript reads it, with this sub-agent's own state. */
@@ -231,8 +234,17 @@ export function subAgentView(
     : "Asked by the main agent";
   const text = agent.brief?.text?.trim() || null;
   const reported = agent.capabilities.brief;
+  // Its runs' Turns say which Harness it belongs to, whatever the Chat is on now.
+  const wrote = lastOf(own, (item) => item.kind === "turn");
+  const harness =
+    wrote?.kind === "turn" &&
+    wrote.harness &&
+    wrote.harness.id !== chat.harness.id
+      ? wrote.harness
+      : chat.harness;
   return {
     agent,
+    harness,
     ancestors,
     chat: viewChat,
     items: own,
@@ -244,7 +256,7 @@ export function subAgentView(
         text ??
         (reported
           ? null
-          : `${chat.harness.name} doesn't report what a sub-agent was asked.`),
+          : `${harness.name} doesn't report what a sub-agent was asked.`),
       reported: reported && text !== null,
     },
     ending:

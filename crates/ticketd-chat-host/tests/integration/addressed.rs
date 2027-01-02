@@ -41,7 +41,7 @@ fn reviewer(version: &str) -> Addressing {
     Addressing::Addressed(AddressedInput {
         retire_session: false,
         model: SessionModel::Chat,
-        participant: "reviewer".into(),
+        participant: Some("reviewer".into()),
         sections: vec![
             section(
                 "defaults",
@@ -484,7 +484,7 @@ async fn each_participant_opens_on_its_own_model_and_none_inherits_anothers() {
         let Addressing::Addressed(mut input) = reviewer("1") else {
             panic!("addressed");
         };
-        input.participant = participant.into();
+        input.participant = Some(participant.into());
         input.model = SessionModel::Own(model.map(Into::into));
         Addressing::Addressed(input)
     };

@@ -640,6 +640,9 @@ pub(crate) fn expire(
          DELETE FROM expired_runs;",
     )?;
     transaction.commit()?;
+    if let Err(error) = crate::program_marks::forget_deleted_chats(connection) {
+        tracing::warn!(%error, "could not remove the program marks of deleted Chats");
+    }
     Ok(())
 }
 

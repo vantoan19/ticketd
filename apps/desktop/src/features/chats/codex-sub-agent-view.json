@@ -117,6 +117,10 @@
       "turn_id": "00000000-0000-4000-8000-000000000002:turn_1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "codex",
+        "name": "Codex"
+      },
       "outcome": "active"
     },
     {
@@ -139,6 +143,10 @@
       "turn_id": "thr_a:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "codex",
+        "name": "Codex"
+      },
       "outcome": "active",
       "owner": "thr_a"
     },
@@ -163,6 +171,10 @@
       "turn_id": "thr_b:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "codex",
+        "name": "Codex"
+      },
       "outcome": "active",
       "owner": "thr_b"
     },

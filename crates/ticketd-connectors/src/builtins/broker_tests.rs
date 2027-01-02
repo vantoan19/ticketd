@@ -146,6 +146,8 @@ impl Fixture {
                         turn_id: "fixture-turn".into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     }],
                 )?;
                 Ok(chat)
@@ -595,6 +597,8 @@ async fn hosted_session_reuses_the_line_with_each_callers_current_stop_mark() {
                     turn_id: "second-fixture-turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 }],
             )?;
             Ok(chat.id)

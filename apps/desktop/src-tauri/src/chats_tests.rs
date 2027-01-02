@@ -3012,6 +3012,7 @@ async fn back_up_now_waits_for_accepted_chat_history_while_the_chat_keeps_runnin
 async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatches_nothing() {
     let f = Fixture::new().await;
     let id = f.chat().await;
+    f.wait_for_turn(&id, ChatTurnState::Active).await;
     let (_, seen) = f.open(&id).await;
     assert_eq!(f.chats.working(), 1);
 
@@ -3067,6 +3068,17 @@ async fn an_installed_restore_with_a_sync_warning_reconciles_chats_and_dispatche
     );
     assert_eq!(opened.snapshot.chat.queue.len(), 1);
     assert_eq!(f.fake.opens().len(), 1, "opening the view started nothing");
+
+    f.chats
+        .resolve_uncertain(&id, &flying.id, UncertainDecision::Discard)
+        .await
+        .unwrap();
+    let (opened, _) = f.open(&id).await;
+    let recovery = opened.snapshot.chat.problem.unwrap();
+    assert!(recovery.past);
+    assert_eq!(recovery.title, "Stopped when a backup was restored");
+    assert!(opened.snapshot.chat.queue_paused);
+    assert_eq!(f.submitted(), ["first"]);
 }
 
 #[tokio::test]
@@ -5322,18 +5334,21 @@ async fn checking_again_recovers_chat_storage_without_sending_input() {
     assert!(!opened.snapshot.chat.saving_history);
 
     f.chats.check_again(&id).await.unwrap();
-    wait_until("the open view clears the storage problem", || {
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|update| update["kind"] == "chat" && update["chat"]["problem"].is_null())
-    })
+    wait_until(
+        "the interrupted Turn's recovery card replaces the live storage problem",
+        || {
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|update| update["kind"] == "chat" && update["chat"]["problem"]["past"] == true)
+        },
+    )
     .await;
     let (opened, _) = f.open(&id).await;
-    assert!(
-        opened.snapshot.chat.problem.is_none(),
-        "the storage notice should clear"
-    );
+    let recovery = opened.snapshot.chat.problem.unwrap();
+    assert!(recovery.past);
+    assert!(!recovery.blocks_send);
+    assert_eq!(recovery.title, "Stopped when Chat storage failed");
     assert_eq!(opened.snapshot.chat.queue[0].text, "queued");
     assert_eq!(f.submitted(), ["first"]);
     assert_eq!(f.fake.opens().len(), 1);
@@ -6109,11 +6124,8 @@ async fn a_message_whose_session_did_not_open_is_back_in_the_queue() {
     assert_eq!(f.submitted(), ["first"], "nothing is resent automatically");
 }
 
-/// N4: losing the harness mid-turn is told once, by the transcript's marker ("whether
-/// this turn finished is unknown"), not again by an error card claiming the turn is
-/// not complete.
 #[tokio::test(start_paused = true)]
-async fn contact_lost_mid_turn_is_told_once() {
+async fn contact_lost_mid_turn_offers_recovery_without_claiming_failure() {
     let f = Fixture::new().await;
     let id = f.chat().await;
     f.wait_for_turn(&id, ChatTurnState::Active).await;
@@ -6134,10 +6146,16 @@ async fn contact_lost_mid_turn_is_told_once() {
         .filter(|item| matches!(item, Item::Marker { message: Some(text), .. } if text.starts_with("Contact with")))
         .count();
     assert_eq!(markers, 1);
-    assert_eq!(
-        opened.snapshot.chat.problem.map(|problem| problem.kind),
-        None
-    );
+    assert_eq!(opened.snapshot.chat.activity, "interrupted");
+    let problem = opened
+        .snapshot
+        .chat
+        .problem
+        .expect("interrupted Turn recovery card");
+    assert_eq!(problem.kind, ChatProblemKind::Failed);
+    assert_eq!(problem.title, "Turn interrupted");
+    assert!(problem.past);
+    assert!(!problem.blocks_send);
 }
 
 /// L9: a Chat's folder that goes missing, or comes back, is seen when ticketd checks
@@ -8066,6 +8084,9 @@ fn an_approval_comes_first_then_chat_by_chat_main_agent_before_its_sub_agents() 
         id: format!("{chat}:{sub:?}"),
         chat_id: chat.to_owned(),
         started_agent_id: None,
+        agent_name: None,
+        agent_id: None,
+        for_this_chat_only: false,
         retention: "active",
         chat_title: chat.to_owned(),
         sub_agent: sub.map(str::to_owned),
@@ -9681,6 +9702,8 @@ async fn a_changed_file_report_uses_its_steps_patch_or_reports_a_missing_baselin
                 turn_id: turn.clone(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -10117,6 +10140,8 @@ async fn list_attention_builds_one_row_per_chat_across_mixed_active_and_archived
                         turn_id: turn_id.clone(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::AssistantText {
                         message_id: format!("active-msg-{i}"),
@@ -11882,6 +11907,30 @@ async fn inbox_badges_replace_an_overlapping_review_with_each_waiting_agent() {
     );
 }
 
+/// A planning Chat asks the person only for an approval, and for a handoff that waits
+/// for them.
+#[tokio::test(start_paused = true)]
+async fn a_planning_chat_is_counted_when_its_handoff_waits_for_the_person() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let workspace = f.core();
+    let (_, rows, _) = f.chats.overview_digest().unwrap();
+    let mut row = rows.into_iter().find(|row| row.id == id).unwrap();
+    row.planning = true;
+    row.status.rank = Rank::Question;
+    row.muted = false;
+    let counted = |row: &chat_view::Summary| {
+        let rows = std::slice::from_ref(row);
+        (
+            today::inbox_badges(&workspace, rows).unwrap(),
+            overview_of(rows).needs_you,
+        )
+    };
+    assert_eq!(counted(&row), ((0, 0), 0));
+    row.handoff_waits = true;
+    assert_eq!(counted(&row), ((1, 1), 1));
+}
+
 #[tokio::test(start_paused = true)]
 async fn today_refuses_to_send_when_a_ticket_gets_blocked_while_the_app_opens() {
     use ticketd_core::today::TodayTarget;
@@ -12480,6 +12529,177 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
         }
     }
 }
+
+/// Editing a message goes back to where it was answered: that Harness and account, without
+/// the settings or picks of the Harness the Chat moved to.
+#[tokio::test]
+async fn editing_a_message_from_before_the_chat_moved_branches_on_that_turns_harness_and_account() {
+    let claude = FakeAdapter::claude();
+    let f = Fixture::with_adapters(FakeAdapter::codex(), Some(claude.clone())).await;
+    let source_id = f
+        .chats
+        .create(f.input("First message"))
+        .await
+        .unwrap()
+        .chat_id;
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(f.dir.path().join("workspace.sqlite3"))
+            .unwrap()
+            .execute(statement, [&source_id])
+            .unwrap();
+    };
+    f.fake.wait_for_submissions(1).await;
+    f.wait_for_turn(&source_id, ChatTurnState::Active).await;
+    sql(
+        r#"UPDATE chats SET codex_account = '{"id":"0b0f5c2e-9d0a-4a47-9a43-2a6f0f3c7d11","name":"Work"}' WHERE id = ?1"#,
+    );
+    f.emit(EventKind::SessionIdentified {
+        native_session: ticketd_chat_host::NativeSessionId::new("thread-work"),
+    })
+    .await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&source_id, ChatTurnState::Completed).await;
+    f.chats
+        .send_linking_to(
+            &source_id,
+            "Second message",
+            SendMode::Auto,
+            &[],
+            Vec::new(),
+            None,
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    f.fake.wait_for_submissions(2).await;
+    f.wait_for_turn(&source_id, ChatTurnState::Active).await;
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-2"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+    f.wait_for_turn(&source_id, ChatTurnState::Completed).await;
+    let second = f
+        .core()
+        .chat_snapshot(&source_id, 20)
+        .unwrap()
+        .items
+        .into_iter()
+        .find_map(|item| match item {
+            ChatItem::Message(message) if message.text == "Second message" => Some(message),
+            _ => None,
+        })
+        .unwrap();
+
+    // The Chat moves to Claude Code and works there.
+    sql("UPDATE chats SET harness = 'claude-code', codex_account = NULL WHERE id = ?1");
+    f.core()
+        .set_chat_effective_settings(
+            &source_id,
+            r#"{"model":"opus","reasoningEffort":"high","reopen_with":{"permission":"bypassPermissions"}}"#,
+        )
+        .unwrap();
+    f.core()
+        .record_chat_observations(
+            &source_id,
+            vec![ticketd_core::ChatObservation::TurnStarted {
+                turn_id: "claude-turn".into(),
+                native_turn_id: None,
+                origin: None,
+                harness: Some("claude-code".into()),
+                native_session_id: Some("claude-session".into()),
+            }],
+        )
+        .unwrap();
+
+    let edit = || BranchChatInput {
+        command_id: uuid::Uuid::new_v4().to_string(),
+        source_chat_id: source_id.clone(),
+        message_id: second.id.clone(),
+        message: "Second message edited".into(),
+        links: Vec::new(),
+        source_attachment_ids: Vec::new(),
+        attachments: Vec::new(),
+        notes: Vec::new(),
+        // The composer still shows what was picked for Claude Code.
+        model: Some("opus".into()),
+        effort: Some("high".into()),
+        permission: Some("bypassPermissions".into()),
+    };
+    let branched = f.chats.branch_from_message(edit()).await.unwrap();
+
+    let fork = f
+        .fake
+        .opens()
+        .into_iter()
+        .find(|open| matches!(open.session, ticketd_chat_host::SessionStart::Branch { .. }))
+        .expect("Codex forked its own session");
+    assert!(matches!(
+        &fork.session,
+        ticketd_chat_host::SessionStart::Branch { session, up_to }
+            if session.0 == "thread-work" && up_to == "turn-1"
+    ));
+    assert_eq!(
+        fork.codex_account.map(|account| account.name),
+        Some("Work".to_owned())
+    );
+    assert_eq!(fork.settings.model, None);
+    assert_eq!(fork.settings.effort, None);
+    assert_eq!(fork.settings.permission.as_deref(), Some("own"));
+    assert_eq!(fork.recorded_settings, None);
+    assert!(claude.opens().is_empty());
+    let chat = f.core().chat(&branched.chat_id).unwrap();
+    assert_eq!(chat.harness, "codex");
+    assert_eq!(
+        chat.codex_account.map(|account| account.name),
+        Some("Work".to_owned())
+    );
+
+    // The valid edit opens a fork and then opens the new Chat to submit its message.
+    // Wait for that submission before counting opens for the stale edit.
+    tokio::time::timeout(Duration::from_secs(10), f.fake.wait_for_submissions(3))
+        .await
+        .unwrap();
+    assert!(f.submitted()[2].ends_with("Second message edited"));
+
+    // A window with the earlier edit target can still send it after Codex returns
+    // under the system login and reports the same native ID.
+    let stale_edit = edit();
+    sql("UPDATE chats SET harness = 'codex', codex_account = NULL WHERE id = ?1");
+    f.core()
+        .record_chat_session(
+            &source_id,
+            "thread-work",
+            ticketd_core::ChatSessionOrigin::New,
+        )
+        .unwrap();
+    let opened_before = f.fake.opens().len();
+    let refusal = f.chats.branch_from_message(stale_edit).await.unwrap_err();
+    assert_eq!(
+        refusal.message,
+        "This message can't be edited in a new Chat. Send a new message instead."
+    );
+    assert_eq!(f.fake.opens().len(), opened_before);
+}
+
+#[path = "chats_held_tests.rs"]
+mod held;
+
+#[path = "chats_harness_tests.rs"]
+mod harness;
+
+#[path = "chats_handover_history_tests.rs"]
+mod handover_history;
+
+#[path = "chats_replies_tests.rs"]
+mod replies;
 
 #[tokio::test(start_paused = true)]
 async fn assign_and_start_explains_the_workflow_visit_even_with_open_blockers() {

@@ -190,7 +190,7 @@ impl ReadBroker {
         self.automation_connectors(agent)
     }
 
-    fn automation_connector_status(
+    pub(super) fn automation_connector_status(
         &self,
         workspace: &Workspace,
         id: &str,
