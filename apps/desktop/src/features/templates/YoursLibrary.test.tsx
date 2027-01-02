@@ -38,11 +38,16 @@ const file = JSON.stringify({
 const link = "https://mori.invalid/team";
 
 const usedPreview = {
-  project_id: null,
-  items: [],
-  moves: [],
-  needs: [],
-  blocked: null,
+  name: "Mori ships",
+  basis: "reviewed",
+  project: null,
+  added: [{ part: "types", name: "Bug", detail: null }],
+  existing: [],
+  unavailable: [],
+  conflicts: [],
+  omitted: [],
+  setup: null,
+  examples: [],
 };
 
 /** The bridge, with the kept templates it remembers. */
@@ -74,6 +79,8 @@ function bridge(
         return null;
       case "write_template_file":
         return null;
+      case "workflow_counts":
+        return { ticket_types: {} };
       case "preview_template":
         return usedPreview;
       case "use_template":
@@ -216,10 +223,11 @@ test("after an opened file is added, the ready page stands in its place", async 
   fireEvent.click(
     await screen.findByRole("button", { name: "Use this template" }),
   );
+  const dialog = screen.getByRole("dialog");
+  // The button adds only what has been previewed.
+  await within(dialog).findByRole("button", { name: "What it adds" });
   fireEvent.click(
-    await within(screen.getByRole("dialog")).findByRole("button", {
-      name: "Use in Workspace",
-    }),
+    within(dialog).getByRole("button", { name: "Use in Workspace" }),
   );
 
   expect(
