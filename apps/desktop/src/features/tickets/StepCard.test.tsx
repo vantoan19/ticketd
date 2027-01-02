@@ -61,6 +61,8 @@ function answer(standing: StepState["standing"], more?: Partial<StepState>) {
           run: "run-1",
           chat_id: "chat-1",
           standing,
+          check: false,
+          own_work: [],
           ...more,
         },
       ];
@@ -185,6 +187,37 @@ test("an app a person drives opens its Chat beside the ticket", async () => {
       }),
     ),
   );
+});
+
+test("who checks this one ticket is the person's to pick, never its author", async () => {
+  answer(
+    { kind: "waits", reason: { kind: "own_work" } },
+    { run: null, chat_id: null, check: true, own_work: ["folio"] },
+  );
+  const answers = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args) =>
+    command === "agent_list"
+      ? [
+          iris,
+          { ...iris, id: "folio", name: "Folio", handle: "folio" },
+          { ...iris, id: "rae", name: "Rae", handle: "rae" },
+        ]
+      : answers(command, args),
+  );
+  show();
+  expect(
+    await screen.findByText("Iris made this change, so it can’t check it."),
+  ).toBeTruthy();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Choose another Agent" }),
+  );
+  expect(screen.queryByRole("menuitem", { name: /Folio/ })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: /Iris/ })).toBeNull();
+  await userEvent.click(screen.getByRole("menuitem", { name: /Rae/ }));
+  await waitFor(() => expect(calls("start_step")).toHaveLength(1));
+  expect(calls("start_step")[0]![1]).toMatchObject({
+    start: { visit: "visit-1", agent: "rae" },
+  });
 });
 
 test("a missing app is named with what helps, and a folder without Git is said", async () => {

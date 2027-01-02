@@ -247,6 +247,7 @@ export type BridgeCommand =
   | "chat_ticket_agents"
   | "chat_worktree_branch_choices"
   | "chat_worktree_folders"
+  | "check_again"
   | "check_chat_handover"
   | "check_cli"
   | "check_drive_reference"

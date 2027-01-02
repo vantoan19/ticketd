@@ -89,6 +89,18 @@ function blocked(
           { kind: "start", label: "Try again" },
         ],
       };
+    case "own_work":
+      return {
+        state,
+        line: `${agent} made this change, so it can’t check it.`,
+        actions: [{ kind: "choose_agent" }],
+      };
+    case "outdated":
+      return {
+        state: "Changed after this check",
+        line: `${agent} checked an older version.`,
+        actions: [{ kind: "start", label: "Check again" }],
+      };
     case "agent_gone":
       return {
         state,
@@ -104,12 +116,22 @@ export function stepWords(
   names: StepNames,
 ): StepWords | null {
   const words = standingWords(state, names);
-  return words && state.unchecked
-    ? {
-        ...words,
-        line: `${words.line.replace(/([^.?!…])$/, "$1.")} This folder has no Git, so ticketd can’t tell whether files change.`,
-      }
-    : words;
+  if (!words) return null;
+  const { check, standing, unchecked } = state;
+  // Who checks this one ticket is the person's to pick.
+  const chooses =
+    check &&
+    (standing.kind === "waits" || standing.kind === "stopped") &&
+    !words.actions.some(({ kind }) => kind === "choose_agent");
+  return {
+    ...words,
+    ...(chooses && {
+      actions: [...words.actions, { kind: "choose_agent" as const }],
+    }),
+    ...(unchecked && {
+      line: `${words.line.replace(/([^.?!…])$/, "$1.")} This folder has no Git, so ticketd can’t tell whether files change.`,
+    }),
+  };
 }
 
 function standingWords(

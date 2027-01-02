@@ -527,32 +527,57 @@ impl Workspace {
                     "this sub-agent could not be identified; ask the main Agent to give the result",
                 ));
             }
-            let activity = crate::ticket_change::edit(
+            let weighed = crate::workflow_runs::weigh_check(
                 scope,
                 reference,
-                &crate::TicketPatch {
-                    editing_agent: Some(bound.agent_name),
-                    outcome: Some(crate::TakeWorkflowOutcome {
-                        visit: Some(bound.visit),
-                        outcome: Some(outcome.to_owned()),
-                        words: Some(brief.to_owned()),
-                        basis: None,
-                    }),
-                    ..Default::default()
-                },
-                crate::ticket_change::Mode::FinishWorkflowWork,
-            )?
-            .decision_activity
-            .ok_or(Error::EmptyActivityBrief)?;
+                &chat_id,
+                &bound.visit,
+                (&bound.agent_id, &bound.agent_name),
+                outcome,
+            )?;
+            let stays = weighed.as_ref().is_some_and(|check| check.stays);
+            let activity = if stays {
+                crate::ticket_change::post_update_by_id(
+                    scope,
+                    &ticket.id,
+                    brief,
+                    Some(&bound.agent_name),
+                )?
+            } else {
+                crate::ticket_change::edit(
+                    scope,
+                    reference,
+                    &crate::TicketPatch {
+                        editing_agent: Some(bound.agent_name),
+                        outcome: Some(crate::TakeWorkflowOutcome {
+                            visit: Some(bound.visit),
+                            outcome: Some(outcome.to_owned()),
+                            words: Some(brief.to_owned()),
+                            basis: None,
+                        }),
+                        ..Default::default()
+                    },
+                    crate::ticket_change::Mode::FinishWorkflowWork {
+                        check_counts: weighed.as_ref().map(|check| check.counts()),
+                    },
+                )?
+                .decision_activity
+                .ok_or(Error::EmptyActivityBrief)?
+            };
+            match &weighed {
+                Some(check) if check.stays => check.record_here(scope, &ticket.id, &activity.id)?,
+                Some(check) => check.record_on_move(scope, &ticket.id, &activity.id)?,
+                None => {}
+            }
             scope.execute(
                 "UPDATE record_origins SET agent_id = ?3,
                     work_action = CASE WHEN kind = 'activity' THEN 'finish' ELSE work_action END
                  WHERE ticket_id = ?1 AND (
                     (kind = 'activity' AND record_id = ?2)
-                    OR id = (SELECT origin_id FROM ticket_history
-                        WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number DESC LIMIT 1)
+                    OR (NOT ?4 AND id = (SELECT origin_id FROM ticket_history
+                        WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number DESC LIMIT 1))
                  )",
-                params![ticket.id, activity.id, bound.agent_id],
+                params![ticket.id, activity.id, bound.agent_id, stays],
             )?;
             scope.execute(
                 "UPDATE chat_record_writes SET explicit_work = 1, call_id = ?2 WHERE activity_id = ?1",
