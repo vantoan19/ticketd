@@ -315,6 +315,13 @@ fn local_mounts<'a>(
     for (point, filesystem, id) in table.containing(path) {
         let local = match filesystem {
             b"overlay" => point == Path::new("/"),
+            // Only traverse devtmpfs on the way to a distinct, ID-checked tmpfs.
+            b"devtmpfs" => {
+                point == Path::new("/dev")
+                    && table
+                        .containing(path)
+                        .any(|(mount, kind, _)| mount == Path::new("/dev/shm") && kind == b"tmpfs")
+            }
             b"ext2" | b"ext3" | b"ext4" | b"xfs" | b"btrfs" | b"f2fs" | b"zfs" | b"tmpfs"
             | b"rootfs" | b"vfat" | b"exfat" | b"ntfs3" => true,
             _ => false,
@@ -2172,6 +2179,32 @@ fn hunk_header(line: &str) -> Option<ChatDiffHunk> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn devtmpfs_can_only_be_crossed_to_reach_a_separate_shared_memory_mount() {
+        use crate::managed_worktrees::linux_mounts::LinuxMounts;
+
+        let dev = "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n11 10 0:2 / /dev rw - devtmpfs udev rw\n";
+        let scope = Path::new("/dev/shm/chat");
+        let path = scope.join("file.txt");
+        for child in [
+            "",
+            "12 11 0:3 / /dev/shm rw - nfs remote:/share rw\n",
+            "12 11 0:3 / /dev/shm/chat rw - tmpfs none rw\n",
+            "12 11 0:3 / /dev/shm rw - tmpfs none rw\n13 12 0:4 / /dev/shm rw - tmpfs none rw\n",
+        ] {
+            let table = LinuxMounts::parse(format!("{dev}{child}").as_bytes()).unwrap();
+            assert!(local_mounts(&table, scope, &path).is_err());
+        }
+        let mounts = format!("{dev}12 11 0:3 / /dev/shm rw - tmpfs none rw\n");
+        let table = LinuxMounts::parse(mounts.as_bytes()).unwrap();
+        let local = local_mounts(&table, scope, &path).unwrap();
+        assert_eq!(local.get(Path::new("/dev")), Some(&11));
+        assert_eq!(local.get(Path::new("/dev/shm")), Some(&12));
+        assert!(local_mounts(&table, Path::new("/dev"), Path::new("/dev/null")).is_err());
+        assert!(local_mounts(&table, Path::new("/dev"), &path).is_err());
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
