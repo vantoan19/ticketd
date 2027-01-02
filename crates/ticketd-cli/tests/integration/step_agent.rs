@@ -403,8 +403,6 @@ fn a_driven_steps_chat_works_in_the_tickets_folder_and_its_result_saves_it() {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
-                    harness: None,
-                    native_session_id: None,
                 },
                 ChatObservation::Tool {
                     tool_id: "conv-main:call-result".into(),
