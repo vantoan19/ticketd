@@ -13,7 +13,13 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { DESIGN_TOOL, designServer, isDesignTool } from "./design-tool";
+import {
+  commandServer,
+  DESIGN,
+  DRAFT,
+  isDesignTool,
+  ruleName,
+} from "./command-tool";
 import { managedClaudeProcess } from "./managed-process";
 import {
   PROTOCOL_VERSION,
@@ -916,7 +922,8 @@ export function createBridge(deps: BridgeDeps) {
       ...(command.design_tool &&
         !command.unattended && {
           mcpServers: {
-            [DESIGN_TOOL]: designServer(
+            [DESIGN.name]: commandServer(
+              DESIGN,
               command.design_tool,
               command.cwd,
               state.stop.signal,
@@ -978,8 +985,18 @@ export function createBridge(deps: BridgeDeps) {
           },
         },
         // None of the person's MCP servers, claude.ai connectors or skills
-        // either: the agent has Claude Code's own tools and nothing they added.
-        mcpServers: {},
+        // either: the agent has Claude Code's own tools and nothing they added. The Chat
+        // that builds a template has ticketd's tool for its draft.
+        mcpServers: command.draft_tool
+          ? {
+              [DRAFT.name]: commandServer(
+                DRAFT,
+                command.draft_tool,
+                command.cwd,
+                state.stop.signal,
+              ),
+            }
+          : {},
         strictMcpConfig: true,
         skills: [],
         // The SDK replaces the environment when `env` is given, so the bridge's
@@ -987,6 +1004,7 @@ export function createBridge(deps: BridgeDeps) {
         env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
         allowedTools: [
           ...command.unattended.allowed_tools,
+          ...(command.draft_tool ? [ruleName(DRAFT)] : []),
           ...(command.scratchpad ? [editRule(command.scratchpad)] : []),
         ],
         disallowedTools: command.unattended.disallowed_tools,

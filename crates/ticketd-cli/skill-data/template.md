@@ -9,7 +9,8 @@ Workspace; the person decides that.
 
 1. `ticketd template draft show` prints the draft, its `revision` and what is `missing`.
 2. Change the template. Keep everything the person did not ask you to change.
-3. `ticketd template draft save --file - --revision N`, the whole JSON on standard input.
+3. `ticketd template draft save --file - --revision N`, the whole JSON on standard input, or
+   through the `ticketd_draft` tool when you have it.
    If it says the draft changed, run `show` again and redo your change on the new draft.
 4. Fix what `missing` lists, then say in a few plain sentences what you did and what you
    guessed. Ask one question at a time, as ordinary text, and wait for the answer.

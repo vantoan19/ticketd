@@ -1,7 +1,11 @@
-// The Design commands as a tool of a person's own Chat: the request they sent is the
-// permission, so a call asks nothing (ADR 0081). It only runs `ticketd design …` with
-// the session's own environment, and so the same live session proof. ticketd's core
-// still decides what may be saved.
+// One family of ticketd commands as a tool of a Chat, run with the session's own
+// environment and so the same live session proof. ticketd's core still decides what may
+// be saved.
+//
+// A person's own Chat has the Design commands: the request they sent is the permission,
+// so a call asks nothing (ADR 0081). A template builder's Chat has its draft's commands
+// (ADR 0119): Claude Code's "don't ask" mode refuses a shell command that carries a
+// whole JSON file, so the file goes in as the tool's input.
 
 import { execFile } from "node:child_process";
 import {
@@ -10,10 +14,23 @@ import {
   type CanUseTool,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import type { DesignTool } from "./protocol";
+import type { CommandTool } from "./protocol";
 
-/** The name of the server and of its one tool. */
-export const DESIGN_TOOL = "ticketd_design";
+interface Family {
+  /** The name of the server and of its one tool. */
+  name: string;
+  /** What the command line calls the family, before the Agent's own words. */
+  words: string[];
+}
+
+export const DESIGN: Family = { name: "ticketd_design", words: ["design"] };
+export const DRAFT: Family = {
+  name: "ticketd_draft",
+  words: ["template", "draft"],
+};
+
+/** The tool's name as Claude Code's permission rules write it. */
+export const ruleName = ({ name }: Family) => `mcp__${name}__${name}`;
 
 const MAX_ARGUMENTS = 64;
 const MAX_ARGUMENT_BYTES = 64 * 1024;
@@ -37,17 +54,21 @@ export function isDesignTool(
   server: Parameters<CanUseTool>[2]["mcpServer"],
 ) {
   return (
-    toolName === `mcp__${DESIGN_TOOL}__${DESIGN_TOOL}` &&
+    toolName === ruleName(DESIGN) &&
     server?.source === "sdk" &&
-    server.name === DESIGN_TOOL
+    server.name === DESIGN.name
   );
 }
 
 /** Why the call is not run; the input is the Agent's and is not trusted. */
-function refusal({ verbs, refused_options }: DesignTool, call: Call) {
+function refusal(
+  { words }: Family,
+  { verbs, refused_options }: CommandTool,
+  call: Call,
+) {
   const [verb = ""] = call.arguments;
   if (!verbs.includes(verb)) {
-    return `give a Design command first: ${verbs.join(", ")}. Run other commands in the shell.`;
+    return `give a \`ticketd ${words.join(" ")}\` command first: ${verbs.join(", ")}. Run other commands in the shell.`;
   }
   if (
     call.arguments.some(
@@ -58,13 +79,10 @@ function refusal({ verbs, refused_options }: DesignTool, call: Call) {
   ) {
     return "each argument must be a string without NUL under 64 KiB";
   }
-  if (
-    call.arguments.some((argument) =>
-      refused_options.includes(argument.split("=", 1)[0] ?? ""),
-    )
-  ) {
-    return "the Workspace cannot be chosen";
-  }
+  const refused = call.arguments
+    .map((argument) => argument.split("=", 1)[0] ?? "")
+    .find((option) => refused_options.includes(option));
+  if (refused) return `this tool takes no ${refused}`;
   if (Buffer.byteLength(call.stdin ?? "") > MAX_STDIN_BYTES) {
     return "`stdin` must be a string under 1 MiB";
   }
@@ -80,15 +98,21 @@ const answer = (text: string, failed: boolean) => ({
  * Runs the program the host named, never one looked up on PATH, with no shell, in the
  * Chat's folder. `stop` ends it with the session or the call.
  */
-function run(design: DesignTool, cwd: string, call: Call, stop: AbortSignal) {
+function run(
+  family: Family,
+  given: CommandTool,
+  cwd: string,
+  call: Call,
+  stop: AbortSignal,
+) {
   return new Promise<ReturnType<typeof answer>>((resolve) => {
     const failed = (why: string) =>
-      resolve(answer(`${DESIGN_TOOL} tool: ${why}`, true));
-    const why = refusal(design, call);
+      resolve(answer(`${family.name} tool: ${why}`, true));
+    const why = refusal(family, given, call);
     if (why) return failed(why);
     const child = execFile(
-      design.cli,
-      ["design", ...call.arguments],
+      given.cli,
+      [...family.words, ...call.arguments],
       {
         cwd,
         env: process.env,
@@ -127,26 +151,27 @@ function run(design: DesignTool, cwd: string, call: Call, stop: AbortSignal) {
 }
 
 /** The in-process server of one session, holding its one tool. */
-export function designServer(
-  design: DesignTool,
+export function commandServer(
+  family: Family,
+  given: CommandTool,
   cwd: string,
   ended: AbortSignal,
 ) {
   return createSdkMcpServer({
-    name: DESIGN_TOOL,
+    name: family.name,
     // Claude Code can hide the tools of servers until they are searched for.
     alwaysLoad: true,
     tools: [
       tool(
-        DESIGN_TOOL,
-        design.description,
+        family.name,
+        given.description,
         {
           arguments: z
             .array(z.string())
             .min(1)
             .max(MAX_ARGUMENTS)
             .describe(
-              "What would follow `ticketd design`, one string each, the command first.",
+              `What would follow \`ticketd ${family.words.join(" ")}\`, one string each, the command first.`,
             ),
           stdin: z
             .string()
@@ -156,7 +181,8 @@ export function designServer(
         (call, extra) => {
           const signal = (extra as { signal?: AbortSignal }).signal;
           return run(
-            design,
+            family,
+            given,
             cwd,
             call,
             signal ? AbortSignal.any([ended, signal]) : ended,

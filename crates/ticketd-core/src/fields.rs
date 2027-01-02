@@ -2028,21 +2028,38 @@ pub(crate) fn validate_template_field(
 ) -> Result<(), Error> {
     let name = valid_name(&list_meta(connection, project, false)?, "", name)?;
     if project.is_some() {
-        check_project_name(connection, "", &name)
+        check_project_name(connection, "", &name, Reserved::WhenUsed)
     } else {
-        check_workspace_name(connection, "", &name)
+        check_workspace_name(connection, "", &name, Reserved::WhenUsed)
     }
 }
 
-fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
+/// Which removed fields keep their name from another owner.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reserved {
+    /// Every one, so bringing it back always works.
+    Always,
+    /// Those a ticket has a value for. A template's Undo removes fields nobody used,
+    /// and the same template can then go elsewhere.
+    WhenUsed,
+}
+
+fn check_workspace_name(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+    reserved: Reserved,
+) -> Result<(), Error> {
     let lower = name.to_lowercase();
     let conflicts = connection
         .prepare_cached(
             "SELECT DISTINCT q.name, f.name FROM project_fields p
             JOIN projects q ON q.id = p.project_id JOIN ticket_fields f ON f.id = p.field_id
-            WHERE f.id <> ?1 ORDER BY q.name, q.id",
+            WHERE f.id <> ?1
+              AND (p.trashed = 0 OR ?2 OR EXISTS (SELECT 1 FROM ticket_field_values v WHERE v.field_id = f.id))
+            ORDER BY q.name, q.id",
         )?
-        .query_map([id], |row| {
+        .query_map(params![id, reserved == Reserved::Always], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -2060,13 +2077,21 @@ fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result
     Ok(())
 }
 
-fn check_project_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
+fn check_project_name(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+    reserved: Reserved,
+) -> Result<(), Error> {
     let lower = name.to_lowercase();
     let mut statement = connection.prepare_cached(
         "SELECT f.name FROM project_fields p JOIN ticket_fields f ON f.id = p.field_id
-          WHERE p.workspace = 1 AND f.id <> ?1",
+          WHERE p.workspace = 1 AND f.id <> ?1
+            AND (p.trashed = 0 OR ?2 OR EXISTS (SELECT 1 FROM ticket_field_values v WHERE v.field_id = f.id))",
     )?;
-    for field in statement.query_map([id], |row| row.get::<_, String>(0))? {
+    for field in statement.query_map(params![id, reserved == Reserved::Always], |row| {
+        row.get::<_, String>(0)
+    })? {
         if field?.to_lowercase() == lower {
             return Err(Error::TicketField(format!(
                 "the Workspace already has a field named '{name}'"
@@ -2779,7 +2804,7 @@ impl Workspace {
                     "the Workspace already has an Agent field".into(),
                 ));
             }
-            check_workspace_name(scope, &field.id, &field.name)?;
+            check_workspace_name(scope, &field.id, &field.name, Reserved::Always)?;
 
             let place = project_fields
                 .iter()
@@ -2829,7 +2854,15 @@ impl Workspace {
         types: &[String],
         place: Option<StatusPlace<'_>>,
     ) -> Result<Vec<ProjectField>, Error> {
-        self.add_field_in(Some(project_id), name, kind, on_cards, types, place)
+        self.add_field_in(
+            Some(project_id),
+            name,
+            kind,
+            on_cards,
+            types,
+            place,
+            Reserved::Always,
+        )
     }
 
     /// Add a Workspace field.
@@ -2841,9 +2874,34 @@ impl Workspace {
         types: &[String],
         place: Option<StatusPlace<'_>>,
     ) -> Result<Vec<ProjectField>, Error> {
-        self.add_field_in(None, name, kind, on_cards, types, place)
+        self.add_field_in(None, name, kind, on_cards, types, place, Reserved::Always)
     }
 
+    /// Add a template's field. Unlike a field a person adds, it may take the name of a
+    /// removed field that no ticket has a value for.
+    pub(crate) fn add_template_field(
+        &mut self,
+        project_id: Option<&str>,
+        name: &str,
+        kind: FieldType,
+        on_cards: bool,
+        types: &[String],
+    ) -> Result<Vec<ProjectField>, Error> {
+        self.add_field_in(
+            project_id,
+            name,
+            kind,
+            on_cards,
+            types,
+            None,
+            Reserved::WhenUsed,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one field's settings, as its callers have them"
+    )]
     fn add_field_in(
         &mut self,
         project_id: Option<&str>,
@@ -2852,6 +2910,7 @@ impl Workspace {
         on_cards: bool,
         types: &[String],
         place: Option<StatusPlace<'_>>,
+        reserved: Reserved,
     ) -> Result<Vec<ProjectField>, Error> {
         write_scope::run(&self.connection, |scope| {
             if let Some(project_id) = project_id {
@@ -2875,9 +2934,9 @@ impl Workspace {
             };
             let name = valid_name(&existing, &id, name)?;
             if project_id.is_some() {
-                check_project_name(scope, &id, &name)?;
+                check_project_name(scope, &id, &name, reserved)?;
             } else {
-                check_workspace_name(scope, &id, &name)?;
+                check_workspace_name(scope, &id, &name, reserved)?;
             }
             // Only the Agent field has a fixed ID, so only it can be here already.
             scope.execute(
@@ -2921,7 +2980,7 @@ impl Workspace {
                 )));
             }
             valid_name(&existing, &id, &name)?;
-            check_project_name(scope, &id, &name)?;
+            check_project_name(scope, &id, &name, Reserved::Always)?;
             join(scope, Some(project_id), &id, on_cards, types, place)?;
             effective(scope, Some(project_id))
         })
@@ -2989,9 +3048,9 @@ impl Workspace {
                     .query_map([&field.id], |row| row.get::<_, String>(0))?
                     .collect::<Result<Vec<_>, _>>()?;
                 if project_id.is_some() {
-                    check_project_name(scope, &field.id, &name)?;
+                    check_project_name(scope, &field.id, &name, Reserved::Always)?;
                 } else {
-                    check_workspace_name(scope, &field.id, &name)?;
+                    check_workspace_name(scope, &field.id, &name, Reserved::Always)?;
                 }
                 let other_projects: Vec<String> = shared_with
                     .into_iter()
@@ -3193,9 +3252,9 @@ impl Workspace {
                     &field.name,
                 )?;
                 if project_id.is_some() {
-                    check_project_name(scope, &field.id, &field.name)?;
+                    check_project_name(scope, &field.id, &field.name, Reserved::Always)?;
                 } else {
-                    check_workspace_name(scope, &field.id, &field.name)?;
+                    check_workspace_name(scope, &field.id, &field.name, Reserved::Always)?;
                 }
             }
             if let Some(project_id) = project_id {

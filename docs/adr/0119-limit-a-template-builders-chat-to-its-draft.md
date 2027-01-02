@@ -21,7 +21,10 @@ long as the Chat lives. Three things hold it, each on its own.
   somebody lists it.
 - The Chat host opens its session with the `ticketd` command as its only tool:
   Claude Code asks for nothing and allows nothing else, and Codex has no shell
-  and no environment. The person cannot change its permission.
+  and no environment. The person cannot change its permission. Claude Code
+  refuses a shell command that carries a whole file, so there the draft is saved
+  through `ticketd_draft`, a tool that runs `ticketd template draft` and nothing
+  else.
 
 The command knows its caller by the Chat ID in its environment, so the third
 limit is what keeps an Agent from taking that away. An app that cannot be given

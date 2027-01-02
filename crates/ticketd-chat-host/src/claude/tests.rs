@@ -1186,6 +1186,19 @@ fn a_design_tool_call_shows_as_the_design_command() {
             name: "ticketd design save artifact-1".into()
         }
     );
+    let steps = read_claude_steps(ToolEvidence {
+        name: "mcp__ticketd_draft__ticketd_draft",
+        input: r#"{"arguments":["save","--file","-"],"stdin":"{}"}"#,
+        output: None,
+        state: ChatToolState::Completed,
+        working_directory: "/demo",
+    });
+    assert_eq!(
+        steps[0].action,
+        StepAction::Other {
+            name: "ticketd template draft save --file -".into()
+        }
+    );
 }
 
 /// #387 M1, D11: a Chat taken over from a run resumes the agent's session with what
@@ -5020,7 +5033,7 @@ async fn a_template_builders_session_may_only_run_the_ticketd_command() {
         working_directory: PathBuf::from("/work/chat-1"),
         session: SessionStart::New,
         unattended: None,
-        ticketd_cli: None,
+        ticketd_cli: Some(PathBuf::from("/opt/ticketd/ticketd")),
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
@@ -5056,6 +5069,9 @@ async fn a_template_builders_session_may_only_run_the_ticketd_command() {
     }
     assert!(open.get("permission_mode").is_none());
     assert!(open.get("design_tool").is_none());
+    // The file goes in through ticketd's own tool: "don't ask" refuses it in a command.
+    assert_eq!(open["draft_tool"]["cli"], "/opt/ticketd/ticketd");
+    assert_eq!(open["draft_tool"]["verbs"], json!(["show", "save"]));
 }
 
 #[test]
