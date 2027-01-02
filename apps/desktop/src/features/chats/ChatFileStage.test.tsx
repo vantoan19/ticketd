@@ -67,15 +67,21 @@ test("a large Chat log keeps the tail visible while earlier lines are loaded", a
     total_bytes: 44,
     text: "Earlier import record\n",
   });
-  show(tab, {
+  const closeFilePreview = vi
+    .fn<ChatClient["closeFilePreview"]>()
+    .mockResolvedValue(undefined);
+  const view = show(tab, {
     previewLocalFile: async () => ({
       kind: "log",
       refresh_id: "receipt",
+      refresh_version: 0,
+      refresh_paused: true,
       start: 22,
       total_bytes: 44,
       text: "Last import record\n",
     }),
     refreshFile,
+    closeFilePreview,
   });
   const tail = await screen.findByText("Last import record");
   const pane = tail.closest(".attachment-preview-stage");
@@ -90,8 +96,80 @@ test("a large Chat log keeps the tail visible while earlier lines are loaded", a
     "current-chat",
     "receipt",
     22,
+    0,
+  );
+  view.unmount();
+  expect(closeFilePreview).toHaveBeenCalledExactlyOnceWith(
+    "current-chat",
+    "receipt",
   );
 });
+
+test.each(["gone", "replaced"] as const)(
+  "a paged Chat log keeps earlier lines on append and clears them when %s",
+  async (code) => {
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(480);
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(400);
+    const first = {
+      kind: "log" as const,
+      refresh_id: "receipt",
+      refresh_version: 0,
+      start: 8,
+      total_bytes: 18,
+      text: "Tail line\n",
+    };
+    const refreshFile = vi
+      .fn<ChatClient["refreshFile"]>()
+      .mockResolvedValueOnce({ ...first, start: 0, text: "Earlier\n" })
+      .mockResolvedValueOnce({
+        ...first,
+        refresh_version: 1,
+        total_bytes: 27,
+        text: "Tail line\nAppended\n",
+      })
+      .mockRejectedValueOnce(new ChatError(code, "Log unavailable"));
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        show(
+          {
+            kind: "file",
+            key: "log",
+            title: "import.log",
+            path: "import.log",
+            preview: true,
+          },
+          { previewLocalFile: async () => first, refreshFile },
+        );
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Show earlier lines" }),
+        );
+      });
+      expect(screen.getByText("Earlier")).toBeTruthy();
+      const pane = screen.getByRole("region", { name: "import.log" });
+      fireEvent.scroll(pane, { target: { scrollTop: 12 } });
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.getByText("Earlier")).toBeTruthy();
+      expect(screen.getByText("Appended")).toBeTruthy();
+      expect(screen.getByRole("region", { name: "import.log" })).toBe(pane);
+      expect(pane.scrollTop).toBe(12);
+      await act(() => vi.advanceTimersByTimeAsync(1500));
+      expect(screen.queryByText("Earlier")).toBeNull();
+      expect(screen.queryByText("Appended")).toBeNull();
+      expect(
+        screen.getByText(
+          code === "gone"
+            ? "File no longer available"
+            : "The original file changed",
+        ),
+      ).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("a Chat recording uses a tab-owned player and offers to open it externally when playback fails", async () => {
   const tab: OwnerTab = {
@@ -766,6 +844,7 @@ test("a scratch file refreshes by receipt and forgets the old content on loss", 
     kind: "text" as const,
     text: "first",
     refresh_id: "only-this-file",
+    refresh_version: 0,
     size: 5,
   };
   const target: WorkingFile = {
@@ -776,7 +855,12 @@ test("a scratch file refreshes by receipt and forgets the old content on loss", 
   };
   const refreshFile = vi
     .fn<ChatClient["refreshFile"]>()
-    .mockResolvedValueOnce({ ...file, text: "second", size: 6 })
+    .mockResolvedValueOnce({
+      ...file,
+      text: "second",
+      size: 6,
+      refresh_version: 1,
+    })
     .mockRejectedValueOnce(new ChatError("gone", "Moved"));
   const previewClickedFile = vi.fn<ChatClient["previewClickedFile"]>();
   vi.useFakeTimers();
@@ -791,7 +875,12 @@ test("a scratch file refreshes by receipt and forgets the old content on loss", 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500);
     });
-    expect(refreshFile).toHaveBeenCalledWith("current-chat", "only-this-file");
+    expect(refreshFile).toHaveBeenCalledWith(
+      "current-chat",
+      "only-this-file",
+      undefined,
+      0,
+    );
     expect(screen.getByText("second")).toBeTruthy();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000);
@@ -799,6 +888,12 @@ test("a scratch file refreshes by receipt and forgets the old content on loss", 
     expect(screen.getByText("File no longer available")).toBeTruthy();
     expect(screen.queryByText("second")).toBeNull();
     expect(refreshFile).toHaveBeenCalledTimes(2);
+    expect(refreshFile).toHaveBeenLastCalledWith(
+      "current-chat",
+      "only-this-file",
+      undefined,
+      1,
+    );
     expect(previewClickedFile).not.toHaveBeenCalled();
   } finally {
     vi.useRealTimers();

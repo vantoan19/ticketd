@@ -35,6 +35,7 @@ pub(super) struct FilePreviewReceipt {
     generation: u64,
     folder: String,
     source: ChatFilePreviewReceipt,
+    version: u64,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,8 +51,23 @@ pub struct ChatFilePreview {
 #[derive(Debug, Serialize)]
 struct RefreshFields {
     refresh_id: String,
+    refresh_version: u64,
+    refresh_paused: bool,
     size: u64,
     modified_ms: u64,
+}
+
+impl FilePreviewReceipt {
+    fn fields(&self, archived: bool) -> Option<RefreshFields> {
+        let (size, modified_ms) = self.source.stamp()?;
+        Some(RefreshFields {
+            refresh_id: self.id.simple().to_string(),
+            refresh_version: self.version,
+            refresh_paused: archived,
+            size,
+            modified_ms,
+        })
+    }
 }
 
 impl Chats {
@@ -85,25 +101,24 @@ impl Chats {
         if restore.replacing || restore.generation != generation {
             return Err(failed(RESTORING_WORKSPACE));
         }
-        let refresh = source.filter(|_| !chat.archived).and_then(|source| {
-            let (size, modified_ms) = source.stamp()?;
-            let id = Uuid::new_v4();
-            if restore.file_previews.len() == MAX_FILE_PREVIEWS {
-                restore.file_previews.pop_front();
-            }
-            restore.file_previews.push_back(FilePreviewReceipt {
-                id,
-                chat_id: chat.id.clone(),
-                generation,
-                folder: chat.execution_folder.clone(),
-                source,
+        let refresh = source
+            .filter(|_| !chat.archived || matches!(preview, ChatLocalFilePreview::Log { .. }))
+            .and_then(|source| {
+                let receipt = FilePreviewReceipt {
+                    id: Uuid::new_v4(),
+                    chat_id: chat.id.clone(),
+                    generation,
+                    folder: chat.execution_folder.clone(),
+                    source,
+                    version: 0,
+                };
+                let fields = receipt.fields(chat.archived)?;
+                if restore.file_previews.len() == MAX_FILE_PREVIEWS {
+                    restore.file_previews.pop_front();
+                }
+                restore.file_previews.push_back(receipt);
+                Some(fields)
             });
-            Some(RefreshFields {
-                refresh_id: id.simple().to_string(),
-                size,
-                modified_ms,
-            })
-        });
         let recording_id = if let Some(recording) = recording {
             restore.recordings.retain(|entry| {
                 entry.listener.is_some() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
@@ -220,12 +235,12 @@ impl Chats {
             .transpose()
     }
 
-    pub fn refresh_file(
-        &self,
-        chat_id: &str,
-        refresh_id: &str,
-    ) -> Outcome<Option<ChatFilePreview>> {
-        self.reread_file(chat_id, refresh_id, None)
+    pub fn close_file_preview(&self, chat_id: &str, refresh_id: &str) {
+        if let Ok(id) = Uuid::parse_str(refresh_id) {
+            lock(&self.restore_state)
+                .file_previews
+                .retain(|entry| entry.id != id || entry.chat_id != chat_id);
+        }
     }
 
     pub fn reread_file(
@@ -233,8 +248,14 @@ impl Chats {
         chat_id: &str,
         refresh_id: &str,
         before: Option<u64>,
+        viewed_version: Option<u64>,
     ) -> Outcome<Option<ChatFilePreview>> {
         let expired = || stale("The file preview expired. Open the file again.");
+        let log_changed = || ChatFailure {
+            code: "log_changed",
+            message: "The log changed. Open it again to read earlier lines.".into(),
+            prepared_worktree: None,
+        };
         let id = Uuid::parse_str(refresh_id).map_err(|_| expired())?;
         let (generation, receipt) = {
             let restore = lock(&self.restore_state);
@@ -252,41 +273,77 @@ impl Chats {
                 .ok_or_else(expired)?;
             (restore.generation, receipt.clone())
         };
-        let forget = || {
-            lock(&self.restore_state)
-                .file_previews
-                .retain(|receipt| receipt.id != id);
-        };
+        let forget = || self.close_file_preview(chat_id, refresh_id);
         let chat = self
             .preview_chat(chat_id, generation)
             .inspect_err(|_| forget())?;
-        if chat.archived || chat.execution_folder != receipt.folder {
+        if chat.execution_folder != receipt.folder {
             forget();
             return Err(expired());
         }
+        if chat.archived && before.is_none() {
+            return Ok(None);
+        }
 
+        let out_of_date = viewed_version.is_some_and(|viewed| viewed != receipt.version);
+        let mut source = receipt.source.clone();
         let preview = if let Some(before) = before {
-            receipt
-                .source
+            if out_of_date {
+                return Err(log_changed());
+            }
+            source
                 .earlier_log(before)
-                .map(|page| Some((ChatLocalFilePreview::Log { page }, receipt.source)))
+                .map(|page| Some(ChatLocalFilePreview::Log { page }))
         } else {
-            receipt.source.refresh()
+            source.refresh(out_of_date)
         };
-        self.validate_preview_chat(&chat, generation)
-            .inspect_err(|_| forget())?;
+        self.validate_preview_chat(&chat, generation)?;
+        let mut restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        let index = restore
+            .file_previews
+            .iter()
+            .position(|entry| entry.id == id)
+            .ok_or_else(expired)?;
+        let entry = &mut restore.file_previews[index];
+        // A late read must not overwrite a newer revision that another request delivered.
+        if entry.version != receipt.version {
+            return if before.is_some() {
+                Err(log_changed())
+            } else {
+                Ok(None)
+            };
+        }
         match preview {
-            Ok(Some((preview, _))) if before.is_some() => Ok(Some(ChatFilePreview {
-                preview,
-                refresh: None,
-                recording_id: None,
-            })),
-            Ok(Some((preview, receipt))) => self
-                .keep_file_preview(&chat, generation, (preview, Some(receipt), None))
-                .map(Some),
-            Ok(None) => Ok(None),
+            Ok(preview) => {
+                let refresh = if before.is_some() {
+                    None
+                } else {
+                    if !entry.source.same_revision(&source) {
+                        entry.version += 1;
+                    }
+                    entry.source = source;
+                    entry.fields(false)
+                };
+                Ok(preview.map(|preview| ChatFilePreview {
+                    preview,
+                    refresh,
+                    recording_id: None,
+                }))
+            }
+            Err(ChatFileRefreshError::Changed) if before.is_some() => Err(log_changed()),
+            Err(ChatFileRefreshError::Changed) => Ok(None),
             Err(error) => {
-                forget();
+                if before.is_none()
+                    || matches!(
+                        error,
+                        ChatFileRefreshError::Gone | ChatFileRefreshError::Replaced
+                    )
+                {
+                    restore.file_previews.remove(index);
+                }
                 Err(match error {
                     ChatFileRefreshError::Gone => ChatFailure {
                         code: "gone",
@@ -298,7 +355,7 @@ impl Chats {
                         message: "Another file replaced the original. Open the file again.".into(),
                         prepared_worktree: None,
                     },
-                    ChatFileRefreshError::Unavailable(_) => {
+                    ChatFileRefreshError::Changed | ChatFileRefreshError::Unavailable(_) => {
                         failed("The file could not be refreshed safely. Open the file again.")
                     }
                 })

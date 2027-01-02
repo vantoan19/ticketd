@@ -973,6 +973,8 @@ export const localFilePreviewSchema = lazySchema(() =>
     .and(
       z.object({
         refresh_id: z.string().optional(),
+        refresh_version: z.number().int().nonnegative().optional(),
+        refresh_paused: z.boolean().optional(),
         size: z.number().int().nonnegative().optional(),
         modified_ms: z.number().int().optional(),
       }),
@@ -2147,10 +2149,12 @@ export interface ChatClient {
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
   openRecording(id: string, recordingId: string): Promise<string>;
   closeRecording(recordingId: string): Promise<void>;
+  closeFilePreview(id: string, refreshId: string): Promise<void>;
   refreshFile(
     id: string,
     refreshId: string,
     before?: number,
+    viewedVersion?: number,
   ): Promise<LocalFilePreview | null>;
   previewClickedFile(
     id: string,

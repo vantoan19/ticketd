@@ -35,7 +35,7 @@ pub(super) fn page(opened: &OpenedLocalFile, size: u64, end: u64) -> Result<Chat
     let start = end.saturating_sub(PAGE_BYTES);
     let mut file = &opened.file;
     file.seek(SeekFrom::Start(start.saturating_sub(1)))?;
-    let mut previous = [b'\n'];
+    let mut previous = *b"\n";
     if start > 0 {
         file.read_exact(&mut previous)?;
     }
@@ -90,7 +90,7 @@ mod tests {
         assert!(page.text.starts_with("INFO"));
         assert!(page.text.ends_with("after\n"));
 
-        let receipt = receipt.unwrap();
+        let mut receipt = receipt.unwrap();
         let earlier = receipt.earlier_log(page.start).unwrap();
         assert_eq!(earlier.start, 0);
         assert_eq!(
@@ -105,7 +105,13 @@ mod tests {
         file.write_all(b"changed revision\n").unwrap();
         assert!(matches!(
             receipt.earlier_log(page.start),
-            Err(ChatFileRefreshError::Unavailable(_))
+            Err(ChatFileRefreshError::Changed)
         ));
+        let refreshed = receipt.refresh(false).unwrap().unwrap();
+        let ChatLocalFilePreview::Log { page } = refreshed else {
+            panic!("an appended log is still paged");
+        };
+        assert!(page.text.ends_with("changed revision\n"));
+        assert!(receipt.earlier_log(page.start).is_ok());
     }
 }

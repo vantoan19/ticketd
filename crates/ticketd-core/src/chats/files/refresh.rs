@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
@@ -11,6 +11,9 @@ use super::{
     ChatLocalFilePreview, ChatLogPage, ChatRecording, OpenedLocalFile, ScopedPath,
     local_preview_limit, local_unreadable, log_page, open_local, preview_local_bytes,
 };
+
+const LARGE_PREVIEW_BYTES: u64 = 1024 * 1024;
+const LARGE_PREVIEW_AUDIT: Duration = Duration::from_secs(30);
 
 /// A checked local preview and its optional in-memory authority to reread the source.
 pub type RefreshableChatFilePreview = (
@@ -28,12 +31,14 @@ pub struct ChatFilePreviewReceipt {
     parents: Vec<FileIdentity>,
     revision: FileRevision,
     digest: [u8; 32],
+    verified_at: Instant,
 }
 
 #[derive(Debug)]
 pub enum ChatFileRefreshError {
     Gone,
     Replaced,
+    Changed,
     Unavailable(Error),
 }
 
@@ -108,11 +113,16 @@ impl ChatFilePreviewReceipt {
                 .collect::<io::Result<_>>()?,
             revision: FileRevision::read(&opened.file)?,
             digest: [0; 32],
+            verified_at: Instant::now(),
         })
     }
 
     pub fn stamp(&self) -> Option<(u64, u64)> {
         Some((self.revision.size, self.revision.modified_ms()?))
+    }
+
+    pub fn same_revision(&self, other: &Self) -> bool {
+        self.revision == other.revision && self.digest == other.digest
     }
 
     fn reopen(&self) -> Result<(OpenedLocalFile, Self), ChatFileRefreshError> {
@@ -139,50 +149,81 @@ impl ChatFilePreviewReceipt {
     }
 
     pub fn earlier_log(&self, before: u64) -> Result<ChatLogPage, ChatFileRefreshError> {
-        use ChatFileRefreshError::Unavailable;
-        let changed = || Unavailable(super::invalid("The log changed. Open it again."));
+        use ChatFileRefreshError::{Changed, Unavailable};
         let (opened, current) = self.reopen()?;
-        if current.revision != self.revision
-            || !self
-                .path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
+        if !self
+            .path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
         {
-            return Err(changed());
+            return Err(Unavailable(super::invalid(
+                "That part of the log is unavailable.",
+            )));
+        }
+        if current.revision != self.revision {
+            return Err(Changed);
         }
         let page = log_page::page(&opened, self.revision.size, before).map_err(Unavailable)?;
         if !FileRevision::read(&opened.file).is_ok_and(|revision| revision == self.revision) {
-            return Err(changed());
+            return Err(Changed);
         }
         Ok(page)
     }
 
-    pub fn refresh(&self) -> Result<Option<(ChatLocalFilePreview, Self)>, ChatFileRefreshError> {
+    pub fn refresh(
+        &mut self,
+        force: bool,
+    ) -> Result<Option<ChatLocalFilePreview>, ChatFileRefreshError> {
         use ChatFileRefreshError::Unavailable;
         let (opened, mut current) = self.reopen()?;
-        let bytes = opened
-            .read(local_preview_limit(&self.path))
-            .map_err(Unavailable)?;
-        if !current.finish(&opened.file, &bytes) {
-            return Err(Unavailable(super::invalid(
-                "The file changed while reading it. Open the file again.",
-            )));
-        }
-        if current.revision == self.revision && current.digest == self.digest {
+        // Equal metadata does not always mean equal bytes. Audit large previews less often.
+        if !force
+            && current.revision == self.revision
+            && self.revision.size > LARGE_PREVIEW_BYTES
+            && self.verified_at.elapsed() < LARGE_PREVIEW_AUDIT
+        {
             return Ok(None);
         }
-        let preview = preview_local_bytes(&self.path, bytes);
-        Ok(Some((preview, current)))
+        let interrupted = || {
+            Unavailable(super::invalid(
+                "The file changed while reading it. Open the file again.",
+            ))
+        };
+        let preview = if let Some(page) =
+            log_page::preview(&self.path, &opened).map_err(Unavailable)?
+        {
+            if !current.finish_log(&opened.file, &page) {
+                return Err(ChatFileRefreshError::Changed);
+            }
+            (force || !self.same_revision(&current)).then_some(ChatLocalFilePreview::Log { page })
+        } else {
+            let bytes = opened
+                .read(local_preview_limit(&self.path))
+                .map_err(Unavailable)?;
+            if !current.finish(&opened.file, &bytes) {
+                return Err(interrupted());
+            }
+            (force || !self.same_revision(&current)).then(|| preview_local_bytes(&self.path, bytes))
+        };
+        *self = current;
+        Ok(preview)
     }
 
     fn finish(&mut self, file: &File, bytes: &[u8]) -> bool {
+        self.finish_digest(file, bytes.len() as u64, bytes)
+    }
+
+    fn finish_log(&mut self, file: &File, page: &ChatLogPage) -> bool {
+        self.finish_digest(file, page.total_bytes, page.text.as_bytes())
+    }
+
+    fn finish_digest(&mut self, file: &File, size: u64, bytes: &[u8]) -> bool {
         if !FileRevision::read(file).is_ok_and(|revision| revision == self.revision)
-            || self.revision.size != bytes.len() as u64
+            || self.revision.size != size
             || self.stamp().is_none()
         {
             return false;
         }
-        // A write can preserve both size and modification time.
         self.digest = Sha256::digest(bytes).into();
         true
     }
@@ -218,9 +259,8 @@ pub(super) fn preview_with_refresh(
         .then(|| ChatFilePreviewReceipt::capture(scope, path, &opened).ok())
         .flatten();
     if let Some(page) = log_page::preview(path, &opened)? {
-        let receipt = receipt.filter(|receipt| {
-            FileRevision::read(&opened.file).is_ok_and(|revision| revision == receipt.revision)
-        });
+        let receipt = receipt
+            .and_then(|mut receipt| receipt.finish_log(&opened.file, &page).then_some(receipt));
         return Ok((ChatLocalFilePreview::Log { page }, receipt, None));
     }
     let Some(bytes) = opened.read_bounded(local_preview_limit(path))? else {
@@ -233,4 +273,36 @@ pub(super) fn preview_with_refresh(
     let receipt =
         receipt.and_then(|mut receipt| receipt.finish(&opened.file, &bytes).then_some(receipt));
     Ok((preview_local_bytes(path, bytes), receipt, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_working_preview_audits_unchanged_metadata_on_a_bounded_cadence() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("report.html");
+        let html = |marker: &str| {
+            format!(
+                "<html><p>{marker}</p>{}</html>",
+                "x".repeat(LARGE_PREVIEW_BYTES as usize)
+            )
+        };
+        std::fs::write(&path, html("before")).unwrap();
+        let (_, receipt, _) = preview_local_chat_file_with_refresh(folder.path(), &path).unwrap();
+        let mut receipt = receipt.unwrap();
+        std::fs::write(&path, html("after!")).unwrap();
+        // Model a filesystem that reports the same revision metadata for both writes.
+        receipt.revision = receipt.reopen().unwrap().1.revision;
+        assert!(receipt.refresh(false).unwrap().is_none());
+        receipt.verified_at -= LARGE_PREVIEW_AUDIT;
+        assert!(receipt.refresh(false).unwrap().is_some());
+        assert!(receipt.refresh(false).unwrap().is_none());
+        std::fs::remove_file(path).unwrap();
+        assert!(matches!(
+            receipt.refresh(false),
+            Err(ChatFileRefreshError::Gone)
+        ));
+    }
 }
