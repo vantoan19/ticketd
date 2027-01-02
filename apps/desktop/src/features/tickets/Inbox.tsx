@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import type { PlaceStore } from "@/app/navigation";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { StatusLineRegion } from "@/components/ui/status-line";
@@ -219,6 +220,7 @@ function foldRows(updates: readonly Entry[], now: Date): Entry[][] {
 function EntryIcon({ entry }: { entry: Entry }) {
   const editingHarness = useEditingHarness();
   if (entry.kind === "reminder") return <DesktopIcon name="AlarmClock" />;
+  if (entry.agent_id) return <RecordAgentFace id={entry.agent_id} />;
   if (entry.kind === "activity") {
     const harness = editingHarness(entry.editing_agent);
     return harness ? (

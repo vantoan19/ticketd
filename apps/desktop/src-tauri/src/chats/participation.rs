@@ -93,6 +93,7 @@ pub(super) enum Follows {
         ticket_id: String,
         agent_id: String,
         expected_status: Option<ticketd_core::Status>,
+        visit: Option<String>,
     },
 }
 
@@ -110,6 +111,7 @@ pub(super) fn ticket_start_admission(
     agent: String,
     chat: String,
     expected_status: Option<ticketd_core::Status>,
+    visit: Option<String>,
 ) -> ticketd_chat_host::StartAdmission {
     Box::new(move |workspace| {
         let started = workspace.chat(&chat)?;
@@ -121,7 +123,14 @@ pub(super) fn ticket_start_admission(
                 "The ticket start is no longer available.".into(),
             ));
         }
-        workspace.check_ticket_start(&ticket, Some(&chat), None, Some(&agent), expected_status)
+        workspace.check_ticket_start_with_visit(
+            &ticket,
+            Some(&chat),
+            None,
+            Some(&agent),
+            expected_status,
+            visit.as_deref(),
+        )
     })
 }
 
@@ -193,17 +202,21 @@ impl Chats {
             if ticket.trashed {
                 return Err(failed(format!("{} is in Trash", ticket.reference)));
             }
-            if ticket
-                .prerequisites
-                .iter()
-                .any(|item| !item.trashed && item.unresolved)
+            let workflow_task = ticketd_core::workflow_chat_task(&ticket);
+            if workflow_task.is_none()
+                && ticket
+                    .prerequisites
+                    .iter()
+                    .any(|item| !item.trashed && item.unresolved)
             {
                 return Err(failed("The ticket has open blockers."));
             }
             let agent = workspace.agent(&input.agent_id)?;
             let harness = agent.runs_with.harness.as_str().to_owned();
             chats.check_agent_app(&harness)?;
-            let last = workspace.last_ticket_start(&ticket.id, &agent.id)?;
+            let visit = workflow_task.as_ref().map(|(visit, _)| visit.clone());
+            let last =
+                workspace.last_ticket_start_for_visit(&ticket.id, &agent.id, visit.as_deref())?;
             // As "Chat about this ticket": the Project's folder, else a managed one.
             let folder = match &ticket.project_id {
                 Some(id) => workspace
@@ -226,7 +239,9 @@ impl Chats {
                     kind: LinkKind::Ticket,
                     id: ticket.id.clone(),
                 }],
-                message: format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title),
+                message: workflow_task.map(|(_, task)| task).unwrap_or_else(|| {
+                    format!("{WORK_ON_LEAD}{}: {}", ticket.reference, ticket.title)
+                }),
                 attachments: Vec::new(),
                 notes: Vec::new(),
                 board: None,
@@ -238,6 +253,7 @@ impl Chats {
                 ticket_id: ticket.id,
                 agent_id: agent.id,
                 expected_status: Some(ticket.status),
+                visit,
             };
             Ok((new, follows, last))
         })
@@ -255,10 +271,22 @@ impl Chats {
                     ticket_id,
                     agent_id,
                     expected_status,
+                    visit,
                 } = &follows
                 {
-                    self.finish_start(&host, &last, new, ticket_id, agent_id, *expected_status)
-                        .await?;
+                    self.finish_start(
+                        &host,
+                        &last,
+                        new,
+                        ticket_start_admission(
+                            ticket_id.clone(),
+                            agent_id.clone(),
+                            last.chat_id.clone(),
+                            *expected_status,
+                            visit.clone(),
+                        ),
+                    )
+                    .await?;
                 }
                 return Ok(Created {
                     chat_id: last.chat_id,
@@ -270,14 +298,16 @@ impl Chats {
             ticket_id,
             agent_id,
             expected_status,
+            visit,
         } = &follows
         {
-            self.workspace()?.check_ticket_start(
+            self.workspace()?.check_ticket_start_with_visit(
                 ticket_id,
                 None,
                 None,
                 Some(agent_id),
                 *expected_status,
+                visit.as_deref(),
             )?;
         }
         self.create_following(new, Some(follows), None).await
@@ -290,9 +320,7 @@ impl Chats {
         host: &ChatHost,
         last: &TicketStart,
         now: NewChatInput,
-        ticket: &str,
-        agent: &str,
-        expected_status: Option<ticketd_core::Status>,
+        admission: ticketd_chat_host::StartAdmission,
     ) -> Outcome<()> {
         let chats = Arc::clone(self);
         let chat_id = last.chat_id.clone();
@@ -314,12 +342,6 @@ impl Chats {
         host.prepare_first_send(&chat_id, settings)
             .await
             .map_err(ChatFailure::from)?;
-        let admission = ticket_start_admission(
-            ticket.to_owned(),
-            agent.to_owned(),
-            chat_id.clone(),
-            expected_status,
-        );
         if last.first_message == FirstMessage::Queued {
             match host.resume_start_queue(&chat_id, admission).await {
                 // A Chat that is working takes its queue itself: a second click got here

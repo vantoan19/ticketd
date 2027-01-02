@@ -426,9 +426,135 @@ impl Workspace {
             let ticket = scope.editable_ticket(reference)?;
             let chat = read_chat(scope, &chat_id)?;
             let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference)?;
+            if action == TicketWorkAction::Finish {
+                crate::workflow_runs::guard_direct_move(scope, &ticket.id)?;
+            }
             let result = record(scope, &chat, worker, &ticket.id, action, text)?;
             if let Some(id) = request_id {
                 crate::write_scope::save_outcome(scope, id, &canonical, &result)?;
+            }
+            Ok(result)
+        })
+    }
+
+    /// Record the named result of a person-driven Workflow Chat. The visit,
+    /// report, move, and end of work share the same transaction.
+    pub fn finish_workflow_work(
+        &mut self,
+        reference: &str,
+        outcome: &str,
+        brief: &str,
+        request_id: Option<&str>,
+    ) -> Result<TicketWorkReceipt, Error> {
+        let brief = brief.trim();
+        if activities::is_blank_brief(brief) {
+            return Err(Error::EmptyActivityBrief);
+        }
+        if request_id.is_some_and(|id| id.trim().is_empty()) {
+            return Err(Error::EmptyRequestId);
+        }
+        write_scope::run(&self.connection, |scope| {
+            let (chat_id, call) = receipt::writer(scope)?
+                .ok_or_else(|| invalid("give a step result from the ticket's Workflow Chat"))?;
+            if crate::events::actor(scope)? == Some(crate::events::Acting::Automation) {
+                return Err(invalid(
+                    "give a step result from the ticket's Workflow Chat",
+                ));
+            }
+            let bound = crate::workflow_runs::work(scope, &chat_id)?.ok_or_else(|| {
+                invalid("start the Agent on this step in the app before giving a result")
+            })?;
+            let ticket = scope.editable_ticket(reference)?;
+            if ticket.id != bound.ticket {
+                return Err(invalid(
+                    "give the result for the ticket this Chat started on",
+                ));
+            }
+            let input = serde_json::to_string(&(outcome, brief))?;
+            let canonical =
+                serde_json::to_string(&("workflow_work", &chat_id, &reference, &input))?;
+            if let Some(id) = request_id {
+                if let Some(result) = write_scope::replay_outcome(scope, id, &canonical)? {
+                    return Ok(result);
+                }
+                crate::upload_destination::reject_reserved_request(scope, id)?;
+            }
+            if let Some(saved) = &bound.result_receipt {
+                if bound.result_input.as_ref() == Some(&input) {
+                    let receipt = serde_json::from_str(saved)?;
+                    if let Some(id) = request_id {
+                        write_scope::save_outcome(scope, id, &canonical, &receipt)?;
+                    }
+                    return Ok(receipt);
+                }
+                return Err(invalid(
+                    "this Chat already gave its result; start new work in the app",
+                ));
+            }
+            let chat = read_chat(scope, &chat_id)?;
+            let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference)?;
+            if worker.owner == TicketWorkWorker::UnidentifiedSubAgent {
+                return Err(invalid(
+                    "this sub-agent could not be identified; ask the main Agent to give the result",
+                ));
+            }
+            let activity = crate::ticket_change::edit(
+                scope,
+                reference,
+                &crate::TicketPatch {
+                    editing_agent: Some(bound.agent_name),
+                    outcome: Some(crate::TakeWorkflowOutcome {
+                        visit: Some(bound.visit),
+                        outcome: Some(outcome.to_owned()),
+                        words: Some(brief.to_owned()),
+                        basis: None,
+                    }),
+                    ..Default::default()
+                },
+                crate::ticket_change::Mode::FinishWorkflowWork,
+            )?
+            .decision_activity
+            .ok_or(Error::EmptyActivityBrief)?;
+            scope.execute(
+                "UPDATE record_origins SET agent_id = ?3,
+                    work_action = CASE WHEN kind = 'activity' THEN 'finish' ELSE work_action END
+                 WHERE ticket_id = ?1 AND (
+                    (kind = 'activity' AND record_id = ?2)
+                    OR id = (SELECT origin_id FROM ticket_history
+                        WHERE ticket_id = ?1 AND kind = 'status' ORDER BY number DESC LIMIT 1)
+                 )",
+                params![ticket.id, activity.id, bound.agent_id],
+            )?;
+            scope.execute(
+                "UPDATE chat_record_writes SET explicit_work = 1, call_id = ?2 WHERE activity_id = ?1",
+                params![activity.id, worker.tool_id],
+            )?;
+            let activity = activities::get(scope, &ticket.id, &activity.id)?;
+            let attempt: Option<String> = scope
+                .query_row(
+                    "SELECT id FROM ticket_work_attempts
+                 WHERE chat_id = ?1 AND ticket_id = ?2 AND worker_key = ?3 AND state = 'working'",
+                    params![chat_id, ticket.id, worker.key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            scope.execute(
+                "UPDATE ticket_work_attempts SET state = 'finished', result_activity_id = ?3
+                 WHERE chat_id = ?1 AND ticket_id = ?2 AND state = 'working'",
+                params![chat_id, ticket.id, activity.id],
+            )?;
+            let result = TicketWorkReceipt {
+                attempt_id: attempt.unwrap_or_else(|| chat_id.clone()),
+                worker: worker.owner,
+                activity,
+            };
+            scope.execute(
+                "UPDATE workflow_chat_work SET result_input = ?2, result_receipt = ?3
+                 WHERE chat_id = ?1",
+                params![chat_id, input, serde_json::to_string(&result)?],
+            )?;
+            if let Some(id) = request_id {
+                write_scope::save_outcome(scope, id, &canonical, &result)?;
             }
             Ok(result)
         })
@@ -454,14 +580,16 @@ impl Workspace {
         })
     }
 
-    /// A main turn with explicit focus does not fall back to its linked ticket,
-    /// including when its interruption has been dismissed.
+    /// Explicit focus and a completed Workflow visit both suppress the linked-ticket
+    /// fallback. A Chat remains open after its work is finished.
     pub fn main_turn_has_ticket_work(&self, chat: &str, turn: &str) -> Result<bool, Error> {
         Ok(self
             .connection
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM ticket_work_attempts
-                    WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)",
+                    WHERE chat_id = ?1 AND worker_key = 'main' AND turn_id = ?2)
+                 OR EXISTS(SELECT 1 FROM workflow_chat_work
+                    WHERE chat_id = ?1 AND result_receipt IS NOT NULL)",
             )?
             .query_row(params![chat, turn], |row| row.get(0))?)
     }
@@ -482,7 +610,11 @@ impl Workspace {
              JOIN ticket_work_attempts w
                ON w.chat_id = json_extract(p.value, '$[0]')
               AND w.worker_key = 'main'
-              AND w.turn_id = json_extract(p.value, '$[1]')",
+              AND w.turn_id = json_extract(p.value, '$[1]')
+             UNION
+             SELECT w.chat_id FROM json_each(?1) p
+             JOIN workflow_chat_work w ON w.chat_id = json_extract(p.value, '$[0]')
+             WHERE w.result_receipt IS NOT NULL",
         )?;
         let rows = statement
             .query_map([&encoded], |row| row.get::<_, String>(0))?

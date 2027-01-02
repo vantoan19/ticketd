@@ -227,8 +227,11 @@ pub(crate) fn guard_review(
             "SELECT EXISTS (SELECT 1 FROM tickets t
               WHERE t.id = ?1 AND t.status = 'In review'
                 AND EXISTS (SELECT 1 FROM workflow_outcomes rules
-                 WHERE rules.outcomes <> '[]' AND rules.status_id = {}))",
-            crate::statuses::shown_sql("t")
+                 WHERE rules.outcomes <> '[]' AND rules.status_id = {step})
+                AND NOT EXISTS (SELECT 1 FROM workflow_steps st
+                  WHERE st.status_id = {step}
+                    AND json_extract(st.who, '$.kind') IN ('holder', 'agent', 'nobody')))",
+            step = crate::statuses::shown_sql("t")
         ))?
         .query_row([ticket_id], |row| row.get(0))?;
     if protected {
@@ -391,6 +394,8 @@ pub(super) fn needs_info() -> WorkflowStep {
         start: false,
         outcomes: Vec::new(),
         only_outcomes: false,
+        who: None,
+        says: String::new(),
     }
 }
 
@@ -799,14 +804,14 @@ pub(crate) fn choose(
             Some(WorkflowResultOrigin {
                 id: selected.outcome.clone(),
                 name: selected.name.clone(),
-                kind: Some(decision_kind(place.step.kind, selected)),
+                kind: Some(decision_kind(&place.step, selected)),
                 visit: None,
                 activity_id: None,
                 source_visit: None,
             }),
             Some(selected.basis.clone()),
         )
-    } else if place.step.kind == crate::Status::InReview && !place.step.outcomes.is_empty() {
+    } else if place.step.person_reviews() && !place.step.outcomes.is_empty() {
         if let Some(way) = place.ways.iter().find(|way| way.way == OutcomeWay::Back) {
             (
                 way.to.clone(),
@@ -871,12 +876,12 @@ fn special_result(name: &str, kind: DecisionKind) -> WorkflowResultOrigin {
     }
 }
 
-fn decision_kind(status: crate::Status, way: &WorkflowWay) -> DecisionKind {
+fn decision_kind(step: &WorkflowStep, way: &WorkflowWay) -> DecisionKind {
     if way.way == OutcomeWay::Pause {
         DecisionKind::Paused
-    } else if status == crate::Status::InReview && way.way == OutcomeWay::Back {
+    } else if step.person_reviews() && way.way == OutcomeWay::Back {
         DecisionKind::ChangeRequested
-    } else if status == crate::Status::InReview
+    } else if step.person_reviews()
         && (way.way == OutcomeWay::On || way.to.kind == crate::Status::Done)
     {
         DecisionKind::Accepted
@@ -1008,7 +1013,10 @@ pub(crate) fn decide_step(
         guard_review(&workspace.connection, &before.id, reference, None)?;
         let selected = choose(&workspace.connection, &before, &decision)?;
         let previous_visit = visit(&workspace.connection, &before)?;
-        let review_back = before.status == crate::Status::InReview
+        let review_back = before
+            .place
+            .as_ref()
+            .is_some_and(|place| place.step.person_reviews())
             && (decision.outcome.is_none()
                 || before.place.as_ref().is_some_and(|place| {
                     place.ways.iter().any(|way| {

@@ -51,9 +51,11 @@ export function StepSettings({
   onDelete,
   starts,
   outcomes,
+  who,
 }: {
   starts: ReactNode;
   outcomes?: ReactNode;
+  who?: ReactNode;
   project: string;
   item: Step;
   name: string;
@@ -179,6 +181,7 @@ export function StepSettings({
         </label>
       )}
       {outcomes}
+      {who}
       {starts}
       <div className="flow-panel-section wf-panel-end">
         <Button variant="ghost" size="sm" disabled={needed} onClick={onDelete}>

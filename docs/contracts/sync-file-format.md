@@ -139,7 +139,9 @@ Each `in_<Project GUID>` on a Ticket Type is that Project’s Workflow GUID or `
 
 A Project copy stores the Project in `project` and the original Workflow in `copy_of`. Both the copy and its steps have stable IDs across devices. A desktop that created the same copy offline compares each incoming definition with the copy’s original contents so independent edits merge.
 
-A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to reserved step fields such as `about`, `says`, `always_asks` and `who`.
+A step writes its `only_outcomes` rule and one `outcome_<GUID>` entry per result. Each entry carries its name, target (a step GUID, `needs_info` or `duplicate`) and position as one merge value. Outcome definitions independently edited on two desktops merge by GUID. Format-25 readers that do not store these entries retain them beside their last-synced copy. The same rule applies to step fields such as `about`, `says`, `always_asks` and `who`.
+
+The whole `who` field merges together. It is absent for an unconfigured step, or contains `you`, `holder`, `nobody` or a mapping with the saved `agent` GUID, `starts` and `access`. A mapping from a template may also carry `asks_for` until the person grants that access. `says` carries the step's instructions. Older format-25 readers retain these fields in the sync base, and an upgrade adopts them without scheduling an upload.
 
 A configured step's status-origin header travels with the status kind and exact step choice. The origin keeps the result ID and name, any associated update ID and the visit. A same-kind step change or a later arrival at the same step can change that origin. Needs info uses a shared fixed status GUID and has no separate definition file. Its origin records the step that asked.
 
@@ -407,7 +409,7 @@ The item and the fact can arrive in either order.
 | `today_wall_day`    | The originating device's wall-clock Today date, present only when it is earlier than `today_day`  |
 | `today_predecessor` | Optional GUID of the previous observed transition into or out of Done for this ticket             |
 
-A status origin uses format 23 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
+A Workflow result's move and Activity origins carry the same saved Agent GUID in `agent`, with the creation name in `actor`. When a status or Activity origin carries this GUID or an outcome, it uses format 25. A status origin otherwise uses format 23 when it carries `today_day`, including when it also names Project statuses. Without `today_day`, a status origin uses format 20 if either Project status ID is present and format 1 otherwise. Older readers leave an origin alone if they do not support its format. A move between two statuses of one kind has equal `from_status` and `to_status`.
 
 Past reads a ticket's numbered transitions in their recorded order on each effective day, even when the clock moved back and the intermediate ticket states never synced. An origin can supersede its predecessor for the same effective day even if the predecessor's file arrives later or has no order. A later local observation can supersede a snapshot with no origin on the same day. Independent transitions with the same number use the origin GUID to settle ties. An unnumbered transition with no known successor is compared by its wall-clock time.
 

@@ -63,7 +63,14 @@ with the returned `value.change` and a new request ID.
 
 `change --status` takes a status name or a kind. Tickets without a Project and Projects that follow the Workspace share the Workspace's statuses. Editing a status with `ticketd project status edit` copies the shared statuses into that Project before applying the edit.
 
-Use `ticketd change T-ABCD --outcome "Ship the fix"` to take a named outcome at the ticket’s current step. The Workspace checks the choice against the ticket’s current Workflow.
+Use `ticketd change T-ABCD --outcome "Ship the fix"` to take a named outcome
+at the ticket’s current step. The Workspace checks the choice against the
+ticket’s current Workflow.
+
+In a Workflow Chat opened by **Assign and start**, use
+`ticketd work finish T-ABCD --outcome "Passed" --brief "What you did and checked"`.
+This takes the outcome, posts the Activity, and ends work in one write.
+Retrying the same report returns its original result.
 Use `ticketd project fields PROJECT_ID --excluded` to see which Workspace fields
 the Project leaves out. Restore a field with `ticketd project field restore PROJECT_ID NAME`.
 The Project keeps its earlier order, card settings and ticket type limits.

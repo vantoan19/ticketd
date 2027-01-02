@@ -156,7 +156,8 @@ export type WorkflowStepEntries = {
   color?: TicketTagColor;
   default?: boolean;
   start?: boolean;
-} & OutcomeStepEntries;
+} & OutcomeStepEntries &
+  StepOwnerEntries;
 
 export type ProjectWorkflowEdit =
   | { kind: "rename"; name: string }

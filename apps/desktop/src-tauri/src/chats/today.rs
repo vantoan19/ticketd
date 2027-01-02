@@ -824,6 +824,7 @@ impl Chats {
                     ticket_id: ticket.id.clone(),
                     agent_id: agent_id.to_owned(),
                     expected_status: None,
+                    visit: None,
                 })
             } else {
                 launch.request.earlier_chat.clone().map(|chat_id| {

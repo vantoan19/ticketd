@@ -58,6 +58,9 @@ const CURRENT: &str = "
     LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, h.origin_id) AND o.kind = 'status'
       AND o.ticket_id = t.id AND o.to_status = 'In review'
     WHERE t.status = 'In review' AND t.trashed = 0 AND h.to_value = 'In review'
+      AND NOT EXISTS(SELECT 1 FROM workflow_steps s
+        WHERE s.status_id = COALESCE(t.project_status_id, h.to_status_id)
+          AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
         OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person'))";
@@ -122,7 +125,8 @@ pub(super) fn overlay(
                 AND e.at = COALESCE(o.created_at, h.timestamp)
                 AND json_extract(e.current, '$._inbox_review[0]') = {ENTRY_NUMBER}
                 AND i.ticket_id = t.id AND i.person = 'local-person'),
-            (SELECT deferred_until FROM inbox_review_decisions WHERE id = {ID})
+            (SELECT deferred_until FROM inbox_review_decisions WHERE id = {ID}),
+            o.agent_id
          {CURRENT}",
         crate::statuses::ref_sql("t"),
     ))?;
@@ -179,6 +183,7 @@ pub(super) fn overlay(
             timestamp: row.get(7)?,
             read: row.get(9)?,
             editing_agent: row.get(8)?,
+            agent_id: row.get(17)?,
             deleted: false,
             review_cycle: Some(cycle),
             run_needs_you: false,
@@ -201,6 +206,7 @@ pub(super) fn overlay(
         let entry_id = if let Some(index) = existing_entry {
             let existing = &mut entries[index];
             existing.review_cycle = entry.review_cycle.take();
+            existing.agent_id = entry.agent_id;
             if existing.editing_agent.is_none() {
                 existing.editing_agent.clone_from(&entry.editing_agent);
             }

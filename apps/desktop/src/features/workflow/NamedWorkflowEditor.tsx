@@ -20,13 +20,16 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { StepPanel } from "@/features/automations/StepPanel";
 import type { Project } from "@/lib/api/client";
-import type { StatusEdit } from "@/lib/api/project-statuses";
-import type { OutcomeStepEntries, Workflow } from "@/lib/api/workflow-contract";
 import type { TicketType } from "@/lib/api/ticket-types";
+import type {
+  Workflow,
+  WorkflowStepEntries,
+} from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
 import type { TicketStatus } from "@/lib/statuses";
 import { StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, StepSettings } from "./StepPanels";
+import { StepWhoSettings } from "./StepWhoSettings";
 import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowGraph } from "./WorkflowGraph";
 import { WorkflowFocus } from "./WorkflowFocus";
@@ -209,11 +212,7 @@ export function NamedWorkflowEditor({
     });
   }
 
-  function patch(
-    step: Step,
-    entries: StatusEdit & OutcomeStepEntries & { start?: boolean },
-    saved?: () => void,
-  ) {
+  function patch(step: Step, entries: WorkflowStepEntries, saved?: () => void) {
     void operation.apply({
       request: {
         changes: [
@@ -627,6 +626,14 @@ export function NamedWorkflowEditor({
                 }
                 onChange={(entries) => patch(item, entries)}
                 onDelete={() => remove(item)}
+                who={
+                  <StepWhoSettings
+                    key={item.key}
+                    step={item}
+                    busy={operation.busy}
+                    save={(entries, saved) => patch(item, entries, saved)}
+                  />
+                }
                 outcomes={
                   <StepOutcomes
                     item={item}

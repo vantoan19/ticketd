@@ -4448,8 +4448,15 @@ impl Chats {
             Some(participation::Follows::Ticket {
                 ticket_id,
                 agent_id,
+                visit,
                 ..
-            }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
+            }) => workspace.begin_ticket_start_with_visit(
+                first,
+                chat_id,
+                &ticket_id,
+                &agent_id,
+                visit.as_deref(),
+            )?,
             None => {}
         }
         Ok(())
@@ -4757,7 +4764,13 @@ impl Chats {
                 ticket_id,
                 agent_id,
                 expected_status,
-            }) => Some((ticket_id.clone(), agent_id.clone(), *expected_status)),
+                visit,
+            }) => Some((
+                ticket_id.clone(),
+                agent_id.clone(),
+                *expected_status,
+                visit.clone(),
+            )),
             _ => None,
         };
         let is_worktree_create = worktree_replay.is_none() && worktree_id.is_some();
@@ -4900,12 +4913,13 @@ impl Chats {
         self.check_new_chat_generation(generation)?;
         let admission = match (today, ticket_start) {
             (Some(today), _) => Some(today.admission(chat.id.clone())),
-            (_, Some((ticket, agent, expected_status))) => {
+            (_, Some((ticket, agent, expected_status, visit))) => {
                 Some(participation::ticket_start_admission(
                     ticket,
                     agent,
                     chat.id.clone(),
                     expected_status,
+                    visit,
                 ))
             }
             _ => None,

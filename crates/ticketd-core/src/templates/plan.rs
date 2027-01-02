@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     EffectiveGuideSource, Error, ProjectTypeChoice, SetupChange, SetupRequest, StepEntries,
-    TagCollection, TypeEntries, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowSetup, Workspace,
-    tags, ticket_tag_groups,
+    StepWho, TagCollection, TypeEntries, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowSetup,
+    Workspace, tags, ticket_tag_groups,
     workflows::{self, name_key},
 };
 
@@ -174,6 +174,24 @@ impl Planner<'_> {
                         });
                     }
                 }
+                let named = format!("{} / {}", workflow.name, step.name);
+                let who = match &step.who {
+                    Some(TemplateWho::Person(person)) => Some(match person {
+                        TemplatePerson::You => StepWho::You,
+                        TemplatePerson::Holder => StepWho::Holder,
+                        TemplatePerson::Nobody => StepWho::Nobody,
+                    }),
+                    Some(TemplateWho::Agent(agent)) => {
+                        note(
+                            &mut self.unavailable,
+                            TemplatePart::Agents,
+                            &named,
+                            json!({ "agent": agent.agent, "reason": "Agent step assignments and access are unavailable" }),
+                        );
+                        None
+                    }
+                    None => None,
+                };
                 self.changes.push(SetupChange::SaveStep {
                     workflow: id.clone(),
                     id: Some(step_id.clone()),
@@ -185,32 +203,16 @@ impl Planner<'_> {
                         start: Some(step.start),
                         outcomes: Some(outcomes),
                         only_outcomes: Some(step.only_outcomes),
+                        who,
+                        says: None,
                     },
                 });
-                let named = format!("{} / {}", workflow.name, step.name);
-                match &step.who {
-                    Some(TemplateWho::Agent(agent)) => note(
-                        &mut self.unavailable,
-                        TemplatePart::Agents,
-                        &named,
-                        json!({ "agent": agent.agent, "reason": "Agent step assignments and access are unavailable" }),
-                    ),
-                    Some(TemplateWho::Person(TemplatePerson::Holder | TemplatePerson::Nobody)) => {
-                        note(
-                            &mut self.unavailable,
-                            TemplatePart::Workflows,
-                            &named,
-                            "Step assignment is unavailable",
-                        )
-                    }
-                    None | Some(TemplateWho::Person(TemplatePerson::You)) => {}
-                }
                 if step.about.is_some() || step.always_asks.is_some() {
                     note(
                         &mut self.unavailable,
                         TemplatePart::Workflows,
                         &named,
-                        "Step instructions and question settings are unavailable",
+                        "Step descriptions and question settings are unavailable",
                     );
                 }
             }

@@ -69,6 +69,18 @@ impl Workspace {
         ticket_id: &str,
         agent_id: &str,
     ) -> Result<(), Error> {
+        self.begin_ticket_start_with_visit(request_id, chat_id, ticket_id, agent_id, None)
+    }
+
+    /// Bind an Assign and start Chat to the same visit that supplied its message.
+    pub fn begin_ticket_start_with_visit(
+        &mut self,
+        request_id: &str,
+        chat_id: &str,
+        ticket_id: &str,
+        agent_id: &str,
+        visit: Option<&str>,
+    ) -> Result<(), Error> {
         self.in_write_scope(|workspace| {
             let known: Option<(String, String, String)> = workspace
                 .connection
@@ -80,7 +92,10 @@ impl Workspace {
                 )
                 .optional()?;
             if let Some(known) = known {
-                return if known == (ticket_id.into(), agent_id.into(), request_id.into()) {
+                let bound = crate::workflow_runs::work(&workspace.connection, chat_id)?;
+                return if known == (ticket_id.into(), agent_id.into(), request_id.into())
+                    && bound.as_ref().map(|work| work.visit.as_str()) == visit
+                {
                     Ok(())
                 } else {
                     Err(Error::RequestConflict(request_id.to_owned()))
@@ -100,6 +115,15 @@ impl Workspace {
                     workspace_generation(&workspace.connection)?
                 ],
             )?;
+            if let Some(visit) = visit {
+                let reference: String = workspace.connection.query_row(
+                    "SELECT reference FROM tickets WHERE id = ?1",
+                    [ticket_id],
+                    |row| row.get(0),
+                )?;
+                let ticket = workspace.show_ticket(&reference)?;
+                crate::workflow_runs::bind(&workspace.connection, chat_id, &ticket, visit)?;
+            }
             // The first session opens before the first message, so it must be theirs.
             let (participant, _) = workspace.guest_scope(chat_id, &agent, &[])?;
             set_participant(&workspace.connection, chat_id, Some(&participant))?;
@@ -114,6 +138,15 @@ impl Workspace {
         &self,
         ticket_id: &str,
         agent_id: &str,
+    ) -> Result<Option<TicketStart>, Error> {
+        self.last_ticket_start_for_visit(ticket_id, agent_id, None)
+    }
+
+    pub fn last_ticket_start_for_visit(
+        &self,
+        ticket_id: &str,
+        agent_id: &str,
+        visit: Option<&str>,
     ) -> Result<Option<TicketStart>, Error> {
         self.read(|workspace| {
             let harness = workspace.agent(agent_id)?.runs_with.harness;
@@ -133,7 +166,9 @@ impl Workspace {
                              WHERE a.chat_id = s.chat_id AND a.delivery = 'possible'
                              AND a.turn_id IS NULL)
                          FROM chat_ticket_starts s JOIN chats c ON c.id = s.chat_id
-                         WHERE s.ticket_id = ?1 AND s.agent_id = ?2 AND s.generation = ?3
+                         LEFT JOIN workflow_chat_work w ON w.chat_id = s.chat_id
+                         WHERE w.visit IS ?5 AND w.result_receipt IS NULL
+                           AND s.ticket_id = ?1 AND s.agent_id = ?2 AND s.generation = ?3
                            AND c.trashed = 0 AND c.harness = ?4
                          ORDER BY s.rowid DESC LIMIT 1"
                     ),
@@ -141,7 +176,8 @@ impl Workspace {
                         ticket_id,
                         agent_id,
                         workspace_generation(&workspace.connection)?,
-                        harness.as_str()
+                        harness.as_str(),
+                        visit,
                     ],
                     |row| {
                         Ok((

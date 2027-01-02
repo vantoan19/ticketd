@@ -34,6 +34,9 @@ pub struct RecordOrigin {
     pub id: String,
     pub created_at: String,
     pub actor: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub device_label: Option<String>,
     pub checkout_label: Option<String>,
     pub channel: Option<OriginChannel>,
@@ -173,6 +176,7 @@ pub(crate) fn now(connection: &Connection) -> Result<String, Error> {
 #[derive(Clone)]
 struct OriginContext {
     chat_harness: Option<String>,
+    step_agent: Option<(String, String)>,
     checkout_label: Option<String>,
     channel: Option<OriginChannel>,
     device_label: Option<String>,
@@ -210,8 +214,18 @@ impl OriginContext {
         let device_label = crate::sync::known_desktop_name(connection)?
             .as_deref()
             .and_then(label);
+        let step_agent =
+            if crate::events::actor(connection)? == Some(crate::events::Acting::Automation) {
+                None
+            } else if let Some(chat) = crate::chats::writer_chat(connection)? {
+                crate::workflow_runs::work(connection, &chat)?
+                    .map(|work| (work.agent_id, work.agent_name))
+            } else {
+                None
+            };
         Ok(Self {
             chat_harness,
+            step_agent,
             checkout_label,
             channel,
             device_label,
@@ -219,7 +233,11 @@ impl OriginContext {
     }
 
     fn build(&self, created_at: String, agent: Option<&str>, source: Option<&str>) -> RecordOrigin {
-        let actor = history::clean_agent(agent)
+        let actor = self
+            .step_agent
+            .as_ref()
+            .map(|(_, name)| name.as_str())
+            .or(history::clean_agent(agent))
             .or(self.chat_harness.as_deref())
             .or(match self.channel {
                 Some(OriginChannel::Desktop) => Some(PERSON),
@@ -231,6 +249,7 @@ impl OriginContext {
             id: Uuid::new_v4().to_string(),
             created_at,
             actor,
+            agent_id: self.step_agent.as_ref().map(|(id, _)| id.clone()),
             device_label: self.device_label.clone(),
             checkout_label: self.checkout_label.clone(),
             channel: self.channel,
@@ -344,8 +363,8 @@ pub(crate) fn save(
         .prepare_cached(
             "INSERT OR IGNORE INTO record_origins(
             id, kind, record_id, ticket_id, created_at, actor, device_label,
-            checkout_label, channel, source_label, from_status, to_status, work_action
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            checkout_label, channel, source_label, from_status, to_status, work_action, agent_id
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         )?
         .execute(params![
             origin.id,
@@ -360,7 +379,8 @@ pub(crate) fn save(
             origin.source_label,
             transition.map(|(from, _)| from),
             transition.map(|(_, to)| to),
-            origin.work_action.map(TicketWorkAction::key)
+            origin.work_action.map(TicketWorkAction::key),
+            origin.agent_id,
         ])?;
     Ok(())
 }
@@ -375,7 +395,7 @@ pub(crate) fn projection(kind: Kind, record_id: &str, ticket_id: &str) -> String
         "(SELECT json_object('id', o.id, 'created_at', o.created_at, 'actor', o.actor,
                     'device_label', o.device_label, 'checkout_label', o.checkout_label,
                     'channel', o.channel, 'source_label', o.source_label, 'work_action', o.work_action,
-                    'outcome', json(o.workflow_outcome))
+                    'outcome', json(o.workflow_outcome), 'agent_id', o.agent_id)
             FROM record_origins o WHERE o.kind = '{}' AND o.record_id = {record_id}
                AND o.ticket_id IS {ticket_id}
             ORDER BY o.created_at {order}, o.id {order} LIMIT 1)",
@@ -477,22 +497,23 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         if existing == *record {
             return Ok(());
         }
-        if !existing.fields.contains_key("outcome") {
-            let mut without_outcome = record.clone();
-            if let Some(value) = without_outcome.fields.remove("outcome")
-                && existing == without_outcome
-            {
-                // A reader can have seen the origin before it understood the outcome
-                // entry. Import that first value once without replacing existing facts.
-                if let crate::SyncValue::Text(value) = value {
-                    connection.execute(
-                        "UPDATE record_origins SET workflow_outcome = ?2
-                         WHERE id = ?1 AND workflow_outcome IS NULL",
-                        params![record.id, value],
-                    )?;
-                    return Ok(());
-                }
+        let mut previous = record.clone();
+        for name in ["outcome", "agent"] {
+            if !existing.fields.contains_key(name) {
+                previous.fields.remove(name);
             }
+        }
+        if existing == previous {
+            connection.execute(
+                "UPDATE record_origins SET workflow_outcome = COALESCE(workflow_outcome, ?2),
+                    agent_id = COALESCE(agent_id, ?3) WHERE id = ?1",
+                params![
+                    record.id,
+                    sync_files::text(&record.fields, "outcome"),
+                    sync_files::text(&record.fields, "agent")
+                ],
+            )?;
+            return Ok(());
         }
         return Err(Error::SyncFile("a record origin cannot be edited".into()));
     }
@@ -506,6 +527,7 @@ pub(crate) fn apply_sync_record(connection: &Connection, record: &SyncRecord) ->
         id: record.id.clone(),
         created_at: required("created_at")?.to_owned(),
         actor: field("actor").map(str::to_owned),
+        agent_id: field("agent").map(str::to_owned),
         device_label: field("device_label").map(str::to_owned),
         checkout_label: field("checkout_label").map(str::to_owned),
         channel: field("channel").and_then(OriginChannel::parse),

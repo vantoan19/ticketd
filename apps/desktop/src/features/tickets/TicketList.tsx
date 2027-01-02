@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { TicketTypeDisclosure } from "@/features/ticket-types/TicketTypeDisclosure";
 import { useTicketTypeDescriptions } from "@/features/ticket-types/use-ticket-type-descriptions";
 import { GithubMark } from "@/features/settings/sources/GithubMark";
@@ -1631,6 +1632,9 @@ function RowDetails({
     : (context?.label ?? (ticket.project_id ? "" : "No project"));
   const update = progressSummary(ticket);
   const editingHarness = useEditingHarness();
+  const writerId = update?.origin?.agent_id;
+  const writerName =
+    (writerId && update?.origin?.actor) || update?.editing_agent;
   const harness = editingHarness(update?.editing_agent);
   const due = reminderDue;
   const live = linkedTicketSignal(chat);
@@ -1692,6 +1696,8 @@ function RowDetails({
           {!hasAgentSignal &&
             (label === "Working" && chat ? (
               <HarnessMark harness={chat.harness_id} name={chat.harness_name} />
+            ) : (!label || label === "Ready for review") && writerId ? (
+              <RecordAgentFace id={writerId} />
             ) : (!label || label === "Ready for review") && harness ? (
               <HarnessMark
                 harness={harness}
@@ -1712,7 +1718,7 @@ function RowDetails({
               showState &&
               (label ||
                 (update
-                  ? `${update.editing_agent ?? "You"} · ${progressBrief(update.brief.text)}`
+                  ? `${writerName ?? "You"} · ${progressBrief(update.brief.text)}`
                   : contextLabel))
             )}
           </span>
@@ -1746,7 +1752,9 @@ function RowDetails({
                         name={chat.harness_name}
                       />
                     ) : label === "Ready for review" ? (
-                      harness ? (
+                      writerId ? (
+                        <RecordAgentFace id={writerId} />
+                      ) : harness ? (
                         <HarnessMark
                           harness={harness}
                           name={update?.editing_agent ?? ""}
@@ -1791,18 +1799,16 @@ function RowDetails({
       )}
       {!navigator && !simple && (
         <span className="ticket-row-update">
-          {update?.editing_agent ? (
+          {writerName ? (
             <>
-              {harness ? (
-                <HarnessMark
-                  harness={harness}
-                  name={update.editing_agent}
-                  decorative
-                />
+              {writerId ? (
+                <RecordAgentFace id={writerId} />
+              ) : harness ? (
+                <HarnessMark harness={harness} name={writerName} decorative />
               ) : (
                 <DesktopIcon name="Bot" size={12} />
               )}
-              <span>{update.editing_agent}:</span>
+              <span>{writerName}:</span>
               <span className="ticket-row-update-brief">
                 {progressBrief(update.brief.text)}
                 {update.brief.truncated ? "…" : ""}
