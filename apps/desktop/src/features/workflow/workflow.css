@@ -1414,7 +1414,7 @@
 /* A way beside the cards is named on the middle of its line. */
 .wf-graph-outcome[data-side] {
   justify-content: center;
-  max-inline-size: 150px;
+  max-inline-size: 158px;
   transform: translate(-50%, -50%);
 }
 .wf-graph .wf-graph-outcome {
