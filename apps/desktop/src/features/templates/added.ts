@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import type { StatusLineMessage } from "@/components/ui/use-status-line";
 import type { TemplatePreview } from "./api";
 import type { DialogRow } from "./choice";
 
@@ -25,12 +27,35 @@ const added = new Map<string, Added>();
 // The one whose page still has to show what is ready.
 let fresh: string | null = null;
 
+const pages = new Set<() => void>();
+const subscribe = (page: () => void) => {
+  pages.add(page);
+  return () => void pages.delete(page);
+};
+const changed = () => pages.forEach((page) => page());
+
 export const rememberAdded = (template: string, entry: Added) => {
   added.set(template, entry);
   fresh = template;
+  changed();
 };
-export const recallAdded = (template: string) => added.get(template);
-export const forgetAdded = (template: string) => added.delete(template);
+/** What this window added from a template, until it is taken back anywhere. */
+export const useAdded = (template: string) =>
+  useSyncExternalStore(subscribe, () => added.get(template));
+/** By the addition's own ID: the template may be known by another one now. */
+export const forgetAdded = (addition: string) => {
+  for (const [template, entry] of added)
+    if (entry.id === addition) added.delete(template);
+  changed();
+};
+/** An opened file that is kept gets a new ID; what was added stays with it. */
+export const moveAdded = (from: string, to: string) => {
+  const entry = added.get(from);
+  if (!entry) return;
+  added.delete(from);
+  added.set(to, entry);
+  changed();
+};
 export const isFresh = (template: string) => fresh === template;
 export const seen = () => {
   fresh = null;
@@ -46,3 +71,12 @@ export const takeAskedTemplate = () => {
   asked = null;
   return id;
 };
+
+/** Said after Undo, with what core kept. */
+export const tookBack = (
+  name: string,
+  notices: readonly string[] = [],
+): StatusLineMessage =>
+  notices.length
+    ? { message: `Took back ${name}. ${notices.join(" ")}`, wrap: true }
+    : { message: `Took back ${name}` };

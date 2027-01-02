@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import type { KeyboardEvent } from "react";
 import { Button, ButtonKeyHint } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -15,6 +15,7 @@ import type { PlanChangeTarget } from "@/lib/api/plan-reviews";
 import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { useRead } from "@/lib/workspace-reads";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import type { AskDraft } from "./ask-draft";
 import { planChangeRouteRead } from "./reads";
 import { routeSentence } from "./words";
 
@@ -26,19 +27,27 @@ export function AskForChange({
   planId,
   members,
   busy,
+  draft,
+  autoFocus,
+  onDraft,
   onSend,
   onCancel,
 }: {
   planId: string;
   members: readonly Member[];
   busy: boolean;
+  draft: AskDraft | null;
+  /** Not for a form that is only coming back with your words. */
+  autoFocus: boolean;
+  onDraft: (draft: AskDraft) => void;
   onSend: (words: string, target: PlanChangeTarget) => void;
   onCancel: () => void;
 }) {
   const types = useWorkflowSetup().value?.ticket_types ?? [];
   const done = members.filter((ticket) => ticket.status === "Done");
-  const [words, setWords] = useState("");
-  const [chosen, setChosen] = useState<PlanChangeTarget | null>(null);
+  const words = draft?.words ?? "";
+  const chosen = draft?.target ?? null;
+  const setChosen = (target: PlanChangeTarget) => onDraft({ words, target });
   // A new Bug unless you pick something else.
   const target: PlanChangeTarget = chosen ?? {
     kind: "new",
@@ -68,11 +77,13 @@ export function AskForChange({
   return (
     <div className="plan-review-ask">
       <Textarea
-        autoFocus
+        autoFocus={autoFocus}
         aria-label="What should change"
         placeholder="What should change?"
         value={words}
-        onChange={(event) => setWords(event.target.value)}
+        onChange={(event) =>
+          onDraft({ words: event.target.value, target: chosen })
+        }
         onKeyDown={keys}
       />
       <div className="plan-review-route">

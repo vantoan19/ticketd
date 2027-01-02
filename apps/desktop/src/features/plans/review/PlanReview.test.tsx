@@ -269,3 +269,29 @@ test("a File shown as proof opens beside the report, compared", async () => {
     ),
   );
 });
+
+test("a half-written request is still there when the card comes back", async () => {
+  core(review);
+  const user = userEvent.setup();
+  const first = card();
+  await user.click(
+    await screen.findByRole("button", { name: /Ask for a change/ }),
+  );
+  await user.type(
+    screen.getByRole("textbox", { name: "What should change" }),
+    "Use the region's",
+  );
+
+  // Another pane layout, or a proof opened over the Plan: the card mounts anew.
+  first.unmount();
+  card();
+  expect(
+    await screen.findByRole("textbox", { name: "What should change" }),
+  ).toHaveProperty("value", "Use the region's");
+
+  await user.click(screen.getByRole("button", { name: /Cancel/ }));
+  expect(
+    screen.queryByRole("textbox", { name: "What should change" }),
+  ).toBeNull();
+  expect(localStorage.length).toBe(0);
+});

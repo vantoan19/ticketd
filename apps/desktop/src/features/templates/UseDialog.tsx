@@ -24,7 +24,7 @@ import {
   useWorkflowSetup,
 } from "@/lib/workspace-reads/workflow-setup";
 import { AddsTable } from "./AddsTable";
-import { forgetAdded, rememberAdded } from "./added";
+import { forgetAdded, rememberAdded, tookBack } from "./added";
 import {
   templatesClient,
   type TemplateChoice,
@@ -165,9 +165,13 @@ export function UseDialog({
           : (answer.message ?? "All available parts are already there."),
         ...(used && {
           undo: async () => {
-            await templatesClient.undo(crypto.randomUUID(), used);
-            forgetAdded(template.id);
+            const { notices } = await templatesClient.undo(
+              crypto.randomUUID(),
+              used,
+            );
+            forgetAdded(used);
             void wrote();
+            line.show(tookBack(template.data.name, notices));
           },
         }),
       });

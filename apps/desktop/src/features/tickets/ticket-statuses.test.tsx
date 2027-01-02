@@ -77,6 +77,7 @@ let sharingProject: boolean;
 let builtInProject: boolean;
 let retainedStatusNames: Record<string, string>;
 let sharedBoard: boolean;
+let boardScope: string;
 let vaultArchived: boolean;
 let token = 0;
 let failStatusCatalog: boolean;
@@ -135,7 +136,7 @@ function counts(filter: FindFilter) {
     ...(sharedBoard &&
       !filter.project &&
       !filter.unlinked && {
-        layout: { scope: "workspace", columns: workspaceStatuses },
+        layout: { scope: boardScope, columns: workspaceStatuses },
         unmapped_statuses: kindCounts(
           found.filter(
             ({ project_status }) =>
@@ -162,6 +163,7 @@ beforeEach(() => {
   builtInProject = false;
   retainedStatusNames = {};
   sharedBoard = false;
+  boardScope = "workspace";
   vaultArchived = false;
   failStatusCatalog = false;
   pendingCatalog = undefined;
@@ -196,7 +198,7 @@ beforeEach(() => {
       if (command === "board_status_layout") {
         if (failLayout) throw new Error("Layout unavailable");
         return sharedBoard
-          ? { scope: "workspace", columns: workspaceStatuses }
+          ? { scope: boardScope, columns: workspaceStatuses }
           : { scope: "kinds", columns: [] };
       }
       if (command === "list_projects")
@@ -351,6 +353,19 @@ test("All tickets shares named groups and exposes its exact status filter", asyn
     "Unavailable in this view",
   );
   expect(document.querySelectorAll("[data-ticket-reference]")).toHaveLength(1);
+});
+
+test("a list on one Workflow's steps offers no Add where the ticket could not start", async () => {
+  sharingProject = true;
+  sharedBoard = true;
+  boardScope = "workflow";
+  workspaceStatuses = statuses;
+  await open();
+
+  expect(groups()).toContain("Scheduled");
+  expect(
+    screen.queryByRole("button", { name: "Add Scheduled ticket" }),
+  ).toBeNull();
 });
 
 test.each(["private", "built-in", "Workspace"])(

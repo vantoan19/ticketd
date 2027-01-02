@@ -16,6 +16,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import type { Project } from "@/lib/api/client";
 import { describeFailure } from "@/lib/api/describe-failure";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
+import { moveAdded } from "./added";
 import { OpenTemplateDialog } from "./OpenTemplateDialog";
 import { OpenedFrom, YoursRows } from "./YoursParts";
 import { RouteArt } from "./RouteArt";
@@ -65,9 +66,10 @@ export function useYours(
     return id;
   }
 
-  async function keepOpened(file: string) {
+  async function keepOpened(opened: string, file: string) {
     try {
       const id = await keep(file);
+      moveAdded(opened, id);
       setShown({ kind: "saved", template: savedTemplate(id, file) });
       line.show({ message: "Kept under Yours" });
     } catch (reason) {
@@ -126,7 +128,7 @@ export function useYours(
               name={shown.name}
               template={template}
               added={added}
-              onKeep={() => void keepOpened(template.file)}
+              onKeep={() => void keepOpened(template.id, template.file)}
             />
           )
         }

@@ -331,3 +331,49 @@ test("a template's parts say what is asked, grouped and readable, without Markdo
     screen.getByRole("heading", { name: "Before you hand it on" }),
   ).toBeTruthy();
 });
+
+const kept =
+  "Bug Fixing changed since the template was added, so its text was kept.";
+
+test.each(["the status line", "the page"])(
+  "Undo from %s brings the preview back and says what was kept",
+  async (where) => {
+    bridge([file], [bugType]);
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, args) =>
+      command === "undo_template"
+        ? { undone: "used", notices: [kept] }
+        : answer(command, args),
+    );
+    page(<TemplatesPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this template" }));
+    const dialog = screen.getByRole("dialog");
+    await within(dialog).findByRole("button", { name: "What it adds" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /Use in Workspace/ }),
+    );
+    await screen.findByRole("heading", { name: "Your setup is ready" });
+
+    // The page's button comes first; the status line is last in the document.
+    const undos = await vi.waitFor(() => {
+      const found = screen.getAllByRole("button", { name: "Undo" });
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    fireEvent.click(undos[where === "the page" ? 0 : 1]!);
+
+    expect(
+      await screen.findByText(`Took back Small fixes. ${kept}`),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("heading", { name: "Your setup is ready" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Use this template" }),
+    ).toBeTruthy();
+    await vi.waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Undo" })).toBeNull(),
+    );
+  },
+);

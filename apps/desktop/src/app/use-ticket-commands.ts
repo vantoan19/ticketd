@@ -264,6 +264,13 @@ export function useTicketCommands({
             status.kind !== "Canceled" &&
             status.kind !== "Duplicate" &&
             !ways.some(({ to }) => to.id === status.id);
+          // As the Board's card menu: its source does not take this status.
+          const owner =
+            !selected &&
+            status.kind !== ticket.status &&
+            !ticketStatusChoices(ticket).includes(status.kind)
+              ? externalSource(ticket)
+              : null;
           return {
             value: status.id,
             label:
@@ -278,6 +285,10 @@ export function useTicketCommands({
             ...(next.length && {
               group: "Other statuses",
               groupId: "statuses",
+            }),
+            ...(owner && {
+              disabled: true,
+              reason: `Status choices follow ${owner.provider_name}.`,
             }),
             ...(disabled && {
               disabled,

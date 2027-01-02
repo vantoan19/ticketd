@@ -22,7 +22,7 @@ import { AddedPage } from "./AddedPage";
 import { AgentsPart } from "./AgentsPart";
 import { InstructionsPart } from "./InstructionsPart";
 import { fieldRows, tagRows, typeRows, type PartRow } from "./part-rows";
-import { forgetAdded, isFresh, recallAdded, seen } from "./added";
+import { forgetAdded, isFresh, seen, tookBack, useAdded } from "./added";
 import { MoreTemplates } from "./MoreTemplates";
 import {
   templatesClient,
@@ -76,7 +76,7 @@ export function TemplatePreviewPage({
   const [type, setType] = useState(template.data.types[0]?.name);
   const [without, setWithout] = useState<TemplatePart[]>([]);
   const [using, setUsing] = useState(false);
-  const [added, setAdded] = useState(() => recallAdded(template.id));
+  const added = useAdded(template.id);
   const [ready, setReady] = useState(() => isFresh(template.id));
   const [needs, setNeeds] = useState<TemplatePreview["needs"]>();
   const [failure, setFailure] = useState<FailureDescription | null>(null);
@@ -110,12 +110,10 @@ export function TemplatePreviewPage({
   async function undo(id: string) {
     setFailure(null);
     try {
-      await templatesClient.undo(crypto.randomUUID(), id);
-      forgetAdded(template.id);
-      setAdded(undefined);
-      setReady(false);
+      const { notices } = await templatesClient.undo(crypto.randomUUID(), id);
+      forgetAdded(id);
       void wrote();
-      line.show({ message: `Took back ${template.data.name}` });
+      line.show(tookBack(template.data.name, notices));
     } catch (reason) {
       setFailure(describeFailure(reason, "undo the template"));
     }
@@ -349,7 +347,6 @@ export function TemplatePreviewPage({
           onClose={() => setUsing(false)}
           onAdded={() => {
             setUsing(false);
-            setAdded(recallAdded(template.id));
             setReady(isFresh(template.id));
           }}
         />
