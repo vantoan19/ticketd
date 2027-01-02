@@ -2014,20 +2014,31 @@ test("Workspace graph retries an incomplete island and preserves members and man
                 (!incomplete || node.id !== members[100]!.id),
             )
           : [];
+        const shown = new Set(nodes.map((node) => node.id));
         return {
           nodes,
-          edges:
-            nodes.some((node) => node.id === members[100]!.id) &&
-            nodes.some((node) => node.id === members[0]!.id)
-              ? [
-                  {
-                    source: members[100]!.id,
-                    target: members[0]!.id,
-                    kind: "blocks",
-                    explanation: null,
-                  },
-                ]
-              : [],
+          // Like the core, a read brings every connection between its own items, so a
+          // refresh of the graph keeps the Plan's.
+          edges: [
+            ...members.map((ticket) => ({
+              source: plan.id,
+              target: ticket.id,
+              kind: "membership",
+              explanation: null,
+            })),
+            {
+              source: plan.id,
+              target: "spec-island",
+              kind: "spec",
+              explanation: "Primary spec",
+            },
+            {
+              source: members[100]!.id,
+              target: members[0]!.id,
+              kind: "blocks",
+              explanation: null,
+            },
+          ].filter((edge) => shown.has(edge.source) && shown.has(edge.target)),
           omitted: false,
           omitted_groups: [],
           next_cursor: null,
@@ -2050,10 +2061,7 @@ test("Workspace graph retries an incomplete island and preserves members and man
   expect(
     within(graph).getByRole("button", { name: "T-KQ101 · Island ticket 101" }),
   ).toBeTruthy();
-  // The connections of the last batch can arrive after its items.
-  expect(
-    await within(graph).findByText("103 items · 103 connections"),
-  ).toBeTruthy();
+  expect(within(graph).getByText("103 items · 103 connections")).toBeTruthy();
   fireEvent.click(
     within(graph).getByRole("button", { name: "T-KQ1 · Island ticket 1" }),
   );
