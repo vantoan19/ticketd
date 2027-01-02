@@ -49,6 +49,22 @@ describe("describeFailure", () => {
     });
   });
 
+  it("says a Chat is changing hands when planning is asked for in it", () => {
+    const failure = describeFailure(
+      {
+        code: "chat_handover_pending",
+        message:
+          "A handoff is waiting in this Chat. Finish or cancel it first.",
+      },
+      "send your message",
+    );
+    expect(failure).toMatchObject({
+      code: "chat_handover_pending",
+      sentence: "A handoff is waiting in this Chat. Finish or cancel it first.",
+      action: null,
+    });
+  });
+
   it("describes a rejected batch operation by its cause", () => {
     const failure = describeFailure(
       new BridgeFailure("batch_operation", "raw", 2, [], "disk_full"),

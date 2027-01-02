@@ -1009,39 +1009,82 @@ pub(crate) fn load_definitions(
         .collect()
 }
 
-pub(crate) fn count_using_ticket_tag(connection: &Connection, wanted: &str) -> Result<u32, Error> {
-    fn steps_use_tag(steps: &[Step], wanted: &str) -> bool {
-        steps.iter().any(|step| {
-            let action_uses = match &step.action {
+/// The tags a definition names, in its trigger, conditions, checks and changes.
+fn named_tags(definition: &AutomationDefinition) -> Vec<&str> {
+    fn collect<'a>(steps: &'a [Step], found: &mut Vec<&'a str>) {
+        for step in steps {
+            match &step.action {
                 StepAction::ChangeTicket {
                     change: Some(StepChange::AddTag { tag } | StepChange::RemoveTag { tag }),
                     ..
-                } => tag == wanted,
-                StepAction::If { checks, .. } => checks
-                    .iter()
-                    .any(|check| matches!(check, Check::Tag { tag, .. } if tag == wanted)),
-                _ => false,
-            };
-            action_uses
-                || step
-                    .action
-                    .paths()
-                    .into_iter()
-                    .any(|path| steps_use_tag(path, wanted))
-        })
+                } => found.push(tag),
+                StepAction::If { checks, .. } => {
+                    found.extend(checks.iter().filter_map(|check| match check {
+                        Check::Tag { tag, .. } => Some(tag.as_str()),
+                        Check::Status { .. } | Check::Project { .. } | Check::TicketType { .. } => {
+                            None
+                        }
+                    }));
+                }
+                StepAction::RunAgent { .. }
+                | StepAction::ChangeTicket { .. }
+                | StepAction::Notify { .. } => {}
+            }
+            for path in step.action.paths() {
+                collect(path, found);
+            }
+        }
     }
+    let mut found = Vec::new();
+    if let Some(Trigger::TagAdded { tag } | Trigger::TagRemoved { tag }) = &definition.trigger {
+        found.push(tag.as_str());
+    }
+    found.extend(
+        definition
+            .conditions
+            .iter()
+            .filter_map(|condition| match condition {
+                Condition::Tag { tag, .. } => Some(tag.as_str()),
+                Condition::Project { .. }
+                | Condition::Source { .. }
+                | Condition::TicketType { .. } => None,
+            }),
+    );
+    collect(&definition.steps, &mut found);
+    found
+}
+
+pub(crate) fn count_using_ticket_tag(connection: &Connection, wanted: &str) -> Result<u32, Error> {
     let count = load_definitions(connection, false, None)?
         .into_iter()
-        .filter(|(_, definition)| {
-            matches!(&definition.trigger,
-                Some(Trigger::TagAdded { tag } | Trigger::TagRemoved { tag }) if tag == wanted)
-                || definition.conditions.iter().any(
-                    |condition| matches!(condition, Condition::Tag { tag, .. } if tag == wanted),
-                )
-                || steps_use_tag(&definition.steps, wanted)
-        })
+        .filter(|(_, definition)| named_tags(definition).contains(&wanted))
         .count();
     Ok(u32::try_from(count).unwrap_or(u32::MAX))
+}
+
+/// What the Automations that are not deleted refer to: ticket types and Project
+/// statuses by ID, tags by name. Words that only read like one are not references.
+#[derive(Default)]
+pub(crate) struct References {
+    pub(crate) types: HashSet<String>,
+    pub(crate) statuses: HashSet<String>,
+    pub(crate) tags: HashSet<String>,
+}
+
+pub(crate) fn references(connection: &Connection) -> Result<References, Error> {
+    let mut found = References::default();
+    for (_, definition) in load_definitions(connection, false, None)? {
+        found
+            .types
+            .extend(named_types(&definition).map(str::to_owned));
+        found
+            .statuses
+            .extend(named_statuses(&definition).into_iter().map(str::to_owned));
+        found
+            .tags
+            .extend(named_tags(&definition).into_iter().map(str::to_owned));
+    }
+    Ok(found)
 }
 
 /// The Automations that are not deleted, newest first, or only the one with `id`.

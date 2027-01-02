@@ -58,6 +58,9 @@ pub struct TicketWorkAttempt {
     pub result_activity_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::RecordOrigin>,
+    /// The Harness of the Turn the work began in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -155,7 +158,8 @@ fn attempt_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TicketWorkAttem
         started_at: row.get(5)?,
         state: named(row, 6)?,
         result_activity_id: row.get(7)?,
-        origin: crate::provenance::projected(row, 8)?,
+        harness: row.get(8)?,
+        origin: crate::provenance::projected(row, 9)?,
     })
 }
 
@@ -169,7 +173,7 @@ fn attempts(
         crate::provenance::projection(crate::provenance::Kind::Activity, "w.id", "w.ticket_id");
     let mut statement = connection.prepare_cached(&format!(
         "SELECT w.id, w.ticket_id, w.chat_id, w.worker, w.task, w.started_at,
-                {STATE}, w.result_activity_id, {origin}
+                {STATE}, w.result_activity_id, t.harness, {origin}
          FROM ticket_work_attempts w {JOINS} WHERE {where_clause}
          ORDER BY w.rowid DESC"
     ))?;
@@ -322,13 +326,17 @@ fn record(
         TicketWorkAction::Start => format!("Started work · {text}"),
         TicketWorkAction::Progress | TicketWorkAction::Finish => text.to_owned(),
     };
-    let activity = activities::add_with_work_action(
-        scope,
-        ticket_id,
-        &brief,
-        Some(&chat.harness),
-        Some(action),
-    )?;
+    // The program writing is the one that runs the worker's Turn.
+    let harness: Option<String> = scope
+        .query_row(
+            "SELECT harness FROM chat_turns WHERE id = ?1",
+            [&worker.turn],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let harness = harness.as_deref().unwrap_or(&chat.harness);
+    let activity =
+        activities::add_with_work_action(scope, ticket_id, &brief, Some(harness), Some(action))?;
     // Keep the established worker on the ordinary Activity receipt. A stored
     // tool ID resolves exact credit even when a different kind of write in an
     // overlapping shell Step could otherwise match this Activity.
@@ -347,7 +355,7 @@ fn record(
         "activity",
         &activity.id,
         &brief,
-        Some(&chat.harness),
+        Some(harness),
     )?;
     let attempt_id = if let Some(id) = attempt {
         if action == TicketWorkAction::Finish {
@@ -453,6 +461,23 @@ impl Workspace {
         if request_id.is_some_and(|id| id.trim().is_empty()) {
             return Err(Error::EmptyRequestId);
         }
+        // An Agent at a step: its folder is looked at and saved first, because Git
+        // never runs under the write lock.
+        let mut checked = None;
+        if let Some((chat_id, _)) = receipt::writer(&self.connection)?
+            && let Some(bound) = crate::workflow_runs::work(&self.connection, &chat_id)?
+            && bound.result_receipt.is_none()
+            && let Some(run) = &bound.run
+        {
+            let found: String = self.connection.query_row(
+                "SELECT id FROM tickets WHERE reference = ?1",
+                [reference],
+                |row| row.get(0),
+            )?;
+            if found == bound.ticket {
+                checked = Some(self.check_step_folder(run, reference)?);
+            }
+        }
         write_scope::run(&self.connection, |scope| {
             let (chat_id, call) = receipt::writer(scope)?
                 .ok_or_else(|| invalid("give a step result from the ticket's Workflow Chat"))?;
@@ -550,6 +575,15 @@ impl Workspace {
                 worker: worker.owner,
                 activity,
             };
+            if let Some(run) = &bound.run {
+                scope.execute(
+                    "UPDATE automation_runs SET outcome = ?2 WHERE id = ?1",
+                    params![run, outcome],
+                )?;
+                for input in checked.iter().flat_map(|checked| &checked.evidence) {
+                    crate::evidence::record_in(scope, &ticket.reference, input, false)?;
+                }
+            }
             scope.execute(
                 "UPDATE workflow_chat_work SET result_input = ?2, result_receipt = ?3
                  WHERE chat_id = ?1",
@@ -669,7 +703,7 @@ impl Workspace {
                      GROUP BY chat_id, worker_key
                  )
                  SELECT w.id, w.ticket_id, w.chat_id, w.worker, w.task, w.started_at,
-                        {STATE}, w.result_activity_id, {origin}
+                        {STATE}, w.result_activity_id, t.harness, {origin}
                  FROM latest
                  JOIN ticket_work_attempts w ON w.rowid = latest.max_rowid
                  {JOINS}

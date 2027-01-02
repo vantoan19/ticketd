@@ -33,9 +33,19 @@ impl WindowsChild {
 }
 
 impl OwnedChild {
+    pub fn spawn(command: Command) -> io::Result<Self> {
+        Self::spawn_recorded(command, |_| Ok(()))
+    }
+
+    /// `record` runs before the program exists, with the process group it will join
+    /// (Unix only), so that a durable record of the program can never follow it.
     #[cfg(unix)]
-    pub fn spawn(mut command: Command) -> io::Result<Self> {
+    pub fn spawn_recorded(
+        mut command: Command,
+        record: impl FnOnce(Option<u32>) -> io::Result<()>,
+    ) -> io::Result<Self> {
         let guardian = Guardian::spawn()?;
+        record(u32::try_from(guardian.group.as_raw_pid()).ok())?;
         let child = command
             .process_group(guardian.group.as_raw_pid())
             .kill_on_drop(true)
@@ -47,13 +57,17 @@ impl OwnedChild {
     }
 
     #[cfg(windows)]
-    pub fn spawn(command: Command) -> io::Result<Self> {
+    pub fn spawn_recorded(
+        command: Command,
+        record: impl FnOnce(Option<u32>) -> io::Result<()>,
+    ) -> io::Result<Self> {
         use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
         use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
         let mut limits = win32job::ExtendedLimitInfo::new();
         limits.limit_kill_on_job_close();
         let job = win32job::Job::create_with_limit_info(&limits).map_err(io::Error::other)?;
+        record(None)?;
         // The spawn hook runs while JobObject still has the root suspended. Keep an
         // outer Job handle for accounting because process-wrap's job handle is private.
         let child = CommandWrap::from(command)
@@ -162,7 +176,8 @@ impl OwnedChild {
         }
     }
 
-    /// Once the program exits, stop any descendants that still hold the pipes.
+    /// Once the program exits, stop its descendants and wait until none is left. A wait
+    /// that is canceled can be called again and asks the same question.
     pub async fn wait(&mut self) -> io::Result<ExitStatus> {
         #[cfg(unix)]
         {
@@ -170,6 +185,7 @@ impl OwnedChild {
             if let Some(guardian) = &mut self.guardian {
                 guardian.kill()?;
                 guardian.child.wait().await?;
+                wait_for_empty_group(guardian.group).await?;
                 self.guardian = None;
             }
             Ok(status)
@@ -195,6 +211,22 @@ impl OwnedChild {
             .await?;
             Ok(status)
         }
+    }
+}
+
+/// The kill only signals the group's members: each stays until it has exited and its
+/// parent has reaped it.
+#[cfg(unix)]
+async fn wait_for_empty_group(group: rustix::process::Pid) -> io::Result<()> {
+    use rustix::io::Errno;
+    loop {
+        match rustix::process::test_kill_process_group(group) {
+            Err(Errno::SRCH) => return Ok(()),
+            // macOS answers "not permitted" for a group of zombies.
+            Ok(()) | Err(Errno::PERM) => {}
+            Err(error) => return Err(error.into()),
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
 }
 

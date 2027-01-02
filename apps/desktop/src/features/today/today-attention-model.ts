@@ -95,7 +95,9 @@ export function attentionRows(
   for (const chat of attention.waitingChats) {
     if (
       chat.retention !== "active" ||
-      (chat.planning && chat.status.rank !== "approval") ||
+      (chat.planning &&
+        chat.status.rank !== "approval" &&
+        !chat.handoff_waits) ||
       activeWork(chat, now)
     )
       continue;

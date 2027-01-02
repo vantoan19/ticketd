@@ -41,11 +41,3 @@
   background-color: Highlight;
   color: HighlightText;
 }
-
-/* A level covered by a submenu standing in its place (narrow windows): it
-   stays mounted and focusable so Back returns to the row that opened it. */
-[data-slot="context-menu-content"][data-covered],
-[data-slot="context-menu-sub-content"][data-covered] {
-  opacity: 0;
-  pointer-events: none;
-}

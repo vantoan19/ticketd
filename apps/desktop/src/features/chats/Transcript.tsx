@@ -110,6 +110,12 @@ import type { ChatHistoryRead } from "@/features/chats/use-chats";
 import { BackgroundTaskBadge } from "./BackgroundTaskBadge";
 import { CROWD, TranscriptCrowd } from "./TranscriptCrowd";
 import { BackgroundTasksContext, useStepTask } from "./background-task-context";
+import { turnHarnesses } from "./turn-harness";
+import { SetAsideDivider } from "./handover/Afterwards";
+import { HandoverTranscriptContext, type RanOn } from "./handover/chat-context";
+import { HandoverDivider, HarnessAuthor } from "./handover/HandoverDivider";
+import { SentAlong } from "./handover/SentAlong";
+import { handoverFacts } from "./handover/transcript-facts";
 import { KIND_ICONS } from "./background-task-words";
 import { RecordLink } from "@/components/ui/record-link";
 import { RecordChipMenu } from "@/components/ui/record-link-menu";
@@ -601,6 +607,7 @@ function UserMessage({
     !item.steer && editable?.has(item.id) && onEditMessage,
   );
   const shared = notes?.get(item.id);
+  const handoff = useContext(HandoverTranscriptContext)?.sentWith.get(item.id);
   const design = designs?.get(item.id);
   const asked = useAskedAgent(item.id);
   const { homeAgent, paused } = useAgentChat();
@@ -634,7 +641,10 @@ function UserMessage({
       ? ""
       : waiting.has(item.id)
         ? steerCaption(harness, interruptsTools)
-        : DELIVERY_CAPTION[item.delivery];
+        : // The mark of a handoff that was set aside says it already.
+          item.handoff?.set_aside
+          ? ""
+          : DELIVERY_CAPTION[item.delivery];
   const text = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [more, setMore] = useState(false);
@@ -659,6 +669,9 @@ function UserMessage({
           ) : (
             <ImageTiles images={item.images} />
           ))}
+        {item.handoff?.set_aside && (
+          <SetAsideDivider to={item.handoff.to} at={item.at} />
+        )}
         {named && !item.text && <MessageRecipient agent={named} />}
         {item.text && (
           <div className="chat-you-box">
@@ -672,7 +685,9 @@ function UserMessage({
                 <span className="sr-only">You: </span>
                 <SentText text={item.text} />
               </div>
-              {asked && <MessageReferenceList messageId={item.id} />}
+              {asked && !handoff && (
+                <MessageReferenceList messageId={item.id} />
+              )}
             </div>
             <div className="chat-you-actions">
               {canEdit && onEditMessage && (
@@ -693,6 +708,7 @@ function UserMessage({
         )}
         {design && <SentDesign design={design} />}
         {shared && <SentNotes notes={shared} />}
+        {handoff && <SentAlong {...handoff} />}
         {!item.text && canEdit && onEditMessage && (
           <div className="chat-you-actions chat-you-actions-alone">
             <IconButton
@@ -743,6 +759,7 @@ function UserMessage({
             {chat &&
               queued &&
               !queued.editing &&
+              !queued.from_design &&
               sendAgain &&
               editAgain &&
               !item.images?.length &&
@@ -2308,6 +2325,8 @@ const TurnView = memo(function TurnView({
   const inSubAgent = useContext(InSubAgent);
   const subAgentBranch = useContext(SubAgentsContext);
   const answering = useAskedAgent(...turn.ids);
+  const ran = useContext(HandoverTranscriptContext)?.ranOn;
+  const ranOn: RanOn | undefined = ran?.get(turn.saves?.turnId ?? "");
   const {
     adviceByAnswer,
     onAdviceChange = noop,
@@ -2731,13 +2750,23 @@ const TurnView = memo(function TurnView({
     // One unit includes work, the response, changes, and its action row.
     <div
       className="chat-turn-unit"
-      data-agent={answering && !cut ? "" : undefined}
+      data-agent={(answering || ranOn) && !cut ? "" : undefined}
       data-cut={cut ? "" : undefined}
       data-chat-jump={turn.key}
       data-seen={turn.ids.at(-1)}
     >
       {answering && !cut && (
-        <AgentAuthor agent={answering} time={<TurnTime turn={turn} />} />
+        <AgentAuthor
+          agent={answering}
+          time={<TurnTime turn={turn} />}
+          ranOn={
+            ranOn &&
+            [ranOn.harness.name, ranOn.model].filter(Boolean).join(" · ")
+          }
+        />
+      )}
+      {!answering && ranOn && !cut && (
+        <HarnessAuthor ranOn={ranOn} time={<TurnTime turn={turn} />} />
       )}
       {answering && asked && (
         <AdviceFold advice={asked} lead={answering} onChange={onAdviceChange} />
@@ -2991,6 +3020,9 @@ const Item = memo(function Item({
   actions: TranscriptActions;
   isLatestAnswer?: boolean;
 }) {
+  const coveredSession = useContext(HandoverTranscriptContext)?.covered.has(
+    item.id,
+  );
   switch (item.kind) {
     case "reasoning":
       return <ReasoningRow item={item} />;
@@ -3027,7 +3059,10 @@ const Item = memo(function Item({
           />
         </div>
       );
+    case "handover":
+      return <HandoverDivider item={item} />;
     case "session": {
+      if (coveredSession) return null;
       const label =
         item.history === "none"
           ? "Fresh session · no earlier messages imported"
@@ -3412,6 +3447,13 @@ export const Transcript = memo(function Transcript({
 }) {
   const harness = chat.harness.name;
   const structuralParts = partsDeltaRoot(parts);
+  const harnesses = useMemo(() => turnHarnesses(items), [items]);
+  // The value moves only when what it says does, so rows are not drawn again.
+  const itemsForFacts = textDeltaRoot(items);
+  const handoverSaid = useMemo(
+    () => handoverFacts(itemsForFacts),
+    [itemsForFacts],
+  );
   const recoveryActions = useMemo(
     () => recoveryActionsByTurn(structuralParts),
     [structuralParts],
@@ -3663,7 +3705,7 @@ export const Transcript = memo(function Transcript({
                 <div>
                   <Item
                     item={item}
-                    harness={harness}
+                    harness={harnesses.get(item.turn_id ?? "")?.name ?? harness}
                     readOnly
                     actions={actions}
                   />
@@ -3749,7 +3791,7 @@ export const Transcript = memo(function Transcript({
                                 part.by === "ticketd" ||
                                 part.by === "ticketd_continue"
                                   ? "ticketd"
-                                  : harness
+                                  : (part.harness?.name ?? harness)
                               }
                               continued={part.by === "ticketd_continue"}
                               afterLimit={part.afterLimit}
@@ -3780,7 +3822,7 @@ export const Transcript = memo(function Transcript({
                               turn={part.turn}
                               chat={gitChat}
                               chatId={chat.id}
-                              harness={harness}
+                              harness={part.turn.harness?.name ?? harness}
                               readOnly={readOnly}
                               actions={actions}
                               live={live}
@@ -3812,7 +3854,10 @@ export const Transcript = memo(function Transcript({
                             >
                               <Item
                                 item={part.item}
-                                harness={harness}
+                                harness={
+                                  harnesses.get(part.item.turn_id ?? "")
+                                    ?.name ?? harness
+                                }
                                 readOnly={readOnly}
                                 actions={actions}
                               />
@@ -3904,7 +3949,9 @@ export const Transcript = memo(function Transcript({
   return (
     <ConnectorNamesContext value={connectorNames}>
       <ConnectorLogosContext value={connectorLogos}>
-        {transcript}
+        <HandoverTranscriptContext value={handoverSaid}>
+          {transcript}
+        </HandoverTranscriptContext>
       </ConnectorLogosContext>
     </ConnectorNamesContext>
   );

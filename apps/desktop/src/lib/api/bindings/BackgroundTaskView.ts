@@ -52,4 +52,8 @@ output_file?: string,
 /**
  * The exit code the harness reported, when it did.
  */
-exit_code?: number, };
+exit_code?: number,
+/**
+ * The Harness that ran it, when that is not the one the Chat is on now.
+ */
+harness_name?: string, };

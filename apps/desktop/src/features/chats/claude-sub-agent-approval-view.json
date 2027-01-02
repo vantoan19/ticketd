@@ -150,6 +150,11 @@
       "turn_id": "00000000-0000-4000-8000-000000000004:local-turn-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": "2026-11-27T10:00:00.000Z",
+      "harness": {
+        "id": "claude-code",
+        "name": "Claude Code"
+      },
+      "model": "claude-opus-5-5",
       "outcome": "completed"
     },
     {
@@ -233,6 +238,10 @@
       "turn_id": "task_a:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "claude-code",
+        "name": "Claude Code"
+      },
       "outcome": "active",
       "owner": "task_a"
     },
@@ -256,6 +265,10 @@
       "turn_id": "task_b:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": null,
+      "harness": {
+        "id": "claude-code",
+        "name": "Claude Code"
+      },
       "outcome": "active",
       "owner": "task_b"
     },
@@ -279,6 +292,10 @@
       "turn_id": "task_c:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": "2026-11-27T10:00:00.000Z",
+      "harness": {
+        "id": "claude-code",
+        "name": "Claude Code"
+      },
       "outcome": "completed",
       "owner": "task_c"
     },

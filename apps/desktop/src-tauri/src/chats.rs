@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -39,8 +39,12 @@ use crate::chat_view::{
 };
 use crate::command_dispatch::blocking;
 use crate::folder_probe;
+use crate::handover_view;
 
 mod advice;
+mod handover;
+mod held;
+mod replies;
 pub(crate) use advice::tend_advice;
 mod design_answerers;
 pub use design_answerers::DesignAnswerersView;
@@ -51,12 +55,20 @@ pub(crate) use planning::{PlanningMessage, PlanningPlace, PlanningView, tend_pla
 pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
+#[cfg(test)]
+pub(crate) use handover::BeginHandoverInput;
+pub(crate) use handover::{
+    HandoverCheck, HandoverChoices, HandoverPreviewView, HandoverSentView, HandoverSetAside,
+    HandoverStopFacts, HandoverTakenBack, PreviewHandoverInput, SendHandoverInput, stop_facts,
+};
+pub(crate) use held::{HeldMessage, SendHeldInput};
 pub use participation::{
     AgentSend, ArtifactAsk, ContinueChatInput, DesignSendInput, FileAsk, StartTicketInput, asked_on,
 };
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
 pub(crate) use readiness::{TargetCatalogView, TargetUsageView};
+pub(crate) use replies::WaitingReplyView;
 use ticketd_chat_host::attention::Rank;
 use ticketd_chat_host::conditions::{ChatProblemKind, HarnessState, HarnessWord};
 
@@ -124,6 +136,10 @@ pub struct ChatFailure {
     /// The saved checkout when preparing or sending the first turn failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prepared_worktree: Option<PreparedWorktree>,
+    /// With `restart_scheduled`: the time to ask about, and to send back as agreed.
+    #[cfg_attr(test, ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart_at: Option<String>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -148,6 +164,7 @@ fn failed(message: impl Into<String>) -> ChatFailure {
         code: "failed",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 
@@ -156,11 +173,21 @@ fn stale(message: impl Into<String>) -> ChatFailure {
         code: "stale",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 
 impl From<ticketd_core::Error> for ChatFailure {
     fn from(error: ticketd_core::Error) -> Self {
+        // A question, not a failure: the window asks, then sends the time back.
+        if let ticketd_core::Error::RestartScheduled { restart_at } = &error {
+            return Self {
+                code: "restart_scheduled",
+                message: error.to_string(),
+                prepared_worktree: None,
+                restart_at: Some(restart_at.clone()),
+            };
+        }
         if matches!(
             error,
             ticketd_core::Error::ProjectArchived(_)
@@ -172,6 +199,7 @@ impl From<ticketd_core::Error> for ChatFailure {
                 code: error.kind().code(),
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             };
         }
         failed(error.to_string())
@@ -188,11 +216,19 @@ impl From<HostError> for ChatFailure {
                 code: "unconfirmed",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
+            },
+            HostError::HandoverAccountChanged => Self {
+                code: "handover_account_changed",
+                message: error.to_string(),
+                prepared_worktree: None,
+                restart_at: None,
             },
             HostError::ContactLost => Self {
                 code: "contact_lost",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             },
             HostError::Core(error) => error.into(),
             other => failed(other.to_string()),
@@ -1394,9 +1430,12 @@ fn list_surroundings(
     } else {
         Vec::new()
     };
+    // A row says who the Chat waits for; the sign-ins are the open Chat's to name.
+    let handover = handover_view::pending(workspace, chat, &|_| None)?;
     Ok(Surroundings {
         links,
         queue,
+        handover,
         ..base
     })
 }
@@ -1465,6 +1504,7 @@ struct ChatLocalSurroundings {
     editable_message_ids: Vec<String>,
     frozen_workflow_guide: ticketd_core::ChatWorkflowGuideView,
     queue: Vec<chat_view::Queued>,
+    held: Vec<HeldMessage>,
 }
 
 impl ChatLocalSurroundings {
@@ -1476,6 +1516,7 @@ impl ChatLocalSurroundings {
             editable_message_ids: around.editable_message_ids.clone(),
             frozen_workflow_guide: around.frozen_workflow_guide.clone(),
             queue: around.queue.clone(),
+            held: around.held.clone(),
         }
     }
 }
@@ -1605,6 +1646,7 @@ impl Chats {
                 editable_message_ids,
                 frozen_workflow_guide,
                 queue,
+                held,
             ) = if let Some(local) = reused_local {
                 (
                     local.first_line,
@@ -1612,6 +1654,7 @@ impl Chats {
                     local.editable_message_ids,
                     local.frozen_workflow_guide,
                     local.queue,
+                    local.held,
                 )
             } else {
                 let first_line = first_line_if_cut(workspace, chat)?;
@@ -1631,12 +1674,14 @@ impl Chats {
                     live,
                     &workspace.design_sent_messages(&chat.id)?,
                 );
+                let held = held::held_messages(workspace, &chat.id, live)?;
                 (
                     first_line,
                     background_restart_notice,
                     editable_message_ids,
                     frozen_workflow_guide,
                     queue,
+                    held,
                 )
             };
             Ok((
@@ -1657,6 +1702,11 @@ impl Chats {
                     branch: None,
                     links: chat_links,
                     queue,
+                    held,
+                    handover: None,
+                    messages_since_handover: None,
+                    waiting_replies: Vec::new(),
+                    handed_to: None,
                 },
                 cursor,
             ))
@@ -1673,11 +1723,17 @@ impl Chats {
             .codex_account
             .as_ref()
             .and_then(|account| cached_local_codex_name(&self.codex_accounts, account.id));
+        around.handover = handover_view::pending(workspace, chat, &|id| {
+            cached_local_codex_name(&self.codex_accounts, id)
+        })?;
+        around.handed_to = workspace.chat_handed_to(&chat.id)?;
+        around.messages_since_handover = workspace.chat_messages_since_handover(&chat.id)?;
+        replies::place(workspace, &chat.id, &mut around)?;
         Ok((around, cursor))
     }
 }
 
-fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
+pub(crate) fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
     let Some(value) = recorded.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
     else {
         return StartSettings::default();
@@ -2112,10 +2168,17 @@ pub struct Chats {
     /// Starts on tickets go one at a time, so that two clicks make one Chat.
     ticket_starts: tokio::sync::Mutex<()>,
     planning_starts: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    planning_now: Mutex<Option<chrono::DateTime<chrono::Local>>>,
+    #[cfg(test)]
+    planning_finish_attempts: AtomicU64,
+    /// Planning Turns of handoffs that are already followed.
+    followed_openings: Mutex<HashSet<String>>,
     /// A restore waits here for in-flight New Chat, worktree, and sub-agent link writes.
     worktree_creations: tokio::sync::RwLock<()>,
     restore_owner: tokio::sync::Mutex<()>,
     host: Mutex<Option<ChatHost>>,
+    terminals: OnceLock<Weak<crate::terminal::TerminalRegistry>>,
     /// Per Chat, the failed turn after which "Check again" found the harness usable.
     // ponytail: kept for this run of ticketd only; after a restart the last turn's
     // failure is told again, as past. Store it if that proves annoying.
@@ -2224,8 +2287,14 @@ impl Chats {
             worktree_creations: tokio::sync::RwLock::new(()),
             ticket_starts: tokio::sync::Mutex::new(()),
             planning_starts: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            planning_now: Mutex::default(),
+            #[cfg(test)]
+            planning_finish_attempts: AtomicU64::new(0),
+            followed_openings: Mutex::default(),
             restore_owner: tokio::sync::Mutex::new(()),
             host: Mutex::new(None),
+            terminals: OnceLock::new(),
             checked: Mutex::new(HashMap::new()),
             feeds: Mutex::new(HashMap::new()),
             next_feed: AtomicU64::new(1),
@@ -2380,6 +2449,10 @@ impl Chats {
         Ok(())
     }
 
+    pub(crate) fn set_handover_terminals(&self, registry: &Arc<crate::terminal::TerminalRegistry>) {
+        let _ = self.terminals.set(Arc::downgrade(registry));
+    }
+
     /// The one host, started if it has not been yet.
     pub fn automation_host(&self) -> Result<ChatHost, HostError> {
         self.automation_host_with_generation().map(|(host, _)| host)
@@ -2401,6 +2474,11 @@ impl Chats {
             self.context.clone(),
             Arc::clone(&self.locator),
         )?;
+        if let Some(registry) = self.terminals.get() {
+            started.set_handover_terminal_source(crate::handover_access::terminal_source(
+                registry.clone(),
+            ));
+        }
         // Which saved inputs are addressed to an Agent, and what to supply with them.
         started.set_addressing(ticketd_chat_host::with_advice(Arc::new(
             |workspace, chat, message| {
@@ -2967,6 +3045,7 @@ impl Chats {
     pub fn read_through(&self, chat_id: &str, item_id: &str) -> Outcome<()> {
         // A turn's timing item is named after its turn.
         let record = item_id.strip_prefix("turn:").unwrap_or(item_id);
+        let record = handover_view::record_of(record);
         let mut workspace = self.workspace()?;
         // A sub-agent's row has an ID of the view's own (`{sub-agent}:row-{run}`): it is
         // kept as the item read, and placed where the run it shows began.
@@ -3129,6 +3208,7 @@ impl Chats {
             .collect();
         // The sub-agents too: a row names the one that asks for approval.
         let mut tracker = Tracker::from_snapshot(&snapshot.items, &snapshot.sub_agents)
+            .with_turn_harnesses(&snapshot.turn_harnesses)
             .with_background_tasks(&snapshot.background_tasks);
         // A long turn's own record can lie outside the window; the row still says it.
         let turn = workspace.chat_latest_turn(chat_id)?;
@@ -3220,8 +3300,15 @@ impl Chats {
         );
         summary.tracked_main_turn = tracked_main_turn;
         summary.planning = workspace.is_today_planning_chat(&chat.id)?;
-        if summary.first_ticket.is_some() {
-            summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+        match workspace.chat_handed_to(&chat.id)? {
+            Some(owner) => {
+                summary.for_this_chat_only = owner.for_this_chat_only;
+                summary.started_agent_name = owner.agent.map(|agent| agent.name);
+            }
+            None if summary.first_ticket.is_some() => {
+                summary.started_agent_name = workspace.started_chat_agent_name(&chat.id)?;
+            }
+            None => {}
         }
         let live_requests: Vec<_> = live
             .interactions
@@ -3388,7 +3475,7 @@ impl Chats {
     /// it did (or `force` is set), builds the full overview bundle under the same single
     /// Workspace checkout.
     pub fn overview_bundle_if_changed(
-        &self,
+        self: &Arc<Self>,
         seen: Option<&OverviewDigestKey>,
         force: bool,
         include_sub_agent_links: bool,
@@ -3416,6 +3503,7 @@ impl Chats {
         drop(workspace);
         if let Ok(bundle) = &bundle {
             self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+            self.follow_planning_openings();
         }
         OverviewCheck::Changed {
             digest: current,
@@ -3480,7 +3568,7 @@ impl Chats {
     /// Runs initial `watch_overview` startup under one Workspace checkout: refreshes
     /// Projects, builds the initial overview bundle (with sub-agent links), publishes
     /// settled agent answers, and settles Today delegations.
-    pub fn watch_overview_startup(&self) -> (Outcome<bool>, Outcome<OverviewBundle>) {
+    pub fn watch_overview_startup(self: &Arc<Self>) -> (Outcome<bool>, Outcome<OverviewBundle>) {
         let mut workspace = match self.workspace() {
             Ok(workspace) => workspace,
             Err(error) => return (Err(error.clone()), Err(error)),
@@ -3492,6 +3580,7 @@ impl Chats {
         drop(workspace);
         if let Ok(bundle) = &bundle {
             self.settle_today_delegations(&bundle.rows, &bundle.trashed);
+            self.follow_planning_openings();
         }
         (projects_result, bundle)
     }
@@ -5011,6 +5100,8 @@ impl Chats {
             first: String,
             source: Chat,
             target: ticketd_core::ChatBranchTarget,
+            on: ticketd_core::ChatBranchHome,
+            effective_settings: Option<String>,
             worktree_id: Option<uuid::Uuid>,
             all_attachments: Vec<ChatAttachmentContent>,
             new_chat: NewChat,
@@ -5027,6 +5118,8 @@ impl Chats {
             first,
             source,
             target,
+            on,
+            effective_settings,
             worktree_id,
             all_attachments,
             new_chat,
@@ -5047,10 +5140,9 @@ impl Chats {
                 return Err(failed("A planning Chat stays with its day and helper."));
             }
             let targets = workspace.chat_branch_targets(&source.id)?;
-            let target = targets
-                .get(&input.message_id)
-                .cloned()
-                .ok_or_else(|| failed("This message can't be edited in a new Chat."))?;
+            let target = targets.get(&input.message_id).cloned().ok_or_else(|| {
+                failed("This message can't be edited in a new Chat. Send a new message instead.")
+            })?;
             let source_message = match workspace.chat_history_item(&source.id, &input.message_id)? {
                 Some(ChatItem::Message(message)) => message,
                 _ => return Err(failed("That message could not be found in the Chat.")),
@@ -5089,7 +5181,7 @@ impl Chats {
             if !source.folder_managed && worktree_id.is_none() {
                 folder_argument(&source.execution_folder)?;
             }
-            let mut merged_links = source.links.clone();
+            let mut merged_links = workspace.chat_links_to_carry(&source, &input.message_id)?;
             for link in input.links.into_iter().map(ChatLink::from) {
                 if !merged_links.contains(&link) {
                     merged_links.push(link);
@@ -5100,30 +5192,47 @@ impl Chats {
             drop(workspace);
             let attachment_title = all_attachments.first().map(|file| file.name().to_owned());
             let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            // The new Chat runs where the work it continues ran.
+            let on = match &target {
+                ticketd_core::ChatBranchTarget::NewSession { on }
+                | ticketd_core::ChatBranchTarget::Fork { on, .. } => on.clone(),
+            };
             let new_chat = NewChat {
                 title: first_line
                     .as_deref()
                     .map(|line| chat_view::cut_at_word(line, chat_view::TITLE_LIMIT)),
-                harness: source.harness.clone(),
+                harness: on.harness.clone(),
                 execution_folder: source.execution_folder.clone(),
                 folder_managed: source.folder_managed,
                 links: merged_links,
             };
-            let recorded = recorded_start_settings(source.effective_settings.as_deref());
-            let model_changed = input.model.is_some() && input.model != recorded.model;
+            // The Chat's recorded settings, and what the composer shows, are those of the
+            // Harness it is on now.
+            let same_harness = on.harness == source.harness;
+            let effective_settings = source.effective_settings.clone().filter(|_| same_harness);
+            let recorded = recorded_start_settings(effective_settings.as_deref());
+            let asking = (!same_harness)
+                .then(|| ticketd_core::harnesses::descriptor(&on.harness)?.asking_permission())
+                .flatten()
+                .map(str::to_owned);
+            let model = input.model.filter(|_| same_harness);
+            let model_changed = model.is_some() && model != recorded.model;
             let picks = StartSettings {
-                model: input.model.or(recorded.model),
-                effort: input
-                    .effort
-                    .or(if model_changed { None } else { recorded.effort }),
-                permission: input.permission.or(recorded.permission),
+                model: model.or(recorded.model),
+                effort: input.effort.filter(|_| same_harness).or(if model_changed {
+                    None
+                } else {
+                    recorded.effort
+                }),
+                permission: input
+                    .permission
+                    .filter(|_| same_harness)
+                    .or(recorded.permission)
+                    .or(asking),
                 ..StartSettings::default()
             };
-            let served = |adapter: &Arc<dyn HarnessAdapter>| adapter.harness().key.as_str();
-            if !chats.adapters.iter().any(|a| served(a) == source.harness) {
-                return Err(failed(chats.unavailable(&source.harness)));
-            }
-            host.check_attachment_input(&source.harness, &all_attachments)?;
+            chats.check_agent_app(&on.harness)?;
+            host.check_attachment_input(&on.harness, &all_attachments)?;
             chats.check_new_chat_generation(generation)?;
             Ok(BranchPrepared {
                 host,
@@ -5131,6 +5240,8 @@ impl Chats {
                 first,
                 source,
                 target,
+                on,
+                effective_settings,
                 worktree_id,
                 all_attachments,
                 new_chat,
@@ -5143,24 +5254,24 @@ impl Chats {
         .await
         .map_err(|error| failed(error.to_string()))??;
         let forked_session = match target {
-            ticketd_core::ChatBranchTarget::NewSession => None,
-            ticketd_core::ChatBranchTarget::Fork { session, up_to } => Some(
+            ticketd_core::ChatBranchTarget::NewSession { .. } => None,
+            ticketd_core::ChatBranchTarget::Fork { session, up_to, .. } => Some(
                 host.branch_session(ticketd_chat_host::BranchSessionRequest {
-                    harness: source.harness.clone(),
-                    codex_account: source.codex_account.clone(),
+                    source_chat_id: source.id.clone(),
+                    harness: on.harness.clone(),
+                    codex_account: on.codex_account.clone(),
                     working_directory: PathBuf::from(&source.execution_folder),
                     source_session: ticketd_chat_host::NativeSessionId::new(session),
                     up_to,
                     settings: picks.clone(),
-                    recorded_settings: source.effective_settings.clone(),
+                    recorded_settings: effective_settings.clone(),
                 })
                 .await
                 .map_err(ChatFailure::from)?,
             ),
         };
         let chats = Arc::clone(self);
-        let effective_settings = source.effective_settings.clone();
-        let codex_account = source.codex_account.clone();
+        let codex_account = on.codex_account;
         let source_chat_id = source.id.clone();
         let source_message_id = message_id.clone();
         let first_for_create = first.clone();
@@ -5260,6 +5371,7 @@ impl Chats {
             let history_start = attached.snapshot.items.first().map(ChatItem::position);
             let mut tracker =
                 Tracker::from_snapshot(&attached.snapshot.items, &attached.snapshot.sub_agents)
+                    .with_turn_harnesses(&attached.snapshot.turn_harnesses)
                     .with_background_tasks(&attached.snapshot.background_tasks);
             let mut chat = attached.snapshot.chat;
             let mut workspace = chats.workspace();
@@ -5679,10 +5791,10 @@ impl Chats {
         loop {
             let (chats, chat_copy) = (Arc::clone(self), chat.clone());
             let read = blocking(move || -> Outcome<_> {
-                let tools = chats
-                    .workspace()?
-                    .chat_sub_agent_tools_before(&chat_copy.id, before)?;
-                Ok(OlderSteps::read(tools, &chat_copy))
+                let workspace = chats.workspace()?;
+                let tools = workspace.chat_sub_agent_tools_before(&chat_copy.id, before)?;
+                let harnesses = workspace.chat_turn_harnesses(&chat_copy.id)?;
+                Ok(OlderSteps::read(tools, &chat_copy, &harnesses))
             });
             match read.await {
                 Ok(Ok(steps)) => {
@@ -6045,7 +6157,8 @@ impl Chats {
                             }
                         } else if !view.live.saving
                             && (before.sending != view.live.sending
-                                || before.problem != view.live.problem)
+                                || before.problem != view.live.problem
+                                || before.held != view.live.held)
                         {
                             view.around_stale = true;
                             view.around_chat_stale = true;
@@ -6205,8 +6318,15 @@ impl Chats {
                 if view.sent.get(&id) == Some(&digest) {
                     continue;
                 }
+                let before = handover_view::place_before(&item, &view.records, &view.sent, |row| {
+                    chat_view::items(row, &view.chat, &view.live, fresh, &view.tracker)
+                });
                 view.sent.insert(id, digest);
-                batch.push(number(&mut view, json!({ "kind": "item", "item": item })));
+                let mut change = json!({ "kind": "item", "item": item });
+                if let Some(before) = before {
+                    change["before"] = json!(before);
+                }
+                batch.push(number(&mut view, change));
             }
             if hidden {
                 break;
@@ -6382,11 +6502,14 @@ impl Chats {
         let (text, attachments) = {
             let workspace = self.workspace()?;
             let chat = workspace.chat(chat_id)?;
+            let since = workspace.chat_program_position(chat_id)?;
             if chat.archived
                 || chat.trashed
-                || workspace
-                    .chat_latest_turn(chat_id)?
-                    .is_none_or(|turn| turn.id != turn_id || turn.state != ChatTurnState::Failed)
+                || workspace.chat_latest_turn(chat_id)?.is_none_or(|turn| {
+                    turn.id != turn_id
+                        || turn.state != ChatTurnState::Failed
+                        || turn.position < since
+                })
             {
                 return Err(stale(
                     "The Chat moved on. Open the Chat to see its latest turn.",
@@ -6410,6 +6533,7 @@ impl Chats {
                 code: "gone",
                 message: "An original attachment is unavailable. Open Chat and attach the file before sending again.".into(),
                 prepared_worktree: None,
+                restart_at: None,
             }
             };
             if message
@@ -6661,6 +6785,7 @@ impl Chats {
                 code: "invalid_attachment",
                 message: error.to_string(),
                 prepared_worktree: None,
+                restart_at: None,
             })?;
         Ok(content.media_type().to_owned())
     }
@@ -6905,14 +7030,10 @@ impl Chats {
             let removed = if removals.is_empty() {
                 removals
             } else {
-                let queue = workspace.chat_queue(chat_id)?;
+                let editing = held::still_editing(workspace, chat_id)?;
                 removals
                     .into_iter()
-                    .filter(|id| {
-                        !queue
-                            .iter()
-                            .any(|message| &message.id == id && message.editing)
-                    })
+                    .filter(|id| !editing.contains(id))
                     .collect()
             };
             Ok(QueueEditStatus { saved, removed })
@@ -6971,7 +7092,11 @@ impl Chats {
             .into_iter()
             .find(|task| task.id == task_id)
             .ok_or_else(|| stale("This background task no longer exists."))?;
-        Ok((task, chat.harness))
+        let harness = workspace
+            .chat_turn_harnesses(chat_id)?
+            .of(task.turn_id.as_deref(), task.position, &chat.harness)
+            .to_owned();
+        Ok((task, harness))
     }
 
     /// One read of a task's log: the text ticketd stored, or for a Claude Code task that
@@ -7292,7 +7417,10 @@ impl Chats {
                 result => result?,
             }
         }
-        if let Some(turn) = tracker.failed_turn() {
+        if let Some(turn) = tracker
+            .failed_turn()
+            .or_else(|| tracker.interrupted_turn().map(|(turn, _)| turn))
+        {
             // A sign-in the probe cannot see is not shown to be in order by it.
             let signed_out = matches!(
                 TurnEnding::of(turn),
@@ -7351,12 +7479,14 @@ impl Chats {
         Ok(self.workspace()?.next_chat_continue_due_in()?)
     }
 
-    /// Atomically claims and starts every scheduled continuation due now.
+    /// Starts every scheduled continuation due now.
     pub async fn continue_due(self: &Arc<Self>) -> Outcome<usize> {
         self.continue_due_at(chrono::Utc::now()).await
     }
 
-    /// Atomically claims and starts every scheduled continuation due at or before `now`.
+    /// Asks each Chat with a continuation due at or before `now` to run it, and answers
+    /// with how many were asked. Nothing is claimed here: a Chat handed over while an
+    /// earlier one was being asked no longer has it.
     pub async fn continue_due_at(
         self: &Arc<Self>,
         now: chrono::DateTime<chrono::Utc>,
@@ -7381,7 +7511,7 @@ impl Chats {
                     host
                 }
             };
-            let ids = workspace.take_due_chat_continues_at(now)?;
+            let ids = workspace.chat_continues_due_at(now)?;
             Ok(Some((host, ids)))
         })
         .await
@@ -7390,7 +7520,7 @@ impl Chats {
             return Ok(0);
         };
         for chat_id in &ids {
-            if let Err(error) = host.continue_after_limit(chat_id).await {
+            if let Err(error) = host.continue_after_limit(chat_id, now.into()).await {
                 tracing::warn!(
                     chat_id = chat_id.as_str(),
                     error = %error,
@@ -7658,10 +7788,15 @@ impl Chats {
                     picked.sort_by_key(|message| message.position);
                     picked
                 }
-                _ => messages(&workspace, &chat_id_owned)?
-                    .into_iter()
-                    .filter(|message| !message.queued && !unreceived(message))
-                    .collect(),
+                _ => {
+                    let start = workspace.chat_history_start(&chat_id_owned)?;
+                    messages(&workspace, &chat_id_owned)?
+                        .into_iter()
+                        .filter(|message| {
+                            message.position >= start && !message.queued && !unreceived(message)
+                        })
+                        .collect()
+                }
             };
             let (history, chosen): (&'static str, Vec<&ChatMessage>) = match &selection {
                 HistorySelection::None => ("none", Vec::new()),
@@ -7746,6 +7881,7 @@ impl Chats {
                 "Wait for Chat history to save, then try again. If the {what} changed, reopen Save as Document."
             ),
             prepared_worktree: None,
+            restart_at: None,
         };
         let text = match selection {
             DocumentSelection::Response { text, source_ids } => {
@@ -7889,14 +8025,20 @@ impl Chats {
                 .into());
             };
             let chat = workspace.chat(chat_id)?;
+            let harnesses = workspace.chat_turn_harnesses(chat_id)?;
             if tool.name == ticketd_chat_host::records::FILES_RECORD_NAME {
                 workspace
                     .chat_steps_for_report(chat_id, &tool)?
                     .iter()
-                    .flat_map(|step| ticketd_chat_host::read_tool_patches(&chat.harness, step))
+                    .flat_map(|step| {
+                        let harness =
+                            harnesses.of(step.turn_id.as_deref(), step.position, &chat.harness);
+                        ticketd_chat_host::read_tool_patches(harness, step)
+                    })
                     .collect()
             } else {
-                ticketd_chat_host::read_tool_patches(&chat.harness, &tool)
+                let harness = harnesses.of(tool.turn_id.as_deref(), tool.position, &chat.harness);
+                ticketd_chat_host::read_tool_patches(harness, &tool)
             }
         } else {
             Vec::new()
@@ -7970,6 +8112,7 @@ fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
         code: "gone",
         message: format!("{name} is no longer in this folder."),
         prepared_worktree: None,
+        restart_at: None,
     };
     if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
         if !file.starts_with(&root) {
@@ -8004,7 +8147,7 @@ fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> 
 pub fn overview_of(rows: &[Summary]) -> Overview {
     let mut overview = Overview::default();
     for row in rows {
-        if row.planning && row.status.rank != Rank::Approval {
+        if row.planning && row.status.rank != Rank::Approval && !row.handoff_waits {
             continue;
         }
         let needs_you = row.status.rank.needs_you();
