@@ -135,14 +135,19 @@ export function CompareDialog({
         {row("You decide", ({ decide, example }) => (
           <>
             {decide}
-            {example?.proof && <small>You see: {example.proof}</small>}
+            {example?.proof && (
+              <>
+                <br />
+                <small>You see: {example.proof}</small>
+              </>
+            )}
           </>
         ))}
         {row("", ({ template }) => (
           <Button
             type="button"
             variant="outline"
-            size="compact"
+            size="sm"
             onClick={() => onOpen(template.id)}
           >
             Open {template.data.name}
