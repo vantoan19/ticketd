@@ -529,3 +529,34 @@ fn a_deleted_agent_is_the_reason_a_step_waits() {
     let request = f.request();
     assert!(f.workspace.start_step("start", &request).is_err());
 }
+
+#[test]
+fn an_app_that_is_not_set_up_here_is_named_before_a_start_is_tried() {
+    let f = Fixture::new("read");
+    let app = f
+        .workspace
+        .automation_agent(&f.agent)
+        .unwrap()
+        .settings
+        .harness
+        .as_str()
+        .to_owned();
+
+    let states = f
+        .workspace
+        .step_states_with(std::slice::from_ref(&f.ticket), &|_| false)
+        .unwrap();
+
+    assert_eq!(
+        states[0].standing,
+        Standing::Waits {
+            reason: Reason::AppMissing { app }
+        }
+    );
+    assert_eq!(
+        f.standing(),
+        Standing::Waits {
+            reason: Reason::YouStart
+        }
+    );
+}

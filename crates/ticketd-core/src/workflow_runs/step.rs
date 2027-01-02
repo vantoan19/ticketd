@@ -105,6 +105,10 @@ pub enum Reason {
     },
     // The step's Agent is deleted.
     AgentGone,
+    // The Agent's app isn't set up on this computer.
+    AppMissing {
+        app: String,
+    },
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -618,10 +622,20 @@ pub(crate) struct Checked {
 impl Workspace {
     /// What goes on at the step of each of these tickets, here.
     pub fn step_states(&self, references: &[String]) -> Result<Vec<StepState>, Error> {
+        self.step_states_with(references, &|_| true)
+    }
+
+    /// The same, for a caller that knows which apps can run on this computer.
+    /// `app_ready` is asked about an Agent's app by its key.
+    pub fn step_states_with(
+        &self,
+        references: &[String],
+        app_ready: &dyn Fn(&str) -> bool,
+    ) -> Result<Vec<StepState>, Error> {
         self.read(|_| {
             let mut states = Vec::with_capacity(references.len());
             for reference in references {
-                if let Some(state) = self.step_state(reference)? {
+                if let Some(state) = self.step_state(reference, app_ready)? {
                     states.push(state);
                 }
             }
@@ -629,7 +643,11 @@ impl Workspace {
         })
     }
 
-    fn step_state(&self, reference: &str) -> Result<Option<StepState>, Error> {
+    fn step_state(
+        &self,
+        reference: &str,
+        app_ready: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<StepState>, Error> {
         let ticket = read_ticket(&self.connection, reference)?;
         let Some((place, visit)) = ticket
             .place
@@ -655,18 +673,24 @@ impl Workspace {
                 // The person stopped it: there is nothing to report.
                 "needs_attention" if run.attention_cleared && run.blocked.is_none() => {
                     Standing::Waits {
-                        reason: Reason::YouStart,
+                        reason: match &agent {
+                            Some(agent) => self.why(&ticket, agent, app_ready)?,
+                            None => Reason::YouStart,
+                        },
                     }
                 }
                 "needs_attention" => Standing::Stopped {
                     text: run.reason.clone().unwrap_or_default(),
-                    reason: run.blocked.clone(),
+                    reason: match (&run.blocked, &agent) {
+                        (None, Some(agent)) => self.app_missing(agent, app_ready)?,
+                        (blocked, _) => blocked.clone(),
+                    },
                 },
                 _ => Standing::Open,
             },
             None => match &agent {
                 Some(agent) => Standing::Waits {
-                    reason: self.why(&ticket, agent)?,
+                    reason: self.why(&ticket, agent, app_ready)?,
                 },
                 None => Standing::Open,
             },
@@ -689,12 +713,35 @@ impl Workspace {
         }))
     }
 
+    fn app_missing(
+        &self,
+        agent: &str,
+        app_ready: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<Reason>, Error> {
+        let app = match self.automation_agent(agent) {
+            Ok(agent) => agent.settings.harness,
+            Err(Error::AutomationAgentNotFound(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        Ok((!app_ready(app.as_str())).then(|| Reason::AppMissing {
+            app: app.as_str().to_owned(),
+        }))
+    }
+
     /// Why the Agent of a step hasn't started.
-    fn why(&self, ticket: &Ticket, agent: &str) -> Result<Reason, Error> {
+    fn why(
+        &self,
+        ticket: &Ticket,
+        agent: &str,
+        app_ready: &dyn Fn(&str) -> bool,
+    ) -> Result<Reason, Error> {
         match self.automation_agent(agent) {
             Err(Error::AutomationAgentNotFound(_)) => return Ok(Reason::AgentGone),
             Err(error) => return Err(error),
             Ok(_) => {}
+        }
+        if let Some(reason) = self.app_missing(agent, app_ready)? {
+            return Ok(reason);
         }
         Ok(match project_folder(self, ticket)? {
             Ok(_) => Reason::YouStart,
