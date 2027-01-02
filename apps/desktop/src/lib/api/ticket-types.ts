@@ -119,7 +119,7 @@ const countsSchema = lazySchema(() =>
   }),
 );
 
-const previewSchema = lazySchema(() =>
+export const setupPreviewSchema = lazySchema(() =>
   g.object({
     basis: g.string(),
     tag_conversion: tagConversionPreviewSchema.optional(),
@@ -133,7 +133,7 @@ const previewSchema = lazySchema(() =>
   }),
 );
 export type SetupPreview = ValidatedWire<
-  typeof previewSchema,
+  typeof setupPreviewSchema,
   WireSetupPreview
 >;
 
@@ -145,7 +145,7 @@ const answerSchema = lazySchema(() =>
       setup: setupSchema,
       affected_tickets: g.number().int().nonnegative(),
     }),
-    previewSchema.extend({ kind: g.literal("review") }),
+    setupPreviewSchema.extend({ kind: g.literal("review") }),
   ]),
 );
 export type SetupAnswer = ValidatedWire<typeof answerSchema, WireSetupAnswer>;
@@ -188,7 +188,7 @@ export const ticketTypesClient = {
     return countsSchema.parse(await invoke("workflow_counts", { project }));
   },
   async preview(request: SetupRequest): Promise<SetupPreview> {
-    return previewSchema.parse(await invoke("preview_setup", { request }));
+    return setupPreviewSchema.parse(await invoke("preview_setup", { request }));
   },
   async changeSetup(
     requestId: string,

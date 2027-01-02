@@ -60,6 +60,7 @@ export const HardDrive = glyph("HardDrive");
 export const Info = glyph("Info");
 export const Keyboard = glyph("Keyboard");
 export const Layers = glyph("Layers");
+export const LayoutGrid = glyph("LayoutGrid");
 export const Link = glyph("Link");
 export const ListChecks = glyph("ListChecks");
 export const LogIn = glyph("LogIn");

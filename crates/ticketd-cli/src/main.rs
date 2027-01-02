@@ -1065,7 +1065,7 @@ enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
-    /// Preview or add a template
+    /// Save, preview or add a template
     Template(template::ArgsForTemplate),
     /// List Workspace ticket types or read one with `types show NAME`
     Types {

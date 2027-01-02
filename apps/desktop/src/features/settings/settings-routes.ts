@@ -13,6 +13,7 @@ export const SETTINGS_SECTION_IDS = [
   "tags",
   "ticket-types",
   "workflow",
+  "templates",
   "command-line",
   "agent-skills",
   "agents",

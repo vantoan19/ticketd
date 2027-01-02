@@ -2159,6 +2159,21 @@ pub(crate) fn set_workspace_type_placement(
     Ok(())
 }
 
+/// Drops a Project's own types for a Workspace field, so it follows again.
+pub(crate) fn follow_workspace_types(
+    connection: &Connection,
+    project: &str,
+    field: &str,
+) -> Result<(), Error> {
+    connection
+        .prepare_cached(
+            "UPDATE project_fields SET types_override = NULL
+              WHERE project_id = ?1 AND field_id = ?2",
+        )?
+        .execute(params![project, field])?;
+    Ok(())
+}
+
 /// The position beside another field.
 fn position_at(
     connection: &Connection,
