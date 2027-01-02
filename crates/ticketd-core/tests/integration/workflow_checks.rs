@@ -9,8 +9,8 @@ use tempfile::TempDir;
 use ticketd_core::{
     AgentStart, ArtifactOwner, ArtifactPin, ArtifactSource, ArtifactType, AutomationAgentSettings,
     ChatObservation, EvidenceInput, EvidenceKind, NewArtifact, NewArtifactMember, PlaceCheck,
-    Reason, RunAction, Standing, StartStep, Status, StepStarted, StepState, TicketPatch,
-    TicketTagColor, Workspace,
+    PlanReviewChange, Reason, RunAction, Standing, StartStep, Status, StepStarted, StepState,
+    TicketPatch, TicketTagColor, Workspace,
 };
 
 const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
@@ -445,4 +445,30 @@ fn a_check_in_a_folder_without_git_says_that_ticketd_cannot_compare() {
 
     assert!(f.state().unchecked);
     assert!(!Fixture::new(false).state().unchecked);
+}
+
+#[test]
+fn the_proof_of_a_check_does_not_bring_a_plan_reviewed_once_back_to_you() {
+    let mut f = Fixture::new(false);
+    let plan = f.workspace.create_plan("Caching").unwrap().id;
+    f.workspace.set_plan(&f.ticket, Some(&plan), None).unwrap();
+    f.workspace
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    f.fixed();
+    let iris = f.running(None);
+    f.as_agent(&iris.1)
+        .add_evidence(&f.ticket, commit(FIRST))
+        .unwrap();
+
+    f.finish(&iris, "Passed").unwrap();
+
+    assert_eq!(f.step(), "Checked");
 }

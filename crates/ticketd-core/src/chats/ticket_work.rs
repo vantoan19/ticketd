@@ -557,7 +557,9 @@ impl Workspace {
                         }),
                         ..Default::default()
                     },
-                    crate::ticket_change::Mode::FinishWorkflowWork,
+                    crate::ticket_change::Mode::FinishWorkflowWork {
+                        check_counts: weighed.as_ref().map(|check| check.counts()),
+                    },
                 )?
                 .decision_activity
                 .ok_or(Error::EmptyActivityBrief)?

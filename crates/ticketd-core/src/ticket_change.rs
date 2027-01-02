@@ -160,7 +160,11 @@ pub(crate) enum Mode {
     /// A batch, and so the combined single-ticket change: refuses.
     Bulk,
     UndoDecision,
-    FinishWorkflowWork,
+    /// The result of a step. `check_counts` says whether a check looked at all the
+    /// linked work, where the Chat that gave it recorded what it saw.
+    FinishWorkflowWork {
+        check_counts: Option<bool>,
+    },
     /// A person sends the ticket back to its check, whatever the step's outcomes are.
     CheckAgain,
 }
@@ -549,7 +553,7 @@ fn edit_returning_id(
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
     let needs_body = patch.body.is_some() || patch.expected_body.is_some();
     let (found, stored_status_id, stored_type_id) = scope.ticket_for_edit(reference, needs_body)?;
-    if mode != Mode::FinishWorkflowWork
+    if !matches!(mode, Mode::FinishWorkflowWork { .. })
         && (patch.outcome.is_some()
             || patch.status.is_some()
             || patch.project_status.is_some()
@@ -595,6 +599,10 @@ fn edit_returning_id(
             scope,
             &latest,
             patch.editing_agent.as_deref(),
+            match mode {
+                Mode::FinishWorkflowWork { check_counts } => check_counts,
+                _ => None,
+            },
             &mut selected.destination,
         )?;
         Some(selected)
