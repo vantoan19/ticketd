@@ -52,9 +52,17 @@ export type ChatOutput = { command: string; text: string; wrap: boolean };
 export type ScreenshotPair = { stepId: string; before: string; after: string };
 
 export type TabTarget = { title: string } & (
-  /** `compare` changes each time the comparison is asked for. */
-  | { kind: "attachment"; target: PreviewTarget; compare?: number }
-  | { kind: "pull-request"; request: GithubPullRequestKey; evidenceId?: string }
+  | {
+      kind: "attachment";
+      target: PreviewTarget;
+      /** Changes each time the comparison is asked for. */
+      compare?: number;
+    }
+  | {
+      kind: "pull-request";
+      request: GithubPullRequestKey;
+      evidenceId?: string;
+    }
   | { kind: "sent"; file: ChatAttachment }
   | { kind: "image"; path: string; src?: string }
   | {

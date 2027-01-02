@@ -3122,6 +3122,6 @@ test("a Plan's report row takes J, K and E as the other Inbox rows do", async ()
     ),
   );
   fireEvent.keyDown(entry, { key: "k" });
-  await vi.waitFor(() => expect(document.activeElement).toBe(report));
-  expect(row.getAttribute("aria-current")).toBe("true");
+  await vi.waitFor(() => expect(row.getAttribute("aria-current")).toBe("true"));
+  expect(document.activeElement).toBe(report);
 });
