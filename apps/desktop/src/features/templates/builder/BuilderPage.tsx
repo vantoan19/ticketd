@@ -97,12 +97,7 @@ export function BuilderPage({
   projects: readonly Project[];
   onBack: () => void;
   /** The draft is one of your templates now. */
-  onSaved: (kept: {
-    id: string;
-    name: string;
-    file: string;
-    draftFile: string;
-  }) => void;
+  onSaved: (kept: { id: string; name: string; file: string }) => void;
 }) {
   const editing = useDraft(stored);
   const { draft, missing, edit, undo, redo } = editing;
@@ -440,7 +435,7 @@ export function BuilderPage({
           onClose={() => setSaving(false)}
           onSaved={(kept) => {
             setSaving(false);
-            onSaved({ ...kept, draftFile: file });
+            onSaved(kept);
           }}
         />
       )}

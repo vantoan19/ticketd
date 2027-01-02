@@ -313,7 +313,7 @@ fn undo_let_agents_start(request_id: String, allowed: String) -> Result<(), Brid
 #[tauri::command]
 fn delete_saved_template(id: String) -> Result<(), BridgeFailure> {
     open_workspace()
-        .and_then(|mut w| w.delete_saved_template(&id))
+        .and_then(|mut w| w.delete_saved_template(&id).map(drop))
         .map_err(BridgeFailure::from)
 }
 

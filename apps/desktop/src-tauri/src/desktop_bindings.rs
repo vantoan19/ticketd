@@ -105,6 +105,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TemplateMissing,
         template_draft_commands::TemplateDraft,
         template_draft_commands::DraftRevision,
+        template_draft_commands::RemovedDraft,
         template_draft_commands::TemplateDraftSave,
         template_draft_commands::DraftSource,
         core::PrivateText,

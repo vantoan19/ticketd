@@ -55,6 +55,17 @@ pub(crate) struct DraftRevision {
     revision: i64,
 }
 
+/// A deleted draft, as `delete_template_draft` answered it.
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[derive(Debug, Deserialize)]
+pub(crate) struct RemovedDraft {
+    id: String,
+    revision: i64,
+    chat_id: Option<String>,
+    file: String,
+    before: Option<String>,
+}
+
 /// Whether a save was taken. Somebody else, such as the draft's Chat, may have saved it
 /// since the window read it: then nothing changes and the answer is the draft as it is.
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -124,9 +135,34 @@ fn save_draft(
     }
 }
 
-fn delete_draft(workspace: &mut Workspace, id: &str) -> Result<(), BridgeFailure> {
-    workspace
+/// Answers the draft it removed, with its Chat as it was kept, for Undo.
+fn delete_draft(
+    workspace: &mut Workspace,
+    id: &str,
+) -> Result<Option<TemplateDraft>, BridgeFailure> {
+    let Some(removed) = workspace
         .delete_saved_template(id)
+        .map_err(BridgeFailure::from)?
+    else {
+        return Ok(None);
+    };
+    let chat_id = removed.chat_id.clone();
+    let mut draft = TemplateDraft::new(workspace, removed)?;
+    draft.chat_id = chat_id;
+    Ok(Some(draft))
+}
+
+fn restore_draft(workspace: &mut Workspace, draft: &RemovedDraft) -> Result<(), BridgeFailure> {
+    let read = |file: &str| Template::read_draft(file.as_bytes()).map_err(refused);
+    let before = draft.before.as_deref().map(read).transpose()?;
+    workspace
+        .restore_template_draft(
+            &draft.id,
+            draft.revision,
+            draft.chat_id.as_deref(),
+            &read(&draft.file)?,
+            before.as_ref(),
+        )
         .map_err(BridgeFailure::from)
 }
 
@@ -171,8 +207,13 @@ fn save_template_draft(
 }
 
 #[tauri::command]
-fn delete_template_draft(id: String) -> Result<(), BridgeFailure> {
+fn delete_template_draft(id: String) -> Result<Option<TemplateDraft>, BridgeFailure> {
     delete_draft(&mut *open_workspace().map_err(BridgeFailure::from)?, &id)
+}
+
+#[tauri::command]
+fn restore_template_draft(draft: RemovedDraft) -> Result<(), BridgeFailure> {
+    restore_draft(&mut *open_workspace().map_err(BridgeFailure::from)?, &draft)
 }
 
 /// A copy of what you set up, as the file a new draft starts from. It stays on this
@@ -190,6 +231,7 @@ command_family![
     template_drafts: blocking,
     save_template_draft: blocking,
     delete_template_draft: blocking,
+    restore_template_draft: blocking,
     template_draft_source: blocking,
 ];
 

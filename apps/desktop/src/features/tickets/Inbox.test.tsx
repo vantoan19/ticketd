@@ -1374,6 +1374,70 @@ test("the current review's context menu opens the reason composer for that revie
   expect(calls.some(({ command }) => command === "send_back")).toBe(false);
 });
 
+test("the row menu offers no move for a review with an outdated check", async () => {
+  const review = entry({
+    id: 42,
+    to_value: "In review",
+    review_cycle: {
+      id: "proof-review",
+      plan_id: null,
+      plan_name: null,
+      started_at: null,
+      deferred_until: null,
+    },
+  });
+  store = [review];
+  reviewStates = [
+    {
+      reference: review.reference,
+      status: "In review",
+      latest_status_change: null,
+      status_history_number: 2,
+      current_review_entry_id: review.id,
+    },
+  ];
+  vi.spyOn(client, "showTicket").mockResolvedValue(
+    ticketFor(review.reference, {
+      status: "In review",
+      status_history_number: 2,
+      place: {
+        workflow: { id: "flow", name: "Bug Fixing" },
+        step: {
+          id: "yours",
+          name: "Your review",
+          kind: "In review",
+          color: "purple",
+          default: false,
+          start: false,
+        },
+        ticket_type: null,
+        check: {
+          step: "iris-check",
+          outcome: "Passed",
+          passed: true,
+          agent: "Iris",
+          outdated: true,
+        },
+      },
+    }),
+  );
+  render(
+    <TestReads>
+      <Inbox revision={0} select={vi.fn()} onBrowse={vi.fn()} />
+    </TestReads>,
+  );
+  fireEvent.contextMenu(
+    await screen.findByRole("button", { name: /T-KQ42.*Ticket 42/ }),
+  );
+  const menu = within(
+    await screen.findByRole("menu", { name: "T-KQ42 actions" }),
+  );
+  await waitFor(() =>
+    expect(menu.queryByRole("menuitem", { name: "Move to Done" })).toBeNull(),
+  );
+  expect(menu.getByRole("menuitem", { name: "Ask for a change" })).toBeTruthy();
+});
+
 test("a failed review ticket read disables the menu decisions and offers retry", async () => {
   const review = entry({
     id: 42,

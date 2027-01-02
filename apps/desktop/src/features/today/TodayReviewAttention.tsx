@@ -6,6 +6,7 @@ import { InboxReviewPreview } from "@/features/tickets/InboxReviewPreview";
 import {
   completeReviewOutcome,
   restoreReviewOutcome,
+  reviewMoveLabel,
 } from "@/features/tickets/use-ticket-review-decision";
 import { browserClient } from "@/lib/api/browser";
 import { outcomeDecisions } from "@/lib/api/outcome-decisions";
@@ -227,7 +228,7 @@ function TodayReviewTicket({
   const line = useStatusLine();
   const configured = ticket.value && usesReviewOutcomes(ticket.value);
   const outcomes = ticket.value ? reviewOutcomes(ticket.value) : undefined;
-  const forward = configured ? outcomes?.onward?.name : "Move to Done";
+  const forward = ticket.value ? reviewMoveLabel(ticket.value) : "Move to Done";
   const back = configured
     ? (outcomes?.back?.name ?? "Ask for a change")
     : "Ask for a change";
