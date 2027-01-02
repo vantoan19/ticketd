@@ -9,6 +9,9 @@
 //!
 //! Layout: `<temp>/<root>/<chat id>/` is the Agent's, and `<temp>/<root>/<chat id>.made`
 //! records that ticketd made it, for which Workspace, and when it was last handed out.
+//! An Agent whose sandbox closes the system's temporary folder also gets one of its
+//! own, beside the root and removed with the scratchpad. Its name is short, because
+//! programs make sockets in it and a socket's path may only be about 100 bytes.
 
 use std::fs;
 use std::io::{self, Write as _};
@@ -148,6 +151,37 @@ pub(crate) fn keep_work(core: &mut Workspace, chat_id: &str) {
     }
 }
 
+/// The temporary folder of an Agent that has a scratchpad, as `$TMPDIR`. `None` as
+/// for `ensure`.
+pub(crate) fn temporary(chat_id: &str) -> Option<PathBuf> {
+    let made = temporary_in(&root().ok()?, chat_id)
+        .and_then(|folder| private_folder(&folder).map(|()| folder));
+    match made {
+        Ok(folder) => Some(folder),
+        Err(error) => {
+            tracing::warn!(
+                chat_id,
+                error_kind = ?error.kind(),
+                "could not make the Agent's temporary folder"
+            );
+            None
+        }
+    }
+}
+
+fn temporary_in(root: &Path, chat_id: &str) -> io::Result<PathBuf> {
+    folder_in(root, chat_id)?;
+    let temp = root
+        .parent()
+        .ok_or_else(|| io::Error::other("the scratchpads have no parent folder"))?;
+    let end = &chat_id[chat_id.len().saturating_sub(12)..];
+    #[cfg(unix)]
+    let name = format!("tkt-{}-{end}", rustix::process::getuid().as_raw());
+    #[cfg(not(unix))]
+    let name = format!("tkt-{end}");
+    Ok(temp.join(name))
+}
+
 /// The Chat's folder, when it holds a working copy of a Design.
 pub(crate) fn with_design_copy(chat_id: &str) -> Option<PathBuf> {
     find(chat_id).filter(|folder| ticketd_core::has_design_copy(folder))
@@ -171,6 +205,17 @@ fn remove_in(root: &Path, chat_id: &str, unsaved: &dyn Fn(&Path) -> bool) {
     // Only what ticketd made, and only through a root that is still its own.
     if !marker.exists() || private_folder(root).is_err() || unsaved(&folder) {
         return;
+    }
+    // `remove_dir_all` does not follow a link put in the folder's place.
+    if let Ok(temporary) = temporary_in(root, chat_id)
+        && let Err(error) = fs::remove_dir_all(temporary)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(
+            chat_id,
+            error_kind = ?error.kind(),
+            "could not remove the Agent's temporary folder"
+        );
     }
     let removed = match fs::symlink_metadata(&folder) {
         // Neither follows a link out of the folder.
@@ -353,6 +398,23 @@ mod tests {
 
     fn later(days: u64) -> SystemTime {
         SystemTime::now() + Duration::from_secs(days * 24 * 60 * 60)
+    }
+
+    #[test]
+    fn a_temporary_folder_has_a_short_name_and_goes_with_its_scratchpad() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        ensure_in(&root, CHAT, "workspace").unwrap();
+        let temporary = temporary_in(&root, CHAT).unwrap();
+        assert_eq!(temporary.parent(), Some(temp.path()));
+        let name = temporary.file_name().unwrap().len();
+        assert!(name <= 28, "a socket's path must stay short: {name}");
+        private_folder(&temporary).unwrap();
+        fs::write(temporary.join("left"), "x").unwrap();
+
+        remove_in(&root, CHAT, &|_| false);
+
+        assert!(!temporary.exists());
     }
 
     #[cfg(unix)]

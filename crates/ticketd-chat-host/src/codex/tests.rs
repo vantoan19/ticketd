@@ -2691,11 +2691,12 @@ fn an_unattended_agent_that_edits_may_write_in_its_scratchpad() {
             &agent(true, edit_files, false, false),
             Path::new("/work/chat-1"),
             Some(Path::new("/temp/scratch/chat-1")),
+            Some(Path::new("/temp/tkt-chat-1")),
         )
     };
     assert_eq!(
         params(true).1["sandboxPolicy"]["writableRoots"],
-        json!(["/work/chat-1", "/temp/scratch/chat-1"])
+        json!(["/work/chat-1", "/temp/scratch/chat-1", "/temp/tkt-chat-1"])
     );
     assert_eq!(
         params(false).1["sandboxPolicy"],
@@ -2717,12 +2718,12 @@ fn the_switches_become_codex_sandbox_shell_and_environment_settings() {
     ] {
         let reading = |read_files| agent(read_files, edit_files, run_commands, use_web);
         assert_eq!(
-            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None),
-            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None),
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None, None),
+            super::unattended_params(&reading(false), Path::new("/work/chat-1"), None, None),
             "reading is not a Codex setting"
         );
         let (thread, turn) =
-            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None);
+            super::unattended_params(&reading(true), Path::new("/work/chat-1"), None, None);
         let policy = if edit_files {
             json!({
                 "type": "workspaceWrite",

@@ -6,6 +6,7 @@ import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import type { StepState } from "@/lib/api/steps";
+import { SettingsNavigation } from "@/lib/settings-navigation";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { bridgeDefault } from "@/test/bridge-defaults";
 import { ticketFor } from "./open-ticket/parts/ticket-fixture";
@@ -100,7 +101,9 @@ const show = () =>
             workspaceGeneration: 0,
           }}
         >
-          <Shown />
+          <SettingsNavigation value={() => {}}>
+            <Shown />
+          </SettingsNavigation>
         </ChatRequestsContext>
       </ChatClientContext>
     </TestReads>,
