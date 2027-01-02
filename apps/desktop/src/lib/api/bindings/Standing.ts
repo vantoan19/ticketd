@@ -2,4 +2,4 @@
 import type { Behind } from "./Behind";
 import type { Reason } from "./Reason";
 
-export type Standing = { "kind": "open" } | { "kind": "working", since: string, driven: boolean, } | { "kind": "in_line", behind: Behind, holders?: Array<string>, } | { "kind": "working_elsewhere", computer: string, since: string, } | { "kind": "waits", reason: Reason, } | { "kind": "stopped", text: string, reason?: Reason, };
+export type Standing = { "kind": "open" } | { "kind": "working", since: string, driven: boolean, } | { "kind": "in_line", behind: Behind, holders?: Array<string>, } | { "kind": "working_elsewhere", computer: string, since: string, no_news?: boolean, } | { "kind": "waits", reason: Reason, } | { "kind": "stopped", text: string, reason?: Reason, };

@@ -108,7 +108,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Plan review**: How a person reviews the tickets of a Plan: ticket by ticket, or once at the end. _Avoid_: review policy, approval mode.
 
-**Plan report**: The result of a Plan that is reviewed once, written when no ticket is open. Accepting it records a decision for that version. It changes no ticket and merges nothing.
+**Plan report**: The result of a Plan that is reviewed once, written when no ticket is open. Accepting it records a decision for that version. It changes no ticket and merges nothing. A **request** for a change is the person's answer to it: work in the Plan that the next report answers first.
 
 **Zero mixing**: The invariant that Plan-owned records (Plan updates, evidence, direct files, Plan events) and ticket-owned records are never merged, counted together, or used as fallbacks for each other.
 

@@ -11,6 +11,7 @@ import { RouteArt } from "./RouteArt";
 import { CATEGORIES, type Template } from "./template-file";
 import { TemplatePreviewPage } from "./TemplatePreviewPage";
 import "./templates.css";
+import { useYours, YOURS } from "./YoursLibrary";
 
 const ALL = "All";
 
@@ -26,7 +27,9 @@ export function TemplatesPage({
   const templates = library.value ?? [];
   const chosen = templates.find(({ id }) => id === open);
   const meta = sectionMeta("templates");
+  const yours = useYours(projects, meta, templates, setOpen);
 
+  if (yours.page) return yours.page;
   if (chosen)
     return (
       <TemplatePreviewPage
@@ -49,7 +52,7 @@ export function TemplatesPage({
   );
 
   return (
-    <SettingsPage {...meta}>
+    <SettingsPage {...meta} endSlot={yours.actions}>
       <div className="tpl tpl-page">
         {library.failure && (
           <FailureAlert failure={library.failure} onRetry={library.retry} />
@@ -70,18 +73,30 @@ export function TemplatesPage({
               aria-label="Show templates for"
               value={category}
               onValueChange={setCategory}
-              options={[{ value: ALL, label: ALL }, ...CATEGORIES]}
+              options={[
+                { value: ALL, label: ALL },
+                ...CATEGORIES,
+                { value: YOURS, label: "Yours" },
+              ]}
             />
           </div>
         </div>
-        <Covers templates={shown} onOpen={setOpen} />
-        {library.value && !shown.length && (
-          <p className="text-muted-foreground">
-            {templates.length
-              ? "No templates match."
-              : "This version of ticketd has no templates yet."}
-          </p>
+        {yours.shelf(category, words)}
+        {yours.count > 0 && category === ALL && shown.length > 0 && (
+          <h2 className="tpl-shelf-title">From ticketd</h2>
         )}
+        <Covers templates={shown} onOpen={setOpen} />
+        {yours.dialogs}
+        {library.value &&
+          category !== YOURS &&
+          !shown.length &&
+          !yours.count && (
+            <p className="text-muted-foreground">
+              {templates.length
+                ? "No templates match."
+                : "This version of ticketd has no templates yet."}
+            </p>
+          )}
       </div>
     </SettingsPage>
   );

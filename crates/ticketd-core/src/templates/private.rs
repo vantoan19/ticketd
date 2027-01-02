@@ -12,6 +12,7 @@ use serde::{
 
 use super::{Template, TemplateError};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivateKind {
@@ -21,12 +22,13 @@ pub enum PrivateKind {
     Folder,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateText {
     pub kind: PrivateKind,
-    /// As a person reads it, without the editor's backslashes. Give it back to keep it.
+    // As a person reads it, without the editor's backslashes. Give it back to keep it.
     pub text: String,
-    /// The parts of the template that hold it, such as "Agent guide" or "Bug Fixing / Fixing".
+    // The parts of the template that hold it, such as "Agent guide" or "Bug Fixing / Fixing".
     pub places: Vec<String>,
 }
 

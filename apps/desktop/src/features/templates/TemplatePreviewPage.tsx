@@ -52,6 +52,8 @@ export function TemplatePreviewPage({
   projects,
   meta,
   onBack,
+  banner,
+  actions,
   others = [],
   onOpen,
 }: {
@@ -59,6 +61,10 @@ export function TemplatePreviewPage({
   projects: readonly Project[];
   meta: SettingsPageMeta;
   onBack: () => void;
+  /** Said above the template, such as where an opened file came from. */
+  banner?: ReactNode;
+  /** More actions beside "Use this template". */
+  actions?: ReactNode;
   others?: readonly Template[];
   onOpen?: (id: string) => void;
 }) {
@@ -150,6 +156,7 @@ export function TemplatePreviewPage({
           </span>
         ) : (
           <span className="tpl-bar-action">
+            {actions}
             <Button
               type="button"
               size="compact"
@@ -172,6 +179,7 @@ export function TemplatePreviewPage({
       ) : (
         <div className="tpl tpl-page">
           {failure && <FailureAlert failure={failure} />}
+          {banner}
           <TemplateNeeds needs={added ? added.needs : needs} />
           <div className="tpl-lead">
             <p>{template.data.for}</p>

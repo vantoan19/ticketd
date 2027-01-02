@@ -90,7 +90,7 @@ fn owner(agent: &str, access: &str) -> serde_json::Value {
     serde_json::json!({"kind": "agent", "agent": agent, "starts": "by_itself", "access": access})
 }
 
-fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
+pub(crate) fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
     let request_body = serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap();
     workspace.change_setup(request, &request_body).unwrap();
 }

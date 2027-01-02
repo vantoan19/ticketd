@@ -5,8 +5,9 @@
 use std::{thread::sleep, time::Duration};
 
 use ticketd_core::{
-    AgentChanges, Error, EvidenceInput, EvidenceKind, OnceFor, PlanEventChange, PlanFeedEntry,
-    PlanReview, PlanReviewChange, SetupRequest, Status, TicketPatch, Workspace,
+    AgentChanges, Error, EvidenceInput, EvidenceKind, OnceFor, PlanChangeTarget, PlanEventChange,
+    PlanFeedEntry, PlanReview, PlanReviewChange, RunAction, RunEnd, SetupRequest, Status,
+    StepOutcome, TicketPatch, Workspace,
 };
 
 const FLOW: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a01";
@@ -273,9 +274,13 @@ fn a_report_needs_every_ticket_closed_and_a_person_accepts_it() {
     let mut desk = desk(false);
     let first = at_check(&mut desk, "First");
     choose_once(&mut desk, "once");
-    let early = desk
-        .workspace
-        .report_plan_review("early", &desk.plan, "Done.", Some("Iris"));
+    let early = desk.workspace.report_plan_review(
+        "early",
+        &desk.plan,
+        "Done.",
+        Default::default(),
+        Some("Iris"),
+    );
     assert!(early.is_err(), "{early:?}");
     outcome(&mut desk.workspace, &first, "Passed", Some("Iris"));
     sleep(Duration::from_millis(5));
@@ -285,7 +290,13 @@ fn a_report_needs_every_ticket_closed_and_a_person_accepts_it() {
 
     let written = desk
         .workspace
-        .report_plan_review("report", &desk.plan, "Both exports open.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &desk.plan,
+            "Both exports open.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap();
     let report = written.report.expect("a report");
     assert!(report.current);
@@ -350,7 +361,13 @@ fn a_report_counts_only_for_the_tickets_it_saw() {
     outcome(&mut desk.workspace, &first, "Passed", Some("Iris"));
     let report = desk
         .workspace
-        .report_plan_review("report", &desk.plan, "One export.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &desk.plan,
+            "One export.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap()
         .report
         .expect("a report")
@@ -459,7 +476,13 @@ fn another_computer_reads_the_same_review_report_and_answer() {
         )
         .unwrap();
     let report = studio
-        .report_plan_review("report", &plan, "It exports.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap()
         .report
         .expect("a report")
@@ -479,4 +502,320 @@ fn another_computer_reads_the_same_review_report_and_answer() {
     assert_eq!(there.changed, None);
     let setup = serde_json::to_value(peers.workspaces[1].workflow_setup().unwrap()).unwrap();
     assert!(setup.to_string().contains("\"always_asks\":true"));
+}
+
+/// A Plan reviewed once with one Done ticket and Folio chosen to report.
+fn due(desk: &mut Desk) -> (String, String) {
+    let folio = desk
+        .workspace
+        .create_agent(AgentChanges {
+            name: Some("Folio".into()),
+            ..Default::default()
+        })
+        .unwrap()
+        .agent
+        .id;
+    let ticket = at_check(desk, "Broken export");
+    desk.workspace
+        .change_plan_review(
+            "choose-folio",
+            &desk.plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: Some(folio.clone()),
+            },
+        )
+        .unwrap();
+    outcome(&mut desk.workspace, &ticket, "Passed", Some("Iris"));
+    (ticket, folio)
+}
+
+fn reported(desk: &mut Desk, request: &str) -> String {
+    desk.workspace
+        .report_plan_review(
+            request,
+            &desk.plan,
+            "Both exports open.",
+            Default::default(),
+            None,
+        )
+        .unwrap()
+        .report
+        .expect("a report")
+        .id
+}
+
+fn ask(report: &str, target: PlanChangeTarget) -> PlanReviewChange {
+    PlanReviewChange::Ask {
+        report: report.into(),
+        words: "Use the separator of the region.\nGerman Excel shows one column.".into(),
+        target,
+    }
+}
+
+#[test]
+fn asking_for_a_change_makes_a_ticket_in_the_plan_and_the_next_report_answers_it() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    let report = reported(&mut desk, "first");
+    let new = PlanChangeTarget::New {
+        ticket_type: Some("Bug".into()),
+    };
+    let route = desk.workspace.plan_change_route(&desk.plan, &new).unwrap();
+    assert_eq!(route.step.as_deref(), Some("Triage"));
+    let unchanged = desk.workspace.plan_review(&desk.plan).unwrap();
+    assert_eq!((unchanged.done, unchanged.open.len()), (1, 0));
+
+    let review = desk
+        .workspace
+        .change_plan_review("ask", &desk.plan, ask(&report, new))
+        .unwrap();
+
+    let request = review.request.expect("a request");
+    let ticket = desk.workspace.show_ticket(&request.reference).unwrap();
+    assert_eq!(ticket.title, "Use the separator of the region.");
+    assert_eq!(ticket.plan_id.as_deref(), Some(desk.plan.as_str()));
+    assert!(!review.report.unwrap().current);
+
+    desk.workspace
+        .change_ticket(
+            &request.reference,
+            TicketPatch {
+                project_status: Some(CHECK.into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    outcome(
+        &mut desk.workspace,
+        &request.reference,
+        "Passed",
+        Some("Iris"),
+    );
+    let next = desk
+        .workspace
+        .report_plan_review(
+            "second",
+            &desk.plan,
+            "It follows the region now.",
+            Default::default(),
+            None,
+        )
+        .unwrap();
+
+    assert!(next.request.is_none());
+    let answered = next.report.unwrap().asked.expect("what it answers");
+    assert_eq!(answered.reference, request.reference);
+}
+
+#[test]
+fn undo_of_a_request_puts_everything_back() {
+    let mut desk = desk(false);
+    let (done, _) = due(&mut desk);
+    let report = reported(&mut desk, "first");
+    for (request, target) in [
+        ("new", PlanChangeTarget::New { ticket_type: None }),
+        (
+            "reopen",
+            PlanChangeTarget::Reopen {
+                reference: done.clone(),
+            },
+        ),
+    ] {
+        let asked = desk
+            .workspace
+            .change_plan_review(request, &desk.plan, ask(&report, target))
+            .unwrap()
+            .request
+            .expect("a request");
+
+        let review = desk
+            .workspace
+            .change_plan_review(
+                &format!("undo-{request}"),
+                &desk.plan,
+                PlanReviewChange::Undo { fact: asked.id },
+            )
+            .unwrap();
+
+        assert!(review.request.is_none(), "{request}");
+        // The same tickets at the same stays: the report counts again.
+        assert!(review.report.unwrap().current, "{request}");
+        assert!(review.open.is_empty(), "{request}");
+    }
+    let ticket = desk.workspace.show_ticket(&done).unwrap();
+    assert_eq!(ticket.status, Status::Done);
+}
+
+#[test]
+fn only_a_person_asks_for_a_change_and_starts_a_report() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    let report = reported(&mut desk, "first");
+    let mut agent = Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
+    agent.act_for_automation().unwrap();
+
+    let asked = agent.change_plan_review(
+        "ask",
+        &desk.plan,
+        ask(&report, PlanChangeTarget::New { ticket_type: None }),
+    );
+    let started = agent.start_plan_report("start", &desk.plan);
+
+    assert!(matches!(asked, Err(Error::ProjectStatus(_))), "{asked:?}");
+    assert!(
+        matches!(started, Err(Error::ProjectStatus(_))),
+        "{started:?}"
+    );
+    let unchanged = desk.workspace.plan_review(&desk.plan).unwrap();
+    assert_eq!((unchanged.done, unchanged.open.len()), (1, 0));
+}
+
+#[test]
+fn work_linked_after_you_accepted_shows_as_changed_and_your_yes_stays() {
+    let mut desk = desk(false);
+    let (done, _) = due(&mut desk);
+    let report = reported(&mut desk, "first");
+    desk.workspace
+        .change_plan_review("yes", &desk.plan, PlanReviewChange::Accept { report })
+        .unwrap();
+
+    desk.workspace
+        .add_evidence(&done, commit("a41c9e2"))
+        .unwrap();
+
+    let review = desk.workspace.plan_review(&desk.plan).unwrap();
+    assert!(review.accepted.is_some());
+    assert!(review.changed.expect("changed since").newer_work);
+}
+
+#[test]
+fn a_started_report_is_written_by_its_own_chat_in_a_folder_of_the_plan() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    let run = desk
+        .workspace
+        .start_plan_report("start", &desk.plan)
+        .unwrap();
+    assert!(
+        desk.workspace
+            .start_plan_report("again", &desk.plan)
+            .is_err()
+    );
+    desk.workspace.start_automation_runs(2).unwrap();
+    let RunAction::RunAgent(start) = desk.workspace.advance_automation_run(&run, None).unwrap()
+    else {
+        panic!("the report's Agent starts");
+    };
+    let writing = desk
+        .workspace
+        .plan_review(&desk.plan)
+        .unwrap()
+        .writing
+        .expect("at work");
+    assert_eq!(writing.chat_id.as_deref(), Some(start.chat_id.as_str()));
+
+    let mut chat = Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
+    chat.act_for_chat_call(&start.chat_id, None).unwrap();
+    let written = chat
+        .report_plan_review(
+            "report",
+            &desk.plan,
+            "Both exports open.",
+            Default::default(),
+            None,
+        )
+        .unwrap();
+
+    let report = written.report.expect("a report");
+    assert!(report.current);
+    assert_eq!(report.agent.as_deref(), Some("Folio"));
+    assert!(written.writing.is_none());
+    assert_eq!(
+        desk.workspace
+            .advance_automation_run(&run, Some(StepOutcome::Completed))
+            .unwrap(),
+        RunAction::End(RunEnd::Completed)
+    );
+}
+
+#[test]
+fn a_report_that_stops_without_one_says_so_and_can_start_again() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    let run = desk
+        .workspace
+        .start_plan_report("start", &desk.plan)
+        .unwrap();
+    desk.workspace.start_automation_runs(2).unwrap();
+    desk.workspace.advance_automation_run(&run, None).unwrap();
+    // One reminder, then it stops.
+    for _ in 0..2 {
+        desk.workspace
+            .advance_automation_run(&run, Some(StepOutcome::Completed))
+            .unwrap();
+    }
+
+    let writing = desk
+        .workspace
+        .plan_review(&desk.plan)
+        .unwrap()
+        .writing
+        .expect("why it stopped");
+    assert!(writing.stopped.is_some());
+    desk.workspace
+        .start_plan_report("again", &desk.plan)
+        .unwrap();
+}
+
+#[test]
+fn closing_the_last_ticket_starts_the_report_once_where_it_is_switched_on() {
+    let mut desk = desk(false);
+    let (ticket, _) = due(&mut desk);
+
+    assert!(desk.workspace.plan_review(&desk.plan).unwrap().starts_here);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
+    let writing = desk.workspace.plan_review(&desk.plan).unwrap().writing;
+    let run = writing.expect("a report in line").run;
+    // It waits as long as Undo shows, then starts like any run.
+    std::thread::sleep(std::time::Duration::from_millis(5100));
+    desk.workspace.start_automation_runs(2).unwrap();
+    assert!(matches!(
+        desk.workspace.advance_automation_run(&run, None).unwrap(),
+        RunAction::RunAgent(_)
+    ));
+
+    // A ticket that opens and closes again is a new list, and a new report.
+    for step in [CHECK, DONE] {
+        desk.workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    project_status: Some(step.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
+}
+
+#[test]
+fn a_plan_reviewed_ticket_by_ticket_again_starts_no_report() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    desk.workspace
+        .change_plan_review(
+            "back",
+            &desk.plan,
+            PlanReviewChange::Choose {
+                once: false,
+                agent: None,
+            },
+        )
+        .unwrap();
+
+    assert!(!desk.workspace.plan_review(&desk.plan).unwrap().starts_here);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
 }

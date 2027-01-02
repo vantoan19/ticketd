@@ -92,6 +92,9 @@ pub enum PlanEventChange {
         once: bool,
     },
     PlanResultAccepted,
+    PlanChangeAsked {
+        reference: String,
+    },
     PlanSpecChanged {
         from: Option<String>,
         to: Option<String>,
@@ -271,7 +274,9 @@ pub(crate) fn record_event(
         PlanEventChange::PlanRenamed { from, to } => ("plan_renamed", Some(from), Some(to), None),
         PlanEventChange::PlanPurposeChanged => ("plan_purpose_changed", None, None, None),
         // Read from the review's facts, so an older ticketd still reads the Plan.
-        PlanEventChange::PlanReviewChosen { .. } | PlanEventChange::PlanResultAccepted => {
+        PlanEventChange::PlanReviewChosen { .. }
+        | PlanEventChange::PlanResultAccepted
+        | PlanEventChange::PlanChangeAsked { .. } => {
             return Ok(());
         }
         PlanEventChange::PlanSpecChanged { from, to, .. } => ("plan_spec_changed", from, to, None),
@@ -331,6 +336,9 @@ fn event_from(row: &rusqlite::Row<'_>) -> Result<PlanEvent, Error> {
             once: to.as_deref() == Some("1"),
         },
         "review_accepted" => PlanEventChange::PlanResultAccepted,
+        "review_asked" => PlanEventChange::PlanChangeAsked {
+            reference: to.unwrap_or_default(),
+        },
         "plan_spec_changed" => PlanEventChange::PlanSpecChanged {
             from,
             to,
@@ -610,7 +618,9 @@ impl Workspace {
                             u.updated_at,
                             CASE WHEN page.authored = 2 THEN 'review_' || r.kind ELSE e.kind END,
                             e.from_value,
-                            CASE WHEN page.authored = 2 THEN CAST(json_extract(r.body, '$.once') AS TEXT)
+                            CASE WHEN page.authored = 2 THEN CAST(COALESCE(
+                                     json_extract(r.body, '$.once'),
+                                     json_extract(r.body, '$.reference')) AS TEXT)
                                  ELSE e.to_value END,
                             e.evidence_kind,
                             CASE WHEN d.id IS NOT NULL THEN {heading} END,
