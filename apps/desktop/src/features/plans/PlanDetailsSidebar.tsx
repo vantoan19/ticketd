@@ -355,7 +355,12 @@ export function PlanDetailsSidebar({
         <MainObjectDetailsSection title="Your review">
           <div className="plan-details-review">
             {reviewState.icon === "review" ? (
-              <StatusIcon status="In review" size={14} decorative />
+              <StatusIcon
+                status="In review"
+                color="purple"
+                size={14}
+                decorative
+              />
             ) : (
               <DesktopIcon name={reviewState.icon} size={14} />
             )}
