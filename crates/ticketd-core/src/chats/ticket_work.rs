@@ -481,7 +481,7 @@ impl Workspace {
             let bound = crate::workflow_runs::work(scope, &chat_id)?.ok_or_else(|| {
                 invalid("start the Agent on this step in the app before giving a result")
             })?;
-            let ticket = scope.editable_ticket(reference)?;
+            let ticket = scope.ticket_even_if_trashed(reference)?;
             if ticket.id != bound.ticket {
                 return Err(invalid(
                     "give the result for the ticket this Chat started on",
@@ -508,6 +508,8 @@ impl Workspace {
                     "this Chat already gave its result; start new work in the app",
                 ));
             }
+            // A saved result is returned above even from Trash; a new one needs the ticket out.
+            let ticket = scope.editable_ticket(reference)?;
             let chat = read_chat(scope, &chat_id)?;
             let worker = Worker::resolve(scope, &chat, call.as_deref(), &ticket.reference)?;
             if worker.owner == TicketWorkWorker::UnidentifiedSubAgent {
