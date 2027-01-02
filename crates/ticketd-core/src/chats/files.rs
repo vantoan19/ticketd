@@ -16,6 +16,7 @@ mod archive;
 pub use archive::{ChatArchive, ZipPreviewEntry, read_zip_entry, read_zip_listing};
 mod comparison;
 mod heic;
+pub(crate) use comparison::GitChangeFile;
 pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
 pub use heic::preview_heic;
 mod log_page;
@@ -2057,7 +2058,7 @@ fn diff_bytes_git(
     Ok(diff)
 }
 
-fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
+pub(crate) fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
     if patch.len() > DIFF_PATCH_BYTES {
         return Err(invalid("This patch is too large to preview."));
     }

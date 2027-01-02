@@ -32,6 +32,33 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+test("an agent’s GitHub pull request link opens a comparison only when clicked", async () => {
+  const open = vi.fn();
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <ChatMarkdown
+        chatId="c1"
+        folder=""
+        source="I opened [pull request #42](https://github.com/Acme/widgets/pull/42). [Other host](https://github.com.example.test/acme/widgets/pull/42)"
+        onOpen={open}
+      />
+    </ChatClientContext>,
+  );
+  const pr = await screen.findByRole("link", { name: "pull request #42" });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("link", { name: "Other host" }));
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(pr);
+  expect(open).toHaveBeenCalledExactlyOnceWith(
+    {
+      kind: "pull-request",
+      title: "PR #42",
+      request: { repository: "acme/widgets", number: 42 },
+    },
+    pr,
+  );
+});
+
 test("Chat Markdown only draws an image accepted by the scoped host, with plain path fallback", async () => {
   const image = "data:image/png;base64,aW1hZ2U=";
   const readLocalImage = vi

@@ -625,6 +625,12 @@ export function ChatArtifactInspector({
           target.scope === stageTab.scope &&
           target.path === stageTab.path
         );
+      case "pull-request":
+        return (
+          stageTab.kind === "pull-request" &&
+          stageTab.request.repository === target.request.repository &&
+          stageTab.request.number === target.request.number
+        );
       case "sent":
         return stageTab.kind === "sent" && target.file.id === stageTab.file.id;
       case "image":

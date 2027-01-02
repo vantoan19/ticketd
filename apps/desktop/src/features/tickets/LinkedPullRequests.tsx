@@ -47,6 +47,7 @@ export function LinkedPullRequests({
   links,
   state: { watches, now, checking, failed },
   openLink,
+  openChanges,
   actions,
   rowMenu,
   rowIndicators,
@@ -57,6 +58,7 @@ export function LinkedPullRequests({
   links: readonly LinkedPullRequest[];
   state: ReturnType<typeof useLinkedPullRequests>;
   openLink: (url: string) => void;
+  openChanges?: ((link: LinkedPullRequest, title: string) => void) | undefined;
   actions: (link: LinkedPullRequest, identity: string) => ReactNode;
   rowMenu?: (link: LinkedPullRequest, identity: string) => ReactNode;
   rowIndicators?: (link: LinkedPullRequest) => boolean;
@@ -160,8 +162,14 @@ export function LinkedPullRequests({
             variant="ghost-foreground"
             size="inline"
             className="w-fit min-w-0 max-w-full justify-start"
-            aria-label={`Open ${title} on GitHub`}
-            onClick={() => openLink(linkedUrl.href)}
+            aria-label={
+              openChanges
+                ? `View changes for ${title}`
+                : `Open ${title} on GitHub`
+            }
+            onClick={() =>
+              openChanges ? openChanges(link, title) : openLink(linkedUrl.href)
+            }
           >
             <Tooltip
               content={title}
@@ -170,7 +178,11 @@ export function LinkedPullRequests({
             >
               <span className="truncate">{title}</span>
             </Tooltip>
-            <DesktopIcon name="ArrowUpRight" size={12} data-icon="inline-end" />
+            <DesktopIcon
+              name={openChanges ? "FileDiff" : "ArrowUpRight"}
+              size={12}
+              data-icon="inline-end"
+            />
           </Button>
           <Tooltip content={identity} overflowOnly>
             <span className="pull-request-identity text-muted-foreground evidence-hide-on-hover">

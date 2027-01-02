@@ -96,6 +96,7 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
+    case "pull-request":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "new-design":
       return <DesignTabIcon />;

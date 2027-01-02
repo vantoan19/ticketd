@@ -74,6 +74,10 @@ import {
 } from "@/features/attachments/preview-actions";
 import { usePreview } from "@/features/attachments/use-attachment-preview";
 import { attachments } from "@/lib/api/attachments";
+import { invoke as invokeBridge } from "@/lib/api/bridge-failure";
+import { githubPullRequestLink } from "@/lib/api/github-pull-requests";
+import { workspaceClient } from "@/lib/api/workspace";
+import { useStatusLine } from "@/components/ui/use-status-line";
 import {
   describeFailure,
   type FailureDescription,
@@ -87,7 +91,12 @@ import { ExternalLink } from "@/features/markdown/MarkdownDocument";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { OutputBox } from "./OutputBox";
-import { pickedFileTab, type OwnerTab } from "@/features/tabs/owner-tabs";
+import {
+  pickedFileTab,
+  type MainObjectOwner,
+  type OwnerTab,
+  type TabTarget,
+} from "@/features/tabs/owner-tabs";
 import {
   ChatError,
   chatImageSource,
@@ -95,6 +104,7 @@ import {
   type ChatAttachmentPreview,
   type ChatClient,
   localFilePreviewSchema,
+  turnChangesSchema,
   type LocalFilePreview,
   type TranscriptItem,
 } from "./client";
@@ -970,6 +980,162 @@ export function TicketCommitStage({
       )}
     </InsetStage>
   );
+}
+
+const pullRequestChangesSchema = z.object({
+  changes: turnChangesSchema,
+  commits_incomplete: z.boolean(),
+});
+
+export function PullRequestStage({
+  owner,
+  tab,
+}: {
+  owner: MainObjectOwner;
+  tab: Extract<TabTarget, { kind: "pull-request" }>;
+}) {
+  const { kind, id } = owner;
+  const { request, evidenceId } = tab;
+  const [commit, setCommit] = useState<string | null>(null);
+  const statusLine = useStatusLine();
+  const read = useCallback(
+    async () =>
+      pullRequestChangesSchema.parse(
+        await invokeBridge("pull_request_changes", {
+          source: {
+            kind,
+            id,
+            ...(kind === "ticket" && { evidence_id: evidenceId }),
+          },
+          request,
+          commit,
+        }),
+      ),
+    [kind, id, evidenceId, request, commit],
+  );
+  const { result, setResult, retry } = useStageRead(
+    read,
+    "read the pull request changes",
+  );
+  const select = (value: string | null) => {
+    if (commit === value) return;
+    setResult(undefined);
+    setCommit(value);
+  };
+  const github = githubPullRequestLink(request);
+  const external = github && (
+    <Button
+      type="button"
+      size="compact"
+      variant="ghost"
+      onClick={() => {
+        void workspaceClient.openLink(github).catch(() =>
+          statusLine.show({
+            tone: "error",
+            message: "Couldn't open GitHub",
+          }),
+        );
+      }}
+    >
+      Open on GitHub <ArrowUpRight aria-hidden />
+    </Button>
+  );
+  const value = result && "value" in result ? result.value : undefined;
+  const choices = value?.changes.choices ?? [];
+  const current = choices.find(
+    (choice) => choice.id === value?.changes.selected,
+  );
+  const controls = current && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          className="min-w-0 max-w-full"
+        >
+          <span className="truncate">{current.label}</span>
+          <ChevronDown aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        <DropdownMenuRadioGroup
+          value={current.id}
+          onValueChange={(value) =>
+            select(value === "pull_request" ? null : value)
+          }
+        >
+          {choices.map((choice) => (
+            <DropdownMenuRadioItem key={choice.id} value={choice.id}>
+              <span className="wrap-anywhere">{choice.label}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+  return (
+    <InsetStage
+      header={
+        <div className="file-stage-toolbar">
+          {controls}
+          {external}
+        </div>
+      }
+    >
+      {!result ? (
+        <PreviewLoading />
+      ) : "failure" in result ? (
+        <>
+          <FailureState
+            failure={pullRequestFailure(result.failure)}
+            onRetry={retry}
+          />
+          {commit && (
+            <Button variant="ghost" onClick={() => select(null)}>
+              Back to whole pull request
+            </Button>
+          )}
+        </>
+      ) : (
+        <>
+          {result.value.commits_incomplete && (
+            <p className="border-b px-3 py-2 text-muted-foreground">
+              Some commits are unavailable here. Open on GitHub to see the full
+              list.
+            </p>
+          )}
+          <TurnChangesStage
+            changes={result.value.changes}
+            path={undefined}
+            jumpId={undefined}
+            allowCurrentFile={false}
+          />
+        </>
+      )}
+    </InsetStage>
+  );
+}
+
+function pullRequestFailure(failure: FailureDescription): FailureDescription {
+  let sentence = failure.sentence;
+  switch (failure.code) {
+    case "unauthenticated":
+      sentence =
+        "Sign in with the GitHub CLI, or choose an available login in Source Control settings. Then try again.";
+      break;
+    case "not_found":
+    case "forbidden":
+      sentence =
+        "The pull request or commit may be unavailable to this account. Use a GitHub login with access to the repository.";
+      break;
+    case "unavailable":
+      sentence = /gitHub CLI|pull request changed/i.test(failure.details)
+        ? failure.details
+        : "Check your connection to GitHub and try again.";
+      break;
+  }
+  return { ...failure, sentence, action: "retry" };
 }
 
 function LocalImageStage({
@@ -1933,6 +2099,10 @@ export const ChatFileStage = memo(function ChatFileStage({
   readingPosition?: Ref<QuickLookReadingPosition> | undefined;
 }) {
   switch (tab.kind) {
+    case "pull-request":
+      return (
+        <PullRequestStage owner={{ kind: "chat", id: chatId }} tab={tab} />
+      );
     case "file":
       if (tab[pickedFileTab])
         return <PickedFileStage tab={tab} active={active} />;

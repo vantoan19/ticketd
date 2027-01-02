@@ -199,6 +199,7 @@ pub use pull_requests::{
     GithubPullRequestChecks, GithubPullRequestObservation, GithubPullRequestProblem,
     GithubPullRequestRead, GithubPullRequestReview, GithubPullRequestReviewDecision,
     GithubPullRequestRevision, GithubPullRequestState, GithubPullRequestWatch, LinkedPullRequest,
+    PullRequestChanges, PullRequestChangesRead, PullRequestChangesSource,
 };
 mod failure;
 pub use failure::FailureKind;

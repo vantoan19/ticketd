@@ -34,6 +34,7 @@ const icons = {
   attachment: File,
   sent: File,
   diff: FileDiff,
+  "pull-request": FileDiff,
   "turn-changes": FileDiff,
   image: Image,
   pictures: Image,
