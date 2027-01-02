@@ -35,14 +35,15 @@ export function useStepState(
   active: boolean,
 ): StepState | null {
   const visit = ticket.place?.visit?.id;
-  const shown = active && stepMaySpeak(ticket);
+  const speaks = stepMaySpeak(ticket);
   const states = useReadMany(
     stepStateRead,
-    shown ? [ticket.reference] : [],
-    shown,
+    speaks ? [ticket.reference] : [],
+    active && speaks,
   );
-  // Until its own read answers, what came with the ticket stands.
-  const state = shown
+  // Until its own read answers, what came with the ticket stands. A page that is
+  // being left is still seen: without its card it would jump.
+  const state = speaks
     ? (states.value(ticket.reference) ?? ticket.step_state)
     : undefined;
   return state && state.visit === visit && state.standing.kind !== "open"

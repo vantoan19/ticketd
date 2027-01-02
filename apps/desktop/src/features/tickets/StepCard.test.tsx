@@ -74,8 +74,14 @@ function answer(standing: StepState["standing"], more?: Partial<StepState>) {
   });
 }
 
-function Shown({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
-  const step = useStepState(ticket, true);
+function Shown({
+  ticket,
+  active = true,
+}: {
+  ticket: ReturnType<typeof ticketFor>;
+  active?: boolean;
+}) {
+  const step = useStepState(ticket, active);
   return step ? (
     <StepCard
       step={step}
@@ -89,7 +95,10 @@ function Shown({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
 }
 
 const requestChat = vi.fn();
-const show = (shown: ReturnType<typeof ticketFor> = ticket) =>
+const show = (
+  shown: ReturnType<typeof ticketFor> = ticket,
+  active = true,
+) =>
   render(
     <TestReads>
       <ChatClientContext value={createMockChatClient()}>
@@ -103,7 +112,7 @@ const show = (shown: ReturnType<typeof ticketFor> = ticket) =>
           }}
         >
           <SettingsNavigation value={() => {}}>
-            <Shown ticket={shown} />
+            <Shown ticket={shown} active={active} />
           </SettingsNavigation>
         </ChatRequestsContext>
       </ChatClientContext>
@@ -155,6 +164,28 @@ test("work on another computer is named with the ticket and the computer", async
       "The fix of T-52 is on Desk. Push its branch, or start Iris there.",
     ),
   ).toBeTruthy();
+});
+
+test("a page being left keeps its card and reads nothing more", async () => {
+  answer({ kind: "stopped", text: "Claude Code closed." });
+  show(
+    {
+      ...ticket,
+      step_state: {
+        reference: "T-KQ1",
+        visit: "visit-1",
+        agent: "iris",
+        run: "run-1",
+        chat_id: "chat-1",
+        standing: { kind: "stopped", text: "Claude Code closed." },
+        check: false,
+        own_work: [],
+      },
+    } as ReturnType<typeof ticketFor>,
+    false,
+  );
+  expect(await screen.findByText(/Claude Code closed\./)).toBeTruthy();
+  expect(calls("step_states")).toHaveLength(0);
 });
 
 test("an answer for an earlier visit of the step shows nothing", async () => {

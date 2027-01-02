@@ -843,10 +843,18 @@ impl Workspace {
             &place.step.id,
             place.step.who.as_ref(),
         )?;
-        let chat = step_chat(&self.connection, &ticket.id, &place.step.id)?.map(|(chat, _)| chat);
         let run = step_runs(&self.connection, "r.ticket_id = ?1", &ticket.id)?
             .into_iter()
             .find(|run| run.visit == visit.id);
+        let mut chat = step_chat(&self.connection, &ticket.id, &place.step.id)?;
+        // Work that was picked up has moved the ticket on; its Chat stays with the
+        // step it began at.
+        if chat.is_none()
+            && let Some(run) = &run
+        {
+            chat = step_chat(&self.connection, &ticket.id, &run.step)?;
+        }
+        let chat = chat.map(|(chat, _)| chat);
         let own_work = if is_check {
             check::authors(&self.connection, &ticket.id)?
         } else {
