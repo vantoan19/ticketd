@@ -85,7 +85,10 @@ impl Workspace {
     pub fn any_automation_on(&self) -> Result<bool, Error> {
         Ok(self
             .connection
-            .prepare_cached("SELECT EXISTS(SELECT 1 FROM automation_device_state)")?
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM automation_device_state)
+                     OR EXISTS(SELECT 1 FROM step_starts)",
+            )?
             .query_row([], |row| row.get(0))?)
     }
 
@@ -96,6 +99,9 @@ impl Workspace {
             .connection
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM automation_device_state)
+             OR EXISTS(SELECT 1 FROM step_starts)
+             OR EXISTS(SELECT 1 FROM workflow_steps
+                       WHERE json_extract(who, '$.starts') = 'by_itself')
              OR EXISTS(SELECT 1 FROM automation_runs WHERE status IN ('queued', 'running'))
              OR EXISTS(SELECT 1 FROM automation_runs WHERE step_id IS NOT NULL
                        AND status = 'needs_attention' AND attention_cleared = 0)",

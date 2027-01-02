@@ -291,7 +291,7 @@ impl Workspace {
     }
 
     // Recovery may need the lock after Git has already deleted the checkout.
-    pub(super) fn lock_managed_worktree_removal(
+    pub(crate) fn lock_managed_worktree_removal(
         &self,
         id: Uuid,
     ) -> Result<ManagedWorktreeRemovalClaim, Error> {
