@@ -66,7 +66,9 @@ fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
         CREATE TABLE step_born (
             ticket_id TEXT PRIMARY KEY REFERENCES tickets(id) ON DELETE CASCADE,
             depth INTEGER NOT NULL
-        );",
+        );
+        -- Checks, results and starts ask for one ticket's records, a Board for hundreds.
+        CREATE INDEX record_origins_by_ticket ON record_origins(ticket_id, created_at);",
     )?;
     let head = crate::events::head(transaction)?;
     transaction.execute(
