@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+use super::handover::{BeginHandover, HandoverTiming, HandoverTo};
 use super::*;
 
 // Retention takes the SQLite writer before ordering deletion with Connector dispatch.
@@ -102,6 +103,8 @@ fn marking_a_chat_seen_reports_only_the_writer_that_changed_it() {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::TurnEnded {
                     turn_id: "turn".into(),
@@ -286,7 +289,7 @@ fn a_chat_list_keeps_an_auto_link_while_the_shell_step_finishes() {
 #[test]
 fn a_chat_creation_receipt_with_only_start_picks_still_replays() {
     let directory = tempfile::tempdir().unwrap();
-    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
     let new_chat = NewChat {
         title: Some("First message".into()),
         harness: "codex".into(),
@@ -433,6 +436,8 @@ fn capturing_a_short_turn_skips_unrelated_tickets_and_feed_rows() {
                 turn_id: "turn".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -702,6 +707,34 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
 
     for c in [&chat, &retained] {
         workspace
+            .begin_chat_handover(&BeginHandover {
+                cancel_restart: None,
+                request_id: format!("handover-{}", c.id),
+                chat_id: c.id.clone(),
+                to: HandoverTo {
+                    harness: Some("codex".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
+            })
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_handover_briefs (handover_id, chat_id, edits) VALUES (?1, ?1, '{}')",
+                [&c.id],
+            )
+            .unwrap();
+        workspace
+            .connection
+            .execute(
+                "INSERT INTO chat_handover_files
+                     (id, handover_id, chat_id, position, name, media_type, bytes)
+                 VALUES (?1, ?1, ?1, 0, 'a.txt', 'text/plain', x'61')",
+                [&c.id],
+            )
+            .unwrap();
+        workspace
             .connection
             .execute(
                 "INSERT INTO chat_sub_agent_links (chat_id, sub_agent_id, ticket_id) VALUES (?1, 'sa-1', ?2)",
@@ -754,6 +787,9 @@ fn autonomous_linking_migration_and_retention_cleanup_cover_all_new_tables() {
         "chat_link_suppressions",
         "chat_sub_agent_link_suppressions",
         "chat_link_observations",
+        "chat_handovers",
+        "chat_handover_briefs",
+        "chat_handover_files",
     ] {
         let expired: i64 = workspace
             .connection

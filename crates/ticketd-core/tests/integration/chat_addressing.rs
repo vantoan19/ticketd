@@ -80,6 +80,8 @@ fn started(attempt: &str, turn: &str) -> Vec<ChatObservation> {
             turn_id: turn.into(),
             native_turn_id: None,
             origin: None,
+            harness: None,
+            native_session_id: None,
         },
         ChatObservation::SubmissionProcessing {
             attempt_id: attempt.into(),
@@ -159,7 +161,7 @@ fn receipts_name_section_versions_without_their_content() {
     let input = AddressedInput {
         retire_session: false,
         model: SessionModel::Chat,
-        participant: "a".into(),
+        participant: Some("a".into()),
         sections: vec![ContextSection {
             id: "agent:a:defaults".into(),
             version: "3".into(),

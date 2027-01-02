@@ -68,6 +68,7 @@ pub(crate) fn git_failure(message: impl Into<String>) -> ChatFailure {
         code: "failed",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 

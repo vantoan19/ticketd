@@ -226,3 +226,11 @@ test("while the Agent works, Working opens its Chat and the picker says it stays
     ),
   ).toBeTruthy();
 });
+
+test("after a handoff the ticket's Agent is not the one the Chat was started for", async () => {
+  working = [{ ...runs[0]!, agent_id: "reviewer", agent_name: "Reviewer" }];
+  show(<AgentStart ticket={ticket()} agent={assigned} rail />);
+  expect(
+    await screen.findByRole("button", { name: "Start Folio on T-KQ1" }),
+  ).toBeTruthy();
+});

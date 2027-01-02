@@ -34,6 +34,10 @@ import { resetNotificationPermission } from "@/lib/notification-permission";
 import { setPreference } from "@/lib/preferences";
 import { addQuote, clearQuotes, quoteDraft } from "@/features/chats/quotes";
 import { ChatsView } from "@/features/chats/ChatsView";
+import {
+  handoverSituation,
+  SITUATION_PARTIES,
+} from "@/features/chats/handover/situations";
 import * as transcript from "@/features/chats/Transcript";
 import { setTranscriptDetail } from "@/features/chats/transcript-detail";
 import { rememberHarness } from "@/features/chats/harness-selection";
@@ -2630,6 +2634,73 @@ test("a question takes an option by key inside the request, or a typed answer", 
   expect(items.filter((item) => item.kind === "user")).toEqual([]);
 });
 
+test.each(["pointer", "enter", "numbered choice"])(
+  "answers Builder during a pending handoff by %s and leaves follow-ups queued",
+  async (method) => {
+    const handover = handoverSituation("queued", {
+      to: {
+        ...SITUATION_PARTIES.security,
+        agent: SITUATION_PARTIES.reviewer.agent,
+      },
+    });
+    const client = await open(
+      one({ id: "c1", title: "Limiter", activity: "waiting", handover }, [
+        { ...question, title: "Builder asks" },
+      ]),
+    );
+    const answer = vi.spyOn(client, "answer");
+    const queue = vi.spyOn(client, "queue");
+    const send = vi.spyOn(client, "send");
+    const sendHandover = vi.spyOn(client, "sendHandover");
+    const user = userEvent.setup();
+    const waiting = await screen.findByRole("region", {
+      name: "Handoff to Reviewer",
+    });
+    const text = "Wait up to ten seconds";
+    if (method === "numbered choice") {
+      const choice = screen.getByRole("button", { name: /Fail open/ });
+      choice.focus();
+      await user.keyboard("2");
+    } else {
+      const box = composer("Answer, or pick above");
+      fireEvent.change(box, { target: { value: text } });
+      if (method === "pointer") await user.click(button("Send"));
+      else {
+        box.focus();
+        await user.keyboard("{Enter}");
+      }
+    }
+    expect(
+      await screen.findByText(
+        method === "numbered choice"
+          ? "Answered · Fail closed"
+          : `Answered · ${text}`,
+        {},
+        { timeout: 1500 },
+      ),
+    ).toBeTruthy();
+    expect(answer).toHaveBeenCalledExactlyOnceWith(
+      "c1",
+      question.id,
+      method === "numbered choice" ? { option_id: "closed" } : { text },
+    );
+    expect(waiting.isConnected).toBe(true);
+    expect(queue).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(sendHandover).not.toHaveBeenCalled();
+    expect((await client.openChat("c1")).chat.queue).toEqual([]);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Check the retry afterward" },
+    });
+    await user.click(button("Queue"));
+    expect(queue).toHaveBeenCalledTimes(1);
+    expect((await client.openChat("c1")).chat.queue[0]?.text).toBe(
+      "Check the retry afterward",
+    );
+  },
+);
+
 test("the message box leaves a question alone while another card shows", async () => {
   const client = await open(
     one({ id: "c1", title: "Limiter", activity: "waiting" }, [
@@ -4360,6 +4431,137 @@ test.each([
   },
 );
 
+test("a model of another Harness switches the next message to it, and one of the Chat's own takes that back", async () => {
+  await open(
+    one(
+      { id: "c1", title: "Retries", harness: { id: "codex", name: "Codex" } },
+      [youSaid],
+    ),
+  );
+  const pickModel = async (current: RegExp, harness: string, model: RegExp) => {
+    fireEvent.click(await screen.findByRole("button", { name: current }));
+    fireEvent.click(await screen.findByRole("tab", { name: harness }));
+    fireEvent.click((await screen.findAllByRole("radio", { name: model }))[0]!);
+  };
+
+  await pickModel(/^Codex/, "Claude Code", /^Sonnet 5/);
+  expect(
+    await screen.findByText(/^Switches to Claude Code with this message/),
+  ).toBeTruthy();
+
+  await pickModel(/^Claude Code, model Sonnet 5/, "Codex", /.+/);
+  await waitFor(() =>
+    expect(screen.queryByText(/^Switches to Claude Code/)).toBeNull(),
+  );
+});
+
+test("Switch Harness on the usage limit card labels and focuses the destination draft", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "codex", name: "Codex" },
+        activity: "failed",
+        problem: { kind: "usage_limit", past: true },
+      },
+      [youSaid],
+    ),
+  );
+  await screen.findByRole("button", { name: "Switch Harness" });
+  openMenu("Switch Harness");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+  );
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox")),
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Claude Code",
+  });
+  expect(box.placeholder).toBe("Message Claude Code");
+  expect(box.value).toBe("Continue from where you stopped.");
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.click(button("Stay with Codex"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message Codex" }),
+  );
+  expect(box.placeholder).toBe("Message Codex");
+});
+
+test("the interrupted Turn card offers a switch and prepares a continuation draft", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "codex", name: "Codex" },
+        activity: "interrupted",
+        problem: {
+          kind: "failed",
+          title: "Turn interrupted",
+          message: "Work already saved is kept.",
+          past: true,
+        },
+      },
+      [youSaid],
+    ),
+  );
+  const card = await screen.findByRole("alert");
+  expect(
+    card.querySelector('[data-slot="alert-description"]')?.textContent,
+  ).toBe("Work already saved is kept.");
+  await within(card).findByRole("button", { name: "Check again" });
+  await within(card).findByRole("button", { name: "Switch Harness" });
+  openMenu("Switch Harness");
+  fireEvent.click(
+    await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+  );
+  const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Claude Code",
+  });
+  await waitFor(() => expect(document.activeElement).toBe(box));
+  expect(box.value).toBe("Continue from where you stopped.");
+});
+
+test("Switch Harness from Chat actions labels the keyboard-selected destination until canceled", async () => {
+  await open(
+    one(
+      {
+        id: "c1",
+        title: "Retries",
+        harness: { id: "claude-code", name: "Claude Code" },
+      },
+      [youSaid],
+    ),
+  );
+  const user = userEvent.setup();
+  openMenu("Chat actions");
+  const switchHarness = await screen.findByRole("menuitem", {
+    name: "Switch Harness",
+  });
+  act(() => switchHarness.focus());
+  await user.keyboard("{ArrowRight}");
+  const codex = await screen.findByRole("menuitem", { name: /^Codex/ });
+  expect(document.activeElement).toBe(codex);
+  await user.keyboard("{Enter}");
+
+  await waitFor(() =>
+    expect(document.activeElement).toBe(screen.getByRole("textbox")),
+  );
+  const box = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: "Message Codex",
+  });
+  expect(box.placeholder).toBe("Message Codex");
+
+  await user.click(button("Stay with Claude Code"));
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: "Message Claude Code" }),
+  );
+  expect(box.placeholder).toBe("Message Claude Code");
+});
+
 test("usage limit waiting card lets you opt in to continue once, hides Continue when missing or past, and collapses to Cancel line", async () => {
   const fixedNow = new Date(2026, 11, 25, 18, 0).getTime();
   const sameDay = new Date(2026, 11, 25, 19, 31).getTime() / 1000;
@@ -4409,13 +4611,15 @@ test("usage limit waiting card lets you opt in to continue once, hides Continue 
       card.querySelector('[data-slot="alert-description"]')?.textContent,
     ).not.toContain("Resets ");
     expect(card.textContent?.split(`Resets at ${sameClock}`)).toHaveLength(2);
+    await within(card).findByRole("button", { name: "Switch Harness" });
     const buttons = within(card).getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
+      "Switch Harness",
       "Check again",
       `Continue at ${sameClock}`,
     ]);
 
-    fireEvent.click(buttons[1]!);
+    fireEvent.click(buttons[2]!);
     await waitFor(() =>
       expect(schedule).toHaveBeenCalledWith(
         "c-limit",
@@ -7939,8 +8143,8 @@ test("a Chat's picker changes model on its own harness; a refusal is one dock li
   expect(
     await screen.findByText("Applies from your next message."),
   ).toBeTruthy();
-  // A Chat keeps its harness: no rail shows and search is scoped to this Chat's models.
-  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  // The rail leads to another Harness; search stays with this Chat's models.
+  expect(await screen.findByRole("tablist", { name: "Harness" })).toBeTruthy();
   expect(screen.getByPlaceholderText("Search models…")).toBeTruthy();
   fireEvent.click(await screen.findByRole("radio", { name: /^Sonnet 5/ }));
   fireEvent.keyDown(document.activeElement ?? document.body, {
@@ -10119,8 +10323,20 @@ test("ChatsView reads single-scope lists through listChats without calling listA
 });
 
 const agentChats = (chat_ids: string[], harness = "codex") => [
-  { agent_id: "a-review", name: "Reviewer", harness, chat_ids },
-  { agent_id: "a-pay", name: "Payments", harness, chat_ids: ["c-working"] },
+  {
+    agent_id: "a-review",
+    name: "Reviewer",
+    harness,
+    chat_ids,
+    responsible_for: [],
+  },
+  {
+    agent_id: "a-pay",
+    name: "Payments",
+    harness,
+    chat_ids: ["c-working"],
+    responsible_for: [],
+  },
 ];
 const requestChats = () =>
   [

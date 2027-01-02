@@ -48,6 +48,7 @@ pub async fn codex_installation(
         code: "failed",
         message: error.to_string(),
         prepared_worktree: None,
+        restart_at: None,
     })?;
     let installations = bridge.chats().codex_installation_info().await;
     Ok(resolve_codex_installation(

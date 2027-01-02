@@ -126,6 +126,41 @@ function sendWords(text: string) {
   fireEvent.keyDown(box, { key: "Enter" });
 }
 
+test("the Chat list says who is responsible after a handoff", async () => {
+  await open({
+    chat: chatState({
+      id: "c1",
+      title: "Checkout",
+      agent_name: "Reviewer",
+      harness: { id: "claude-code", name: "Claude Code" },
+    }),
+  });
+
+  expect(
+    screen.getByRole("button", { name: /^Checkout\s*, Reviewer,/ }),
+  ).toBeTruthy();
+});
+
+test.each([true, false])(
+  "the model picker shows the Chat-only scope only for an override (%s)",
+  async (override) => {
+    await open({
+      chat: chatState({
+        id: "c1",
+        title: "Checkout",
+        agent_name: "Builder",
+        for_this_chat_only: override,
+        harness: { id: "claude-code", name: "Claude Code" },
+      }),
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(
+      Boolean(screen.queryByText("Builder · Claude Code for this Chat only")),
+    ).toBe(override);
+  },
+);
+
 test("sends to the Agent chosen in the composer", async () => {
   const { send } = await open({
     chat: chatState({ id: "c1", title: "Checkout" }),
@@ -228,6 +263,88 @@ test("offers to resume only the advice of the answer that was cut off", async ()
     await screen.findAllByRole("button", { name: "Resume with reply" }),
   ).toHaveLength(1);
 });
+
+test.each([
+  ["answered", "Yes.", "Resume with reply"],
+  ["interrupted", null, "Resume"],
+])(
+  "offers a Harness switch while Discussion advice is %s",
+  async (state, answer, resume) => {
+    reads.set("chat_source", {
+      discussion_id: "discussion-1",
+      source: { kind: "ticket", id: "ticket-1" },
+      ticket_reference: "T-1",
+    });
+    reads.set("chat_advice", [
+      {
+        id: "advice-1",
+        lead_chat_id: "c1",
+        lead_message_id: "u1",
+        discussion_request_id: null,
+        lead_agent_id: reviewer.id,
+        adviser_id: "agent-payments",
+        adviser_name: "Payments",
+        question: "Is it idempotent?",
+        chat_id: "advice-chat",
+        attempt: 1,
+        state,
+        answer,
+        stop_unconfirmed: false,
+        with_next_message: false,
+      },
+    ]);
+    const { send } = await open(
+      {
+        chat: chatState({
+          id: "c1",
+          title: "Checkout",
+          activity: "interrupted",
+          problem: { kind: "failed", title: "Turn interrupted", past: true },
+        }),
+        items: [
+          {
+            id: "u1",
+            at,
+            kind: "user",
+            text: "Is it safe?",
+            delivery: "delivered",
+          },
+        ],
+      },
+      [input("u1")],
+      { answering: reviewer },
+    );
+    await screen.findByRole("button", { name: "Comment only" });
+    expect(screen.queryByRole("textbox", { name: /^Message / })).toBeNull();
+    await screen.findByRole("button", { name: resume });
+
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "Switch Harness" }),
+      {
+        key: "Enter",
+      },
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: /^Claude Code/ }),
+    );
+    const box = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message Claude Code",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(box));
+    expect(box.value).toBe("Continue from where you stopped.");
+
+    fireEvent.click(screen.getByRole("button", { name: "Stay with Codex" }));
+    const comment = await screen.findByRole("button", { name: "Comment only" });
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        comment.closest("[data-agent-paused]"),
+      ),
+    );
+    expect(screen.queryByRole("textbox", { name: /^Message / })).toBeNull();
+    expect(screen.getByRole("button", { name: resume })).toBeTruthy();
+    expect(send).not.toHaveBeenCalled();
+  },
+);
 
 test("editing a queued message keeps who it was for", async () => {
   await open(
@@ -494,4 +611,38 @@ test("lists under a message what it supplied to the Agent", async () => {
   await open(exchange, [input("u1")]);
   const summary = await screen.findByText("Message references");
   expect(summary.closest("details")?.textContent).toContain(memory.body);
+});
+
+test("a handed-off message says what it carried once", async () => {
+  reads.set("chat_message_references", [
+    {
+      message_id: "u1",
+      agent_id: reviewer.id,
+      items: [{ section_id: memory.id, kind: "memory", memory: memory.body }],
+    },
+  ]);
+  const side = (id: string, name: string) => ({
+    agent: { id, name },
+    harness: { id: "codex", name: "Codex" },
+  });
+  await open(
+    {
+      ...exchange,
+      items: [
+        {
+          id: "h1",
+          at,
+          kind: "handover",
+          handover_id: "h1",
+          from: side("agent-builder", "Builder"),
+          to: side(reviewer.id, "Reviewer"),
+          parts: 2,
+        },
+        ...(exchange.items ?? []),
+      ],
+    },
+    [input("u1")],
+  );
+  expect(await screen.findByText("2 things sent with this")).toBeTruthy();
+  expect(screen.queryByText("Message references")).toBeNull();
 });

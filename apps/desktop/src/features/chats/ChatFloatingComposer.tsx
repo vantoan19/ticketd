@@ -23,6 +23,7 @@ import {
   type LinkRef,
 } from "@/features/chats/client";
 import type { ChatAttachmentInput } from "@/features/chats/composer-attachments";
+import type { useChatHandover } from "@/features/chats/handover/use-chat-handover";
 import { shownOf, useCodexCommands } from "@/features/chats/composer-settings";
 import { codexSkillSearch } from "@/features/chats/composer-skills";
 import { draftOf, type SaveResult } from "@/features/chats/drafts";
@@ -73,6 +74,20 @@ export type InspectorComposerBridge = {
   denied: boolean;
   stopping: boolean;
   accountNotice: ReactNode;
+  /** Set while the next message hands the Chat over, or one waits to. */
+  handoff?:
+    | Pick<
+        ReturnType<typeof useChatHandover>,
+        | "addressed"
+        | "controls"
+        | "destinationName"
+        | "line"
+        | "onSetting"
+        | "placeholder"
+        | "shownChat"
+        | "waitingStatus"
+      >
+    | undefined;
 };
 
 export type InspectorComposerBridgeStore = {
@@ -219,6 +234,8 @@ export function FloatingComposerPill({
   const questionPending = bridge?.questionPending ?? false;
   const denied = bridge?.denied ?? false;
   const stopping = bridge?.stopping ?? chat.stopping;
+  const handoff = bridge?.handoff;
+  const handoffForInput = answeringQuestion ? undefined : handoff;
   const recalledMessage = lastUserMessageText(items);
   const showStop =
     Boolean(bridge?.onStop) ||
@@ -266,22 +283,40 @@ export function FloatingComposerPill({
         retryRef={retryRef}
         key={`${chat.id}:floating`}
         inputRef={inputRef}
-        placeholder={composerPlaceholder(chat, answering, denied, hasImages)}
+        placeholder={
+          handoffForInput?.placeholder ??
+          composerPlaceholder(chat, answering, denied, hasImages)
+        }
         draft={draft}
-        {...(quotes.length > 0 && {
-          above: <ComposerQuotes quotes={quotes} onRemove={removeQuote} />,
+        {...((quotes.length > 0 || handoff?.line || handoff?.waitingStatus) && {
+          above: (
+            <>
+              {quotes.length > 0 && (
+                <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+              )}
+              {handoff?.line}
+              {handoff?.waitingStatus && (
+                <p className="chat-fine py-1" role="status">
+                  {handoff.waitingStatus}
+                </p>
+              )}
+            </>
+          ),
         })}
+        addressed={handoffForInput?.addressed}
         {...(answeringQuestion !== undefined && { answeringQuestion })}
         mentions={{ ...fallbackMentions, ...bridge?.agents }}
         context={bridge?.context}
         controls={(text, currentAttachments) => {
-          const next = composerControls(
-            chat,
-            text,
-            answering,
-            currentAttachments,
-            hasImages,
-          );
+          const next =
+            handoffForInput?.controls(text, currentAttachments) ??
+            composerControls(
+              chat,
+              text,
+              answering,
+              currentAttachments,
+              hasImages,
+            );
           if (bridge?.accountNotice)
             return { ...next, enabled: false, queues: false, steers: false };
           return answering && questionPending
@@ -320,7 +355,8 @@ export function FloatingComposerPill({
         }
         onSteerHead={() => {
           const head = steerableQueued(chat);
-          if (bridge?.accountNotice || !head || !turnRuns(chat)) return;
+          if (bridge?.accountNotice || handoff || !head || !turnRuns(chat))
+            return;
           void runWithFailure("send the queued message", () =>
             client.sendQueuedNow(chat.id, head.id),
           ).catch(() => {});
@@ -336,11 +372,17 @@ export function FloatingComposerPill({
         stopping={stopping}
         leading={
           <ComposerControls
-            chat={chat}
+            agentName={handoffForInput?.destinationName}
+            chat={handoffForInput?.shownChat ?? chat}
             inputRef={inputRef}
             openers={openers}
             shortcutActive={shortcutActive}
-            onChange={handleChangeSetting}
+            onChange={
+              handoffForInput?.shownChat
+                ? (setting, value) =>
+                    handoffForInput.onSetting({ [setting]: value })
+                : handleChangeSetting
+            }
           />
         }
         {...(chat.context && {

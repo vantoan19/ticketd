@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use ticketd_core::{
     AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter, EvidenceInput,
     EvidenceKind, Reason, RunAction, Standing, StartStep, StartedBy, Status, StepOutcome,
-    StepStarted, TicketPatch, TicketTagColor, Workspace,
+    StepStarted, Template, TemplateChoice, TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -236,6 +236,42 @@ fn an_agent_that_reads_is_sent_the_step_in_a_chat_of_its_own() {
         f.standing(),
         Standing::Working { driven: false, .. }
     ));
+}
+
+#[test]
+fn a_projects_own_words_for_a_type_reach_the_agent_at_a_step() {
+    let mut f = Fixture::in_project("read", true);
+    let project = f.workspace.show_ticket(&f.ticket).unwrap().project_id;
+    let template = Template::read(
+        br#"{"ticketd":"template","format":1,"name":"Reports","version":1,"author":"A",
+            "types":[{"name":"Report"}],
+            "instructions":[{"name":"Report notes","read_for":"Report","body":"Show the evidence."}]}"#,
+    )
+    .unwrap();
+    let choice = TemplateChoice {
+        project,
+        ..Default::default()
+    };
+    let preview = f.workspace.preview_template(&template, &choice).unwrap();
+    f.workspace
+        .use_template("template", &template, &choice, &preview.basis)
+        .unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                ticket_type: Some(Some("Report".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let (_, start) = f.running();
+
+    let message = Fixture::message(&start);
+    let step = message.find("Try the fix on a slow network.").unwrap();
+    let kind = message.find("Show the evidence.").unwrap();
+    assert!(step < kind, "{message}");
 }
 
 #[test]

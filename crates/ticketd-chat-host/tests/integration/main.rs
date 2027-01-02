@@ -10,7 +10,11 @@ mod antigravity;
 mod chat_guests;
 mod context;
 mod fake_adapter;
+mod handover;
+mod live;
+mod live_handover;
 mod live_steer;
+mod program_marks;
 mod settle;
 mod supervisor;
 #[path = "../support/mod.rs"]
