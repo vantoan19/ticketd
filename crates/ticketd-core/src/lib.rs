@@ -512,6 +512,8 @@ pub enum Error {
     /// An invalid ticket type, or a refused change to its setup.
     #[error("{0}")]
     TicketType(String),
+    #[error("{0}")]
+    Template(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -2298,6 +2300,12 @@ use migration_guard::MigrationGuard;
 pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
+mod templates;
+pub use templates::{
+    MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
+    TemplatePart, TemplatePreview, TemplateUndone, TemplateWriter, UsedTemplate,
+};
+
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,

@@ -240,6 +240,7 @@ impl Error {
             Self::TagBecameGroupChoice => "tag_became_group_choice",
             Self::TicketChanged(_) => "ticket_changed",
             Self::TicketType(_) => "ticket_type",
+            Self::Template(_) => "template",
             Self::TicketTagGroupNameTaken(_) => "ticket_tag_group_name_taken",
             Self::TicketTagGroupNotFound => "ticket_tag_group_not_found",
             Self::TicketTagGroupOrderChanged => "ticket_tag_group_order_changed",
@@ -270,6 +271,7 @@ impl Error {
     pub fn bridge_code(&self) -> &'static str {
         match self {
             Self::TicketType(_) => "ticket_type",
+            Self::Template(_) => "template",
             Self::TicketField(_) => "invalid_ticket_field",
             Self::BatchOperation { .. } => "batch_operation",
             Self::DependencyReviewChanged
@@ -472,6 +474,7 @@ impl Error {
             | Self::TicketTagGroupNameTaken(_)
             | Self::TicketTagNameTaken(_)
             | Self::TicketType(_)
+            | Self::Template(_)
             | Self::InvalidTicketTagMoveChoices
             | Self::InvalidTicketTagMove
             | Self::InvalidToday(_)

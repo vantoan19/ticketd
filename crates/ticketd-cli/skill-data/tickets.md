@@ -177,6 +177,23 @@ pick the closest suitable status. For a ticket following a named Workflow the
 JSON includes `place.workflow` and `place.step`. A command setting In review
 still works in a Workflow without a status of that kind.
 
+## Templates
+
+Anyone can run `ticketd template preview FILE`. It shows what is new, what is
+already there, conflicts, and available defaults. A person can then run
+`ticketd template apply FILE --basis BASIS` with the basis from that preview.
+If the Workspace changed, review the returned preview first. Both commands
+take the same options:
+
+- `--project PROJECT_ID` to review changes for one Project.
+- `--without PART` to leave out a section, such as `fields` or `workflows`.
+- `--rename-field OLD=NEW` to give a conflicting field another name.
+- `--take TYPE` to let an existing type follow its included Workflow.
+
+Use `ticketd template undo ID` with the ID from apply while the added parts
+are unchanged and unused. Agent and Chat commands can preview and leave the
+results for a person to review.
+
 ## Workspace and Project statuses
 
 The Workspace owns the named statuses of tickets without a Project and Projects

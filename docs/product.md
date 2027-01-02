@@ -37,6 +37,16 @@ ticketd is a local ticket workspace: a desktop application for people and a fast
 - **Trash is recoverable:** Tickets and Documents are trashed rather than permanently deleted. Trashed tickets cannot be edited until restored (except visible tickets detaching links, following, or reminders), keep their relationships intact, and do not change whether prerequisites are satisfied.
 - **Scoped tag groups:** Tags share one Workspace vocabulary (name, color, icon, description). A tag group enforces zero-or-one selection only within its scoped collections (Tickets, Documents, Files); outside that scope each tag stays independently assignable.
 
+### Templates
+
+A template is a versioned file describing setup. A person reviews what will be
+added, reused or omitted, then adds the reviewed setup in one write. Agents can
+preview templates. Undo is available until an added part is used or changed.
+
+A Project can acquire its own Workflow from a template. A new ticket type
+follows that Workflow there and Everyday elsewhere. The file stays independent
+of the resulting setup.
+
 ### Reviewing work in the Inbox
 
 Every ticket an agent, Automation, or command moves to **In review** appears in the Inbox, whether you follow it or not. Existing reviews appear as read when you upgrade. Reviews in the same Plan count as one entry. Open the Plan row to review its tickets one by one or move the whole group to Done. Each ticket uses its Project’s default Done status. If a ticket cannot move, its row stays and explains why.
