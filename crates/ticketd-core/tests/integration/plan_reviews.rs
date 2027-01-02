@@ -314,7 +314,7 @@ fn a_report_needs_every_ticket_closed_and_a_person_accepts_it() {
         )
         .unwrap();
     let opened = desk.workspace.plan_review(&desk.plan).unwrap();
-    assert_eq!(opened.changed.expect("changed").opened, [first.clone()]);
+    assert_eq!(opened.changed.expect("changed").opened, std::slice::from_ref(&first));
     assert!(opened.report.is_some_and(|report| !report.current));
 }
 
