@@ -308,7 +308,9 @@ export function TodayAttention({
                     {row.question.title}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {row.question.question ?? "Waits for your answer"}
+                    {row.question.asked_by && row.question.question
+                      ? `${row.question.asked_by}: ${row.question.question}`
+                      : (row.question.question ?? "Waits for your answer")}
                   </p>
                 </div>
                 <Button

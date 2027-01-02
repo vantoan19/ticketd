@@ -90,6 +90,11 @@ export function TicketNeedsInfo({
   const author = questionAuthor
     ? (updateAuthor(questionAuthor) ?? "You")
     : null;
+  // An Agent that asked goes on with the answer at the step it returns to.
+  const asker =
+    author && author !== "You" && !ticket.place?.returns_instead
+      ? author
+      : null;
   const ready = Boolean(decision && recoveryReady && !blocked && !opening);
   const updatedReturn = !!draft?.choiceKey && draft.choiceKey !== choiceKey;
 
@@ -213,7 +218,7 @@ export function TicketNeedsInfo({
             >
               <Textarea
                 aria-label="Your answer"
-                placeholder="Write your answer…"
+                placeholder="Your answer"
                 rows={2}
                 value={words}
                 disabled={!ready}
@@ -235,6 +240,7 @@ export function TicketNeedsInfo({
                     {ticket.place?.returns_instead
                       ? `Goes to ${target.name} instead`
                       : `Goes back to ${target.name}`}
+                    {asker && `, where ${asker} goes on`}
                   </span>
                 }
                 trailing={

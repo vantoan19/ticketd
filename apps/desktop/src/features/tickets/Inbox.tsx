@@ -118,6 +118,7 @@ import { useInboxAttention } from "./use-inbox-attention";
 import { useChatClient, type ChatSummary } from "@/features/chats/client";
 import { useChatRequests } from "@/features/chats/chat-contexts";
 import { HarnessMark } from "@/features/chats/HarnessMark";
+import { WaitingQuestionRow } from "./WaitingQuestionRow";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { client, type Ticket } from "@/lib/api/client";
 import { statusWord } from "@/lib/statuses";
@@ -2216,32 +2217,18 @@ function InboxContent({
             >
               {group === "Needs you" &&
                 projection.needsInfo?.map((question) => (
-                  <li
-                    className="inbox-entry flex items-center gap-3 px-3 py-2"
+                  <WaitingQuestionRow
                     key={question.visit}
-                  >
-                    <StatusDot tone="attention" size={6} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {question.title}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {question.question ?? "Waits for your answer"}
-                      </p>
-                    </div>
-                    <Button
-                      size="compact"
-                      variant="outline"
-                      aria-label={`Answer ${question.reference}`}
-                      onClick={() => {
-                        selectionVersion.current += 1;
-                        triage?.choose(null);
-                        select(question.reference);
-                      }}
-                    >
-                      Answer
-                    </Button>
-                  </li>
+                    question={question}
+                    current={
+                      !triage?.selection && selected === question.reference
+                    }
+                    onAnswer={() => {
+                      selectionVersion.current += 1;
+                      triage?.choose(null);
+                      select(question.reference);
+                    }}
+                  />
                 ))}
               {ordered.map((e) => {
                 if ("chat" in e) return renderWaitingChat(e.chat);

@@ -1351,8 +1351,16 @@ pub(crate) fn undo_decide_step(
 }
 
 impl WorkflowDecision {
+    /// Whether the person answered a question at Needs info.
+    pub(crate) fn answers(&self) -> bool {
+        self.previous_step.as_deref() == Some(crate::statuses::NEEDS_INFO_STATUS_ID)
+    }
+
+    /// Whether the person's words go to the Chat of whoever handed the ticket over.
     pub fn hands_off_review(&self) -> bool {
-        self.review_back && self.activity.is_some() && self.previous_status_number.is_some()
+        (self.review_back || self.answers())
+            && self.activity.is_some()
+            && self.previous_status_number.is_some()
     }
 }
 
