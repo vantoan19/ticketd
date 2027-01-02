@@ -114,6 +114,7 @@ export function usePictureComments(
     onClick: () => {
       if (picking || selected) cancel();
       else {
+        dismissAdded.current?.();
         setActive(null);
         setPicking(true);
       }
