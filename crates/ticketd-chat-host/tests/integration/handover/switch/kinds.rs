@@ -352,6 +352,7 @@ fn planning(claim: String) -> Unattended {
             allowed_commands: Vec::new(),
         },
         turn_limit: 12,
+        for_step: false,
     }
 }
 

@@ -75,6 +75,81 @@ fn patch(choice: Option<&str>) -> TicketPatch {
 }
 
 #[test]
+fn a_new_ticket_starts_where_the_projects_copy_of_its_workflow_starts() {
+    use ticketd_core::{ProjectWorkflowEdit, StepEntries};
+
+    let (dir, mut workspace) = work();
+    let project = workspace
+        .create_project("Studio", dir.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let change = |workspace: &mut Workspace, request: &str, changes: Vec<SetupChange>| {
+        applied(
+            workspace
+                .change_setup(
+                    request,
+                    &SetupRequest {
+                        changes,
+                        basis: None,
+                        moves: Default::default(),
+                    },
+                )
+                .unwrap(),
+        )
+    };
+    let made = change(
+        &mut workspace,
+        "workflow",
+        vec![SetupChange::SaveWorkflow {
+            id: None,
+            // A copy of Everyday, so that it has a start and a Done step.
+            from: Some("00000000-0000-4000-8000-000000000001".into()),
+            name: Some("Fixing".into()),
+            about: None,
+        }],
+    );
+    let shared = made
+        .setup
+        .workflows
+        .iter()
+        .find(|workflow| workflow.name == "Fixing")
+        .unwrap()
+        .id
+        .clone();
+    change(&mut workspace, "type", named("Bug").changes);
+    change(
+        &mut workspace,
+        "follow",
+        vec![SetupChange::Follow {
+            ticket_type: "Bug".into(),
+            workflow: Some(shared.clone()),
+        }],
+    );
+    change(
+        &mut workspace,
+        "copy",
+        vec![SetupChange::CopyProjectWorkflow {
+            project: project.clone(),
+            workflow: shared,
+            edits: vec![ProjectWorkflowEdit::SaveStep {
+                id: None,
+                entries: StepEntries {
+                    name: Some("Sorting".into()),
+                    kind: Some(Status::Todo),
+                    start: Some(true),
+                    ..Default::default()
+                },
+            }],
+        }],
+    );
+
+    let ticket = workspace
+        .create_ticket_with_patch("Crash", Some(&project), None, patch(Some("Bug")))
+        .unwrap();
+    assert_eq!(ticket.place.unwrap().step.name, "Sorting");
+}
+
+#[test]
 fn starting_descriptions_refuse_new_file_destinations() {
     let (_dir, mut workspace) = work();
     let created = applied(workspace.change_setup("create-bug", &named("Bug")).unwrap());

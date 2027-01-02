@@ -3325,6 +3325,7 @@ async fn a_planning_turn_reaches_its_agent_with_no_run_behind_it() {
                         use_web: false,
                     },
                     turn_limit: 12,
+                    for_step: false,
                 };
                 host.run_unattended(
                     &chat,

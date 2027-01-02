@@ -42,6 +42,7 @@ import { fieldOffered, withWorkspaceFields } from "./fields";
 import { useWorkspaceFieldColumns } from "./workspace-fields";
 import { ticketTypeChoices } from "./ticket-type-choices";
 import "./create-ticket.css";
+import { EVERYDAY_WORKFLOW_ID } from "@/lib/api/workflow-contract";
 
 type Draft = {
   title: string;
@@ -119,6 +120,14 @@ function draftOfType(draft: Draft, type: TicketType | undefined): Draft {
   };
 }
 
+/** What a new ticket may also be given, beside its title and where it goes. */
+export type NewTicketProperties = {
+  blockers?: string[] | undefined;
+  projectStatus?: string | undefined;
+  ticketType?: string | undefined;
+  fields?: Record<string, FieldInput> | undefined;
+};
+
 type CreateTicketDialogProps = {
   open: boolean;
   /** The status a status group's Add action starts the ticket with. */
@@ -145,10 +154,7 @@ type CreateTicketDialogProps = {
     keepOpen: boolean,
     requestId?: string,
     followCreated?: boolean,
-    blockers?: string[],
-    projectStatus?: string,
-    ticketType?: string,
-    fields?: Record<string, FieldInput>,
+    properties?: NewTicketProperties,
   ) => Promise<string>;
 };
 
@@ -413,24 +419,33 @@ function RecoveredCreateTicketDialog({
         Object.hasOwn(fieldValues, field.id),
       ),
   );
+  // Which Workflow a ticket of the chosen type follows in a Project is core's
+  // answer: a Project's own copy or choice wins over the type's Workflow.
+  function followedBy(projectId: string) {
+    return workflowRead.value?.follows?.find(
+      (follow) =>
+        follow.project_id === (projectId || null) &&
+        follow.ticket_type_id === (chosenType?.id ?? null),
+    )?.workflow_id;
+  }
   function workflowFor(projectId: string) {
-    const project = projects.find(({ id }) => id === projectId);
-    if (
-      project?.status_source === "private" ||
-      project?.status_source === "built_in" ||
-      (project?.status_source === undefined && project?.statuses?.length)
-    )
-      return undefined;
-    return chosenType?.workflow_id
-      ? workflowRead.value?.workflows.find(
-          ({ id }) => id === chosenType.workflow_id,
-        )
-      : undefined;
+    const followed = followedBy(projectId);
+    // Everyday is the Workspace's statuses. Statuses a Project keeps are no
+    // named Workflow, so neither is looked up.
+    return followed === EVERYDAY_WORKFLOW_ID
+      ? undefined
+      : workflowRead.value?.workflows.find(({ id }) => id === followed);
   }
   function statusesFor(projectId: string) {
     return (
       workflowFor(projectId)?.steps ??
-      statusColumnsFor(projectId || null, projects, workspaceStatuses ?? [])
+      statusColumnsFor(
+        followedBy(projectId) === EVERYDAY_WORKFLOW_ID
+          ? null
+          : projectId || null,
+        projects,
+        workspaceStatuses ?? [],
+      )
     );
   }
   const workflow = workflowFor(draft.project);
@@ -495,6 +510,7 @@ function RecoveredCreateTicketDialog({
           !workflow &&
           !workspaceStatuses &&
           (!currentDraft.project ||
+            followedBy(currentDraft.project) === EVERYDAY_WORKFLOW_ID ||
             projects.some(
               (project) =>
                 project.id === currentDraft.project &&
@@ -530,29 +546,6 @@ function RecoveredCreateTicketDialog({
         );
         await recovery.flush();
         creationAttempted = true;
-        const extra: [
-          blockers?: string[],
-          projectStatus?: string | undefined,
-          ticketType?: string | undefined,
-          fields?: Record<string, FieldInput>,
-        ] = submission.submittedFields
-          ? [
-              submission.blockers ?? [],
-              submission.projectStatus,
-              submission.ticketType,
-              submission.submittedFields,
-            ]
-          : submission.ticketType
-            ? [
-                submission.blockers ?? [],
-                submission.projectStatus,
-                submission.ticketType,
-              ]
-            : submission.projectStatus
-              ? [submission.blockers ?? [], submission.projectStatus]
-              : submission.blockers?.length
-                ? [submission.blockers]
-                : [];
         const reference = await create(
           submission.title,
           submission.body,
@@ -563,7 +556,14 @@ function RecoveredCreateTicketDialog({
           createMore,
           submission.requestId,
           submission.followCreated,
-          ...extra,
+          {
+            blockers: submission.blockers?.length
+              ? submission.blockers
+              : undefined,
+            projectStatus: submission.projectStatus,
+            ticketType: submission.ticketType,
+            fields: submission.submittedFields,
+          },
         );
         // Before the draft goes: a retry creates nothing new and links again.
         for (const note of submission.notes ?? []) {
