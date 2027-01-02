@@ -38,6 +38,8 @@ export function TemplatesPage({
         projects={projects}
         meta={meta}
         onBack={() => setOpen(null)}
+        others={templates}
+        onOpen={setOpen}
       />
     );
 
@@ -58,7 +60,7 @@ export function TemplatesPage({
         <div className="tpl-tools">
           <div className="tpl-search">
             <SearchInput
-              fill
+              variant="filled"
               aria-label="Search templates"
               placeholder="Search templates…"
               value={search}
@@ -67,6 +69,7 @@ export function TemplatesPage({
           </div>
           <div className="tpl-types">
             <SegmentedControl
+              variant="section"
               aria-label="Show templates for"
               value={category}
               onValueChange={setCategory}
