@@ -320,6 +320,7 @@ body[data-building] aside.settings-nav {
   line-height: var(--text-ui-line);
 }
 .tpl-builder .tpl-crumbs .ui-button {
+  color: var(--muted-foreground);
   height: auto;
   min-height: 0;
   padding: 0;
@@ -629,6 +630,9 @@ body[data-building] aside.settings-nav {
 }
 .tpl-builder .wf-graph[data-drawn] .wf-graph-outcome[data-centered] {
   max-inline-size: 158px;
+}
+.tpl-builder > .ui-pane-header [aria-label="Back to Templates"] {
+  color: var(--muted-foreground);
 }
 .tpl-builder > .ui-pane-header {
   padding-inline: 16px 12px;

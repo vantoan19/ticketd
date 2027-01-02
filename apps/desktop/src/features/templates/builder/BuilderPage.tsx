@@ -193,8 +193,8 @@ export function BuilderPage({
         }
         leading={
           <>
-            <IconButton label="Back to Templates" size="sm" onClick={onBack}>
-              <DesktopIcon name="ChevronLeft" size={14} />
+            <IconButton label="Back to Templates" onClick={onBack}>
+              <DesktopIcon name="ChevronLeft" size={16} />
             </IconButton>
             <span className="tpl-crumbs">
               <span>Workspace</span>
