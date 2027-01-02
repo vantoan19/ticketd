@@ -2039,6 +2039,9 @@ impl Workspace {
                     if trashed { "trashed" } else { "active" },
                     agent,
                 )?;
+                if trashed {
+                    crate::workflow_runs::ticket_trashed(scope, &id)?;
+                }
             }
             read_ticket(scope, reference)
         })

@@ -197,6 +197,9 @@ impl Workspace {
                 &worktree.path,
             )?));
         }
+        if existing.is_some() {
+            self.save_taken_over_work(&ticket.id)?;
+        }
         let linked = self.linked_commits(ticket)?;
         // Reading needs no folder of its own while there is no work to look at.
         if access == StepAccess::Read && existing.is_none() && linked.is_empty() {

@@ -11615,6 +11615,61 @@ async fn an_ordinary_chat_sends_without_reading_any_agent() {
     assert_eq!(f.wait_for_submissions(1).await[0].text, "hello");
 }
 
+/// A step's Chat the person wrote in keeps their session open. The run that comes back
+/// to it starts its own, and one that finds them busy says so.
+#[tokio::test(start_paused = true)]
+async fn a_numbered_prompt_takes_over_the_idle_session_the_person_left() {
+    for busy in [false, true] {
+        let f = Fixture::new(FakeAdapter::codex());
+        let (run_chat, unattended) = f.automation_chat();
+        f.send("What did you change?").await;
+        f.emit(EventKind::TurnStarted {
+            turn: turn_1(),
+            origin: None,
+        })
+        .await;
+        if !busy {
+            f.emit(turn_ended(turn_1(), TurnOutcome::Completed)).await;
+        }
+        let db = rusqlite::Connection::open(&f.path).unwrap();
+        db.execute(
+            "UPDATE chats SET automation_run_id = NULL WHERE id = ?1",
+            [&run_chat],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE chats SET automation_run_id = ?2 WHERE id = ?1",
+            [&f.chat.id, &unattended.run_id],
+        )
+        .unwrap();
+
+        let run = tokio::spawn({
+            let host = f.host.clone();
+            let chat_id = f.chat.id.clone();
+            async move {
+                host.run_unattended_prompt(
+                    &chat_id,
+                    1,
+                    "Do the work",
+                    unattended,
+                    Duration::from_secs(60),
+                    None,
+                )
+                .await
+            }
+        });
+        settle(&f.host).await;
+
+        if busy {
+            let refused = run.await.unwrap();
+            assert!(matches!(refused, Err(HostError::Working)), "{refused:?}");
+        } else {
+            assert_eq!(f.wait_for_submissions(2).await[1].text, "Do the work");
+            run.abort();
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_run_sends_each_numbered_prompt_once_even_if_the_second_save_fails() {
     let f = Fixture::new(FakeAdapter::codex());

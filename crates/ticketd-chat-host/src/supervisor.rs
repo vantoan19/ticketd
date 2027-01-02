@@ -1607,8 +1607,9 @@ impl Supervisor {
             } => {
                 let planning = ticketd_core::today::is_planning_claim(&owner.settings.run_id);
                 // A handover opens a planning Chat as an ordinary program, which waits idle
-                // after its Turn. The next planning Turn starts its own.
-                if planning
+                // after its Turn, and so does a step's Chat the person wrote in. The next
+                // planning Turn or numbered Prompt starts its own.
+                if (planning || number.is_some())
                     && self.unattended.is_none()
                     && self.runtime.is_some()
                     && self.active.is_none()
@@ -1629,7 +1630,15 @@ impl Supervisor {
                     .clone()
                     .filter(|current| Arc::ptr_eq(current, &owner))
                 else {
-                    let _ = reply.send(Err(HostError::Quitting));
+                    // The person's session is still busy, so nothing is quitting.
+                    let busy = number.is_some()
+                        && self.unattended.is_none()
+                        && (self.runtime.is_some() || self.opening.is_some());
+                    let _ = reply.send(Err(if busy {
+                        HostError::Working
+                    } else {
+                        HostError::Quitting
+                    }));
                     return;
                 };
                 let stop_revision = self.stop_revision;

@@ -1452,15 +1452,36 @@ impl Workspace {
     }
 
     /// Commits and links what an editing Agent left when its run ended without a
-    /// result. Does nothing for any other run.
+    /// result. Does nothing for any other run, nor for one the person took over: its
+    /// folder is theirs to work in.
     pub fn save_step_work(&mut self, run_id: &str) -> Result<(), Error> {
         let Some(run) = step_run(&self.connection, run_id)? else {
             return Ok(());
         };
-        if run.outcome.is_some()
-            || run.access != StepAccess::Edit
-            || matches!(run.status.as_str(), "queued" | "running")
-        {
+        if matches!(run.status.as_str(), "queued" | "running" | "taken_over") {
+            return Ok(());
+        }
+        self.keep_work(&run)
+    }
+
+    /// Saves what a run the person took over left in the ticket's folder, before the
+    /// next Agent starts there. A later run in the folder has seen to it already.
+    pub(super) fn save_taken_over_work(&mut self, ticket: &str) -> Result<(), Error> {
+        let latest = step_runs(
+            &self.connection,
+            "s.worktree_id IS NOT NULL AND r.ticket_id = ?1",
+            ticket,
+        )?
+        .into_iter()
+        .next();
+        match latest {
+            Some(run) if run.status == "taken_over" => self.keep_work(&run),
+            _ => Ok(()),
+        }
+    }
+
+    fn keep_work(&mut self, run: &StepRun) -> Result<(), Error> {
+        if run.outcome.is_some() || run.access != StepAccess::Edit {
             return Ok(());
         }
         let Some(worktree) = run.worktree else {
@@ -1774,9 +1795,16 @@ impl Workspace {
             })?;
             return Ok(false);
         }
-        // Work that came back to whoever has the ticket keeps what began it.
+        // Work that came back to whoever has the ticket needs the switch that began it.
         if matches!(place.step.who, Some(StepWho::Holder)) {
-            return Ok(true);
+            let allowed =
+                start::return_allowed(&self.connection, &ticket.id, &run.agent, run.access)?;
+            if !allowed {
+                write_scope::run(&self.connection, |scope| {
+                    end(scope, &run.id, Cause::TurnedOff)
+                })?;
+            }
+            return Ok(allowed);
         }
         let automatic = matches!(
             place.step.who,

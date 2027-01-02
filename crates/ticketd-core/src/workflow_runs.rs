@@ -17,6 +17,7 @@ pub(crate) use check::{
 };
 pub(crate) use computers::{first_move_wins, move_into};
 pub(crate) use report::ReportRun;
+pub(crate) use report::trashed as ticket_trashed;
 pub(crate) use report::{
     MIGRATION as REPORT_RUNS, SAW as REPORT_SAW, follow_review_choice, needs_driving,
     retain as retain_reports, starts_here as report_starts_here, writing as report_writing,

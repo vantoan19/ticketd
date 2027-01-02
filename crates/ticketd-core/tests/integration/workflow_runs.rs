@@ -14,6 +14,7 @@ use ticketd_core::{
 };
 
 use crate::support::worktree_git::git;
+use crate::workflow_starts::move_to;
 
 const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
 const LATER: &str = "2999-01-01T00:00:00.000Z";
@@ -327,6 +328,42 @@ fn work_that_is_not_on_this_computer_stops_the_start_and_says_which() {
             ..
         }
     ));
+}
+
+#[test]
+fn work_in_a_chat_you_took_over_is_saved_only_when_the_next_agent_starts() {
+    let mut f = Fixture::in_project("edit", true);
+    let (run, start) = f.running();
+    let folder = PathBuf::from(f.workspace.chat(&start.chat_id).unwrap().execution_folder);
+    std::fs::write(folder.join("half.txt"), "half done").unwrap();
+    f.workspace
+        .take_over_automation_run(&start.chat_id, true)
+        .unwrap();
+
+    f.workspace.save_step_work(&run).unwrap();
+
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "?? half.txt");
+    assert!(f.workspace.evidence(&f.ticket, 10, 0).unwrap().is_empty());
+
+    // The person is done with it: the ticket comes to the step again.
+    f.move_away();
+    let step = f.step.clone();
+    move_to(&mut f.workspace, &f.ticket, &step);
+    let next = match f.workspace.start_step("next", &f.request()).unwrap() {
+        StepStarted::Runs { run, .. } => run,
+        other => panic!("a run starts, got {other:?}"),
+    };
+    f.workspace
+        .start_automation_runs_at(2, Some(LATER))
+        .unwrap();
+    f.workspace.advance_automation_run(&next, None).unwrap();
+
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "");
+    let linked = f.workspace.evidence(&f.ticket, 10, 0).unwrap();
+    assert!(
+        linked.iter().any(|item| item.kind == EvidenceKind::Commit),
+        "{linked:?}"
+    );
 }
 
 #[test]
