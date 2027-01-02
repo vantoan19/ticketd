@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)] // Setup and assertions that fail fail the test.
 use ticketd_core::Template;
 
 const DATA: &str = r#"{

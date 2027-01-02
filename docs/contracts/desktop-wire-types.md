@@ -22,7 +22,7 @@ families and the field types they use.
 - Documents, Attachments and revisions, Projects, Plans and their records
 - Ticket sources, GitHub integration and refresh status, and bridge failures
 - Sync status, settings, setup, pending records, conflicts, and versions
-- Chat lists, snapshots and transcript items, requests, agent rows, and worktrees
+- Chat lists, snapshots and transcript items, requests, agent rows, worktrees, and Storage
 - Plugin connectors, tool settings, folder approvals, and shared source sign-ins
 - Automation definitions, agents, settings, runs, run details, and rerun reviews
 - Native capture and its settings, and Drive picker configuration and results

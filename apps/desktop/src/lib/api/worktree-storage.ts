@@ -1,6 +1,13 @@
 import { z } from "zod";
+import type { AppliedStorageReview as WireApplied } from "@/lib/api/bindings/AppliedStorageReview";
+import type { StorageDepth as WireDepth } from "@/lib/api/bindings/StorageDepth";
+import type { StorageItem as WireItem } from "@/lib/api/bindings/StorageItem";
+import type { StorageReview as WireReview } from "@/lib/api/bindings/StorageReview";
+import type { StorageRow as WireRow } from "@/lib/api/bindings/StorageRow";
+import type { StorageSnapshot as WireSnapshot } from "@/lib/api/bindings/StorageSnapshot";
 import { invoke } from "@/lib/api/bridge-failure";
 import { lazySchema } from "@/lib/api/lazy-schema";
+import type { ValidatedWire } from "@/lib/api/validated-wire";
 
 const storageItemSchema = lazySchema(() =>
   z.object({ kind: z.enum(["worktree", "chat_folder"]), id: z.uuid() }),
@@ -95,15 +102,23 @@ const storageFreeSchema = lazySchema(() =>
   }),
 );
 
-export type StorageItem = z.infer<typeof storageItemSchema>;
-export type StorageRow = z.infer<typeof storageRowSchema>;
-export type StorageSnapshot = z.infer<typeof storageSnapshotSchema>;
-export type StorageDepth = z.infer<typeof storageDepthSchema>;
+export type StorageItem = ValidatedWire<typeof storageItemSchema, WireItem>;
+export type StorageRow = ValidatedWire<typeof storageRowSchema, WireRow>;
+export type StorageSnapshot = ValidatedWire<
+  typeof storageSnapshotSchema,
+  WireSnapshot
+>;
+export type StorageDepth = ValidatedWire<typeof storageDepthSchema, WireDepth>;
 export type StorageBlocker = z.infer<typeof storageBlockerSchema>;
-export type StorageReview = z.infer<typeof storageReviewSchema>;
-export type StorageOutcome = z.infer<
-  typeof storageFreeSchema
->["outcomes"][number];
+export type StorageReview = ValidatedWire<
+  typeof storageReviewSchema,
+  WireReview
+>;
+export type AppliedStorageReview = ValidatedWire<
+  typeof storageFreeSchema,
+  WireApplied
+>;
+export type StorageOutcome = AppliedStorageReview["outcomes"][number];
 
 export function storageItemKey(item: StorageItem) {
   return `${item.kind}:${item.id}`;
@@ -131,7 +146,7 @@ export const storageApi = {
       await invoke("storage_review", { items, depth }),
     );
   },
-  async free(review: StorageReview) {
+  async free(review: StorageReview): Promise<AppliedStorageReview> {
     return storageFreeSchema.parse(await invoke("storage_free", { review }));
   },
 };
