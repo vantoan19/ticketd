@@ -56,11 +56,27 @@ pub struct ReviewCycle {
 /// its metadata arrives after the ticket.
 fn current(connection: &Connection) -> Result<String, Error> {
     let step = crate::statuses::shown_sql("t");
-    let set_up = format!(
-        "(EXISTS(SELECT 1 FROM workflow_steps s WHERE s.status_id = {step} AND s.who IS NOT NULL)
-          OR EXISTS(SELECT 1 FROM workflow_outcomes w
-              WHERE w.status_id = {step} AND w.outcomes <> '[]'))"
-    );
+    // SQLite builds these lists once for a statement. A Workspace without them asks no
+    // ticket which status shows it.
+    const SET_UP: &str = "SELECT status_id FROM workflow_steps WHERE who IS NOT NULL
+        UNION ALL SELECT status_id FROM workflow_outcomes WHERE outcomes <> '[]'";
+    const HELD: &str = "SELECT status_id FROM workflow_steps
+        WHERE json_extract(who, '$.kind') IN ('holder', 'agent', 'nobody')";
+    let any = |list: &str| {
+        connection
+            .prepare_cached(&format!("SELECT EXISTS({list})"))?
+            .query_row([], |row| row.get::<_, bool>(0))
+    };
+    let moved_within = if any(SET_UP)? {
+        format!("OR c.from_status_id IS NOT c.to_status_id AND {step} IN ({SET_UP})")
+    } else {
+        String::new()
+    };
+    let not_held = if any(HELD)? {
+        held_sql(connection, &step, HELD)?
+    } else {
+        String::new()
+    };
     let waiting = waiting_sql(connection, &step)?;
     Ok(format!(
         "
@@ -68,21 +84,45 @@ fn current(connection: &Connection) -> Result<String, Error> {
     JOIN ticket_history h ON h.number = (
         SELECT c.number FROM ticket_history c WHERE c.ticket_id = t.id AND c.kind = 'status'
           AND (c.from_value <> c.to_value
-            OR c.from_status_id IS NOT c.to_status_id AND {set_up})
+            {moved_within})
         ORDER BY c.number DESC LIMIT 1)
     LEFT JOIN inbox_review_resumptions r ON r.number = h.number
     LEFT JOIN workflow_visit_details v ON v.number = h.number
     LEFT JOIN record_origins o ON o.id = COALESCE(r.origin_id, v.visit_id, h.origin_id)
       AND o.kind = 'status' AND o.ticket_id = t.id AND o.to_status = t.status
     WHERE {waiting} AND t.trashed = 0 AND h.to_value = t.status
-      AND NOT EXISTS(SELECT 1 FROM workflow_steps s
-        WHERE s.status_id = {step}
-          AND json_extract(s.who, '$.kind') IN ('holder', 'agent', 'nobody'))
+      {not_held}
       AND (o.channel = 'command_line' OR o.channel = 'automation'
         OR (o.actor IS NOT NULL AND o.actor NOT IN ('Person', 'local-person'))
         OR (h.editing_agent IS NOT NULL AND h.editing_agent <> 'local-person')
         -- A blocker that got Done brought it, not the person's own move.
         OR json_extract(o.workflow_outcome, '$.waited') IS NOT NULL)"
+    ))
+}
+
+/// Leaves out the tickets shown by a step that another holds. A ticket that names no
+/// status shows its kind's default, so it is looked up only for a kind whose default
+/// step is held.
+fn held_sql(connection: &Connection, step: &str, held: &str) -> Result<String, Error> {
+    let default = crate::statuses::default_sql("s.project_id", "s.kind");
+    let kinds = connection
+        .prepare_cached(&format!(
+            "SELECT DISTINCT s.kind FROM project_statuses s
+              WHERE s.trashed = 0 AND s.id IN ({held}) AND s.id IS {default}"
+        ))?
+        .query_map([], |row| {
+            row.get::<_, String>(0).map(|kind| format!("'{kind}'"))
+        })?
+        .collect::<Result<Vec<_>, _>>()?
+        .join(", ");
+    let by_default = if kinds.is_empty() {
+        String::new()
+    } else {
+        format!("WHEN t.status IN ({kinds}) THEN COALESCE({step}, '') NOT IN ({held})")
+    };
+    Ok(format!(
+        "AND CASE WHEN t.project_status_id IS NOT NULL
+            THEN t.project_status_id NOT IN ({held}) {by_default} ELSE 1 END"
     ))
 }
 

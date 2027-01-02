@@ -19,6 +19,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { AddedPage } from "./AddedPage";
+import { AgentsPart } from "./AgentsPart";
 import { forgetAdded, isFresh, recallAdded, seen } from "./added";
 import { MoreTemplates } from "./MoreTemplates";
 import {
@@ -367,7 +368,8 @@ const ABOUT: Record<string, string> = {
   fields: "What you see about a ticket at a glance.",
   tags: "Words to sort tickets by.",
   instructions: "What Agents read before they work.",
-  agents: "They can only read at first. You allow more for each workflow.",
+  agents:
+    "They can only read at first. You allow more at each step, under Access.",
   automations:
     "Steps that can start an Agent by themselves. All of them are off at first.",
 };
@@ -493,23 +495,7 @@ function PartSheet({
                       </>
                     ),
                   }))
-                : data.agents.map((agent) => ({
-                    key: agent.name,
-                    mark: (
-                      <AgentFace
-                        agent={{ id: agent.name, avatar: agent.picture ?? "" }}
-                        size={24}
-                      />
-                    ),
-                    body: (
-                      <>
-                        <b>
-                          {agent.name} <span>{agent.role}</span>
-                        </b>
-                        <p>{agent.instructions}</p>
-                      </>
-                    ),
-                  }));
+                : [];
   return (
     <section className="tpl-sheet" aria-label={label}>
       <header>
@@ -523,17 +509,21 @@ function PartSheet({
             : "Left out. It won’t be added."}
         </p>
       )}
-      <div className="tpl-sheet-body" tabIndex={0}>
-        <ul className="tpl-rows">
-          {rows.map((entry) => (
-            <li key={entry.key}>
-              <span className="tpl-row-mark">{entry.mark}</span>
-              <span>{entry.body}</span>
-              {entry.end}
-            </li>
-          ))}
-        </ul>
-      </div>
+      {part === "agents" ? (
+        <AgentsPart data={data} />
+      ) : (
+        <div className="tpl-sheet-body" tabIndex={0}>
+          <ul className="tpl-rows">
+            {rows.map((entry) => (
+              <li key={entry.key}>
+                <span className="tpl-row-mark">{entry.mark}</span>
+                <span>{entry.body}</span>
+                {entry.end}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

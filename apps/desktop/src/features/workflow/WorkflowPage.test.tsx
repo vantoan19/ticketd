@@ -2593,3 +2593,68 @@ test("a step says what happens there, and a new description saves with the step"
     }),
   );
 });
+
+test("a workflow whose Agents still wait offers the yes, and no second way to switch on", async () => {
+  const user = userEvent.setup();
+  const fixing = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [
+      {
+        id: "fixing",
+        name: "Fixing",
+        kind: "In progress",
+        color: "neutral",
+        default: true,
+        start: true,
+        who: {
+          kind: "agent",
+          agent: "folio",
+          starts: "by_itself",
+          access: "read",
+          asks_for: "edit",
+        },
+        outcomes: [],
+        tickets: 0,
+      },
+    ],
+  };
+  bridge.answer = (command) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "workflow_setup")
+      return { ticket_types: [], workflows: [fixing], follows: [] };
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "agents_questions")
+      return [
+        {
+          workflow_id: "bugs",
+          workflow: "Bug Fixing",
+          basis: "shown",
+          agents: [
+            {
+              agent_id: "folio",
+              name: "Folio",
+              access: "edit",
+              by_itself: true,
+            },
+          ],
+        },
+      ];
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  expect(await screen.findByText("Let the Agents start")).toBeTruthy();
+  expect(screen.queryByText("No Agent starts by itself here.")).toBeNull();
+});

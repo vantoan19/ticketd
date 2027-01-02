@@ -230,3 +230,44 @@ test("with no templates to offer, an empty Workspace keeps the guide", async () 
   );
   expect(screen.getByText("Create your first ticket")).toBeTruthy();
 });
+
+test("the Agents part lists them beside what the chosen one is told", async () => {
+  const withAgents = JSON.parse(file) as {
+    workflows: { steps: Record<string, unknown>[] }[];
+    agents?: unknown;
+  };
+  withAgents.agents = [
+    {
+      name: "Tess",
+      role: "Triage",
+      runs_with: "claude-code",
+      instructions: "Ask one clear question.",
+    },
+    {
+      name: "Iris",
+      role: "Code reviewer",
+      runs_with: "codex",
+      instructions: "Check work you did not do.",
+    },
+  ];
+  withAgents.workflows[0]!.steps[0]!.who = { agent: "Tess" };
+  withAgents.workflows[0]!.steps[0]!.about = "Say what is missing.";
+  bridge([JSON.stringify(withAgents)]);
+  page(<TemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+  fireEvent.click(
+    within(
+      screen.getByRole("navigation", { name: "What is in the template" }),
+    ).getByRole("button", { name: /^Agents/ }),
+  );
+
+  const told = screen.getByRole("region", { name: "What Tess is told" });
+  expect(within(told).getByText("Ask one clear question.")).toBeTruthy();
+  expect(within(told).getByText("At its steps")).toBeTruthy();
+  expect(within(told).getByText("Say what is missing.")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("radio", { name: /Iris/ }));
+  const next = screen.getByRole("region", { name: "What Iris is told" });
+  expect(within(next).getByText("Check work you did not do.")).toBeTruthy();
+  expect(within(next).queryByText("At its steps")).toBeNull();
+});

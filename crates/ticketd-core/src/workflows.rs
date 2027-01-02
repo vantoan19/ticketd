@@ -2409,6 +2409,62 @@ fn undo_assignments(
     Ok((restored, skipped))
 }
 
+/// After a yes to a template's Agents, a person can set a step back to what it arrived
+/// with by hand, which also drops what the template asked for. Puts that note back, so
+/// such a step counts as unchanged, and names the steps that still have more access.
+pub(crate) fn rest_template_access(
+    connection: &Connection,
+    change: &str,
+) -> Result<Vec<String>, Error> {
+    let receipt: Option<String> = connection
+        .prepare_cached("SELECT receipt FROM workflow_undo WHERE id = ?1")?
+        .query_row([change], |row| row.get(0))
+        .optional()?;
+    let Some(Ok(Undo::Setup { workflows, .. })) =
+        receipt.map(|receipt| serde_json::from_str(&receipt))
+    else {
+        // Undo itself refuses a change that is missing.
+        return Ok(Vec::new());
+    };
+    let current = definitions::read(connection)?;
+    let mut more = Vec::new();
+    for written in workflows {
+        let Some(now) = current.get(&written.after.workflow.id) else {
+            continue;
+        };
+        let mut rested = now.clone();
+        for step in &mut rested.workflow.steps {
+            let added = written.after.workflow.steps.iter();
+            let Some(Some(StepWho::Agent {
+                access: arrived,
+                asks_for: wanted,
+                ..
+            })) = added
+                .into_iter()
+                .find(|one| one.id == step.id)
+                .map(|one| &one.who)
+            else {
+                continue;
+            };
+            let Some(StepWho::Agent {
+                access, asks_for, ..
+            }) = &mut step.who
+            else {
+                continue;
+            };
+            if *access != *arrived {
+                more.push(format!("{} in {}", step.name, now.workflow.name));
+            } else if asks_for.is_none() {
+                *asks_for = *wanted;
+            }
+        }
+        if rested != *now && rested == written.after {
+            definitions::store(connection, Some(now), &rested)?;
+        }
+    }
+    Ok(more)
+}
+
 pub(crate) fn verify_template_setup_undo(
     connection: &Connection,
     change: &str,
