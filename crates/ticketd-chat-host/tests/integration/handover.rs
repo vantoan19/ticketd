@@ -377,6 +377,7 @@ async fn the_persons_answer_and_stop_still_reach_the_running_turn() {
         kind: InteractionKind::Approval {
             description: "Run the tests".into(),
             reason: None,
+            proposed_edits: None,
             decisions: vec![ApprovalDecision::Allow],
         },
         detail: None,
