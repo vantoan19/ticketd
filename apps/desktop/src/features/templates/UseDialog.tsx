@@ -35,6 +35,7 @@ import {
   agentNeedsLine,
   cannotWork,
   dialogRows,
+  followsLine,
   emptyChoice,
   renamedField,
 } from "./choice";
@@ -142,6 +143,21 @@ export function UseDialog({
             ...choice.take,
           ],
           taken: choice.take,
+          follows: choice.project
+            ? followsLine(
+                template,
+                where,
+                answer.preview.added
+                  .filter(
+                    ({ part, name }) =>
+                      part === "types" && !choice.take.includes(name),
+                  )
+                  .map(({ name }) => name),
+                yours
+                  .filter(({ taken }) => taken)
+                  .map(({ name, current }) => ({ name, elsewhere: current })),
+              )
+            : null,
         });
       line.show({
         message: used

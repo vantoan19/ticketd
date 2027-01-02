@@ -15,6 +15,8 @@ export type Added = {
   types: readonly string[];
   /** Your types that follow one of its Workflows now. */
   taken: readonly string[];
+  /** Which workflows types follow in the Project, and everywhere else. */
+  follows: string | null;
 };
 
 // The last template added from this window, so its page can still take it back
