@@ -607,6 +607,7 @@ fn choice(facts: &[Stored]) -> Option<(bool, Option<String>)> {
     })
 }
 
+#[derive(Clone, Copy)]
 struct Report<'a> {
     /// Its place among the facts.
     at: usize,
