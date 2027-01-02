@@ -106,13 +106,19 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
 });
 
 test.each([
-  ["inline", "Preview expired"],
-  ["verified_file", "Original file is missing or can no longer be verified"],
+  ["inline", undefined, "Preview expired"],
+  ["verified_file", undefined, "Preview unavailable"],
+  ["verified_file", "gone", "File no longer available"],
+  ["verified_file", "changed", "The original file changed"],
 ] as const)(
   "keeps an unavailable %s screenshot at its saved position",
-  async (source, reason) => {
+  async (source, status, reason) => {
     const client = createMockChatClient();
-    client.listStepPictures = async () => [pictureId(0), pictureId(2)];
+    client.listStepPictures = async () => [
+      pictureId(0),
+      pictureId(2),
+      ...(status ? [{ id: pictureId(1), status }] : []),
+    ];
     vi.spyOn(client, "readStepPicture").mockImplementation(async (_chat, id) =>
       id === pictureId(1) ? new Uint8Array() : Uint8Array.of(137, 80, 78, 71),
     );
@@ -132,6 +138,11 @@ test.each([
         screen.getByRole("region", { name: "Screenshot preview" }),
       ).findByText(reason),
     ).toBeTruthy();
+    if (status === "gone") {
+      expect(
+        screen.getByText("The original file was removed or moved."),
+      ).toBeTruthy();
+    }
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "More actions" })
         .disabled,
@@ -216,7 +227,8 @@ test("attaching rechecks the original when the preview is still on screen", asyn
   const user = userEvent.setup();
   const client = createMockChatClient();
   let available = true;
-  client.listStepPictures = async () => [pictureId(0)];
+  client.listStepPictures = async () =>
+    available ? [pictureId(0)] : [{ id: pictureId(0), status: "gone" }];
   vi.spyOn(client, "readStepPicture").mockImplementation(async () =>
     available ? Uint8Array.of(137, 80, 78, 71) : new Uint8Array(),
   );
@@ -250,7 +262,11 @@ test("attaching rechecks the original when the preview is still on screen", asyn
   expect(
     await within(
       screen.getByRole("region", { name: "Screenshot preview" }),
-    ).findByText("Original file is missing or can no longer be verified"),
+    ).findByText(
+      "The original file was removed or moved.",
+      {},
+      { timeout: 5000 },
+    ),
   ).toBeTruthy();
   expect(write).not.toHaveBeenCalled();
 });

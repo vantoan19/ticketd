@@ -58,7 +58,10 @@ async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
     assert_eq!(generated.kind, crate::StepPictureKind::GeneratedImage);
     assert_eq!(
         chat.host().list_step_pictures(&chat_id),
-        vec![id.clone(), generated.id.clone()]
+        vec![
+            crate::StepPictureAvailability::Available(id.clone()),
+            crate::StepPictureAvailability::Available(generated.id.clone())
+        ]
     );
     assert_eq!(
         chat.host().read_step_picture(&chat_id, &generated.id, true),
@@ -123,10 +126,30 @@ async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
     assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
 }
 
-#[tokio::test(start_paused = true)]
-async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backup() {
-    use base64::{Engine, engine::general_purpose::STANDARD};
+#[test]
+fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let logs = ticketd_diagnostics::DesktopLogs::open(
+        directory.path(),
+        ticketd_diagnostics::Config::default(),
+    );
+    logs.set_debug(true);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    logs.with_default(|| runtime.block_on(check_temporary_picture(directory.path())));
+}
 
+async fn check_temporary_picture(logs: &std::path::Path) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::sync::{
+        AttachmentDownload, SyncState,
+        remote::{FakeRemote, RemoteKind, RemoteStorage},
+    };
+
+    tracing::debug!("Checking temporary Step picture");
     const PICTURE: Fixture = fixture!("claude", "step_picture");
     let encoded = PICTURE
         .text
@@ -173,7 +196,7 @@ async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backu
     let chat_id = chat.chat_id().to_owned();
     assert_eq!(
         chat.host().list_step_pictures(&chat_id),
-        std::slice::from_ref(&id)
+        vec![crate::StepPictureAvailability::Available(id.clone())]
     );
     assert_eq!(
         chat.host()
@@ -197,18 +220,60 @@ async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backu
     assert_no_preview_bytes(chat.workspace_path().parent().unwrap(), &payloads);
 
     let backup_dir = tempfile::tempdir().unwrap();
+    let workspace = ticketd_core::Workspace::open(chat.workspace_path()).unwrap();
+    workspace
+        .export_file(backup_dir.path().join("workspace.json"))
+        .unwrap();
+    let point = workspace.save_manual_restore_point().unwrap();
+    let point_folder = workspace.restore_points_folder().unwrap();
+    assert_no_preview_bytes(&point_folder, &payloads);
+    drop(workspace);
+    let point_dir = tempfile::tempdir().unwrap();
+    let point_path = point_dir.path().join("workspace.sqlite3");
+    ticketd_core::Workspace::restore(&point_path, &point.path).unwrap();
+    assert_no_preview_bytes(point_dir.path(), &payloads);
+
     let backup = backup_dir.path().join("workspace.ticketd-backup");
     ticketd_core::Workspace::backup_file(chat.workspace_path(), &backup).unwrap();
     assert_no_preview_bytes(backup_dir.path(), &payloads);
     let restored_dir = tempfile::tempdir().unwrap();
     let restored_path = restored_dir.path().join("workspace.sqlite3");
     ticketd_core::Workspace::restore(&restored_path, backup).unwrap();
-    let restored = ticketd_core::Workspace::open(restored_path).unwrap();
+    let mut restored = ticketd_core::Workspace::open(restored_path).unwrap();
     assert_eq!(
         picture(restored.chat_snapshot(&chat_id, 100).unwrap().items),
         id
     );
     assert_no_preview_bytes(restored_dir.path(), &payloads);
+
+    let remote = FakeRemote::new();
+    restored.create_ticket("Verify sync finished").unwrap();
+    restored
+        .set_sync_settings("Test desk", 60, AttachmentDownload::Automatic)
+        .unwrap();
+    restored
+        .sync_connect("test-connection", "test@example.invalid")
+        .unwrap();
+    let folder = restored
+        .sync_upload_workspace(&remote, "Screenshot test")
+        .unwrap()
+        .folder
+        .unwrap()
+        .id;
+    assert_eq!(
+        restored.sync_now(&remote).unwrap().state,
+        SyncState::Uploaded
+    );
+    let records = remote.list(&folder).unwrap();
+    assert!(!records.is_empty());
+    for file in records {
+        assert_ne!(file.key.kind, RemoteKind::Attachment);
+        let mut bytes = Vec::new();
+        remote
+            .download(&folder, &file.key, &file.version, &mut bytes)
+            .unwrap();
+        assert_bytes_absent(&bytes, &payloads, &file.name);
+    }
 
     chat.restart_ticketd().await;
     assert_eq!(picture(chat.items()), id);
@@ -219,6 +284,13 @@ async fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backu
             .is_none()
     );
     assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
+    assert_no_preview_bytes(chat.workspace_path().parent().unwrap(), &payloads);
+    assert!(std::fs::read_dir(logs).unwrap().any(|entry| {
+        let path = entry.unwrap().path();
+        path.extension().is_some_and(|extension| extension == "log")
+            && path.metadata().unwrap().len() > 0
+    }));
+    assert_no_preview_bytes(logs, &payloads);
 }
 
 fn assert_no_preview_bytes(folder: &std::path::Path, payloads: &[&[u8]]) {
@@ -240,16 +312,19 @@ fn assert_no_preview_bytes(folder: &std::path::Path, payloads: &[&[u8]]) {
             // SQLite's shared-memory index and lock files may be locked on Windows.
             let bytes = std::fs::read(&path)
                 .unwrap_or_else(|error| panic!("could not inspect {}: {error}", path.display()));
-            for payload in payloads {
-                assert!(
-                    !bytes
-                        .windows(payload.len())
-                        .any(|window| window == *payload),
-                    "working preview bytes written to {}",
-                    path.display()
-                );
-            }
+            assert_bytes_absent(&bytes, payloads, &path.display().to_string());
         }
+    }
+}
+
+fn assert_bytes_absent(bytes: &[u8], payloads: &[&[u8]], source: &str) {
+    for payload in payloads {
+        assert!(
+            !bytes
+                .windows(payload.len())
+                .any(|window| window == *payload),
+            "working preview bytes written to {source}"
+        );
     }
 }
 

@@ -1028,7 +1028,7 @@ impl ChatHost {
             .find_map(|adapter| adapter.read_step_picture(chat_id, id, original))
     }
 
-    pub fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+    pub fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
         self.inner
             .adapters
             .values()

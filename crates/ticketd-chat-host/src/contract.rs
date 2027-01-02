@@ -1651,8 +1651,8 @@ pub trait HarnessAdapter: Send + Sync {
         None
     }
 
-    /// The picture IDs currently held in memory for this Chat, without reading their bytes.
-    fn list_step_pictures(&self, _chat_id: &str) -> Vec<String> {
+    /// The current Step picture availability for this Chat, with observed local loss.
+    fn list_step_pictures(&self, _chat_id: &str) -> Vec<crate::StepPictureAvailability> {
         Vec::new()
     }
 

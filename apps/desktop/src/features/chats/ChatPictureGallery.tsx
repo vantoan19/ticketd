@@ -228,7 +228,7 @@ function GalleryOriginal({
   onShowInChat: () => void;
 }) {
   const { picture, name, startedAt } = entry;
-  const { source, problem, sourceLoss, failed } = usePictureSource(
+  const { source, problem, description, failed } = usePictureSource(
     chatId,
     picture,
     true,
@@ -241,10 +241,7 @@ function GalleryOriginal({
   const tickets = links.filter((link) => link.kind === "ticket");
   const readOriginal = async () => {
     const bytes = await client.readStepPicture(chatId, picture.id, true);
-    if (!bytes.length) {
-      failed(sourceLoss);
-      throw new Error(sourceLoss);
-    }
+    if (!bytes.length) throw new Error("The screenshot is unavailable.");
     return bytes.slice();
   };
   async function copy() {
@@ -405,6 +402,7 @@ function GalleryOriginal({
           <EmptyState
             icon={<Image />}
             title={problem ?? "Loading preview…"}
+            {...(description && { description })}
             role="status"
           />
         )}

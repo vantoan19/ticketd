@@ -67,61 +67,80 @@ test("a Step loads the newest thumbnails inline and rechecks the original when o
   expect(read).toHaveBeenLastCalledWith("chat-1", pictures[4]!.id, true);
 });
 
-test("eviction removes a mounted thumbnail and the zoomed picture without downloading them again", async () => {
-  const client = createMockChatClient();
-  const picture: StepPicture = {
-    id: "00000000-0000-4000-8000-000000000001",
-    kind: "screenshot",
-    width: 320,
-    height: 200,
-  };
-  let available = [picture.id];
-  const listStepPictures = vi.fn(async (chatId: string) =>
-    chatId === "chat-1" ? available : [],
-  );
-  const read = vi
-    .spyOn(client, "readStepPicture")
-    .mockResolvedValue(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
-  const { container } = render(
-    <ChatClientContext value={{ ...client, listStepPictures }}>
-      <ChatFilesContext value={{ folder: "demo", chatId: "chat-1" }}>
-        <StepRow
-          step={{ kind: "other", target: "Browser", pictures: [picture] }}
-          harness="Claude Code"
-          live={false}
-        />
-      </ChatFilesContext>
-    </ChatClientContext>,
-  );
-  const tile = screen.getByRole("button", { name: "Open screenshot 1" });
-  await waitFor(() =>
-    expect(tile.querySelector("img")?.src).toMatch(/^data:image\/png;/),
-  );
-  fireEvent.click(tile);
-  const dialog = await screen.findByRole("dialog");
-  await waitFor(() =>
-    expect(dialog.querySelector("img")?.src).toMatch(/^data:image\/png;/),
-  );
-  fireEvent.keyDown(
-    within(dialog).getByRole("region", { name: "Screenshot" }),
-    { key: "+" },
-  );
-  await waitFor(() =>
-    expect(listStepPictures.mock.calls).toEqual([["chat-1"]]),
-  );
+test.each([
+  ["inline", "Preview expired"],
+  ["verified_file", "File no longer available"],
+] as const)(
+  "loss of a %s picture removes the mounted and zoomed images without downloading them again",
+  async (source, title) => {
+    const client = createMockChatClient();
+    const picture: StepPicture = {
+      id: "00000000-0000-4000-8000-000000000001",
+      kind: "screenshot",
+      width: 320,
+      height: 200,
+      source,
+    };
+    let available = true;
+    const listStepPictures = vi.fn(async (chatId: string) =>
+      chatId !== "chat-1"
+        ? []
+        : available
+          ? [picture.id]
+          : source === "verified_file"
+            ? [{ id: picture.id, status: "gone" as const }]
+            : [],
+    );
+    const read = vi
+      .spyOn(client, "readStepPicture")
+      .mockResolvedValue(Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10));
+    const { container } = render(
+      <ChatClientContext value={{ ...client, listStepPictures }}>
+        <ChatFilesContext value={{ folder: "demo", chatId: "chat-1" }}>
+          <StepRow
+            step={{ kind: "other", target: "Browser", pictures: [picture] }}
+            harness="Claude Code"
+            live={false}
+          />
+        </ChatFilesContext>
+      </ChatClientContext>,
+    );
+    const tile = screen.getByRole("button", { name: "Open screenshot 1" });
+    await waitFor(() =>
+      expect(tile.querySelector("img")?.src).toMatch(/^data:image\/png;/),
+    );
+    fireEvent.click(tile);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.querySelector("img")?.src).toMatch(/^data:image\/png;/),
+    );
+    fireEvent.keyDown(
+      within(dialog).getByRole("region", { name: "Screenshot" }),
+      { key: "+" },
+    );
+    await waitFor(() =>
+      expect(listStepPictures.mock.calls).toEqual([["chat-1"]]),
+    );
 
-  available = [];
-  expect(
-    await within(dialog).findByText("Preview expired", {}, { timeout: 5000 }),
-  ).toBeTruthy();
-  expect(tile.textContent).toContain("Preview expired");
-  expect(dialog.querySelector("img")).toBeNull();
-  expect(container.querySelector("img")).toBeNull();
-  expect(read.mock.calls).toEqual([
-    ["chat-1", picture.id, false],
-    ["chat-1", picture.id, true],
-  ]);
-});
+    available = false;
+    expect(
+      await within(dialog).findByText(title, {}, { timeout: 5000 }),
+    ).toBeTruthy();
+    expect(tile.textContent).toContain(title);
+    expect(screen.getByText("Used Browser")).toBeTruthy();
+    if (source === "verified_file") {
+      const description = "The original file was removed or moved.";
+      expect(within(dialog).getByText(description)).toBeTruthy();
+      expect(tile.textContent).toContain(description);
+    }
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(container.querySelector("img")).toBeNull();
+    expect(read.mock.calls).toEqual([
+      ["chat-1", picture.id, false],
+      ["chat-1", picture.id, true],
+    ]);
+  },
+);
 
 test("a Claude Read can open its ordinary scoped file while untrusted picture sources stay unavailable", async () => {
   const client = createMockChatClient();
@@ -213,9 +232,7 @@ test("an unverified Codex original is explained without reading the file", async
       </ChatFilesContext>
     </ChatClientContext>,
   );
-  expect(
-    await screen.findByText("Original file could not be verified"),
-  ).toBeTruthy();
+  expect(await screen.findByText("Preview unavailable")).toBeTruthy();
   expect(read).not.toHaveBeenCalled();
   expect(local).not.toHaveBeenCalled();
 });

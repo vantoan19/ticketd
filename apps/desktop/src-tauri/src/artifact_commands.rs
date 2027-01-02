@@ -53,7 +53,9 @@ impl ArtifactSourceInput {
                     .step_picture_original(&chat_id, &id)
                     .map_err(|failure| ticketd_core::Error::Artifact(failure.message))?;
                 if bytes.is_empty() {
-                    return Err(ticketd_core::Error::Artifact("Preview expired".into()));
+                    return Err(ticketd_core::Error::Artifact(
+                        "The picture is no longer available.".into(),
+                    ));
                 }
                 let copy = workspace.chat_step_picture_copy(&chat_id, &id, &bytes)?;
                 (copy.source.clone(), Some(copy))

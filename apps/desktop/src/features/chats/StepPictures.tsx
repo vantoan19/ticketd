@@ -53,11 +53,16 @@ function Thumbnail({
   picture: StepPicture;
   statusId: string;
 }) {
-  const { source, problem, failed } = usePictureSource(chatId, picture, false);
+  const { source, problem, description, failed } = usePictureSource(
+    chatId,
+    picture,
+    false,
+  );
   if (problem)
     return (
       <span className="chat-fine" id={statusId}>
         {problem}
+        {description && <span className="block">{description}</span>}
       </span>
     );
   return source ? (
@@ -72,7 +77,11 @@ function Original({
   chatId: string;
   picture: StepPicture;
 }) {
-  const { source, problem, failed } = usePictureSource(chatId, picture, true);
+  const { source, problem, description, failed } = usePictureSource(
+    chatId,
+    picture,
+    true,
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const keys = useRef<((event: KeyboardEvent) => void) | null>(null);
   const name = names[picture.kind];
@@ -102,6 +111,7 @@ function Original({
         <EmptyState
           icon={<Image />}
           title={problem ?? "Loading preview…"}
+          {...(description && { description })}
           role="status"
         />
       )}

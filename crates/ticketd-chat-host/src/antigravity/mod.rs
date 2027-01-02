@@ -541,7 +541,7 @@ impl HarnessAdapter for Antigravity {
         self.pictures.read(chat_id, id, original)
     }
 
-    fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
         self.pictures.available(chat_id)
     }
 }

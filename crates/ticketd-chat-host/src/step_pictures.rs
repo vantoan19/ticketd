@@ -12,7 +12,7 @@ use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use ticketd_core::ChatFilePreviewReceipt;
+use ticketd_core::{ChatFilePreviewReceipt, ChatFileRefreshError};
 use uuid::Uuid;
 
 const MAX_ENCODED_BYTES: usize = 4 * 1024 * 1024;
@@ -142,6 +142,21 @@ impl StepPicture {
     }
 }
 
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum StepPictureAvailability {
+    Available(String),
+    Lost { id: String, status: StepPictureLoss },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepPictureLoss {
+    Gone,
+    Changed,
+    Unavailable,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Pictures(Arc<Mutex<Cache>>);
 
@@ -167,6 +182,7 @@ struct Entry {
 enum PictureContent {
     Inline(DecodedPicture),
     Local(Arc<ChatFilePreviewReceipt>),
+    Lost(StepPictureLoss),
 }
 
 impl Entry {
@@ -175,7 +191,7 @@ impl Entry {
             PictureContent::Inline(decoded) => {
                 decoded.png.len() + decoded.thumbnail.as_ref().map_or(0, Vec::len)
             }
-            PictureContent::Local(_) => 0,
+            PictureContent::Local(_) | PictureContent::Lost(_) => 0,
         }
     }
 }
@@ -219,9 +235,10 @@ impl Pictures {
                     });
                 }
                 PictureContent::Local(receipt) => receipt.clone(),
+                PictureContent::Lost(_) => return None,
             }
         };
-        let bytes = self.read_local(id, &receipt)?;
+        let bytes = self.read_local(id, &receipt).ok()?;
         if original {
             return Some(bytes);
         }
@@ -229,7 +246,8 @@ impl Pictures {
         Some(decoded.thumbnail.unwrap_or(decoded.png))
     }
 
-    pub(super) fn available(&self, chat_id: &str) -> Vec<String> {
+    pub(super) fn available(&self, chat_id: &str) -> Vec<StepPictureAvailability> {
+        use StepPictureAvailability::{Available, Lost};
         let entries: Vec<_> = self
             .0
             .lock()
@@ -238,35 +256,58 @@ impl Pictures {
             .iter()
             .filter(|entry| entry.chat_id == chat_id)
             .map(|entry| {
-                let receipt = match &entry.source {
-                    PictureContent::Inline(_) => None,
-                    PictureContent::Local(receipt) => Some(receipt.clone()),
+                let source = match &entry.source {
+                    PictureContent::Inline(_) => Ok(None),
+                    PictureContent::Local(receipt) => Ok(Some(receipt.clone())),
+                    PictureContent::Lost(status) => Err(*status),
                 };
-                (entry.id.clone(), receipt)
+                (entry.id.clone(), source)
             })
             .collect();
         entries
             .into_iter()
-            .filter_map(|(id, receipt)| match receipt {
-                Some(receipt) => self.read_local(&id, &receipt).map(|_| id),
-                None => Some(id),
+            .map(|(id, source)| {
+                match source.and_then(|receipt| {
+                    if let Some(receipt) = receipt {
+                        self.read_local(&id, &receipt)?;
+                    }
+                    Ok(())
+                }) {
+                    Ok(()) => Available(id),
+                    Err(status) => Lost { id, status },
+                }
             })
             .collect()
     }
 
-    fn read_local(&self, id: &str, receipt: &ChatFilePreviewReceipt) -> Option<Vec<u8>> {
-        let bytes = receipt.read_unchanged();
+    fn read_local(
+        &self,
+        id: &str,
+        receipt: &ChatFilePreviewReceipt,
+    ) -> Result<Vec<u8>, StepPictureLoss> {
+        let result = receipt
+            .read_unchanged_checked()
+            .map_err(|error| match error {
+                ChatFileRefreshError::Gone => StepPictureLoss::Gone,
+                ChatFileRefreshError::Changed | ChatFileRefreshError::Replaced => {
+                    StepPictureLoss::Changed
+                }
+                ChatFileRefreshError::Unavailable(_) => StepPictureLoss::Unavailable,
+            });
         let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let Some(bytes) = bytes else {
-            cache.items.retain(|entry| entry.id != id);
-            return None;
-        };
         // Session shutdown or eviction can revoke the grant during the read.
-        cache
+        let entry = cache
             .items
-            .iter()
-            .any(|entry| entry.id == id)
-            .then_some(bytes)
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .ok_or(StepPictureLoss::Unavailable)?;
+        if let PictureContent::Lost(status) = entry.source {
+            return Err(status);
+        }
+        if let Err(status) = result {
+            entry.source = PictureContent::Lost(status);
+        }
+        result
     }
 }
 
@@ -517,7 +558,9 @@ mod tests {
         assert!(evicted > 0);
         for (chat, id) in &ids {
             assert_eq!(
-                pictures.available(chat).contains(id),
+                pictures
+                    .available(chat)
+                    .contains(&StepPictureAvailability::Available(id.clone())),
                 pictures.read(chat, id, false).is_some(),
             );
         }
