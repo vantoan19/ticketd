@@ -30,6 +30,8 @@ fn at_a_step(
     git(&source, &["config", "user.name", "Fixture"]);
     git(&source, &["config", "user.email", "fixture@example.test"]);
     git(&source, &["config", "commit.gpgSign", "false"]);
+    // Windows would check the file out with other line endings than the tests write.
+    git(&source, &["config", "core.autocrlf", "false"]);
     std::fs::write(source.join("cache.txt"), "stale\n").unwrap();
     git(&source, &["add", "--all"]);
     git(&source, &["commit", "-m", "Project base"]);
