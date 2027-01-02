@@ -117,7 +117,10 @@ beforeEach(() => {
         id: over?.id ?? "d2",
         revision: (over?.revision ?? 0) + 1,
         file: args.file as string,
-        missing: [],
+        // As core says of a draft with no ticket type yet.
+        missing: JSON.parse(args.file as string).types
+          ? []
+          : [{ at: "New template", what: "add a ticket type" }],
       };
       return { kind: "saved", draft };
     }
@@ -164,7 +167,7 @@ test("every edit in the builder sends only the save of the draft", async () => {
     within(panel).getByRole("switch", { name: "Show on cards" }),
   );
   await waitFor(() => expect(saved().at(-1).fields[0].on_cards).toBe(true));
-  await user.click(within(panel).getByRole("button", { name: "Close" }));
+  await user.click(within(panel).getByRole("button", { name: "Close panel" }));
 
   // What Agents read first.
   await user.click(screen.getByRole("button", { name: /Agent guide/ }));
@@ -176,7 +179,7 @@ test("every edit in the builder sends only the save of the draft", async () => {
   await waitFor(() =>
     expect(saved().at(-1).instructions[0].body).toBe("Name the result."),
   );
-  await user.click(within(panel).getByRole("button", { name: "Close" }));
+  await user.click(within(panel).getByRole("button", { name: "Close panel" }));
 
   // An Agent it brings; a rename follows the step that names it.
   await user.click(screen.getByRole("button", { name: /Folio/ }));
@@ -190,7 +193,7 @@ test("every edit in the builder sends only the save of the draft", async () => {
   await user.click(
     within(screen.getByRole("complementary", { name: "Iris" })).getByRole(
       "button",
-      { name: "Close" },
+      { name: "Close panel" },
     ),
   );
 
@@ -203,7 +206,7 @@ test("every edit in the builder sends only the save of the draft", async () => {
     "dev{Enter}",
   );
   await waitFor(() => expect(saved().at(-1).tags).toHaveLength(2));
-  await user.click(within(panel).getByRole("button", { name: "Close" }));
+  await user.click(within(panel).getByRole("button", { name: "Close panel" }));
 
   // Trying the example changes nothing.
   const before = changes().length;

@@ -259,3 +259,10 @@ body[data-building] aside.settings-nav {
     min-height: 100%;
   }
 }
+
+/* The shell's line under a one-row header would cross the second row. */
+@media (width < 640px) {
+  body[data-building] main.content-panel::after {
+    display: none;
+  }
+}
