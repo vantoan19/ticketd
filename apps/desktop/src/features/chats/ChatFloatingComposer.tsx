@@ -219,15 +219,22 @@ export function FloatingComposerPill({
       recipient?: string,
     ): Promise<SaveResult> => {
       const submittedRecipient = draft.snapshot().recipient?.id;
-      const { attachments, verifiedRecipient, commentGuard } =
-        await prepareCommentSend(
-          client,
-          chat.id,
-          quotes,
-          action,
-          recipient,
-          attachmentsToSend,
-        );
+      const { attachments, verifiedRecipient, commentGuard } = quotes.some(
+        isComment,
+      )
+        ? await prepareCommentSend(
+            client,
+            chat.id,
+            quotes,
+            action,
+            recipient,
+            attachmentsToSend,
+          )
+        : {
+            attachments: attachmentsToSend,
+            verifiedRecipient: recipient,
+            commentGuard: undefined,
+          };
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         chat.id,
