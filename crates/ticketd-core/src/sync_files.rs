@@ -169,6 +169,10 @@ impl SyncKind {
 
     pub(crate) fn scan_table(self) -> &'static str {
         match self {
+            // The shared Needs info status is installed locally and has no definition file.
+            Self::ProjectStatus => {
+                "(SELECT id FROM project_statuses WHERE project_id IS NOT char(1))"
+            }
             Self::RecordOrigin => "portable_record_origins",
             Self::ReviewDecision => "synced_review_decisions",
             _ => self.table(),

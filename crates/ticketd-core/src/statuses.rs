@@ -498,6 +498,11 @@ pub(crate) fn migrate_typed_ticket_rules(connection: &Transaction<'_>) -> Result
 pub(crate) fn install_waiting_status(connection: &Transaction<'_>) -> Result<(), Error> {
     let applying: i64 =
         connection.query_row("SELECT applying FROM sync_capture", [], |row| row.get(0))?;
+    let token: i64 = connection.query_row(
+        "SELECT token FROM workspace_changes WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
     connection.execute("UPDATE sync_capture SET applying = 1", [])?;
     connection.execute(
         "INSERT INTO project_statuses (id, project_id, name, kind, color, position)
@@ -505,6 +510,11 @@ pub(crate) fn install_waiting_status(connection: &Transaction<'_>) -> Result<(),
         [NEEDS_INFO_STATUS_ID],
     )?;
     connection.execute("UPDATE sync_capture SET applying = ?1", [applying])?;
+    // Installing a built-in status changes no existing ticket or editable definition.
+    connection.execute(
+        "UPDATE workspace_changes SET token = ?1 WHERE id = 1 AND token != ?1",
+        [token],
+    )?;
     connection.execute_batch(&format!(
         "CREATE INDEX tickets_waiting_for_answer ON tickets(project_status_id)
            WHERE project_status_id = '{NEEDS_INFO_STATUS_ID}';"
