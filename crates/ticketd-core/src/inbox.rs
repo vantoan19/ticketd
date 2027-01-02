@@ -119,6 +119,13 @@ pub struct NeedsInfoAttention {
     pub visit: String,
     pub since: String,
     pub question: Option<String>,
+    /// Who asked, and the saved Agent if it was one.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -198,12 +205,7 @@ fn waiting_questions(connection: &Connection) -> Result<Vec<NeedsInfoAttention>,
     let mut statement = connection.prepare_cached(&format!(
         "SELECT t.id, t.reference, t.title, COALESCE(o.id, t.id),
                 COALESCE(v.since, o.created_at, h.timestamp, ''),
-                (SELECT a.brief FROM record_origins question
-                 JOIN activities a ON a.id = question.record_id AND a.ticket_id = question.ticket_id
-                  WHERE question.kind = 'activity' AND question.ticket_id = t.id
-                    AND question.workflow_outcome IS NOT NULL
-                    AND json_extract(question.workflow_outcome, '$.visit') = o.id
-                  ORDER BY question.created_at DESC, question.id LIMIT 1)
+                a.brief, question.actor, question.agent_id
            FROM tickets t
            LEFT JOIN ticket_history h ON h.number = (
                SELECT h.number FROM ticket_history h WHERE h.ticket_id = t.id AND h.kind = 'status'
@@ -213,6 +215,14 @@ fn waiting_questions(connection: &Connection) -> Result<Vec<NeedsInfoAttention>,
                CASE WHEN h.to_status_id IS t.project_status_id THEN COALESCE(v.visit_id, h.origin_id) END,
                {recovered}
            )
+           LEFT JOIN record_origins question ON question.id = (
+               SELECT asked.id FROM record_origins asked
+                 JOIN activities said ON said.id = asked.record_id AND said.ticket_id = asked.ticket_id
+                WHERE asked.kind = 'activity' AND asked.ticket_id = t.id
+                  AND asked.workflow_outcome IS NOT NULL
+                  AND json_extract(asked.workflow_outcome, '$.visit') = o.id
+                ORDER BY asked.created_at DESC, asked.id LIMIT 1)
+           LEFT JOIN activities a ON a.id = question.record_id AND a.ticket_id = question.ticket_id
           WHERE t.trashed = 0 AND t.project_status_id = '{}'
           ORDER BY t.number DESC",
         crate::statuses::NEEDS_INFO_STATUS_ID,
@@ -227,6 +237,8 @@ fn waiting_questions(connection: &Connection) -> Result<Vec<NeedsInfoAttention>,
                 visit: row.get(3)?,
                 since: row.get(4)?,
                 question: row.get(5)?,
+                asked_by: row.get(6)?,
+                agent_id: row.get(7)?,
             })
         })?
         .collect::<Result<_, _>>()?)

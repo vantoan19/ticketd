@@ -28,6 +28,7 @@ import { editingBlockedReason, useWorkspaceState } from "@/lib/workspace-state";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import { useEditingHarness } from "@/features/chats/editing-harness";
 import { MarkdownDocument } from "@/features/markdown/MarkdownDocument";
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { useOpenTicket } from "./open-ticket";
 import { workflowDecision } from "./ticket-outcomes";
 import {
@@ -90,6 +91,11 @@ export function TicketNeedsInfo({
   const author = questionAuthor
     ? (updateAuthor(questionAuthor) ?? "You")
     : null;
+  // An Agent that asked goes on with the answer at the step it returns to.
+  const asker =
+    author && author !== "You" && !ticket.place?.returns_instead
+      ? author
+      : null;
   const ready = Boolean(decision && recoveryReady && !blocked && !opening);
   const updatedReturn = !!draft?.choiceKey && draft.choiceKey !== choiceKey;
 
@@ -171,16 +177,20 @@ export function TicketNeedsInfo({
           <div className="ticket-decision-byline ticket-report-byline">
             {questionAuthor && author && (
               <>
-                <HarnessMark
-                  harness={editingHarness(author)}
-                  name={author}
-                  decorative
-                />
+                {questionAuthor.origin?.agent_id ? (
+                  <RecordAgentFace id={questionAuthor.origin.agent_id} />
+                ) : (
+                  <HarnessMark
+                    harness={editingHarness(author)}
+                    name={author}
+                    decorative
+                  />
+                )}
                 <span className="font-medium text-foreground">{author}</span>
                 <Time value={questionAuthor.reported_at} />
               </>
             )}
-            <h3 className="ticket-report-state ms-auto">
+            <h3 className="ticket-report-state ms-auto" data-asks>
               <StatusDot tone="attention" />
               Waits for your answer
             </h3>
@@ -213,7 +223,7 @@ export function TicketNeedsInfo({
             >
               <Textarea
                 aria-label="Your answer"
-                placeholder="Write your answer…"
+                placeholder="Your answer"
                 rows={2}
                 value={words}
                 disabled={!ready}
@@ -235,6 +245,7 @@ export function TicketNeedsInfo({
                     {ticket.place?.returns_instead
                       ? `Goes to ${target.name} instead`
                       : `Goes back to ${target.name}`}
+                    {asker && `, where ${asker} goes on`}
                   </span>
                 }
                 trailing={

@@ -250,6 +250,42 @@ pub(crate) fn work(connection: &Connection, chat: &str) -> Result<Option<BoundWo
         .optional()?)
 }
 
+/// Whether the Agent of the ticket's step starts again in this Chat, and is sent the
+/// person's words then.
+pub(crate) fn next_start_tells(
+    connection: &Connection,
+    chat: &str,
+    ticket: &Ticket,
+) -> Result<bool, Error> {
+    let Some(step) = ticket.place.as_ref().map(|place| &place.step.id) else {
+        return Ok(false);
+    };
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflow_step_chats
+              WHERE chat_id = ?1 AND ticket_id = ?2 AND step_id = ?3)",
+        )?
+        .query_row(params![chat, ticket.id, step], |row| row.get(0))?)
+}
+
+/// A Chat that gets the person's words works on where the ticket is now, and may give
+/// another result there.
+pub(crate) fn go_on(connection: &Connection, chat: &str, ticket: &Ticket) -> Result<(), Error> {
+    let Some(visit) = ticket.place.as_ref().and_then(|place| place.visit.as_ref()) else {
+        return Ok(());
+    };
+    // At a check, it looks at what is linked now.
+    let seen = serde_json::to_string(&check::items(connection, &ticket.id)?)?;
+    connection.execute(
+        "UPDATE workflow_chat_work
+            SET visit = ?3, looked_at = ?4, run_id = NULL, result_input = NULL,
+                result_receipt = NULL
+          WHERE chat_id = ?1 AND ticket_id = ?2",
+        params![chat, ticket.id, visit.id, seen],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn guard_direct_move(scope: &Connection, ticket: &str) -> Result<(), Error> {
     if let Some(chat) = crate::chats::writer_chat(scope)?
         && work(scope, &chat)?.is_some_and(|work| work.ticket == ticket)
