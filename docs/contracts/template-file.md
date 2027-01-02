@@ -8,7 +8,10 @@ where it is. Format 1 has not been released.
 are required. `for`, `category`, `color` and `search` describe it in a gallery.
 
 The parts are `types`, `workflows`, `fields`, `tags`, `instructions`, `agents`,
-`works_with` and `examples`. Names within a part differ, ignoring case. A
+`works_with` and `examples`. An Agent's `runs_with` is an app's key in lowercase
+letters, digits and hyphens; one ticketd doesn't know is kept and named as not
+ready. `works_with` names services; saving fills it from the services that the
+Agents' instructions and steps name. Names within a part differ, ignoring case. A
 Workflow has at most 50 steps, one start step and a Done step; a step has at most
 20 outcomes in `on`, `back`, `pause` and `end`. Text holds no link to a private
 `ticketd://` record.

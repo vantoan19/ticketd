@@ -380,7 +380,7 @@ fn take_alias(
             };
             // The display name may be edited. The original tag still owns the identity.
             let mut scratch = types.clone();
-            let temporary = save_type(connection, &mut scratch, None, &entries)?;
+            let temporary = save_type(connection, &mut scratch, None, &entries, None)?;
             let mut converted = scratch
                 .remove(&temporary)
                 .ok_or_else(|| validation("could not prepare the ticket type"))?;

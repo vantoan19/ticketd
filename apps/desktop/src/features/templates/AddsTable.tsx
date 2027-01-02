@@ -12,6 +12,7 @@ const ICONS: Partial<Record<TemplatePart, DesktopIconName>> = {
   tags: "Tag",
   instructions: "BookOpenText",
   agents: "Bot",
+  automations: "Workflow",
 };
 
 /** One row for each part: what is new, and under it what you should know. */
