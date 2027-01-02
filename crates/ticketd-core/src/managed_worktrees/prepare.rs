@@ -10,8 +10,8 @@ use rusqlite::OptionalExtension;
 use uuid::Uuid;
 
 use super::{
-    ManagedWorktree, ManagedWorktreeRemovalClaim, NewManagedWorktree, StoredWorktree,
-    WorktreeOwner, error, output, removal,
+    ManagedWorktree, MarkedGit, NewManagedWorktree, StoredWorktree, WorktreeOwner, error, output,
+    removal,
 };
 use crate::{Error, Workspace, git::Hooks};
 
@@ -186,12 +186,20 @@ impl Workspace {
 
     /// Commit the editing Agent's working changes on its recorded branch.
     /// A clean worktree is a successful no-op, including on a retry after commit.
+    /// Shares the folder with the app of the Agent that is giving its result.
     pub fn save_worktree(&self, id: Uuid, message: &str) -> Result<SavedWorktree, Error> {
         let message = message.trim();
         if message.is_empty() {
             return Err(error("enter a message for the saved commit"));
         }
-        let claim = self.claim_managed_worktree_removal(id)?;
+        let path = self
+            .stored_worktree(id)?
+            .ok_or_else(|| error("the worktree is no longer recorded"))?
+            .worktree
+            .path;
+        let claim = self.acquire_managed_worktree_use(&path)?.ok_or_else(|| {
+            error("the managed worktree changed or is unavailable. Prepare it again")
+        })?;
         let stored = self.verified_agent_worktree(id, &claim)?;
         let git = CheckoutGit::new(&stored, &claim);
         git.mutate(
@@ -215,7 +223,7 @@ impl Workspace {
     fn verified_agent_worktree(
         &self,
         id: Uuid,
-        claim: &ManagedWorktreeRemovalClaim,
+        claim: &dyn MarkedGit,
     ) -> Result<StoredWorktree, Error> {
         let stored = self
             .stored_worktree(id)?
@@ -291,11 +299,11 @@ fn checked_output(result: Output, action: &str) -> Result<Output, Error> {
 struct CheckoutGit<'a> {
     path: &'a Path,
     hooks: Hooks,
-    claim: &'a ManagedWorktreeRemovalClaim,
+    claim: &'a dyn MarkedGit,
 }
 
 impl<'a> CheckoutGit<'a> {
-    fn new(stored: &'a StoredWorktree, claim: &'a ManagedWorktreeRemovalClaim) -> Self {
+    fn new(stored: &'a StoredWorktree, claim: &'a dyn MarkedGit) -> Self {
         Self {
             path: &stored.worktree.path,
             hooks: stored.hooks(),

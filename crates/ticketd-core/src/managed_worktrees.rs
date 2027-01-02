@@ -50,6 +50,7 @@ mod usage;
 pub use owners::WorktreeOwner;
 pub use prepare::{LinkedCommit, PreparedWorktree, SavedWorktree, WorktreePrepareBlocker};
 pub use removal::{WorktreeRemovalBlocker, WorktreeRemovalOutcome, WorktreeRemovalPreview};
+use usage::MarkedGit;
 pub use usage::{ManagedWorktreeChild, ManagedWorktreeRemovalClaim, ManagedWorktreeUse};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
