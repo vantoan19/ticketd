@@ -69,11 +69,12 @@ function answer(standing: StepState["standing"], more?: Partial<StepState>) {
     if (command === "agent_list") return [iris];
     if (command === "start_step") return { kind: "runs", run: "run-2" };
     if (command === "automation_run_dismiss") return null;
+    if (command === "automation_run_stop") return {};
     return bridgeDefault(command, args);
   });
 }
 
-function Shown() {
+function Shown({ ticket }: { ticket: ReturnType<typeof ticketFor> }) {
   const step = useStepState(ticket, true);
   return step ? (
     <StepCard
@@ -88,7 +89,7 @@ function Shown() {
 }
 
 const requestChat = vi.fn();
-const show = () =>
+const show = (shown: ReturnType<typeof ticketFor> = ticket) =>
   render(
     <TestReads>
       <ChatClientContext value={createMockChatClient()}>
@@ -102,7 +103,7 @@ const show = () =>
           }}
         >
           <SettingsNavigation value={() => {}}>
-            <Shown />
+            <Shown ticket={shown} />
           </SettingsNavigation>
         </ChatRequestsContext>
       </ChatClientContext>
@@ -269,6 +270,73 @@ test("a ticket moved on two computers says so and offers no Start", async () => 
     ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
+});
+
+const automatic = {
+  ...ticket,
+  place: {
+    ...ticket.place!,
+    step: {
+      ...ticket.place!.step,
+      who: {
+        kind: "agent",
+        agent: "iris",
+        starts: "by_itself",
+        access: "check",
+      },
+    },
+  },
+} as ReturnType<typeof ticketFor>;
+
+test("a ticket that was already at a step that starts by itself says so", async () => {
+  answer(
+    { kind: "waits", reason: { kind: "you_start" } },
+    { run: null, chat_id: null },
+  );
+  show(automatic);
+  expect(
+    await screen.findByText(
+      "Iris starts by itself on tickets that arrive at Needs Agent review. This one was already here.",
+    ),
+  ).toBeTruthy();
+});
+
+test("a start behind open blockers offers to stop it, not to undo a move", async () => {
+  answer({ kind: "in_line", behind: "blockers" }, { chat_id: null });
+  show(automatic);
+  expect(
+    await screen.findByText("Iris starts when the blockers are done."),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Don’t start" }));
+  await waitFor(() => expect(calls("automation_run_stop")).toHaveLength(1));
+});
+
+test("a start in line says how many Agents are at work and can be yours now", async () => {
+  answer(
+    { kind: "in_line", behind: "places", holders: ["Folio", "Nightly sweep"] },
+    { chat_id: null },
+  );
+  show(automatic);
+  expect(
+    await screen.findByText(
+      "2 Agents are at work on this computer. Iris starts when one of them is done.",
+    ),
+  ).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Start Iris now" }));
+  await waitFor(() => expect(calls("start_step")).toHaveLength(1));
+});
+
+test("an Agent that starts again at whoever has the ticket is shown with its Undo", async () => {
+  answer({ kind: "in_line", behind: "undo" }, { chat_id: null });
+  show({
+    ...ticket,
+    place: {
+      ...ticket.place!,
+      step: { ...ticket.place!.step, who: { kind: "holder" } },
+    },
+  } as ReturnType<typeof ticketFor>);
+  expect(await screen.findByRole("button", { name: "Undo" })).toBeTruthy();
 });
 
 test("a canceled blocker of a ticket that waits is named, with no Agent", async () => {

@@ -3,6 +3,7 @@ import { g } from "@/lib/wire-guard";
 import { invoke } from "./bridge-failure";
 import { lazySchema } from "./lazy-schema";
 import type { StartStep } from "./bindings/StartStep";
+import type { StepAutomation as WireStepAutomation } from "./bindings/StepAutomation";
 import type { StepStarted as WireStepStarted } from "./bindings/StepStarted";
 import type { StepState as WireStepState } from "./bindings/StepState";
 import type { ValidatedWire } from "./validated-wire";
@@ -105,7 +106,34 @@ export type StepStarted = ValidatedWire<
   WireStepStarted
 >;
 
+const stepAutomationSchema = lazySchema(() =>
+  g.object({
+    step_id: g.string(),
+    step: g.string(),
+    workflow_id: g.string(),
+    workflow: g.string(),
+    agent: g.string(),
+    access: g.enum(["read", "check", "edit"]),
+    on: g.boolean(),
+    others: g.array(g.object({ id: g.string(), name: g.string() })),
+  }),
+);
+export type StepAutomation = ValidatedWire<
+  typeof stepAutomationSchema,
+  WireStepAutomation
+>;
+
 export const stepsClient = {
+  /** The steps set to start their Agent by itself, and whether they do here. */
+  async automations(): Promise<StepAutomation[]> {
+    return g
+      .array(stepAutomationSchema)
+      .parse(await invoke("step_automations"));
+  },
+  /** On or off on this computer, for the Agent and access each step has now. */
+  async switch(steps: string[], on: boolean): Promise<void> {
+    await invoke("switch_steps", { steps, on });
+  },
   /** A ticket with no visit or place is left out. */
   async states(references: string[]): Promise<StepState[]> {
     return g

@@ -72,7 +72,7 @@ pub enum Standing {
     // It starts as soon as this is over.
     InLine {
         behind: Behind,
-        // The Chats that hold the ticket's folder, by name.
+        // By name: the Chats that hold the ticket's folder, or the Agents at work.
         #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<Vec<String>>"))]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         holders: Vec<String>,
@@ -937,7 +937,10 @@ impl Workspace {
             }
             // Once the five seconds are over, the runner takes it at its next look.
             _ if early || run.by_hand => Behind::Undo,
-            _ => Behind::Places,
+            _ => {
+                holders = start::at_work_here(&self.connection)?;
+                Behind::Places
+            }
         };
         Ok(Standing::InLine { behind, holders })
     }
@@ -1012,7 +1015,7 @@ impl Workspace {
 
     /// The person starts the Agent of a ticket's step. It begins after five seconds,
     /// never waits for a place but takes one, and may start a ticket with open
-    /// blockers. Refused while an Agent works on the ticket here, or once the ticket
+    /// blockers, also one whose Agent is in line to start by itself. Refused while an Agent works on the ticket here, or once the ticket
     /// has moved on.
     pub fn start_step(
         &mut self,
@@ -1079,6 +1082,8 @@ impl Workspace {
                     ticket.reference
                 )));
             }
+            // One the person starts never waits: it takes over from the one in line.
+            start::leave_line(scope, &ticket.id, &visit.id)?;
             let busy: bool = scope.query_row(
                 "SELECT EXISTS(SELECT 1 FROM automation_runs
                         WHERE ticket_id = ?1 AND status IN ('queued', 'running'))

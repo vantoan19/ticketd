@@ -668,6 +668,13 @@ impl Story {
             8 => {
                 // You start one after both computers have heard everything.
                 self.converge();
+                // One whose start is in line, if there is one: yours takes over.
+                let ticket = self.pair.devices.workspaces[device]
+                    .step_states(&self.tickets)
+                    .unwrap()
+                    .into_iter()
+                    .find(|state| matches!(state.standing, Standing::InLine { .. }))
+                    .map_or(ticket, |state| state.reference);
                 let shown = self.pair.devices.workspaces[device]
                     .show_ticket(&ticket)
                     .unwrap();

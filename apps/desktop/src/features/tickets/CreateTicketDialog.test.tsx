@@ -1466,3 +1466,48 @@ test.each([
     expect(create.mock.calls[0]?.[9].projectStatus).toBe(start);
   },
 );
+
+test("New ticket names the Agent that starts first, and no other", async () => {
+  answers.invoke.mockImplementation(async (command) => {
+    if (command === "step_automations")
+      return [
+        {
+          step_id: "Todo",
+          step: "Todo",
+          workflow_id: "w",
+          workflow: "Bug Fixing",
+          agent: "tess",
+          access: "read",
+          on: true,
+          others: [],
+        },
+      ];
+    if (command === "agent_list")
+      return [
+        {
+          id: "tess",
+          name: "Tess",
+          handle: "tess",
+          handle_ambiguous: false,
+          avatar: "T",
+          description: "",
+          instructions: "",
+          preferences: "",
+          runs_with: { harness: "claude-code", model: null },
+          advisers: [],
+        },
+      ];
+    if (command === "draft_retentions") return [];
+    if (command === "draft_cutover_pending") return false;
+    if (command === "search_tags") return [];
+    if (command === "ticket_tag_vocabulary")
+      return { groups: [], tags: [], read_only: false };
+    return null;
+  });
+  render(<Harness create={async () => "T-1"} />);
+  expect(
+    await screen.findByText(
+      "Follows Bug Fixing. Starts at Todo, where Tess starts by itself.",
+    ),
+  ).toBeDefined();
+});

@@ -504,6 +504,31 @@ fn open_blockers_hold_the_start_in_line_and_others_pass_it() {
 }
 
 #[test]
+fn you_can_start_one_that_is_in_line() {
+    let mut f = Fixture::new();
+    let blocker = f.ticket();
+    let held = f.ticket();
+    f.workspace.add_dependency(&blocker, &held, None).unwrap();
+    move_to(&mut f.workspace, &held, &f.at.fix.clone());
+    f.queue();
+    f.arrived();
+    f.arrived();
+    assert_eq!(f.take().len(), 2);
+    assert_eq!(f.standing(&held), behind(Behind::Blockers));
+
+    let run = f.start_by_hand(&held, "now");
+    assert_eq!(f.take(), vec![run.clone()]);
+    assert_eq!(f.start_by_hand(&held, "now"), run);
+
+    // The start it took over from doesn't come back.
+    f.queue();
+    assert!(f.take().is_empty());
+    move_to(&mut f.workspace, &blocker, &f.at.done.clone());
+    f.queue();
+    assert!(f.take().is_empty());
+}
+
+#[test]
 fn a_chat_that_works_on_the_ticket_keeps_the_agent_in_line() {
     let mut f = Fixture::new();
     let ticket = f.arrived();
@@ -566,7 +591,14 @@ fn two_agents_work_at_once_and_one_you_start_takes_a_place_without_waiting() {
     assert_eq!(f.take().len(), 2);
     // Once the five seconds are over, it says what it waits for.
     std::thread::sleep(std::time::Duration::from_millis(5100));
-    assert_eq!(f.standing(&tickets[2]), behind(Behind::Places));
+    let Standing::InLine {
+        behind: Behind::Places,
+        holders,
+    } = f.standing(&tickets[2])
+    else {
+        panic!("it waits for a place, got {:?}", f.standing(&tickets[2]));
+    };
+    assert_eq!(holders.len(), 2);
 
     let mine = f.ticket();
     f.workspace
