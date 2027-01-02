@@ -18,7 +18,6 @@ use ticketd_core::{
 use crate::workflow_starts::{Steps, move_to, steps};
 
 const LATER: &str = "2999-01-01T00:00:00.000Z";
-const STORIES: u64 = 60;
 const LENGTH: usize = 40;
 const TICKETS: usize = 4;
 
@@ -357,10 +356,10 @@ impl Story {
     }
 }
 
-#[test]
-fn random_stories_keep_the_rules() {
+fn stories(seeds: std::ops::RangeInclusive<u64>) {
+    let count = seeds.clone().count();
     let mut started = 0;
-    for seed in 1..=STORIES {
+    for seed in seeds {
         let mut story = Story::new(seed);
         story.told.push(format!("seed {seed}"));
         story.create();
@@ -373,5 +372,24 @@ fn random_stories_keep_the_rules() {
         started += story.started_by_itself;
     }
     // Stories in which nobody ever starts would prove nothing.
-    assert!(started > usize::try_from(STORIES).unwrap(), "{started}");
+    assert!(started > count, "{started}");
+}
+
+// In parts, so that none comes near the five minutes a test may take on Windows.
+macro_rules! random_stories_keep_the_rules {
+    ($($name:ident: $seeds:expr,)*) => {
+        mod random_stories_keep_the_rules {
+            $(#[test]
+            fn $name() {
+                super::stories($seeds);
+            })*
+        }
+    };
+}
+
+random_stories_keep_the_rules! {
+    seeds_from_1: 1..=15,
+    seeds_from_16: 16..=30,
+    seeds_from_31: 31..=45,
+    seeds_from_46: 46..=60,
 }

@@ -82,6 +82,7 @@ const reviewSchema = g.object({
       run: g.string(),
       chat_id: g.string().optional(),
       stopped: g.string().optional(),
+      starting: g.boolean(),
     })
     .nullable(),
   starts_here: g.boolean(),

@@ -577,7 +577,11 @@ function ReportStart({
   if (writing && !writing.stopped) {
     return (
       <div className="plan-review-writing">
-        <p className="plan-review-note">{who} is writing the report.</p>
+        <p className="plan-review-note">
+          {writing.starting
+            ? `${who} starts the report by itself.`
+            : `${who} is writing the report.`}
+        </p>
         <Button
           variant="outline"
           size="sm"
@@ -590,7 +594,7 @@ function ReportStart({
             }, "stop the report")
           }
         >
-          Stop
+          {writing.starting ? "Undo" : "Stop"}
         </Button>
       </div>
     );

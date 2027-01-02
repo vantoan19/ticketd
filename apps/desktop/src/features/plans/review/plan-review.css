@@ -1,6 +1,5 @@
 .ticket-decision-card.plan-review {
-  margin-block: 0 32px;
-  margin-block-start: 16px;
+  margin-block: 24px 32px;
   font-size: var(--text-row);
   line-height: var(--text-row-line);
   overflow-wrap: anywhere;
@@ -32,6 +31,8 @@
 
 .plan-review-next > span {
   flex: 1;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
 
 .plan-review-next > .plan-review-open {
@@ -104,16 +105,18 @@
   margin-block: 4px;
 }
 
+/* A long proof goes to its own line; what was asked is never squeezed. */
 .plan-review-points li {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
   padding-block: 5px;
-  border-block-end: 1px solid var(--group-hairline);
+  box-shadow: inset 0 -1px var(--group-hairline);
 }
 
 .plan-review-points li:last-child {
-  border-block-end: 0;
+  box-shadow: none;
 }
 
 .plan-review-points li > svg {
@@ -121,7 +124,23 @@
   margin-block-start: 3px;
 }
 
+.plan-review-proof .ui-button {
+  gap: 4px;
+  padding-inline: 8px 6px;
+  color: var(--secondary-foreground);
+}
+
+.plan-review-proof .ui-button {
+  block-size: auto;
+  min-block-size: 28px;
+  white-space: normal;
+  text-align: start;
+}
+
 .plan-review-proof {
+  display: flex;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
   margin-block: -3px;
   margin-inline-end: -8px;
 }
@@ -134,9 +153,15 @@
   color: var(--error-foreground);
 }
 
+/* The words keep at least this much beside a proof. */
 .plan-review-point {
-  flex: 1;
+  flex: 1 1 14rem;
   min-inline-size: 0;
+}
+
+.plan-review-points li > .plan-review-note {
+  max-inline-size: calc(100% - 22px);
+  margin-inline-start: auto;
 }
 
 .plan-review-open,
@@ -161,4 +186,17 @@
 .plan-review-reference {
   flex: none;
   color: var(--muted-foreground);
+}
+
+.plan-review .markdown-document {
+  max-width: none;
+}
+
+/* The footer is the card's own last row: one line above the note is enough. */
+.plan-review .ticket-decision-lip > [data-slot="card-footer"] {
+  border-block-start: 0;
+}
+
+.plan-review-points h3 .ui-button {
+  color: var(--foreground);
 }

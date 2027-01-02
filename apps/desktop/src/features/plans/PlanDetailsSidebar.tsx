@@ -351,6 +351,20 @@ export function PlanDetailsSidebar({
         </MainObjectDetailsSection>
       )}
 
+      {reviewState && (
+        <MainObjectDetailsSection title="Your review">
+          <div className="plan-details-review">
+            {reviewState.icon === "review" ? (
+              <StatusIcon status="In review" size={14} decorative />
+            ) : (
+              <DesktopIcon name={reviewState.icon} size={14} />
+            )}
+            <span>{reviewState.how}</span>
+            {reviewState.now && <small>{reviewState.now}</small>}
+          </div>
+        </MainObjectDetailsSection>
+      )}
+
       {spec && (
         <MainObjectDetailsSection title="Spec">
           <ul className="main-details-list" aria-label="Plan spec">
@@ -369,20 +383,6 @@ export function PlanDetailsSidebar({
               </button>
             </li>
           </ul>
-        </MainObjectDetailsSection>
-      )}
-
-      {reviewState && (
-        <MainObjectDetailsSection title="Your review">
-          <div className="plan-details-review">
-            {reviewState.icon === "review" ? (
-              <StatusIcon status="In review" size={14} decorative />
-            ) : (
-              <DesktopIcon name={reviewState.icon} size={14} />
-            )}
-            <span>{reviewState.how}</span>
-            {reviewState.now && <small>{reviewState.now}</small>}
-          </div>
         </MainObjectDetailsSection>
       )}
 

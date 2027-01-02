@@ -199,6 +199,7 @@ p.plan-details-note {
 }
 
 .plan-details-review {
+  padding: 0 16px 4px;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   column-gap: 8px;

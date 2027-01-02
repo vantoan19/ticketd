@@ -34,6 +34,20 @@ pub(crate) use waiting::{follow_blockers, guard_waiting};
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::{Error, Ticket};
 
+/// The runs that still ask for the person. With the index of the queued and running
+/// ones, the runner finds every open run without reading the ended ones.
+pub(crate) const ASKING_RUNS: Migration = Migration {
+    id: "workflows.asking-runs",
+    requires: &["workflows.agent-steps"],
+    apply: |transaction| {
+        Ok(transaction.execute_batch(
+            "CREATE INDEX automation_runs_asking ON automation_runs(step_id)
+               WHERE step_id IS NOT NULL AND status = 'needs_attention' AND attention_cleared = 0;",
+        )?)
+    },
+    tables: &[],
+};
+
 pub(crate) const MIGRATION: Migration = Migration {
     id: "workflows.chat-work",
     requires: &["workflows.outcomes", "participation.ticket_starts"],
@@ -192,8 +206,8 @@ pub fn chat_task(ticket: &Ticket) -> Option<(String, String)> {
         let _ = write!(task, "\n- {:?} goes to {:?}.", way.name, way.to.name);
     }
     task.push_str(
-        "\n\nList what you did not try in the brief, under a `## Open checks` heading, \
-         one `- [ ]` line each.\n\nDon't push, and leave other branches alone.",
+        "\n\nStart no line of the brief with `#`. For each thing you did not try, add \
+         `--open-check \"…\"` to the command.\n\nDon't push, and leave other branches alone.",
     );
     Some((visit, task))
 }
@@ -316,3 +330,6 @@ pub(crate) fn guard_direct_move(scope: &Connection, ticket: &str) -> Result<(), 
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod open_runs_tests;

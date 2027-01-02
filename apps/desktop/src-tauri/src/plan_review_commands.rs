@@ -8,8 +8,13 @@ use ticketd_core::{
 
 #[tauri::command]
 fn plan_review(plan_id: String) -> Result<PlanReview, BridgeFailure> {
+    // The read that follows the last ticket's close may come before the runner
+    // looked: put a due report in line, so the card does not offer to start it.
     open_workspace()
-        .and_then(|w| w.plan_review(&plan_id))
+        .and_then(|mut w| {
+            w.queue_step_arrivals()
+                .and_then(|_| w.plan_review(&plan_id))
+        })
         .map_err(BridgeFailure::from)
 }
 

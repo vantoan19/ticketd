@@ -780,7 +780,9 @@ fn closing_the_last_ticket_starts_the_report_once_where_it_is_switched_on() {
     assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
     assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
     let writing = desk.workspace.plan_review(&desk.plan).unwrap().writing;
-    let run = writing.expect("a report in line").run;
+    let writing = writing.expect("a report in line");
+    assert!(writing.starting, "Undo can still keep it from starting");
+    let run = writing.run;
     // It waits as long as Undo shows, then starts like any run.
     std::thread::sleep(std::time::Duration::from_millis(5100));
     desk.workspace.start_automation_runs(2).unwrap();

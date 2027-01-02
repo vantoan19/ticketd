@@ -282,6 +282,8 @@ pub struct ReportWriting {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
+    /// In line to start by itself, so Undo still keeps it from starting.
+    pub starting: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -360,7 +362,7 @@ pub(crate) fn writing(connection: &Connection, plan: &str) -> Result<Option<Repo
     Ok(connection
         .prepare_cached(
             "SELECT r.id, p.chat_id, r.status, COALESCE(r.reason, ''), r.attention_cleared,
-                    r.outcome IS NOT NULL
+                    r.outcome IS NOT NULL, r.by_hand
                FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
               WHERE p.plan_id = ?1 ORDER BY r.rowid DESC LIMIT 1",
         )?
@@ -376,6 +378,7 @@ pub(crate) fn writing(connection: &Connection, plan: &str) -> Result<Option<Repo
                     run: row.get(0)?,
                     chat_id: row.get(1)?,
                     stopped,
+                    starting: status == "queued" && !row.get::<_, bool>(6)?,
                 }),
             )
         })

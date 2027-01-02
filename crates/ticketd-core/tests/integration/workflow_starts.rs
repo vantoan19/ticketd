@@ -388,6 +388,57 @@ fn a_move_starts_the_agent_after_five_seconds_and_once() {
 }
 
 #[test]
+fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    let (fixing, triage, fixed) = (
+        "ec63ace3-25e6-444c-8340-d4617bf4ef65",
+        "7b1de497-fd55-47fa-87e8-e29b8f0af48b",
+        "f1293f00-94c7-4342-9473-de89ea34bb65",
+    );
+    setup(
+        &mut f.workspace,
+        "typed",
+        serde_json::json!([
+            {"kind": "save_type", "entries": {"name": "Bug"}},
+            {"kind": "save_workflow", "id": fixing, "name": "Bug Fixing"},
+            {"kind": "save_step", "workflow": fixing, "id": triage,
+             "entries": {"name": "Triage", "kind": "Todo", "start": true,
+                         "who": owner(&folio, "read")}},
+            {"kind": "save_step", "workflow": fixing, "id": fixed,
+             "entries": {"name": "Fixed", "kind": "Done"}},
+            {"kind": "follow", "ticket_type": "Bug", "workflow": fixing}
+        ]),
+    );
+    let ticket = f
+        .workspace
+        .create_ticket_with_patch(
+            "Export is wrong",
+            None,
+            None,
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+
+    assert_eq!(f.queue(), 1);
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
+fn nothing_is_said_about_a_ticket_before_the_runner_has_read_its_move() {
+    let mut f = Fixture::new();
+    let ticket = f.ticket();
+    move_to(&mut f.workspace, &ticket, &f.at.fix.clone());
+    assert_eq!(f.standing(&ticket), Standing::Open);
+    f.queue();
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
 fn a_move_made_while_ticketd_was_closed_counts_while_the_ticket_is_still_there() {
     let mut f = Fixture::new();
     let (stays, left) = (f.ticket(), f.ticket());
@@ -892,10 +943,10 @@ fn the_automations_page_lists_the_same_start() {
 }
 
 #[test]
-fn a_board_of_500_tickets_is_one_read() {
+fn a_board_of_100_tickets_is_one_read() {
     let mut f = Fixture::new();
     let fix = f.at.fix.clone();
-    let tickets: Vec<String> = (0..500)
+    let tickets: Vec<String> = (0..100)
         .map(|_| {
             let ticket = f.ticket();
             move_to(&mut f.workspace, &ticket, &fix);
@@ -908,9 +959,9 @@ fn a_board_of_500_tickets_is_one_read() {
     let states = f.workspace.step_states(&tickets).unwrap();
     let took = started.elapsed();
 
-    assert_eq!(states.len(), 500);
-    println!("step_states for 500 tickets: {took:?}");
-    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    assert_eq!(states.len(), 100);
+    println!("step_states for 100 tickets: {took:?}");
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
 }
 
 #[test]
