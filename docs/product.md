@@ -68,7 +68,7 @@ Opening a file adds nothing.
 
 ### Reviewing a Plan once
 
-Every Plan starts ticket by ticket. In a Plan reviewed once at the end, an Agent's passed check takes a ticket past your review, unless newer work was linked since the check began or the review says "Always ask me, also in a Plan". One report covers the whole Plan and counts for the tickets it saw. Accepting it records your decision for that version and changes no ticket. The Plan says "Changed after you accepted" when a ticket opens or newer work is linked. Only a person chooses, accepts, or puts an existing ticket into such a Plan. The report's Agent cannot start yet, so the app does not offer the choice.
+Every Plan starts ticket by ticket. In a Plan reviewed once at the end, an Agent's passed check takes a ticket past your review, unless newer work was linked since the check began or the review says "Always ask me, also in a Plan". One report covers the whole Plan and counts for the tickets it saw. Accepting it records your decision for that version and changes no ticket. The Plan says "Changed after you accepted" when a ticket opens or newer work is linked. Only a person chooses, accepts, or puts an existing ticket into such a Plan. On the computer where you chose who writes the report, closing the last open ticket starts that Agent; elsewhere the Plan offers Start. It works in a folder that holds the work of every Done ticket, and answers each point with its proof and what it did not try. Asking for a change turns your words into a new ticket in the Plan, or opens a Done one; you see who gets it before you send, one Undo takes it back, and the next report answers your request first.
 
 ### Reviewing work in the Inbox
 

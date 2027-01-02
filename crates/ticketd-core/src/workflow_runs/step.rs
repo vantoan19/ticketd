@@ -29,7 +29,7 @@ use super::start::{self, UNDO_SECONDS};
 use super::waiting;
 
 /// The one step a run of a Workflow step has.
-const WORK: &str = "work";
+pub(super) const WORK: &str = "work";
 /// An Agent that edits gets these where it has the usual limits of any Agent.
 const EDIT_TURNS: (u32, u32) = (40, 200);
 const EDIT_MINUTES: (u32, u32) = (20, 60);
@@ -340,7 +340,10 @@ fn step_run(connection: &Connection, id: &str) -> Result<Option<StepRun>, Error>
 /// Whether this run belongs to a Workflow step.
 pub(crate) fn is_step_run(connection: &Connection, run: &str) -> Result<bool, Error> {
     Ok(connection
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM workflow_step_runs WHERE run_id = ?1)")?
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflow_step_runs WHERE run_id = ?1)
+                 OR EXISTS(SELECT 1 FROM plan_report_runs WHERE run_id = ?1)",
+        )?
         .query_row([run], |row| row.get(0))?)
 }
 
@@ -414,7 +417,7 @@ fn tools(access: StepAccess, harness: &str, use_web: bool) -> AutomationAgentToo
 
 /// The Agent as this step runs it: the step's access, and the longer limits of one
 /// that edits.
-fn for_step(mut agent: AutomationAgent, access: StepAccess) -> AutomationAgent {
+pub(super) fn for_step(mut agent: AutomationAgent, access: StepAccess) -> AutomationAgent {
     let settings = &mut agent.settings;
     settings.tools = tools(access, settings.harness.as_str(), settings.tools.use_web);
     if access == StepAccess::Edit {
@@ -1434,6 +1437,9 @@ impl Workspace {
         run_id: &str,
         outcome: Option<StepOutcome>,
     ) -> Result<RunAction, Error> {
+        if self.is_report_run(run_id)? {
+            return self.advance_report_run(run_id, outcome);
+        }
         match outcome {
             None => self.begin_step_run(run_id),
             Some(outcome) => self.step_turn_ended(run_id, outcome),
