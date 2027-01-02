@@ -1,4 +1,5 @@
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { StatusDot } from "@/components/ui/status-dot";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { StepWho } from "@/lib/api/workflow-contract";
 import type { TicketStatus } from "@/lib/statuses";
@@ -10,12 +11,15 @@ export function WorkflowStepOwner({
   holder,
   agents,
   trial = false,
+  off = false,
 }: {
   kind: TicketStatus;
   who: StepWho | undefined;
   holder?: string | undefined;
   agents: readonly Agent[];
   trial?: boolean;
+  /** Automatic, and not switched on for this computer. */
+  off?: boolean;
 }) {
   if (kind === "Done" || kind === "Canceled" || kind === "Duplicate")
     return <span className="wf-graph-detail">Ends here</span>;
@@ -59,12 +63,22 @@ export function WorkflowStepOwner({
       <span>{label}</span>
       {starts && agent && !trial && (
         <span className="wf-graph-starts">
-          {starts === "by_itself" ? "Automatic" : "Manual"}
+          {starts === "by_hand" ? (
+            "Manual"
+          ) : off ? (
+            <>
+              <StatusDot tone="neutral" size={6} /> Off
+            </>
+          ) : (
+            <>
+              <DesktopIcon name="Zap" size={12} /> Automatic
+            </>
+          )}
         </span>
       )}
       {starts && trial && agent && (
         <span>
-          {starts === "by_itself"
+          {starts === "by_itself" && !off
             ? "would start by itself"
             : "would wait for Start"}
         </span>

@@ -727,6 +727,34 @@ pub(super) fn at_work_on(connection: &Connection, run: &str) -> Result<Vec<Strin
         .collect::<Result<Vec<String>, _>>()?)
 }
 
+/// The Agents at work on this computer, at a step or in an Automation: what fills the
+/// places.
+pub(super) fn at_work_here(connection: &Connection) -> Result<Vec<String>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT COALESCE(owner_name, 'Agent') FROM automation_runs
+              WHERE status = 'running' ORDER BY started_at, rowid",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?)
+}
+
+/// Ends the start that this visit has in line, without a word.
+pub(super) fn leave_line(connection: &Connection, ticket: &str, visit: &str) -> Result<(), Error> {
+    let queued: Option<String> = connection
+        .prepare_cached(
+            "SELECT id FROM automation_runs
+              WHERE ticket_id = ?1 AND began_visit = ?2 AND step_id IS NOT NULL
+                AND status = 'queued' AND by_hand = 0",
+        )?
+        .query_row([ticket, visit], |row| row.get(0))
+        .optional()?;
+    if let Some(run) = queued {
+        end(connection, &run, Cause::TurnedOff)?;
+    }
+    Ok(())
+}
+
 /// The Chats that work in this folder, by name.
 fn chats_in(connection: &Connection, folder: &str) -> Result<Vec<String>, Error> {
     Ok(connection

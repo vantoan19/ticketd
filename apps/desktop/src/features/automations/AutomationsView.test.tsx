@@ -61,6 +61,7 @@ const DEFAULTS = {
 let stored: AutomationAgent[] = [];
 let automations: Automation[] = [];
 let runs: ListedRun[] = [];
+let steps: unknown[] = [];
 let workspaceStatuses: ProjectStatusColumn[] = [];
 /** While set, the fake Workspace refuses to read a run with it. */
 let runUnreadable: string | null = null;
@@ -74,6 +75,7 @@ beforeEach(() => {
   stored = [];
   automations = [];
   runs = [];
+  steps = [];
   workspaceStatuses = [];
   runUnreadable = null;
   agentUnsavable = null;
@@ -98,6 +100,10 @@ beforeEach(() => {
         return automations;
       case "automation_run_list_all":
         return runs;
+      case "step_automations":
+        return steps;
+      case "switch_steps":
+        return null;
       case "automation_run_get":
         if (runUnreadable) throw new Error(runUnreadable);
         return {
@@ -1396,4 +1402,35 @@ test("the Automation library follows Workspace status names without any Projects
   }));
   changed();
   await within(rows).findByText("Status → Needs review");
+});
+
+test("the starts from workflows stand under one heading, closed at first, with their switch", async () => {
+  steps = [
+    {
+      step_id: "s-1",
+      step: "Needs triage",
+      workflow_id: "w-1",
+      workflow: "Bug Fixing",
+      agent: "tess",
+      access: "read",
+      on: true,
+      others: [],
+    },
+  ];
+  show();
+  const heading = await screen.findByRole("button", { name: /From workflows/ });
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(heading);
+  fireEvent.click(
+    screen.getByRole("button", { name: /Bug Fixing: Needs triage/ }),
+  );
+  fireEvent.click(
+    await screen.findByRole("switch", { name: "On for this desktop" }),
+  );
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith("switch_steps", {
+      steps: ["s-1"],
+      on: false,
+    }),
+  );
 });

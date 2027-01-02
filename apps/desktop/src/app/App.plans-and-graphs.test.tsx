@@ -2050,7 +2050,10 @@ test("Workspace graph retries an incomplete island and preserves members and man
   expect(
     within(graph).getByRole("button", { name: "T-KQ101 · Island ticket 101" }),
   ).toBeTruthy();
-  expect(within(graph).getByText("103 items · 103 connections")).toBeTruthy();
+  // The connections of the last batch can arrive after its items.
+  expect(
+    await within(graph).findByText("103 items · 103 connections"),
+  ).toBeTruthy();
   fireEvent.click(
     within(graph).getByRole("button", { name: "T-KQ1 · Island ticket 1" }),
   );
