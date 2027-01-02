@@ -3618,7 +3618,11 @@ fn a_step_you_gave_yourself_waits_in_the_inbox_when_somebody_else_brought_the_ti
 fn a_review_at_a_default_step_nobody_holds_does_not_wait_for_you() {
     let (_dir, mut workspace) = work();
     let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
-    let review = status_id(&workspace.workspace_statuses().unwrap(), "In review");
+    // Adding a status gives the built-in ones their ids.
+    let statuses = workspace
+        .add_workspace_status("Publish", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "In review");
     let ticket = workspace
         .create_ticket("An Agent hands it over")
         .unwrap()
