@@ -71,6 +71,9 @@ export function StepCard({
     project: project?.name ?? null,
     app: harness?.name ?? agent?.runs_with.harness ?? "Its app",
     driveOnly: harness !== undefined && harness.unattended === null,
+    automatic:
+      ticket.place?.step.who?.kind === "agent" &&
+      ticket.place.step.who.starts === "by_itself",
   });
   if (!words) return null;
 
@@ -139,9 +142,10 @@ export function StepCard({
           </Button>
         );
       case "undo":
+      case "cancel":
         return (
           <Button
-            key="undo"
+            key={action.kind}
             size="compact"
             variant={ghost}
             busy={busy}
@@ -151,7 +155,7 @@ export function StepCard({
               })
             }
           >
-            Undo
+            {action.kind === "undo" ? "Undo" : "Don’t start"}
           </Button>
         );
       case "dismiss":
@@ -278,7 +282,7 @@ export function StepCard({
                 <ChatDoing chatId={step.chat_id} fallback={words.line} />
               ) : step.standing.kind === "waits" &&
                 step.standing.reason.kind === "you_start" &&
-                !step.unchecked ? (
+                words.line.endsWith("when you start it.") ? (
                 // The button beside it says the rest.
                 words.state
               ) : (

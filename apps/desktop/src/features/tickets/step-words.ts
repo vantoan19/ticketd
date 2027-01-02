@@ -7,6 +7,7 @@ import type { StepState } from "@/lib/api/steps";
 export type StepAction =
   | { kind: "start"; label: string }
   | { kind: "undo" }
+  | { kind: "cancel" }
   | { kind: "open_chat" }
   | { kind: "open_ticket"; reference: string }
   | { kind: "choose_agent" }
@@ -29,6 +30,8 @@ export type StepNames = {
   app: string;
   /** The app works only in Chats the person drives. */
   driveOnly: boolean;
+  /** The step starts its Agent by itself. */
+  automatic?: boolean;
 };
 
 const both = (references: readonly string[]) =>
@@ -116,7 +119,7 @@ function blocked(
     case "too_often":
       return {
         state,
-        line: `${agent} started three times here without you.`,
+        line: `${agent} has started here 3 times without you, so this time it waits for you.`,
         actions: [start],
       };
     case "made_by_agent":
@@ -150,7 +153,9 @@ function waiting(
     case "undo":
       return `${agent} starts in a moment.`;
     case "places":
-      return `${agent} starts when one of the Agents at work is done.`;
+      return holders?.length
+        ? `${holders.length} Agents are at work on this computer. ${agent} starts when one of them is done.`
+        : `${agent} starts when one of the Agents at work is done.`;
     case "blockers":
       return `${agent} starts when the blockers are done.`;
     case "agent_at_work":
@@ -207,7 +212,10 @@ function standingWords(
       return {
         state: standing.behind === "undo" ? "Starting" : "In line",
         line: waiting(standing, agent),
-        actions: run ? [{ kind: "undo" }] : [],
+        // After the five seconds there is no move to take back, only a start.
+        actions: run
+          ? [{ kind: standing.behind === "undo" ? "undo" : "cancel" }]
+          : [],
       };
     case "working_elsewhere":
       return {
@@ -215,8 +223,19 @@ function standingWords(
         line: `${agent} is working on this ticket on ${standing.computer}.`,
         actions: [],
       };
-    case "waits":
-      return blocked(standing.reason, names, "start");
+    case "waits": {
+      const words = blocked(standing.reason, names, "start");
+      // A step that starts by itself starts nobody for a ticket already there.
+      return standing.reason.kind === "you_start" &&
+        names.automatic &&
+        !names.driveOnly &&
+        !run
+        ? {
+            ...words,
+            line: `${agent} starts by itself on tickets that arrive at ${step}. This one was already here.`,
+          }
+        : words;
+    }
     case "stopped": {
       const dismiss: StepAction[] = run ? [{ kind: "dismiss" }] : [];
       if (standing.reason && standing.reason.kind !== "you_start") {

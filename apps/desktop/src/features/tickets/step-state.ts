@@ -29,7 +29,9 @@ export function useStepState(
     active &&
     !ticket.trashed &&
     visit !== undefined &&
-    ticket.place?.step.who?.kind === "agent";
+    // At a step of whoever has it, an Agent can be started again by the move.
+    (ticket.place?.step.who?.kind === "agent" ||
+      ticket.place?.step.who?.kind === "holder");
   const states = useReadMany(
     stepStateRead,
     shown ? [ticket.reference] : [],

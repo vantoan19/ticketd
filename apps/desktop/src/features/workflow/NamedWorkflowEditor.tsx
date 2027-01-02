@@ -35,6 +35,8 @@ import { PanelStarts, StatusStarts } from "./Starts";
 import { WorkflowGraph } from "./WorkflowGraph";
 import { WorkflowFocus } from "./WorkflowFocus";
 import { WorkflowStepOwner } from "./WorkflowStepOwner";
+import { useStepAutomations } from "./step-starts";
+import { useStepSwitch } from "./use-step-switch";
 import { WorkflowTrace } from "./WorkflowTrace";
 import { MIN_GRAPH_ZOOM, workflowGraphLayout } from "./workflow-graph-layout";
 import {
@@ -100,6 +102,8 @@ export function NamedWorkflowEditor({
   operation: ReturnType<typeof useWorkflowChange>;
 }) {
   const reviewsOnce = useWorkflowSetup().value?.plans_review_once;
+  const stepStarts = useStepAutomations().value;
+  const switching = useStepSwitch();
   const [selected, setSelected] = useState<string | null>(
     initiallyOpen ?? null,
   );
@@ -156,6 +160,11 @@ export function NamedWorkflowEditor({
     tickets: counts?.[step.id] ?? 0,
   }));
   const item = steps.find(({ key }) => key === selected);
+  const automaticHere =
+    stepStarts?.filter(({ workflow_id }) => workflow_id === workflow.id) ?? [];
+  const off = new Set(
+    automaticHere.filter(({ on }) => !on).map(({ step_id }) => step_id),
+  );
   const startStep = workflow.steps.find((step) => step.start);
   const start = startStep?.id;
   const shownStep = trial ? (trial.step ?? start) : selected;
@@ -435,6 +444,7 @@ export function NamedWorkflowEditor({
               who={step.who}
               agents={agents}
               holder={incomingHolder(step, steps, routes)}
+              off={off.has(step.id)}
             />
           </>
         ) : (
@@ -474,6 +484,20 @@ export function NamedWorkflowEditor({
           <DesktopIcon name="Plus" size={14} /> Add step
         </Button>
       </div>
+      {automaticHere.length > 0 && off.size === automaticHere.length && (
+        <div className="wf-none-starts">
+          <span>No Agent starts by itself here.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            busy={switching.busy}
+            onClick={() => switching.set(automaticHere, true, { ask: true })}
+          >
+            Switch them on…
+          </Button>
+        </div>
+      )}
+      {switching.question}
       <div
         className="flow-body"
         data-panel={openItem || trial ? undefined : "none"}
