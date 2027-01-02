@@ -150,7 +150,7 @@ pub(crate) fn run(
             let template = read_template(&file)?;
             let workspace = open_current()?;
             let preview = workspace.preview_template(&template, &selection.choice()?)?;
-            output::write_json(output, &preview).map_err(Into::into)
+            output::write_json(output, &preview)
         }
         Command::Apply {
             file,
@@ -189,7 +189,7 @@ pub(crate) fn run(
             let undone = retry::on_workspace_lock(Some(&request_id), "undo template", || {
                 workspace.undo_template_as(&request_id, &id, writer)
             })?;
-            output::write_json(output, &undone).map_err(Into::into)
+            output::write_json(output, &undone)
         }
     }
 }
