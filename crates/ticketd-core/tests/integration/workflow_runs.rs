@@ -452,6 +452,54 @@ fn an_agent_before_whoever_has_the_ticket_picks_it_up_once_it_has_started() {
 }
 
 #[test]
+fn only_the_app_says_who_works_at_a_step_and_how_far_they_may_go() {
+    let mut f = Fixture::new("read");
+    let (_, start) = f.running();
+    let owner = |who: serde_json::Value, step: &str| {
+        serde_json::from_value(serde_json::json!({ "changes": [{
+            "kind": "save_step", "workflow": EVERYDAY, "id": step, "entries": { "who": who }
+        }]}))
+        .unwrap()
+    };
+    let wider = serde_json::json!(
+        {"kind": "agent", "agent": f.agent, "starts": "by_hand", "access": "edit"}
+    );
+    let open = || Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    let mut chat = open();
+    chat.act_from_command_line().unwrap();
+    chat.act_for_chat_call(&start.chat_id, None).unwrap();
+    let mut automation = open();
+    automation.act_for_automation().unwrap();
+    let mut terminal = open();
+    terminal.act_from_command_line().unwrap();
+
+    for agent in [&mut chat, &mut automation, &mut terminal] {
+        let refused = agent.change_setup("widen", &owner(wider.clone(), &f.step));
+        assert!(refused.unwrap_err().to_string().contains("Only a person"));
+        assert!(
+            agent
+                .create_automation_agent(AutomationAgentSettings::default())
+                .is_err()
+        );
+        assert!(
+            agent
+                .update_automation_agent(&f.agent, AutomationAgentSettings::default())
+                .is_err()
+        );
+        assert!(agent.delete_automation_agent(&f.agent).is_err());
+    }
+    // Nor may an Agent take a step from its owner.
+    let nobody = owner(serde_json::json!({"kind": "nobody"}), &f.step);
+    assert!(chat.change_setup("drop", &nobody).is_err());
+
+    // The app changes it, and a person's terminal may hand it back to nobody.
+    open()
+        .change_setup("widen-in-the-app", &owner(wider, &f.step))
+        .unwrap();
+    terminal.change_setup("hand-back", &nobody).unwrap();
+}
+
+#[test]
 fn a_deleted_agent_is_the_reason_a_step_waits() {
     let mut f = Fixture::new("read");
     f.workspace.delete_automation_agent(&f.agent).unwrap();

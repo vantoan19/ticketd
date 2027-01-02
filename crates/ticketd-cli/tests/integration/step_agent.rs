@@ -276,3 +276,29 @@ fn a_result_for_a_ticket_that_moved_on_is_refused() {
     let ticket = f.workspace.show_ticket(&f.ticket).unwrap();
     assert_eq!(ticket.status, Status::Todo);
 }
+
+/// Every way an Agent has to the command line that could give a step more.
+#[test]
+fn an_agent_cannot_change_what_it_is_allowed_to_do() {
+    let f = Fixture::new("read");
+    let request = f.temp.path().join("request.json");
+    std::fs::write(
+        &request,
+        r#"{"operation":"change_setup","request":{"changes":[]}}"#,
+    )
+    .unwrap();
+    let backup = f.temp.path().join("copy.ticketd-backup");
+    for arguments in [
+        vec!["write", "--file", request.to_str().unwrap()],
+        vec!["template", "apply", "any.json", "--basis", "any"],
+        vec!["template", "undo", "any"],
+        vec!["agent", "edit", "Folio", "--instructions", "Edit anything."],
+        vec!["restore-workspace", backup.to_str().unwrap()],
+    ] {
+        let output = f.agent(&arguments);
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}");
+    }
+    let error = f.agent(&["restore-workspace", backup.to_str().unwrap()]);
+    let error = String::from_utf8_lossy(&error.stderr).into_owned();
+    assert!(error.contains("an Agent can't restore"), "{error}");
+}

@@ -418,7 +418,7 @@ pub use activities::{
 pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
-pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access, restore_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
