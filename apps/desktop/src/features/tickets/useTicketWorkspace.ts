@@ -45,7 +45,6 @@ import { WorkspaceFieldColumns } from "./workspace-fields";
 import { useBoardStatus } from "./useBoardStatus";
 import {
   client,
-  type FieldInput,
   type FindFilter,
   type Project,
   type StatusCounts,
@@ -94,6 +93,7 @@ import {
   type TicketListArgs,
 } from "./ticket-workspace-reads";
 import type { MentionTarget } from "./Backlinks";
+import type { NewTicketProperties } from "./CreateTicketDialog";
 import type { PlaceStore } from "@/app/navigation";
 import type { ReadingPlace } from "./reading-place";
 import { useSteady } from "@/lib/steady";
@@ -1785,11 +1785,9 @@ export function useTicketWorkspace(
     keepOpen = false,
     requestId?: string,
     followCreated?: boolean,
-    blockers: string[] = [],
-    projectStatus?: string,
-    ticketType?: string,
-    fieldValues?: Record<string, FieldInput>,
+    properties: NewTicketProperties = {},
   ) {
+    const { blockers, projectStatus, ticketType, fields } = properties;
     const ticket = await client.createTicket(
       title,
       body,
@@ -1802,7 +1800,7 @@ export function useTicketWorkspace(
       blockers,
       projectStatus,
       ticketType || undefined,
-      fieldValues,
+      fields,
     );
     // The new Ticket is known at once; reads catch up behind it.
     const reported = wrote({ ticket });

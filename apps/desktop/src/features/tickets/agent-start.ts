@@ -75,7 +75,8 @@ export function useWorkingChat(ticketId: string, agentId: string | undefined) {
   const agents = useTicketAgents(agentId ? ticketId : null);
   return agents?.find(
     (entry) =>
-      entry.started_agent_id === agentId &&
+      // After a handoff the Chat is somebody else's than it was started for.
+      (entry.agent_id ?? entry.started_agent_id) === agentId &&
       !entry.sub_agent &&
       !entry.request_after_finish &&
       entry.work?.state !== "interrupted",

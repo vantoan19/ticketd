@@ -336,7 +336,6 @@ function Conversation({
             <strong>Codex</strong>
             <ChatStatus
               spinner
-              activity={reply ? "working" : "waiting"}
               status={
                 reply
                   ? { rank: "working", unseen: false, word: "Working" }

@@ -20,6 +20,8 @@ const TAKEN_OVER: &str = "You took this run over.";
 const TURNED_OFF: &str = "You stopped this run when you turned the Automation off.";
 /// Why a run ended when its Automation was deleted.
 const DELETED: &str = "You deleted this Automation.";
+/// Why a run of a Workflow step ended when its ticket left.
+const MOVED_ON: &str = "The ticket moved on.";
 
 /// Why a run ends.
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +41,8 @@ pub(crate) enum Cause<'a> {
     Abandoned(&'a str),
     /// The person replied in or stopped the Chat of one of its steps.
     TakenOver,
+    /// The ticket of a Workflow step's run left the visit it works on.
+    MovedOn,
 }
 
 /// What happens to the step a run was on.
@@ -47,6 +51,8 @@ enum StepFate {
     Recorded,
     /// It failed, for this reason.
     Fails(String),
+    /// It is done: its run gave a result.
+    Completes,
 }
 
 /// Whether a run that ended asks for the person.
@@ -69,8 +75,17 @@ struct Ending {
 }
 
 /// The ending of a run that is `status`, or `None` when the cause cannot end it.
-fn decide(status: AutomationRunStatus, cause: Cause) -> Option<Ending> {
+/// A run of a step that `reported` its result completed, however it went on to end.
+fn decide(status: AutomationRunStatus, reported: bool, cause: Cause) -> Option<Ending> {
     use AutomationRunStatus::{Completed, NeedsAttention, Queued, Running, TakenOver};
+    if reported && status == Running && matches!(cause, Cause::Path(_) | Cause::Abandoned(_)) {
+        return Some(Ending {
+            status: Completed,
+            reason: None,
+            step: StepFate::Completes,
+            reaction: Reaction::Quiet,
+        });
+    }
     // Ends as Needs attention; the step fails for the reason the run does.
     let needs_attention = |reason: &str, reaction| Ending {
         status: NeedsAttention,
@@ -94,6 +109,7 @@ fn decide(status: AutomationRunStatus, cause: Cause) -> Option<Ending> {
             Some(needs_attention(TURNED_OFF, Reaction::Answered))
         }
         (Cause::Deleted, Queued | Running) => Some(needs_attention(DELETED, Reaction::Answered)),
+        (Cause::MovedOn, Queued | Running) => Some(needs_attention(MOVED_ON, Reaction::Answered)),
         (Cause::Abandoned(reason), Running) => Some(needs_attention(reason, Reaction::Announce)),
         // A Completed run stays Completed when the person replies in its Chat, and
         // the Chat of one already taken over is no longer the run's.
@@ -107,7 +123,7 @@ fn decide(status: AutomationRunStatus, cause: Cause) -> Option<Ending> {
         // status must be decided here.
         (Cause::Path(_), Queued | Completed | NeedsAttention | TakenOver)
         | (
-            Cause::Stopped | Cause::TurnedOff | Cause::Deleted,
+            Cause::Stopped | Cause::TurnedOff | Cause::Deleted | Cause::MovedOn,
             Completed | NeedsAttention | TakenOver,
         )
         | (Cause::Abandoned(_), Queued | Completed | NeedsAttention | TakenOver)
@@ -180,6 +196,14 @@ pub(crate) fn clear_deliberate_stops(connection: &Connection) -> Result<(), Erro
     .apply(connection)
 }
 
+fn complete_steps(connection: &Connection, run_id: &str) -> Result<(), Error> {
+    connection.execute(
+        &format!("UPDATE automation_run_steps SET status = 'completed', ended_at = {NOW} WHERE run_id = ?1 AND status = 'running'"),
+        [run_id],
+    )?;
+    Ok(())
+}
+
 /// Workflow step Chats belong to a run only while it is active.
 fn release_step_chats(connection: &Connection, run_ids: &[&str]) -> Result<(), Error> {
     let run_ids = serde_json::to_string(run_ids)?;
@@ -228,17 +252,17 @@ fn end_without_reacting(
     cause: Cause,
     reactions: &mut Reactions,
 ) -> Result<Option<Ended>, Error> {
-    let status: String = connection
+    let (status, reported): (String, bool) = connection
         .query_row(
-            "SELECT status FROM automation_runs WHERE id = ?1",
+            "SELECT status, outcome IS NOT NULL FROM automation_runs WHERE id = ?1",
             [run_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => Error::AutomationRunNotFound(run_id.to_owned()),
             error => error.into(),
         })?;
-    let Some(ending) = decide(named(status)?, cause) else {
+    let Some(ending) = decide(named(status)?, reported, cause) else {
         return Ok(None);
     };
     let chats = {
@@ -252,11 +276,17 @@ fn end_without_reacting(
     if !chats.is_empty() {
         crate::dispatch::before_authority_change(connection)?;
     }
-    if let StepFate::Fails(reason) = &ending.step {
-        connection.execute(
-            &format!("UPDATE automation_run_steps SET status = 'failed', reason = ?2, ended_at = {NOW} WHERE run_id = ?1 AND status = 'running'"),
-            params![run_id, reason],
-        )?;
+    match &ending.step {
+        StepFate::Recorded => {}
+        StepFate::Fails(reason) => {
+            connection.execute(
+                &format!("UPDATE automation_run_steps SET status = 'failed', reason = ?2, ended_at = {NOW} WHERE run_id = ?1 AND status = 'running'"),
+                params![run_id, reason],
+            )?;
+        }
+        StepFate::Completes => {
+            complete_steps(connection, run_id)?;
+        }
     }
     // A run the person took over from Needs attention keeps the time it ended.
     let ended_at = match cause {
@@ -265,6 +295,7 @@ fn end_without_reacting(
         | Cause::Stopped
         | Cause::TurnedOff
         | Cause::Deleted
+        | Cause::MovedOn
         | Cause::Abandoned(_) => NOW.to_owned(),
     };
     connection.execute(
@@ -295,13 +326,17 @@ pub(crate) fn end_each(
     }
 
     let ids_json = serde_json::to_string(ids)?;
-    let mut statuses: HashMap<String, String> = HashMap::with_capacity(ids.len());
+    let mut statuses: HashMap<String, (String, bool)> = HashMap::with_capacity(ids.len());
     {
         let mut statement = connection.prepare_cached(
-            "SELECT id, status FROM automation_runs WHERE id IN (SELECT value FROM json_each(?1))",
+            "SELECT id, status, outcome IS NOT NULL FROM automation_runs
+             WHERE id IN (SELECT value FROM json_each(?1))",
         )?;
         for row in statement.query_map([&ids_json], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                (row.get::<_, String>(1)?, row.get::<_, bool>(2)?),
+            ))
         })? {
             let (id, status) = row?;
             statuses.insert(id, status);
@@ -311,13 +346,13 @@ pub(crate) fn end_each(
     let mut reactions = Reactions::default();
     let mut decided: Vec<(&str, Ending)> = Vec::new();
     for id in ids {
-        let Some(status) = statuses.get(id.as_str()) else {
+        let Some((status, reported)) = statuses.get(id.as_str()).cloned() else {
             return Err(Error::AutomationRunNotFound(id.clone()));
         };
-        let Some(ending) = decide(named(status.clone())?, cause) else {
+        let Some(ending) = decide(named(status)?, reported, cause) else {
             continue;
         };
-        statuses.insert(id.clone(), ending.status.as_str().to_owned());
+        statuses.insert(id.clone(), (ending.status.as_str().to_owned(), reported));
         reactions.add(id, ending.reaction);
         decided.push((id.as_str(), ending));
     }
@@ -355,8 +390,12 @@ pub(crate) fn end_each(
         BTreeMap::new();
     let count = decided.len();
     for (run_id, ending) in decided {
-        if let StepFate::Fails(reason) = ending.step {
-            step_fails_by_reason.entry(reason).or_default().push(run_id);
+        match ending.step {
+            StepFate::Recorded => {}
+            StepFate::Fails(reason) => {
+                step_fails_by_reason.entry(reason).or_default().push(run_id);
+            }
+            StepFate::Completes => complete_steps(connection, run_id)?,
         }
         run_updates_by_outcome
             .entry((ending.status.as_str(), ending.reason))
@@ -385,6 +424,7 @@ pub(crate) fn end_each(
         | Cause::Stopped
         | Cause::TurnedOff
         | Cause::Deleted
+        | Cause::MovedOn
         | Cause::Abandoned(_) => format!(
             "UPDATE automation_runs SET status = ?2, reason = ?3, ended_at = {NOW}
              WHERE id IN (SELECT value FROM json_each(?1))"

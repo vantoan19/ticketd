@@ -13,7 +13,10 @@ pub use changes::{
     save_change_outcome,
 };
 pub(crate) use changes::{attach_later_notes, read_later_notes, settle_later_notes};
-pub use policy::{ConnectorToolKey, ConnectorToolSetting, ReviewedConnectorTool, ToolChoice};
+pub use policy::{
+    ConnectorToolKey, ConnectorToolSetting, KindChoice, ReviewedConnectorTool, ToolChoice,
+    ToolKindChoices,
+};
 
 pub use history::{
     ConnectorCallSummary, ConnectorChangeReceipt, ConnectorOutcome, RecentConnectorCall,

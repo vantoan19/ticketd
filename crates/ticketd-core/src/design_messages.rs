@@ -862,8 +862,37 @@ pub(crate) fn start_new(conn: &Connection, chat_id: &str) -> Result<(), Error> {
 }
 
 /// The New Design of a Chat that has been said and has no Artifact yet.
-pub(crate) fn pending_new(conn: &Connection, chat_id: &str) -> Result<Option<Sent>, Error> {
-    Ok(read_sent(conn, PENDING_NEW, &[&chat_id])?.pop())
+pub(crate) fn pending_new(
+    conn: &Connection,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Option<Sent>, Error> {
+    let Some(sent) = read_sent(conn, PENDING_NEW, &[&chat_id])?.pop() else {
+        return Ok(None);
+    };
+    // A fresh session may take up an existing New Design only when it received the
+    // message that asked for it, not merely because it runs in the same Chat.
+    let handover = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM chat_handovers h JOIN chat_messages m ON m.id = h.message_id
+            JOIN chat_turns t ON t.id = ?2 AND t.chat_id = h.chat_id
+            WHERE h.chat_id = ?1 AND h.phase = 'accepted' AND m.position <= t.position)",
+        params![chat_id, turn_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !handover {
+        return Ok(Some(sent));
+    }
+    let turns = serde_json::to_string(&turns_answering(conn, chat_id, turn_id)?)?;
+    let received = conn.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM chat_submission_attempts
+            WHERE message_id = ?1 AND turn_id IN (SELECT value FROM json_each(?2))
+              AND delivery NOT IN ('not_delivered', 'rejected'))",
+        params![sent.message_id, turns],
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(received.then_some(sent))
 }
 
 /// Whether the words that ask for the latest New Design of a Chat were sent.
@@ -1018,14 +1047,17 @@ pub(crate) fn input_saved(conn: &Connection, input: &SavedInput<'_>) -> Result<(
 
 /// A queued message that a Design sent is not edited in its Chat: the record beside it
 /// would still say what it said.
-pub(crate) fn refuse_edit(conn: &Connection, message_id: &str) -> Result<(), Error> {
-    let from_design: bool = conn
+pub(crate) fn sent_from_design(conn: &Connection, message_id: &str) -> Result<bool, Error> {
+    Ok(conn
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM design_messages
              WHERE message_id = ?1 AND purpose <> 'mention')",
         )?
-        .query_row([message_id], |row| row.get(0))?;
-    if from_design {
+        .query_row([message_id], |row| row.get(0))?)
+}
+
+pub(crate) fn refuse_edit(conn: &Connection, message_id: &str) -> Result<(), Error> {
+    if sent_from_design(conn, message_id)? {
         return Err(Error::Artifact(
             "This was sent from a Design. Take it back and change it on the Design.".into(),
         ));
@@ -1043,7 +1075,7 @@ fn held_message(conn: &Connection, request_id: &str) -> Result<Option<(String, S
         .query_row([request_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
     Ok(match found {
-        Some((chat, message)) if crate::chats::is_queued(conn, &chat, &message)? => {
+        Some((chat, message)) if crate::chats::input_is_waiting(conn, &chat, &message)? => {
             Some((chat, message))
         }
         _ => None,
@@ -1066,7 +1098,7 @@ fn take_over(conn: &Connection, request_id: &str) -> Result<(), Error> {
         crate::design_waiting::sent_again(conn, &from, request_id, &discussion_id)?;
     }
     if let Some((chat_id, message_id)) = held_message(conn, &from)? {
-        crate::chats::withdraw_queued(conn, &chat_id, &message_id)?;
+        crate::chats::withdraw_waiting_input(conn, &chat_id, &message_id)?;
     }
     Ok(())
 }
@@ -1674,6 +1706,13 @@ impl Workspace {
         request_id: &str,
         chat_id: &str,
     ) -> Result<(Option<String>, bool), Error> {
+        if let Some(handover) = self.open_chat_handover(chat_id)? {
+            let agent = handover.to.agent_id.or(handover.from.agent_id);
+            return Ok((agent, false));
+        }
+        if let Some(owner) = self.chat_handed_to(chat_id)? {
+            return Ok((owner.agent.map(|agent| agent.id), false));
+        }
         if self.chat_discussion(chat_id)?.is_some() {
             let asked = self
                 .connection
@@ -1991,6 +2030,10 @@ impl Workspace {
                 )?
                 .query_map([artifact_id], |row| row.get(0))?
                 .collect::<Result<_, _>>()?;
+            let message_ids: Vec<_> = sent.iter().map(|sent| sent.message_id.as_str()).collect();
+            let held: HashSet<_> = crate::chats::handover::held_ids(conn, &message_ids)?
+                .into_iter()
+                .collect();
             let mut comments: HashMap<String, Vec<DesignRequestComment>> = HashMap::new();
             let mut statement = conn.prepare_cached(
                 "SELECT request_id, discussion_id, reply_entry_id, general
@@ -2017,7 +2060,8 @@ impl Workspace {
                     chat_id: sent.chat_id.clone(),
                     message_id: sent.message_id.clone(),
                     version_id: sent.version_id.clone(),
-                    paused: state == AgentRequestState::Waiting && paused.contains(&sent.chat_id),
+                    paused: state == AgentRequestState::Waiting
+                        && (paused.contains(&sent.chat_id) || held.contains(&sent.message_id)),
                     state,
                     result: sent.result().map(|version| DesignRequestResult {
                         version_id: version.map(str::to_owned),
@@ -2035,7 +2079,17 @@ impl Workspace {
                     ) && !workspace.comments_left(sent)?.is_empty(),
                     ask: sent.ask,
                     answered_by: workspace.answerer_name(sent)?,
-                    harness: workspace.chat(&sent.chat_id)?.harness,
+                    harness: conn
+                        .prepare_cached(
+                            "SELECT COALESCE(
+                                (SELECT t.harness FROM chat_submission_attempts a
+                                 JOIN chat_turns t ON t.id = a.turn_id
+                                 WHERE a.message_id = ?1 ORDER BY a.rowid DESC LIMIT 1),
+                                (SELECT h.harness FROM chat_held_messages h
+                                 WHERE h.message_id = ?1), chats.harness)
+                             FROM chats WHERE id = ?2",
+                        )?
+                        .query_row(params![sent.message_id, sent.chat_id], |row| row.get(0))?,
                     agent_id: sent.sent_to.clone(),
                     answer: None,
                 });

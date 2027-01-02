@@ -57,7 +57,8 @@
         "position": 2,
         "native_session_id": "thr_1",
         "origin": "new",
-        "started_at": "2026-11-27T10:00:00.000Z"
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "harness": "codex"
       }
     },
     {
@@ -65,6 +66,8 @@
       "value": {
         "id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
         "position": 3,
+        "harness": "codex",
+        "model": "gpt-test",
         "native_turn_id": "00000000-0000-4000-8000-000000000005",
         "state": "completed",
         "detail": null,
@@ -215,6 +218,8 @@
       "value": {
         "id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000012",
         "position": 11,
+        "harness": "codex",
+        "model": "gpt-test",
         "native_turn_id": "00000000-0000-4000-8000-000000000012",
         "state": "completed",
         "detail": null,
@@ -301,6 +306,18 @@
           "ended_at": null
         }
       ]
+    }
+  ],
+  "turn_harnesses": [
+    {
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
+      "position": 3,
+      "harness": "codex"
+    },
+    {
+      "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000012",
+      "position": 11,
+      "harness": "codex"
     }
   ]
 }

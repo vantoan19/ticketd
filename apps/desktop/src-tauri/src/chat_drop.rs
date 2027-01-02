@@ -138,6 +138,7 @@ fn refused(message: impl Into<String>) -> ChatFailure {
         code: "invalid_attachment",
         message: message.into(),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 

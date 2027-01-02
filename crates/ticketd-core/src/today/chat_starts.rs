@@ -68,6 +68,14 @@ pub(super) const RETRY_REQUESTS: Migration = Migration {
     tables: &[],
 };
 
+/// Where the to-do a Chat was given stands, for a change of who works in that Chat.
+pub(crate) enum TodayWork {
+    Open,
+    Answered,
+    /// Why it cannot be carried on any more, as a sentence.
+    Over(String),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TodayChatStart {
     pub todo_id: String,
@@ -468,8 +476,105 @@ impl Workspace {
         rows.collect::<Result<_, _>>().map_err(Error::from)
     }
 
-    /// A stopped Chat may not have spoken and therefore may never appear in the Chat list.
+    /// The to-do this Chat was started for, and where it stands.
+    pub(crate) fn today_work_of_chat(
+        &self,
+        chat_id: &str,
+    ) -> Result<Option<(String, TodayWork)>, Error> {
+        let Some(row) = self
+            .connection
+            .prepare_cached("SELECT todo_id FROM today_chat_starts WHERE chat_id = ?1")?
+            .query_row([chat_id], |stored| stored.get::<_, String>(0))
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let work = self.today_work(&row, chat_id)?;
+        Ok(Some((row, work)))
+    }
+
+    fn today_work(&self, row: &str, chat_id: &str) -> Result<TodayWork, Error> {
+        let over = |reason: &str| Ok(TodayWork::Over(reason.to_owned()));
+        let Some(todo) =
+            super::load_todo(&self.connection, row)?.filter(|todo| todo.deleted_at.is_none())
+        else {
+            return over("The to-do was deleted.");
+        };
+        let Some(owner) = &todo.delegation else {
+            return over("The to-do was taken back.");
+        };
+        if self.newest_today_chat(row)?.as_deref() != Some(chat_id) {
+            return over("The to-do was given to another Chat.");
+        }
+        if owner.device_id != workspace_generation(&self.connection)? {
+            return over("The to-do was given to an agent on another computer.");
+        }
+        // Not the rules of a start: the question is whether the work is still owed.
+        if owner.answered {
+            return Ok(TodayWork::Answered);
+        }
+        let source = self.today_source(&todo.target)?;
+        if source.trashed || source.missing || source.archived {
+            return over("The to-do’s record is unavailable.");
+        }
+        match source.status {
+            Some(crate::Status::Canceled) => return over("The ticket was canceled."),
+            Some(crate::Status::Duplicate) => {
+                return over("The ticket was marked as a duplicate.");
+            }
+            _ => {}
+        }
+        if let super::TodayBucket::Date(day) = todo.bucket
+            && let Some(tick_day) = self.latest_tick(&todo)?
+            && tick_day >= day
+        {
+            return match super::load_tick(&self.connection, &todo.id, tick_day)? {
+                // Done ticked it: the Agent at work did that, and its answer is still to come.
+                Some(tick) if tick.automatic => Ok(TodayWork::Answered),
+                _ => over("The to-do is already done."),
+            };
+        }
+        Ok(TodayWork::Open)
+    }
+
+    fn newest_today_chat(&self, row: &str) -> Result<Option<String>, Error> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT chat_id FROM today_chat_starts WHERE todo_id = ?1 AND chat_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+            )?
+            .query_row([row], |stored| stored.get(0))
+            .optional()?)
+    }
+
+    /// Who the to-do names once its Chat changed hands: the Agent responsible there, or
+    /// the Harness where no Agent is. `None` while nothing was handed over.
+    fn today_worker(&self, chat_id: &str) -> Result<Option<(Option<String>, String)>, Error> {
+        let Some(owner) = self.chat_handed_to(chat_id)? else {
+            return Ok(None);
+        };
+        if let Some(agent) = owner.agent {
+            return Ok(Some((Some(agent.id), agent.name)));
+        }
+        let harness = self.chat(chat_id)?.harness;
+        let name =
+            crate::harnesses::descriptor(&harness).map_or(harness.as_str(), |harness| harness.name);
+        Ok(Some((None, name.to_owned())))
+    }
+
+    /// Returns a to-do whose Chat the person stopped, and names the new worker of one
+    /// whose Chat changed hands. A stopped Chat may not have spoken and therefore may
+    /// never appear in the Chat list.
     pub fn settle_stopped_today_delegations(&mut self) -> Result<bool, Error> {
+        self.settle_stopped_today(None)
+    }
+
+    /// The same for one Chat, when what held its to-do back has just ended.
+    pub(crate) fn settle_stopped_today_delegation(&mut self, chat_id: &str) -> Result<bool, Error> {
+        self.settle_stopped_today(Some(chat_id))
+    }
+
+    fn settle_stopped_today(&mut self, only: Option<&str>) -> Result<bool, Error> {
         let rows = {
             let mut statement = self.connection.prepare_cached(
                 "SELECT start.todo_id, start.chat_id FROM today_chat_starts start
@@ -478,13 +583,16 @@ impl Workspace {
                      SELECT latest.position FROM chat_turns latest WHERE latest.chat_id = start.chat_id
                      ORDER BY latest.position DESC LIMIT 1
                  ) AND turn.chat_id = start.chat_id
-                 WHERE turn.ending = 'stopped_by_person'
+                 WHERE (turn.ending = 'stopped_by_person' OR EXISTS (
+                         SELECT 1 FROM chat_handovers h
+                         WHERE h.chat_id = start.chat_id AND h.phase = 'accepted'))
                    AND json_extract(todo.payload, '$.delegation.device_id') = ?1
-                   AND json_extract(todo.payload, '$.deleted_at') IS NULL",
+                   AND json_extract(todo.payload, '$.deleted_at') IS NULL
+                   AND (?2 IS NULL OR start.chat_id = ?2)",
             )?;
             let device = workspace_generation(&self.connection)?;
             statement
-                .query_map([device], |row| {
+                .query_map(params![device, only], |row| {
                     Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                 })?
                 .collect::<Result<Vec<_>, _>>()?
@@ -527,14 +635,7 @@ impl Workspace {
         answer_turn: Option<&str>,
         stopped: bool,
     ) -> Result<Option<TodayAction>, Error> {
-        let newest: Option<String> = self
-            .connection
-            .prepare_cached(
-                "SELECT chat_id FROM today_chat_starts WHERE todo_id = ?1 AND chat_id IS NOT NULL ORDER BY rowid DESC LIMIT 1",
-            )?
-            .query_row([row], |stored| stored.get(0))
-            .optional()?;
-        if newest.as_deref() != Some(chat_id) {
+        if self.newest_today_chat(row)?.as_deref() != Some(chat_id) {
             return Ok(None);
         }
         let Some(todo) =
@@ -550,9 +651,14 @@ impl Workspace {
         }
         let chat = self.chat(chat_id)?;
         let turn = self.chat_latest_turn(chat_id)?;
+        // A Turn of the program a handover replaced says nothing about the work now.
+        let program = self.chat_program_position(chat_id)?;
+        let turn = turn.filter(|turn| turn.position > program);
+        // While the Chat changes hands, a Stop of the outgoing Turn returns nothing yet.
         let returned = chat.trashed
             || (stopped
                 && chat.active_turn.is_none()
+                && !self.chat_work_waits(chat_id)?
                 && turn
                     .as_ref()
                     .is_some_and(|turn| turn.ending.as_deref() == Some("stopped_by_person")));
@@ -563,10 +669,19 @@ impl Workspace {
                         .as_ref()
                         .is_some_and(|turn| turn.id == id && turn.state == ChatTurnState::Completed)
             });
-        if !returned && !answered && chat.active_turn.is_none() {
-            return Ok(None);
-        }
-        if !returned && owner.answered == answered {
+        // A running Turn takes an earlier answer back; a quiet Chat keeps what it said.
+        let answered = answered || (chat.active_turn.is_none() && owner.answered);
+        let renamed = match self.today_worker(chat_id)? {
+            Some((agent_id, agent_label))
+                if (&agent_id, &agent_label) != (&owner.agent_id, &owner.agent_label) =>
+            {
+                owner.agent_id = agent_id;
+                owner.agent_label = agent_label;
+                true
+            }
+            _ => false,
+        };
+        if !returned && !renamed && owner.answered == answered {
             return Ok(None);
         }
         owner.answered = answered;

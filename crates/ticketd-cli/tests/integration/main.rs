@@ -32,6 +32,7 @@ mod skills_command;
 #[cfg(debug_assertions)]
 mod source_command;
 mod source_extension;
+mod step_agent;
 mod template_command;
 
 mod terminal_command;

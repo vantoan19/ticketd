@@ -82,6 +82,9 @@ pub struct ChatAgents {
     /// answers here already and is left out.
     pub choices: Vec<ChatAgentChoice>,
     pub inputs: Vec<ChatAgentInput>,
+    /// Inputs that name nobody, with the Agent who was responsible when they were sent.
+    /// Only in a Chat that was handed over, whose answers come from more than one.
+    pub unaddressed: Vec<ChatAgentInput>,
     /// Agents on another Chat app, by name: asking one continues in a new Chat.
     pub elsewhere: Vec<ChatAgentElsewhere>,
     /// Who answers words with no recipient: the Agent asked last in a discussion's
@@ -119,7 +122,7 @@ pub struct ChatAgentChoice {
 
 pub(crate) struct Recipient {
     pub(crate) agent_id: String,
-    pub(super) agent_name: String,
+    pub(crate) agent_name: String,
 }
 
 impl Workspace {
@@ -185,7 +188,7 @@ impl Workspace {
                     return Err(Error::ChatTrashed(chat.id));
                 }
                 let harness = agent.runs_with.harness.as_str();
-                if chat.harness != harness {
+                if !workspace.agent_answers_in(&chat, &agent.id, harness)? {
                     return Err(Error::Chat(other_app(&chat.harness, &agent.name, harness)));
                 }
                 workspace.connection.execute(
@@ -218,23 +221,39 @@ impl Workspace {
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
             let chat = workspace.chat(chat_id)?;
-            let started_for = match recipient {
+            let unnamed = match recipient {
                 Some(_) => None,
-                None => workspace.chat_started_for(chat_id)?,
+                None => match workspace.chat_owner(chat_id)? {
+                    // The Home's own Agent is read as their Home below.
+                    owner if owner.handover_id.is_some() => {
+                        let home = workspace.home_chat_agent(chat_id)?;
+                        owner
+                            .agent
+                            .map(|agent| agent.id)
+                            .filter(|agent| Some(agent) != home.as_ref())
+                    }
+                    _ => workspace.chat_started_for(chat_id)?.map(|to| to.agent_id),
+                },
             };
-            let recipient = recipient.or(started_for.as_ref().map(|to| to.agent_id.as_str()));
+            let recipient = recipient.or(unnamed.as_deref());
             if let Some(agent_id) = recipient {
                 let agent = workspace.agent(agent_id)?;
-                if chat.harness != agent.runs_with.harness.as_str() {
+                if !workspace.agent_answers_in(&chat, agent_id, agent.runs_with.harness.as_str())? {
                     return Ok(Vec::new());
                 }
                 let (participant, project) = workspace.guest_scope(chat_id, &agent, adding)?;
+                let mut excluded = excluded.to_vec();
+                excluded.extend(crate::chats::handover::not_passed_on(
+                    &workspace.connection,
+                    chat_id,
+                    Some(&agent.id),
+                )?);
                 let sections = workspace.guest_sections(
                     &agent,
                     project.as_deref(),
                     &chat.harness,
                     text,
-                    excluded,
+                    &excluded,
                 )?;
                 return workspace.as_sent(chat_id, participant, sections);
             }
@@ -263,12 +282,18 @@ impl Workspace {
             };
             let agent = workspace.agent(&agent_id)?;
             let project = workspace.resolve_chat_project_with(chat_id, adding)?;
+            let mut excluded = excluded.to_vec();
+            excluded.extend(crate::chats::handover::not_passed_on(
+                &workspace.connection,
+                chat_id,
+                Some(&agent_id),
+            )?);
             let sections = workspace.home_memory_sections(
                 &agent_id,
                 project.as_ref().map(|project| project.id.as_str()),
                 &chat.harness,
                 text,
-                excluded,
+                &excluded,
             )?;
             let mut sent = workspace.home_turn_sections(&agent)?;
             sent.extend(workspace.as_sent(chat_id, agent_id, sections)?);
@@ -306,14 +331,14 @@ impl Workspace {
 
     /// `sections` with what the host adds to every addressed input as it sends it:
     /// the advisers and any advice still owed.
-    pub(super) fn as_sent(
+    pub(crate) fn as_sent(
         &self,
         chat_id: &str,
         participant: String,
         sections: Vec<ContextSection>,
     ) -> Result<Vec<ContextSection>, Error> {
         let addressing = Addressing::Addressed(AddressedInput {
-            participant,
+            participant: Some(participant),
             sections,
             retire_session: false,
             model: SessionModel::Chat,
@@ -356,24 +381,29 @@ impl Workspace {
                 }
                 _ => None,
             };
-            let answering = match workspace.chat_discussion(chat_id)? {
-                Some(_) => workspace
-                    .connection
-                    .prepare_cached(
-                        "SELECT agent_id FROM agent_requests
-                         WHERE chat_id = ?1 ORDER BY rowid DESC LIMIT 1",
-                    )?
-                    .query_row([chat_id], |row| row.get::<_, String>(0))
-                    .optional()?,
-                None => match workspace.chat_started_for(chat_id)? {
-                    Some(to) => Some(to.agent_id),
-                    None => home_owner.clone(),
-                },
-            };
+            // A plain message typed in a planning Chat reaches the ordinary Agent until
+            // somebody took the Chat over, so nobody is named as answering it before.
+            let owner = workspace.chat_owner(chat_id)?;
+            let unnamed_planner = owner.handover_id.is_none()
+                && crate::today::planning_chat(&workspace.connection, chat_id)?;
+            let answering = owner
+                .agent
+                .map(|agent| agent.id)
+                .filter(|_| !unnamed_planner);
             let (follows, followed_by) = workspace.chat_follow_ups(chat_id)?;
+            let inputs = workspace.chat_agent_inputs(chat_id)?;
+            let unaddressed = crate::chats::handover::unaddressed(&workspace.connection, chat_id)?
+                .into_iter()
+                .filter(|sent| {
+                    inputs
+                        .iter()
+                        .all(|input| input.message_id != sent.message_id)
+                })
+                .collect();
             let mut agents = ChatAgents {
                 choices: Vec::new(),
-                inputs: workspace.chat_agent_inputs(chat_id)?,
+                inputs,
+                unaddressed,
                 elsewhere: Vec::new(),
                 answering: None,
                 skipped: workspace.chat_input_skips(chat_id)?,
@@ -389,11 +419,14 @@ impl Workspace {
                 if answering.as_deref() == Some(choice.id.as_str()) {
                     agents.answering = Some(choice.clone());
                 }
-                if current_home_owner == Some(choice.id.as_str()) {
+                // A Home's Agent is not asked into it, until another holds it.
+                if current_home_owner == Some(choice.id.as_str())
+                    && !answering.as_ref().is_some_and(|held| held != &choice.id)
+                {
                     continue;
                 }
                 let harness = agent.harness.as_str();
-                if harness == chat.harness {
+                if workspace.agent_answers_in(&chat, &choice.id, harness)? {
                     agents.choices.push(choice);
                 } else {
                     agents.elsewhere.push(ChatAgentElsewhere {
@@ -478,7 +511,7 @@ impl Workspace {
     }
 
     /// The saved facts a Home Chat's input is given.
-    pub(super) fn home_memory_sections(
+    pub(crate) fn home_memory_sections(
         &self,
         agent_id: &str,
         project_id: Option<&str>,
@@ -486,13 +519,15 @@ impl Workspace {
         text: &str,
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
-        let mut sections = self.memory_sections(agent_id, project_id, harness, text, None)?;
+        let mut sections =
+            self.memory_sections(agent_id, project_id, harness, text, None, excluded)?;
         sections.retain(|section| !excluded.contains(&section.id));
         Ok(sections)
     }
 
     /// The inputs of a Chat that were addressed to an Agent, from either composer,
-    /// oldest request first. Removing an Agent keeps these.
+    /// oldest request first, then those a handover was accepted with. Removing an
+    /// Agent keeps these.
     pub fn chat_agent_inputs(&self, chat_id: &str) -> Result<Vec<ChatAgentInput>, Error> {
         self.read(|workspace| {
             let mut statement = workspace.connection.prepare_cached(
@@ -525,6 +560,11 @@ impl Workspace {
                         agent_id: row.get(0)?,
                         agent_name: row.get(1)?,
                     });
+                }
+            }
+            for input in crate::chats::handover::handed_inputs(&workspace.connection, chat_id)? {
+                if seen.insert(input.message_id.clone()) {
+                    inputs.push(input);
                 }
             }
             Ok(inputs)
@@ -584,15 +624,21 @@ impl Workspace {
         };
         let chat = self.chat(chat_id)?;
         let harness = agent.runs_with.harness.as_str();
-        if chat.harness != harness {
+        if !self.agent_answers_in(&chat, &agent.id, harness)? {
             return Ok(held(&other_app(&chat.harness, &agent.name, harness)));
         }
         let (participant, project) = self.guest_scope(chat_id, &agent, &[])?;
-        let excluded = self.left_out(chat_id, message_id)?;
+        let mut excluded = self.left_out(chat_id, message_id)?;
+        excluded.extend(crate::chats::handover::not_passed_on(
+            &self.connection,
+            chat_id,
+            Some(&agent.id),
+        )?);
+        // What a Harness can be given is about the one the Chat runs.
         let mut sections = self.guest_sections(
             &agent,
             project.as_deref(),
-            harness,
+            &chat.harness,
             &self.chat_input_text(message_id)?,
             &excluded,
         )?;
@@ -606,7 +652,7 @@ impl Workspace {
             &excluded,
         )?;
         Ok(Addressing::Addressed(AddressedInput {
-            participant,
+            participant: Some(participant),
             sections,
             retire_session,
             model: SessionModel::Chat,
@@ -616,12 +662,15 @@ impl Workspace {
     /// The session a guest answers in, and the Project whose facts belong there. A
     /// session is only resumed for the Project it was opened under. A discussion's
     /// Chat keeps one session per Agent, shared with requests from the discussion.
-    pub(super) fn guest_scope(
+    pub(crate) fn guest_scope(
         &self,
         chat_id: &str,
         agent: &Agent,
         adding: &[ChatLink],
     ) -> Result<(String, Option<String>), Error> {
+        if let Some((_, lead_chat)) = self.advice_chat(chat_id)? {
+            return Ok((agent.id.clone(), self.advice_project(&lead_chat)?));
+        }
         Ok(match self.chat_discussion(chat_id)? {
             Some(discussion) => (
                 agent.id.clone(),
@@ -657,6 +706,6 @@ impl Workspace {
     }
 }
 
-pub(super) fn other_app(chat: &str, agent: &str, harness: &str) -> String {
+pub(crate) fn other_app(chat: &str, agent: &str, harness: &str) -> String {
     format!("this Chat runs on {chat}, and {agent} runs with {harness}")
 }

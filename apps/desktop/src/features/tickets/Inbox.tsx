@@ -1951,13 +1951,7 @@ function InboxContent({
             <span className="sr-only">, {chat.harness_name},</span>
           </>
         }
-        summary={
-          answer ? (
-            "Answered"
-          ) : (
-            <ChatStatus status={chat.status} activity={chat.activity} />
-          )
-        }
+        summary={answer ? "Answered" : <ChatStatus status={chat.status} />}
         icon={
           <HarnessMark
             harness={chat.harness_id ?? ""}

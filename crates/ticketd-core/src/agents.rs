@@ -121,6 +121,17 @@ pub struct Agent {
     pub advisers: Vec<String>,
 }
 
+impl Agent {
+    /// The profile's model on this Harness. A model name means nothing to another one,
+    /// which then gets its own default.
+    pub fn model_on(&self, harness: &str) -> Option<String> {
+        self.runs_with
+            .model
+            .clone()
+            .filter(|_| self.runs_with.harness.as_str() == harness)
+    }
+}
+
 /// What to set on an Agent. An absent field is left as it is.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

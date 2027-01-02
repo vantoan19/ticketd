@@ -90,6 +90,11 @@
       "turn_id": "00000000-0000-4000-8000-000000000004:00000000-0000-4000-8000-000000000005",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": "2026-11-27T10:00:00.000Z",
+      "harness": {
+        "id": "antigravity",
+        "name": "Antigravity"
+      },
+      "model": "Gemini 3.1 Pro",
       "outcome": "completed"
     },
     {
@@ -131,6 +136,10 @@
       "turn_id": "00000000-0000-4000-8000-000000000007:run-1",
       "started_at": "2026-11-27T10:00:00.000Z",
       "ended_at": "2026-11-27T10:00:00.000Z",
+      "harness": {
+        "id": "antigravity",
+        "name": "Antigravity"
+      },
       "outcome": "completed",
       "owner": "00000000-0000-4000-8000-000000000007"
     },

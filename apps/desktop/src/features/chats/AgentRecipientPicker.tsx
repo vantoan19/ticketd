@@ -15,6 +15,7 @@ import {
 import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { useAgentProfile } from "@/features/chats/agent-chat-context";
+import { HandOffMenu } from "@/features/chats/handover/HandoverMenu";
 import type { AgentChoice } from "@/features/chats/recipient";
 import "./agent-chat.css";
 
@@ -117,6 +118,7 @@ export function AgentRecipientPicker({
             />
           </DropdownMenuItem>
         ))}
+        <HandOffMenu />
         {chosen && (
           <>
             <DropdownMenuSeparator />

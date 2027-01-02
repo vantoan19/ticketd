@@ -51,6 +51,10 @@ branching with different identifiers and boundaries:
   ticketd note with its first message stating that working-folder files may have
   changed since then.
 
+Amended 2027-01-01: the new Chat takes the Harness and account of the work it
+continues, not the source Chat's current ones
+([ADR 0090](0090-a-chat-can-change-who-does-its-work.md)).
+
 ## Consequences
 
 Branching never mutates the source Chat or duplicates earlier sub-agents and

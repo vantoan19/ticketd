@@ -1185,7 +1185,11 @@ fn template_human_owners_and_instructions_survive_in_both_setup_scopes() {
         assert!(workflow.steps.iter().all(|step| step.says.is_empty()));
         assert_eq!(
             workspace.ticket_type("Report").unwrap().instructions,
-            "Show the evidence."
+            if project_scope {
+                ""
+            } else {
+                "Show the evidence."
+            }
         );
         let scope = choice.project.as_deref();
         assert_eq!(
@@ -1475,5 +1479,227 @@ fn undo_keeps_an_independently_created_tag_and_its_real_color_review() {
         );
         let conflicts = workspace.sync_conflicts().unwrap();
         assert!(conflicts.is_empty(), "{conflicts:?}");
+    }
+}
+
+const NOTES: &str = r#"{
+    "ticketd":"template","format":1,"name":"Reports","version":1,"author":"A",
+    "types":[{"name":"Report"}],
+    "instructions":[{"name":"Report notes","read_for":"Report","body":"Show the evidence."}]
+}"#;
+
+#[allow(clippy::unwrap_used)]
+fn report_in(workspace: &mut Workspace, project: Option<&str>) -> String {
+    workspace
+        .create_ticket_with_patch(
+            "Weekly report",
+            project,
+            None,
+            ticketd_core::TicketPatch {
+                ticket_type: Some(Some("Report".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference
+}
+
+#[allow(clippy::unwrap_used)]
+fn words(workspace: &mut Workspace, reference: &str) -> Option<String> {
+    workspace.show_ticket(reference).unwrap().type_instructions
+}
+
+#[test]
+fn a_projects_template_instructions_reach_only_its_tickets() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let mut project = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        workspace
+            .create_project(name, path.to_str().unwrap())
+            .unwrap()
+            .id
+    };
+    let studio = project("Studio");
+    let elsewhere = project("Elsewhere");
+    let template = Template::read(NOTES.as_bytes()).unwrap();
+    let choice = TemplateChoice {
+        project: Some(studio.clone()),
+        ..Default::default()
+    };
+    let used = apply(&mut workspace, &template, &choice, "apply");
+    let tickets = [Some(&studio), Some(&elsewhere), None]
+        .map(|id| report_in(&mut workspace, id.map(|id| id.as_str())));
+    let expected = [Some("Show the evidence.".to_owned()), None, None];
+    assert_eq!(
+        tickets
+            .each_ref()
+            .map(|ticket| words(&mut workspace, ticket)),
+        expected
+    );
+
+    let backup = folder.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let mut restored = Workspace::open(&backup).unwrap();
+    assert_eq!(
+        tickets
+            .each_ref()
+            .map(|ticket| words(&mut restored, ticket)),
+        expected
+    );
+    let export = workspace.export().unwrap().to_string();
+    assert!(export.contains("project_instructions") && export.contains("Show the evidence."));
+
+    // A used type keeps the template.
+    assert!(workspace.undo_template("used", &used).is_err());
+}
+
+#[test]
+fn a_projects_template_instructions_sync_and_leave_with_undo() {
+    use crate::support::sync_desks::Devices;
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut devices = Devices::new(&["Author", "Receiver"]);
+    let studio = devices.workspaces[0]
+        .create_project("Studio", folder.path().to_str().unwrap())
+        .unwrap()
+        .id;
+    let template = Template::read(NOTES.as_bytes()).unwrap();
+    let choice = TemplateChoice {
+        project: Some(studio.clone()),
+        ..Default::default()
+    };
+    let used = apply(&mut devices.workspaces[0], &template, &choice, "apply");
+    devices.sync(0);
+    devices.sync(1);
+    let receiver = &mut devices.workspaces[1];
+    let ticket = report_in(receiver, Some(&studio));
+    assert_eq!(
+        words(receiver, &ticket).as_deref(),
+        Some("Show the evidence.")
+    );
+    let loose = report_in(receiver, None);
+    assert_eq!(words(receiver, &loose), None);
+
+    // The receiver's tickets stay there, so the author can still take the template back.
+    devices.workspaces[0].undo_template("undo", &used).unwrap();
+    // A type made again under the same name starts without the old words.
+    let author = &mut devices.workspaces[0];
+    let preview = author
+        .preview_template(
+            &Template::read(
+                br#"{"ticketd":"template","format":1,"name":"Bare","version":1,"author":"A",
+                    "types":[{"name":"Report"}]}"#,
+            )
+            .unwrap(),
+            &choice,
+        )
+        .unwrap();
+    assert!(preview.added.iter().any(|entry| entry.name == "Report"));
+    author
+        .use_template(
+            "bare",
+            &Template::read(
+                br#"{"ticketd":"template","format":1,"name":"Bare","version":1,"author":"A",
+                    "types":[{"name":"Report"}]}"#,
+            )
+            .unwrap(),
+            &choice,
+            &preview.basis,
+        )
+        .unwrap();
+    let ticket = report_in(author, Some(&studio));
+    assert_eq!(words(author, &ticket), None);
+}
+
+#[test]
+fn undo_follows_what_an_automation_refers_to_and_not_the_words_in_it() {
+    use ticketd_core::{
+        AutomationDefinition, Check, NotifyTarget, Step, StepAction, StepChange, Trigger,
+    };
+
+    let notify = |text: &str| Step {
+        id: "notify".into(),
+        action: StepAction::Notify {
+            text: text.into(),
+            opens: NotifyTarget::Ticket,
+            on_failure: None,
+        },
+    };
+    let nested = |change: StepChange| Step {
+        id: "if".into(),
+        action: StepAction::If {
+            checks: vec![Check::Tag {
+                tag: "unrelated".into(),
+                has: true,
+            }],
+            yes: Vec::new(),
+            no: vec![Step {
+                id: "change".into(),
+                action: StepAction::ChangeTicket {
+                    change: Some(change),
+                    on_failure: None,
+                },
+            }],
+        },
+    };
+    let by_hand = |name: &str, steps: Vec<Step>| AutomationDefinition {
+        name: name.into(),
+        trigger: Some(Trigger::ByHand),
+        conditions: Vec::new(),
+        steps,
+    };
+    let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
+
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let used = apply(
+        &mut workspace,
+        &template,
+        &TemplateChoice::default(),
+        "added",
+    );
+    for text in ["Bug", "quality", "Severity", "Triage"] {
+        workspace
+            .create_automation(by_hand(text, vec![notify(text)]))
+            .unwrap();
+    }
+    workspace.undo_template("undo", &used).unwrap();
+
+    for reference in ["type", "tag"] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let used = apply(
+            &mut workspace,
+            &template,
+            &TemplateChoice::default(),
+            "added",
+        );
+        let change = if reference == "type" {
+            StepChange::SetTicketType {
+                ticket_type: workspace.ticket_type("Bug").unwrap().id,
+            }
+        } else {
+            StepChange::AddTag {
+                tag: "quality".into(),
+            }
+        };
+        workspace
+            .create_automation(by_hand("Genuine", vec![nested(change)]))
+            .unwrap();
+        let error = workspace
+            .undo_template("undo", &used)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(if reference == "type" {
+                "Bug"
+            } else {
+                "quality"
+            }),
+            "{error}"
+        );
+        assert!(workspace.ticket_type("Bug").is_ok());
     }
 }

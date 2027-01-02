@@ -640,6 +640,8 @@ fn writes_made_with_a_chat_id_are_credited_to_that_chat() {
                         turn_id: turn.into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::SubmissionProcessing {
                         attempt_id: format!("attempt-{turn}"),
@@ -1817,6 +1819,8 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
         turn_id: "workflow-turn".into(),
         native_turn_id: None,
         origin: None,
+        harness: None,
+        native_session_id: None,
     }];
     if harness == "codex" {
         observations.extend([

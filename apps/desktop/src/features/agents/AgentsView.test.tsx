@@ -394,7 +394,8 @@ test("a running Home Chat keeps its recipient and marks a permission held for th
   ).toBeTruthy();
   const model = screen.getByRole("button", { name: "Claude Code" });
   fireEvent.click(model);
-  expect(screen.queryByRole("tablist", { name: "Harness" })).toBeNull();
+  // A Home Chat can switch Harness like any other.
+  expect(await screen.findByRole("tablist", { name: "Harness" })).toBeTruthy();
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Search models" }), {
     key: "Escape",
   });
@@ -510,7 +511,13 @@ async function waitingChat() {
     },
   ];
   bridge.agentChats = [
-    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+    {
+      agent_id: "a1",
+      name: "Scout",
+      harness: "claude-code",
+      chat_ids: ["c1"],
+      responsible_for: [],
+    },
   ];
 }
 
@@ -617,7 +624,13 @@ async function waiting(count: number) {
       },
     }));
   bridge.agentChats = [
-    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ids },
+    {
+      agent_id: "a1",
+      name: "Scout",
+      harness: "claude-code",
+      chat_ids: ids,
+      responsible_for: [],
+    },
   ];
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Requests" }));
@@ -737,7 +750,13 @@ test("an answered discussion question opens its discussion", async () => {
     chats: [{ chat: chatState({ id: "c1", title: "Payment retries" }) }],
   });
   bridge.agentChats = [
-    { agent_id: "a1", name: "Scout", harness: "claude-code", chat_ids: ["c1"] },
+    {
+      agent_id: "a1",
+      name: "Scout",
+      harness: "claude-code",
+      chat_ids: ["c1"],
+      responsible_for: [],
+    },
   ];
   bridge.work = [
     {

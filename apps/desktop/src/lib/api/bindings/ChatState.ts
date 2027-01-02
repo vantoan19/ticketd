@@ -8,7 +8,9 @@ import type { ContinuedFromView } from "./ContinuedFromView";
 import type { Doing } from "./Doing";
 import type { EffectiveGuideSource } from "./EffectiveGuideSource";
 import type { Folder } from "./Folder";
+import type { HandoverState } from "./HandoverState";
 import type { HarnessRef } from "./HarnessRef";
+import type { HeldMessage } from "./HeldMessage";
 import type { LinkedRecord } from "./LinkedRecord";
 import type { Problem } from "./Problem";
 import type { Queued } from "./Queued";
@@ -16,6 +18,7 @@ import type { RestartNotice } from "./RestartNotice";
 import type { SettingsView } from "./SettingsView";
 import type { Steering } from "./Steering";
 import type { SubAgentView } from "./SubAgentView";
+import type { WaitingReplyView } from "./WaitingReplyView";
 
 export type ChatState = { id: string, title: string, harness: HarnessRef, codex_account?: CodexAccountView, folder: Folder, retention: string, activity: string,
 /**
@@ -32,6 +35,27 @@ restart_notice?: RestartNotice,
  * usage limit resets.
  */
 continue_at?: string,
+/**
+ * The handoff that holds this Chat, absent without one.
+ */
+handover?: HandoverState,
+/**
+ * Private replies nobody was given yet, without a handoff to hold them.
+ */
+waiting_replies?: Array<WaitingReplyView>,
+/**
+ * The Agent responsible for a Chat that was handed over.
+ */
+agent_name?: string,
+/**
+ * They are on another Harness than their profile names, in this Chat only.
+ */
+for_this_chat_only?: boolean,
+/**
+ * Present in a Chat that was handed over: how many messages came since, which is
+ * all a fresh session is given by itself.
+ */
+messages_since_handover?: number,
 /**
  * The earlier Chat and message this Chat branched from.
  */
@@ -56,7 +80,11 @@ stopping: boolean, saving_history?: boolean,
 /**
  * Stop can retry cleanup after the Chat goes idle.
  */
-can_retry_stop?: boolean, links: Array<LinkedRecord>, queue: Array<Queued>, queue_paused: boolean, workflow_guide?: ChatWorkflowGuideStatus, workflow_guide_source?: EffectiveGuideSource,
+can_retry_stop?: boolean, links: Array<LinkedRecord>, queue: Array<Queued>,
+/**
+ * Messages a handoff left waiting; none goes out by itself.
+ */
+held?: Array<HeldMessage>, queue_paused: boolean, workflow_guide?: ChatWorkflowGuideStatus, workflow_guide_source?: EffectiveGuideSource,
 /**
  * How full the live session's context window is, when the harness reported it.
  */

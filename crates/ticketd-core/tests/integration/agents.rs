@@ -111,7 +111,7 @@ fn an_agent_needs_a_name() {
 
 /// An Automation whose one step runs `agent`.
 #[allow(clippy::unwrap_used)]
-fn scheduled(workspace: &mut Workspace, agent: &str) -> ticketd_core::Automation {
+pub(crate) fn scheduled(workspace: &mut Workspace, agent: &str) -> ticketd_core::Automation {
     workspace
         .create_automation(AutomationDefinition {
             name: "Nightly triage".into(),

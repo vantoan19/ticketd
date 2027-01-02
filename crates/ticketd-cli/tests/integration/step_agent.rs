@@ -1,0 +1,280 @@
+//! An Agent at a step gives its result through this executable, from the Chat of its
+//! run. No app runs in these tests: the turn the host would record is recorded here.
+
+// Setup that fails fails the test.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use tempfile::TempDir;
+use ticketd_core::{
+    AgentStart, AutomationAgentSettings, AutomationRunStatus, CHAT_ID_VARIABLE, ChatObservation,
+    EvidenceKind, RunAction, StartStep, Status, StepOutcome, StepStarted, TicketPatch,
+    TicketTagColor, Workspace,
+};
+
+const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
+
+struct Fixture {
+    temp: TempDir,
+    workspace: Workspace,
+    ticket: String,
+    run: String,
+    start: AgentStart,
+}
+
+fn git(folder: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(folder)
+        .args(arguments)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+impl Fixture {
+    /// An Agent with this access at work on a ticket of a Project with one commit.
+    fn new(access: &str) -> Self {
+        let temp = TempDir::new().unwrap();
+        let source = temp.path().join("project");
+        std::fs::create_dir(&source).unwrap();
+        git(&source, &["init", "-b", "main"]);
+        git(&source, &["config", "user.name", "Fixture"]);
+        git(&source, &["config", "user.email", "fixture@example.test"]);
+        git(&source, &["config", "commit.gpgSign", "false"]);
+        std::fs::write(source.join("cache.txt"), "stale\n").unwrap();
+        git(&source, &["add", "--all"]);
+        git(&source, &["commit", "-m", "Project base"]);
+        let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+        let project = workspace
+            .create_project("Project", source.to_str().unwrap())
+            .unwrap()
+            .id;
+        let mut status = |name: &str, kind: Status| {
+            workspace
+                .add_workspace_status(name, kind, TicketTagColor::Teal, None)
+                .unwrap()
+                .statuses
+                .into_iter()
+                .find(|status| status.name == name)
+                .unwrap()
+                .id
+                .unwrap()
+        };
+        let step = status("Fix it", Status::InProgress);
+        let done = status("Fixed", Status::Done);
+        let agent = workspace
+            .create_automation_agent(AutomationAgentSettings {
+                name: "Folio".into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .id;
+        let request = serde_json::from_value(serde_json::json!({ "changes": [{
+            "kind": "save_step", "workflow": EVERYDAY, "id": step,
+            "entries": {
+                "who": {"kind": "agent", "agent": agent, "starts": "by_hand", "access": access},
+                "outcomes": [{
+                    "id": "398a7d4b-648d-482c-bdb0-3350e9cc5d38", "name": "Passed",
+                    "to": {"kind": "step", "id": done}
+                }]
+            }
+        }]}))
+        .unwrap();
+        workspace.change_setup("agent-step", &request).unwrap();
+        let ticket = workspace
+            .create_ticket_in_project("Fix the cache", Some(&project))
+            .unwrap()
+            .reference;
+        let moved = workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    project_status: Some(step),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let visit = moved.place.unwrap().visit.unwrap().id;
+        let started = workspace
+            .start_step(
+                "start",
+                &StartStep {
+                    reference: ticket.clone(),
+                    visit,
+                    agent: None,
+                },
+            )
+            .unwrap();
+        let StepStarted::Runs { run, .. } = started else {
+            panic!("a run starts, got {started:?}");
+        };
+        // The five seconds of Undo.
+        std::thread::sleep(std::time::Duration::from_millis(5100));
+        workspace.start_automation_runs(2).unwrap();
+        let begun = workspace.advance_automation_run(&run, None).unwrap();
+        let RunAction::RunAgent(start) = begun else {
+            panic!("the Agent is to be run, got {begun:?}");
+        };
+        workspace
+            .record_chat_observations(
+                &start.chat_id,
+                vec![ChatObservation::TurnStarted {
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                    harness: None,
+                    native_session_id: None,
+                }],
+            )
+            .unwrap();
+        Self {
+            temp,
+            workspace,
+            ticket,
+            run,
+            start,
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        PathBuf::from(
+            self.workspace
+                .chat(&self.start.chat_id)
+                .unwrap()
+                .execution_folder,
+        )
+    }
+
+    /// `ticketd` as the Agent of the run calls it.
+    fn agent(&self, arguments: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_ticketd"))
+            .args(arguments)
+            .current_dir(self.folder())
+            .env(
+                "TICKETD_TEST_WORKSPACE",
+                self.temp.path().join("workspace.sqlite3"),
+            )
+            .env(CHAT_ID_VARIABLE, &self.start.chat_id)
+            .env("TICKETD_AUTOMATION_RUN_ID", &self.run)
+            .env_remove("ANTIGRAVITY_SOURCE_METADATA")
+            .env_remove("CODEX_TOOL_CALL_ID")
+            .output()
+            .unwrap()
+    }
+
+    fn finish(&self) -> Output {
+        self.agent(&[
+            "work",
+            "finish",
+            &self.ticket,
+            "--outcome",
+            "Passed",
+            "--brief",
+            "Refreshed the cache on write.",
+        ])
+    }
+
+    fn step(&self) -> String {
+        let ticket = self.workspace.show_ticket(&self.ticket).unwrap();
+        ticket.place.unwrap().step.name
+    }
+}
+
+fn succeeded(output: &Output) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn an_editing_agents_result_commits_its_work_links_it_and_moves_the_ticket() {
+    let mut f = Fixture::new("edit");
+    assert_eq!(f.start.agent.settings.name, "Folio");
+    let folder = f.folder();
+    std::fs::write(folder.join("cache.txt"), "fresh\n").unwrap();
+    let refused = f.agent(&["change", &f.ticket, "--status", "Fixed"]);
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("work finish"));
+
+    // The app of the Agent holds the folder while its result is given.
+    let held = f.workspace.acquire_managed_worktree_use(&folder).unwrap();
+    assert!(held.is_some());
+    succeeded(&f.finish());
+    succeeded(&f.finish());
+
+    assert_eq!(f.step(), "Fixed");
+    assert_eq!(git(&folder, &["status", "--porcelain"]), "");
+    let commit = git(&folder, &["rev-parse", "HEAD"]);
+    let evidence = f.workspace.evidence(&f.ticket, 10, 0).unwrap();
+    assert!(
+        evidence
+            .iter()
+            .any(|item| item.kind == EvidenceKind::Commit && item.value == commit)
+    );
+    assert!(
+        evidence
+            .iter()
+            .any(|item| item.kind == EvidenceKind::Branch)
+    );
+    // The Project's own checkout reads the same.
+    let source = f.temp.path().join("project");
+    assert_eq!(git(&source, &["status", "--porcelain"]), "");
+    assert_eq!(git(&source, &["log", "--format=%s"]), "Project base");
+    // A result counts however the turn ends after it.
+    f.workspace
+        .advance_automation_run(
+            &f.run,
+            Some(StepOutcome::Failed {
+                reason: "A tool was refused.".into(),
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        f.workspace.automation_run(&f.run).unwrap().status,
+        AutomationRunStatus::Completed
+    );
+}
+
+#[test]
+fn a_result_is_refused_while_a_checking_agent_has_changed_files() {
+    let f = Fixture::new("check");
+    let file = f.folder().join("cache.txt");
+    std::fs::write(&file, "edited\n").unwrap();
+
+    let refused = f.finish();
+
+    assert_eq!(refused.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(error.contains("may not change files"), "{error}");
+    assert_eq!(f.step(), "Fix it");
+    std::fs::write(&file, "stale\n").unwrap();
+    succeeded(&f.finish());
+    assert_eq!(f.step(), "Fixed");
+}
+
+#[test]
+fn a_result_for_a_ticket_that_moved_on_is_refused() {
+    let mut f = Fixture::new("read");
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                status: Some(Status::Todo),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    assert_eq!(f.finish().status.code(), Some(1));
+    let ticket = f.workspace.show_ticket(&f.ticket).unwrap();
+    assert_eq!(ticket.status, Status::Todo);
+}
