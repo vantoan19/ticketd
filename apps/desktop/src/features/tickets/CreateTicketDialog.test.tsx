@@ -191,6 +191,7 @@ test("editor modes and toolbar actions never create a ticket; explicit submissio
     false,
     expect.any(String),
     true,
+    {},
   );
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   fireEvent.click(screen.getByRole("button", { name: "New ticket" }));
@@ -245,7 +246,7 @@ test("picking and clearing a ticket type keeps a person's description in a proje
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(create.mock.calls[0]?.[1]).toBe("What I saw");
   expect(create.mock.calls[0]?.[3]).toBeNull();
-  expect(create.mock.calls[0]?.[11]).toBe("bug");
+  expect(create.mock.calls[0]?.[9].ticketType).toBe("bug");
 });
 
 test("a stale new ticket type releases the draft so another type can be chosen", async () => {
@@ -289,7 +290,7 @@ test("a stale new ticket type releases the draft so another type can be chosen",
   fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1]?.[1]).toBe("");
-  expect(create.mock.calls[1]?.[11]).toBeUndefined();
+  expect(create.mock.calls[1]?.[9].ticketType).toBeUndefined();
   expect(create.mock.calls[1]?.[7]).not.toBe(create.mock.calls[0]?.[7]);
 });
 
@@ -480,7 +481,7 @@ test("a ticket from a note starts in the own status of the Project picked for it
   await waitFor(() => expect(linked).toMatchObject([{ noteId: "a" }]));
   const [sent] = create.mock.calls;
   expect(sent).toContain("p");
-  expect(sent?.at(-1)).toBe("idea");
+  expect(sent?.at(-1)).toMatchObject({ projectStatus: "idea" });
 });
 
 test("another note replaces an untouched draft and joins an edited one, with its link", async () => {
@@ -902,7 +903,7 @@ test.each(["", "p"])(
     await screen.findByDisplayValue("Film the reel");
     fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
     await waitFor(() => expect(create).toHaveBeenCalledOnce());
-    expect(create.mock.calls[0]?.[10]).toBe("scheduled");
+    expect(create.mock.calls[0]?.[9].projectStatus).toBe("scheduled");
   },
 );
 
@@ -1035,6 +1036,7 @@ test("a retained draft uses the last staged member of a new group and clears all
       false,
       expect.any(String),
       true,
+      {},
     ),
   );
 });
@@ -1279,7 +1281,10 @@ test("new ticket keeps type field values across recovery and submits them with t
   fireEvent.click(await screen.findByRole("button", { name: "Retry safely" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[0]?.[3]).toBeNull();
-  expect(create.mock.calls[0]?.[12]).toEqual({ shade: null, confirmed: false });
+  expect(create.mock.calls[0]?.[9].fields).toEqual({
+    shade: null,
+    confirmed: false,
+  });
   expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
 });
 
@@ -1354,3 +1359,99 @@ test("a new typed ticket shows and writes the configured workflow start", async 
   expect(create.mock.calls[0]?.[2]).toBe("In progress");
   expect(create.mock.calls[0]?.slice(9, 12)).toEqual([[], "triage", "bug"]);
 });
+
+const workflowSteps = (prefix: string, names: [string, string]) =>
+  names.map((name, index) => ({
+    id: `${prefix}-${name}`,
+    name,
+    kind: "Todo",
+    color: "neutral",
+    default: index === 0,
+    start: index === 1,
+  }));
+
+test.each([
+  ["a Project's own copy", "p", "copy-Sorting"],
+  ["a Workflow chosen for the Project", "q", "other-Queued"],
+  ["no Project", "", "shared-Confirmed"],
+])(
+  "a new ticket shows and sends the start of the Workflow core follows: %s",
+  async (_, project, start) => {
+    const flow = (
+      id: string,
+      owner: string | null,
+      names: [string, string],
+    ) => ({
+      id,
+      name: id,
+      about: "",
+      project_id: owner,
+      copy_of: owner && "shared",
+      steps: workflowSteps(id, names),
+    });
+    const follow = (project_id: string | null, workflow_id: string) => ({
+      project_id,
+      ticket_type_id: "bug",
+      workflow_id,
+      choice: null,
+    });
+    const fallback = answers.invoke.getMockImplementation();
+    answers.invoke.mockImplementation(async (command, args) =>
+      command === "workflow_setup"
+        ? {
+            ticket_types: [
+              {
+                id: "bug",
+                name: "Bug",
+                icon: "bug",
+                color: "red",
+                about: "",
+                description: "",
+                agent_id: null,
+                instructions: "",
+                workflow_id: "shared",
+              },
+            ],
+            workflows: [
+              flow("shared", null, ["New", "Confirmed"]),
+              flow("copy", "p", ["New", "Sorting"]),
+              flow("other", null, ["New", "Queued"]),
+            ],
+            follows: [
+              follow(null, "shared"),
+              follow("p", "copy"),
+              follow("q", "other"),
+            ],
+          }
+        : fallback?.(command, args),
+    );
+    const create = vi.fn().mockResolvedValue("T-KQ1");
+    render(
+      <Harness
+        create={create}
+        navigation={{ project: project || "all", plan: "" }}
+        projects={["p", "q"].map((id) => ({
+          id,
+          name: id,
+          path: "/w",
+          paths: ["/w"],
+          status_source: "workspace" as const,
+        }))}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Type: No type" }),
+    );
+    fireEvent.click(screen.getByRole("option", { name: "Bug" }));
+    const shown = start.split("-")[1]!;
+    expect(
+      screen.getByRole("button", { name: `Status: ${shown}` }),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "Crash" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0]?.[9].projectStatus).toBe(start);
+  },
+);

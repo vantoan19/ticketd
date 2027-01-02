@@ -1712,15 +1712,16 @@ pub(crate) fn apply_type_defaults(
     patch: &mut TicketPatch,
 ) -> Result<(), Error> {
     let ticket_type = resolve(connection, type_name)?;
-    if patch.status.is_none()
-        && patch.project_status.is_none()
-        && let Some(workflow) = &ticket_type.workflow_id
-    {
+    if patch.status.is_none() && patch.project_status.is_none() {
         let project = patch.project_id.as_ref().unwrap_or(&created.project_id);
         let owner =
             crate::statuses::owner_for_type(connection, project.as_deref(), Some(&ticket_type.id))?;
-        if owner.as_ref() == Some(workflow) {
-            let steps = placement::owner_steps(connection, Some(workflow))?;
+        // A named Workflow has a start, whether it is the type's own, a Project's
+        // copy of it or its choice. Kept and built-in statuses have none.
+        if let Some(workflow) =
+            owner.filter(|owner| owner != "\0" && Some(owner) != project.as_ref())
+        {
+            let steps = placement::owner_steps(connection, Some(&workflow))?;
             if let Some(start) = placement::start(&steps) {
                 patch.status = Some(start.kind);
                 patch.project_status = Some(start.id.clone());
