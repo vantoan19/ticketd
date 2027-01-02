@@ -634,7 +634,10 @@ test("changed files below the response open every recorded file in one tab", asy
   fireEvent.click(
     changes.getByRole("button", { name: "Open current file src/limiter.ts" }),
   );
-  expect(await panel.findByText("Latest limiter")).toBeTruthy();
+  const preview = await panel.findByRole("document", {
+    name: "Text of limiter.ts",
+  });
+  expect(preview.textContent).toContain("Latest limiter");
   expect(read).toHaveBeenCalledWith("c1", "src/limiter.ts");
   expect(clicked).not.toHaveBeenCalled();
 });
