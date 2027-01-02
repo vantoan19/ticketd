@@ -60,6 +60,8 @@ import {
 } from "./ticket-agent-state";
 import { splitReportLead } from "./report-lead";
 import { DecisionCardContent } from "./decision-card-motion";
+import { StepCard } from "./StepCard";
+import { useStepState } from "./step-state";
 import { NewUpdateDot } from "./NewUpdateDot";
 import { RecordOriginLine } from "./RecordOriginLine";
 import { updateAuthor } from "./record-origin";
@@ -193,6 +195,21 @@ export function TicketDecisionCard({
         (!!decision.label || ticket.status === "Done")));
   const writingBack = draft !== null;
   const resultShown = decided && agentState?.kind !== "request";
+  const stepState = useStepState(ticket, active);
+  // The step's card stands in for what its own Chat says. A request, or work
+  // of another Chat, keeps the card it has.
+  const step =
+    stepState &&
+    (!rawAgentState ||
+      (rawAgentState.kind !== "request" &&
+        isSolelyInspectingChat(rawAgentState, stepState.chat_id))) &&
+    // The Chat beside the ticket shows its own work.
+    !(
+      stepState.standing.kind === "working" &&
+      inspectingChatId === stepState.chat_id
+    )
+      ? stepState
+      : null;
 
   function startMove() {
     if (!canMove || pending) return;
@@ -324,16 +341,22 @@ export function TicketDecisionCard({
     hasLatestContent;
   // Who is at work sits above the newest update, not in its place.
   const alongside =
+    !step &&
     agentState !== null &&
     agentState.kind !== "request" &&
     (Boolean(review) || (agentState.kind === "working" && Boolean(latest)));
+  // A stopped start is the news; anything else sits above the newest update.
+  const stepAbove =
+    step !== null &&
+    step.standing.kind !== "stopped" &&
+    (Boolean(latest) || persistentFeedback);
   useLayoutEffect(() => {
     if (!restoreWorkFocus.current || !active) return;
     restoreWorkFocus.current = false;
     if (card.current) card.current.focus({ preventScroll: true });
     else
       document.getElementById("detail-heading")?.focus({ preventScroll: true });
-  }, [active, agentState, latest]);
+  }, [active, agentState, latest, stepState]);
   let panel: ReactNode = null;
   const representedUpdate = waiting
     ? latestReport
@@ -344,7 +367,7 @@ export function TicketDecisionCard({
       : !decided &&
           (review
             ? agentState?.kind !== "request"
-            : alongside || (latest && !agentState))
+            : alongside || stepAbove || (latest && !agentState && !step))
         ? update
         : null;
   useLayoutEffect(() => {
@@ -367,6 +390,25 @@ export function TicketDecisionCard({
         if (!(await agent?.dismissWork?.(id))) restoreWorkFocus.current = false;
       }}
     />
+  );
+  const stepContent = (compact: boolean) =>
+    step && (
+      <StepCard
+        key={`${step.visit}:${step.run ?? ""}`}
+        step={step}
+        ticket={ticket}
+        compact={compact}
+        active={active}
+        onActed={() => {
+          restoreWorkFocus.current = true;
+        }}
+        select={select}
+      />
+    );
+  const stepRibbon = stepAbove && (
+    <div className="ticket-review-ribbon" role="region" aria-label="Step">
+      {stepContent(true)}
+    </div>
   );
   if (waiting) {
     panel = (
@@ -413,11 +455,23 @@ export function TicketDecisionCard({
         </div>
       </DecisionPanel>
     );
+  } else if (step && !stepAbove) {
+    panel = (
+      <DecisionPanel
+        state="Step"
+        stateKey={step.standing.kind}
+        working={step.standing.kind === "working"}
+        cardRef={card}
+      >
+        {stepContent(false)}
+      </DecisionPanel>
+    );
   } else if (persistentFeedback) {
     const title = last?.kind === "answered" ? "Answered" : "Change requested";
     panel = (
       <DecisionPanel state={title} variant="well" latest>
         <div className="ticket-decision-sheet">
+          {stepRibbon}
           <p className="ticket-decision-title">
             {title} · {ticket.place?.step.name ?? ticket.status}
           </p>
@@ -438,7 +492,7 @@ export function TicketDecisionCard({
         </div>
       </DecisionPanel>
     );
-  } else if (agentState && !alongside) {
+  } else if (agentState && !alongside && !step) {
     panel = (
       <DecisionPanel
         state={agentCardName(agentState)}
@@ -455,10 +509,14 @@ export function TicketDecisionCard({
         state={review ? "Ready for review" : "Latest update"}
         variant={review ? "summary" : "well"}
         latest={!review}
-        working={alongside && agentState?.kind === "working"}
+        working={
+          (alongside && agentState?.kind === "working") ||
+          step?.standing.kind === "working"
+        }
         cardRef={card}
       >
         <div className="ticket-decision-sheet">
+          {stepRibbon}
           {alongside && (
             <div
               className="ticket-review-ribbon"
@@ -489,7 +547,7 @@ export function TicketDecisionCard({
                   <TicketReply
                     active={active}
                     disabled={opening || blocked}
-                    plain={alongside}
+                    plain={alongside || stepAbove}
                   />
                 </DraftRecoveryGate>
               )

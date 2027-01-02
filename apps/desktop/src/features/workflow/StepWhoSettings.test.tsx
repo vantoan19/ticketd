@@ -12,6 +12,8 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import type { StepOwnerEntries } from "@/lib/api/workflow-contract";
+import { ChatClientContext } from "@/features/chats/client";
+import { createMockChatClient } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { StepWhoSettings } from "./StepWhoSettings";
 
@@ -70,7 +72,9 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
   }
   render(
     <TestReads>
-      <Editor />
+      <ChatClientContext value={createMockChatClient()}>
+        <Editor />
+      </ChatClientContext>
     </TestReads>,
   );
   const author = screen.getByRole("group", { name: "Saved result" });
@@ -81,9 +85,9 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
   fireEvent.keyDown(screen.getByRole("combobox", { name: "Who" }), {
     key: "Enter",
   });
-  await user.click(
-    await screen.findByRole("option", { name: "Folio · @folio-review" }),
-  );
+  const [, reviewer] = await screen.findAllByRole("option", { name: /Folio/ });
+  await user.click(reviewer!);
+  // Manual, Read only, and able to say that it needs something.
   expect(save).toHaveBeenLastCalledWith({
     who: {
       kind: "agent",
@@ -91,7 +95,17 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
       starts: "by_hand",
       access: "read",
     },
+    outcomes: [
+      {
+        id: expect.any(String),
+        name: "Missing info",
+        to: { kind: "needs_info" },
+      },
+    ],
   });
+  expect(
+    screen.getByText("Changes no files. It can write on its ticket."),
+  ).toBeTruthy();
   await user.type(
     screen.getByRole("textbox", { name: "Instructions for this step" }),
     "Check the export.",
@@ -100,5 +114,5 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
   expect(save).toHaveBeenLastCalledWith({ says: "Check the export." });
 
   const choice = screen.getByRole("combobox", { name: "Who" });
-  expect(within(choice).queryByText("Folio · @folio-review")).not.toBeNull();
+  expect(within(choice).queryByText("Folio")).not.toBeNull();
 });

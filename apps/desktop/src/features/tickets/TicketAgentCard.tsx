@@ -543,6 +543,40 @@ function useAgentChat(id: string) {
   return chat.snapshot;
 }
 
+/** What a Chat's running step does, and since when. */
+function chatDoing(snapshot: ReturnType<typeof useAgentChat>) {
+  const step = snapshot?.items
+    .flatMap((item) => (item.kind === "steps" && !item.owner ? item.steps : []))
+    .reverse()
+    .find((step) => step.state === "running");
+  return {
+    detail: step
+      ? stepWords(step)
+          .parts.map((part) => part.text)
+          .filter(Boolean)
+          .join(" ")
+      : snapshot?.chat.doing?.label,
+    started: step?.started_at ?? snapshot?.chat.doing?.since,
+  };
+}
+
+/** The same, as words for a card of the Chat with this ID. */
+export function ChatDoing({
+  chatId,
+  fallback,
+}: {
+  chatId: string;
+  fallback?: string;
+}) {
+  const { detail, started } = chatDoing(useAgentChat(chatId));
+  return (
+    <>
+      {detail ?? fallback}
+      {started && <Elapsed started={started} />}
+    </>
+  );
+}
+
 /** A linked Chat can be working before the host has an agent record for it. */
 function WorkingChat({
   chat,
@@ -552,17 +586,8 @@ function WorkingChat({
   compact?: boolean;
 }) {
   const snapshot = useAgentChat(chat.id);
-  const step = snapshot?.items
-    .flatMap((item) => (item.kind === "steps" && !item.owner ? item.steps : []))
-    .reverse()
-    .find((step) => step.state === "running");
-  const detail = step
-    ? stepWords(step)
-        .parts.map((part) => part.text)
-        .filter(Boolean)
-        .join(" ")
-    : (snapshot?.chat.doing?.label ?? chat.status.detail);
-  const started = step?.started_at ?? snapshot?.chat.doing?.since;
+  const { detail: doing, started } = chatDoing(snapshot);
+  const detail = doing ?? chat.status.detail;
   if (compact) {
     return (
       <>
