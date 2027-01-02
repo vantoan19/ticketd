@@ -1202,7 +1202,12 @@ export function NewChat({
                         setHarnessId(id);
                         if (!home) rememberHarness(id);
                       }}
-                      options={offered}
+                      // A page that words New Chat itself sets what it may do.
+                      options={
+                        guide && offered
+                          ? { ...offered, permission: undefined }
+                          : offered
+                      }
                       pick={pick}
                       onPick={choosePick}
                       catalogsByHarness={catalogsByHarness}

@@ -137,12 +137,32 @@ function outcomes(step: Obj) {
   );
 }
 
-const line = (key: string, was: Json | undefined, now: Json | undefined) =>
-  ({
-    kind: PROSE.has(key) ? ("text" as const) : ("value" as const),
-    before: say(key, was),
-    after: say(key, now),
-  }) satisfies Line;
+/** What one property says: who does a step also says what they are told. */
+function propertyLines(
+  key: string,
+  was: Json | undefined,
+  now: Json | undefined,
+  title?: string,
+): Line[] {
+  const [before, after] = [say(key, was), say(key, now)];
+  const found: Line[] =
+    before === after
+      ? []
+      : [
+          {
+            kind: PROSE.has(key) ? "text" : "value",
+            ...(title && { title }),
+            before,
+            after,
+          },
+        ];
+  if (key !== "who") return found;
+  const told = (value: Json | undefined) =>
+    isObject(value) ? text(value.says) : "";
+  const [from, to] = [told(was), told(now)];
+  if (from !== to) found.push({ kind: "text", before: from, after: to });
+  return found;
+}
 
 /** What one change says. `was` and `now` are the values at its place. */
 export function lines(
@@ -167,8 +187,8 @@ export function lines(
       },
     ];
   }
-  if (key && !values) return [line(key, was, now)];
-  if (values) return [line("value", was, now)];
+  if (key && !values) return propertyLines(key, was, now);
+  if (values) return propertyLines("value", was, now);
   if (!isObject(was) || !isObject(now))
     return [
       {
@@ -177,18 +197,23 @@ export function lines(
         after: now === undefined ? "" : part(change, now),
       },
     ];
-  const found: Line[] = [...new Set([...Object.keys(was), ...Object.keys(now)])]
+  const found = [...new Set([...Object.keys(was), ...Object.keys(now)])]
     .filter(
       (one) =>
         !equal(was[one], now[one]) &&
         !["on", "back", "pause", "end"].includes(one),
     )
-    .map((one) => ({
-      ...line(one, was[one], now[one]),
-      // Who does it and what they are told say themselves.
-      ...(one !== "who" &&
-        one !== "says" && { title: NAMES[one] ?? capital(one) }),
-    }));
+    .flatMap((one) =>
+      propertyLines(
+        one,
+        was[one],
+        now[one],
+        // These say themselves.
+        ["who", "says", "body"].includes(one)
+          ? undefined
+          : (NAMES[one] ?? capital(one)),
+      ),
+    );
   const [from, to] = [outcomes(was), outcomes(now)];
   if (!equal(from, to))
     found.push({

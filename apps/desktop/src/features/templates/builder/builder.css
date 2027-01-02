@@ -343,11 +343,24 @@ body[data-building] aside.settings-nav {
   font-size: var(--text-ui);
 }
 .tpl-suggested button {
+  display: flex;
   max-width: 100%;
+  min-height: 36px;
+  color: var(--foreground);
+  font-size: var(--text-row);
   margin-inline-start: -10px;
   justify-content: flex-start;
   white-space: normal;
   text-align: start;
+}
+
+/* With no Chat yet, the question and its box sit at the top, as designed. */
+.tpl-chat .chat-new {
+  justify-content: flex-start;
+  padding-block-start: 80px;
+}
+.tpl-chat .chat-new > div {
+  margin-block: 0;
 }
 
 /* The review, one row for each change. */

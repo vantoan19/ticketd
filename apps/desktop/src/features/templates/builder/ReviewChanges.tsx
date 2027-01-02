@@ -135,7 +135,10 @@ export function ReviewChanges({
       }
       cancelLabel="Decide later"
       blockedReason={null}
-      initialFocus="primary"
+      // The button that opened this goes once everything is decided.
+      resolveReturnFocus={() =>
+        document.querySelector<HTMLElement>(".tpl-chat textarea")
+      }
       footerLeading={
         <Button
           type="button"
