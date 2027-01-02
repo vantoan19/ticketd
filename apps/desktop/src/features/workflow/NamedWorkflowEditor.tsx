@@ -102,6 +102,7 @@ export function NamedWorkflowEditor({
     initiallyOpen ?? null,
   );
   const [panelOpen, setPanelOpen] = useState(initiallyOpen !== undefined);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [outcome, setOutcome] = useState<{ id: string }>();
   const [insertAt, setInsertAt] = useState<number>();
   const [dragging, setDragging] = useState<number | null>(null);
@@ -138,7 +139,7 @@ export function NamedWorkflowEditor({
   );
   const [said, setSaid] = useState("");
   const focusName = useRef(false);
-  const panel = useRef<HTMLDivElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
   const addButton = useRef<HTMLButtonElement>(null);
   const { automations, agents } = useStarts();
@@ -186,10 +187,13 @@ export function NamedWorkflowEditor({
       cards.current
         .get(selected)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (!focusName.current) return;
-    focusName.current = false;
-    panel.current?.querySelector("input")?.focus();
   }, [panelOpen, selected, trial]);
+
+  useEffect(() => {
+    if (!focusName.current || !detailsOpen || !panelOpen || trial) return;
+    focusName.current = false;
+    nameInput.current?.focus();
+  }, [detailsOpen, panelOpen, selected, trial]);
 
   function place(step: Step) {
     return {
@@ -204,6 +208,7 @@ export function NamedWorkflowEditor({
     const opener = selected ? cards.current.get(selected) : null;
     const route = outcomeOpener.current;
     setPanelOpen(false);
+    setDetailsOpen(false);
     setOutcome(undefined);
     outcomeOpener.current = null;
     if (view !== "focus") setSelected(null);
@@ -319,10 +324,12 @@ export function NamedWorkflowEditor({
 
   function openStep(step: Step, rename = false) {
     setTrial(null);
-    if (rename) {
-      focusName.current = true;
-      if (panelOpen && selected === step.key)
-        panel.current?.querySelector("input")?.focus();
+    const sameOpenStep = panelOpen && selected === step.key;
+    if (rename && sameOpenStep && detailsOpen) {
+      nameInput.current?.focus();
+    } else {
+      focusName.current = rename;
+      if (rename || !sameOpenStep) setDetailsOpen(rename);
     }
     setPanelOpen(true);
     setSelected(step.key);
@@ -469,6 +476,7 @@ export function NamedWorkflowEditor({
         className="flow-body"
         data-panel={openItem || trial ? undefined : "none"}
         data-trial={trial ? true : undefined}
+        data-step-inspector={openItem ? "" : undefined}
       >
         <div ref={canvas} className="wf-canvas q-scroll">
           {view === "graph" ? (
@@ -606,10 +614,15 @@ export function NamedWorkflowEditor({
             onClose={closePanel}
             onDelete={() => remove(item)}
           >
-            <div ref={panel}>
+            <div className="wf-step-inspector-body q-scroll">
               <StepSettings
                 project={workflow.name}
                 item={item}
+                disclosure={{
+                  open: detailsOpen,
+                  onOpenChange: setDetailsOpen,
+                  nameInput,
+                }}
                 name={draft?.id === item.key ? draft.name : item.name}
                 refused={null}
                 twins={sameKind.length > 1}

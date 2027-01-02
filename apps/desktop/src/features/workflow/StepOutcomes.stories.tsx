@@ -6,7 +6,7 @@ import type { Step } from "./steps";
 const fixing: Step = {
   id: "fixing",
   key: "fixing",
-  name: "Fixing",
+  name: "Ready for Agent",
   kind: "In progress",
   color: "teal",
   default: true,
@@ -32,7 +32,7 @@ const review: Step = {
     { id: "accept", name: "Accept", to: { kind: "step", id: done.key } },
     {
       id: "change",
-      name: "Request revisions",
+      name: "Changes requested",
       to: { kind: "step", id: fixing.key },
     },
   ],
@@ -52,7 +52,7 @@ const meta = {
     docs: {
       description: {
         component:
-          "Give each outcome a distinct name and select where it leads. Reorder outcomes in their row menus. Save the ordered list and the movement rule together.",
+          "Give each outcome a distinct name and select where it leads. Long destination names wrap, and the row menus let you reorder outcomes. Save the ordered list and the movement rule together.",
       },
     },
   },
