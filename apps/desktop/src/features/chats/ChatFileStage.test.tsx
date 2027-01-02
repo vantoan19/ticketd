@@ -346,6 +346,48 @@ test("a Chat recording uses a tab-owned player and offers to open it externally 
   );
 });
 
+test("the Changes file count jumps to a file without changing its fold", async () => {
+  const user = userEvent.setup();
+  const files = ["src/checkout.ts", "src/retry.ts", "src/payment.ts"].map(
+    (path) => ({
+      path,
+      paths: [path],
+      from: null,
+      incomplete: false,
+      diffs: [],
+    }),
+  );
+  show(
+    {
+      kind: "turn-changes",
+      title: "Turn Changes",
+      key: "changes",
+      scope: "turn",
+      toolId: "edit",
+      preview: false,
+    },
+    {
+      turnChanges: async () => ({ files, commands: [], incomplete: false }),
+    },
+  );
+  const fold = await screen.findByRole("button", {
+    name: "Fold src/payment.ts",
+  });
+  await user.click(fold);
+  const count = screen.getByRole("button", { name: "3 files" });
+  count.focus();
+  await user.keyboard("{Enter}{End}{Enter}");
+
+  const destination = screen.getByRole("heading", { name: "src/payment.ts" });
+  await waitFor(() => expect(document.activeElement).toBe(destination));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "Unfold src/payment.ts" })
+      .getAttribute("aria-expanded"),
+  ).toBe("false");
+});
+
 test("Turn Changes focuses the requested file and unfolds captured context", async () => {
   const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
     files: [

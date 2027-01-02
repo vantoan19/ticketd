@@ -8,6 +8,13 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuMeta,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { ChevronDown, ChevronRight, File } from "@/lib/icons";
 import { commandMayHaveChangedFiles } from "./chat-git";
@@ -24,6 +31,11 @@ const FOLD_REASON = {
   generated: "Generated file",
   lock_file: "Lock file",
 };
+
+function focusFileHeading(heading: HTMLElement | null) {
+  heading?.scrollIntoView?.({ block: "start" });
+  heading?.focus({ preventScroll: true });
+}
 
 function comparisonCounts(files: TurnChanges["files"]) {
   let added = 0;
@@ -84,6 +96,7 @@ export function TurnChangesStage({
 }) {
   const target = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
+  const chosenHeading = useRef<HTMLElement | null>(null);
   const open = useContext(CurrentFileOpener);
   const comments = useLineCommentRows(commentChatId, onShowDraft);
   const commentScope = changes.selected ?? null;
@@ -118,8 +131,7 @@ export function TurnChangesStage({
   }, []);
   useLayoutEffect(() => {
     if (!hasTarget || jumpId === undefined) return;
-    target.current?.scrollIntoView?.({ block: "start" });
-    target.current?.focus({ preventScroll: true });
+    focusFileHeading(target.current);
   }, [hasTarget, path, jumpId]);
 
   return (
@@ -132,11 +144,53 @@ export function TurnChangesStage({
       {(comparisonControls || wide || changes.files.length > 0) && (
         <div className="file-stage-toolbar">
           {comparisonControls}
-          {changes.files.length > 0 && (
-            <span className="shrink-0 text-muted-foreground">
-              {changes.files.length}{" "}
-              {changes.files.length === 1 ? "file" : "files"}
-            </span>
+          {changes.files.length === 1 && (
+            <span className="shrink-0 text-muted-foreground">1 file</span>
+          )}
+          {changes.files.length > 1 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="compact">
+                  {changes.files.length} files
+                  <ChevronDown aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="start"
+                aria-label="Jump to a changed file"
+                className="w-64 max-w-(--radix-dropdown-menu-content-available-width)"
+                onCloseAutoFocus={(event) => {
+                  const heading = chosenHeading.current;
+                  chosenHeading.current = null;
+                  if (heading && stage.current?.contains(heading)) {
+                    event.preventDefault();
+                    focusFileHeading(heading);
+                  }
+                }}
+              >
+                {changes.files.map((file, index) => (
+                  <DropdownMenuItem
+                    key={file.anchor ?? file.path}
+                    textValue={file.path}
+                    onSelect={() => {
+                      chosenHeading.current =
+                        stage.current?.ownerDocument.getElementById(
+                          `${stageId}-${index}-heading`,
+                        ) ?? null;
+                    }}
+                  >
+                    <span className="min-w-0 truncate">
+                      <PathText path={file.path} />
+                    </span>
+                    {counts.labels[index] && (
+                      <DropdownMenuMeta>
+                        {counts.labels[index]}
+                      </DropdownMenuMeta>
+                    )}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {!changes.incomplete && changes.files.length > 0 && counts.total && (
             <span className="chat-file-counts">{counts.total}</span>
@@ -208,6 +262,7 @@ export function TurnChangesStage({
                   {collapsed ? <ChevronRight /> : <ChevronDown />}
                 </IconButton>
                 <h3
+                  id={`${bodyId}-heading`}
                   ref={
                     path !== undefined && file.paths.includes(path)
                       ? target
