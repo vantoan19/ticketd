@@ -320,7 +320,7 @@ A **tick** records completion of a to-do on a particular day.
 
 **Seen and unseen / Muted Chat / Needs you**: Per-Chat read cursor (`Seen and unseen`); silencing OS notifications/badges (`Muted Chat`); unresolved requests, failures, interrupted Chat turns, and unfinished Automation runs (`Needs you`). Reading clears the unread marker. Dealing with the request clears attention.
 
-**Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`).
+**Automation / Automation agent / Automation run**: Event- or schedule-triggered multi-step flow enabled per device (`Automation` — _Avoid_: workflow, rule), its reusable step runner definition (`Automation agent`), and one device-local execution record (`Automation run`). The Agent of a Workflow step works in a run of the same kind that belongs to the step.
 
 **Workspace event**: Logged Workspace change (previous/current values and actor) that triggers Automations for local person or ticket-source changes (not incoming Workspace sync, or tickets moved by deleting a status, its Undo or changing its kind); distinct from Ticket history.
 
