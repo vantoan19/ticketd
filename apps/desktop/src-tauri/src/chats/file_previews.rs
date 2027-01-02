@@ -56,17 +56,30 @@ struct RefreshFields {
     refresh_paused: bool,
     size: u64,
     modified_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
 }
 
 impl FilePreviewReceipt {
-    fn fields(&self, archived: bool) -> Option<RefreshFields> {
+    fn fields(&self, archived: bool, preview: &ChatLocalFilePreview) -> Option<RefreshFields> {
         let (size, modified_ms) = self.source.stamp()?;
+        let revision = if matches!(
+            preview,
+            ChatLocalFilePreview::Text { .. }
+                | ChatLocalFilePreview::Csv { .. }
+                | ChatLocalFilePreview::Html { .. }
+        ) {
+            self.source.comment_revision(Path::new(&self.folder))
+        } else {
+            None
+        };
         Some(RefreshFields {
             refresh_id: self.id.simple().to_string(),
             refresh_version: self.version,
             refresh_paused: archived,
             size,
             modified_ms,
+            revision,
         })
     }
 }
@@ -113,7 +126,7 @@ impl Chats {
                     source,
                     version: 0,
                 };
-                let fields = receipt.fields(chat.archived)?;
+                let fields = receipt.fields(chat.archived, &preview)?;
                 if restore.file_previews.len() == MAX_FILE_PREVIEWS {
                     restore.file_previews.pop_front();
                 }
@@ -353,7 +366,9 @@ impl Chats {
                         entry.version += 1;
                     }
                     entry.source = source;
-                    entry.fields(false)
+                    preview
+                        .as_ref()
+                        .and_then(|preview| entry.fields(false, preview))
                 };
                 Ok(preview.map(|preview| ChatFilePreview {
                     preview,

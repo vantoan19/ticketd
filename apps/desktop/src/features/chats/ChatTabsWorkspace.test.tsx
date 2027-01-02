@@ -121,6 +121,7 @@ function renderChats(
   vi.spyOn(client, "fileDiff").mockImplementation(async (_chatId, path) => ({
     path,
     binary: false,
+    revision: `diff ${path}`,
     hunks: [
       {
         old_start: 1,

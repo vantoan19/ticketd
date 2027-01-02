@@ -3,13 +3,23 @@ import { g, type Infer } from "@/lib/wire-guard";
 import type { LinkRef } from "@/features/chats/client";
 import { readWorkspaceId } from "@/lib/api/workspace-id";
 import { useWorkspaceScope } from "@/lib/workspace-change";
+import {
+  commentLocation,
+  commentSource,
+  LineCommentSendError,
+  type CommentLocation,
+} from "./comment-anchors";
 
 const lineComment = g.object({
   id: g.string(),
   source: g.string(),
   text: g.string(),
   record: g.literal(null),
-  code: g.object({ lineText: g.string() }),
+  code: g.object({
+    lineText: g.string(),
+    location: commentLocation.optional(),
+    recipient: g.string().nullable().optional(),
+  }),
 });
 
 /**
@@ -24,7 +34,7 @@ export type Quote = {
   text: string;
   record: LinkRef | null;
   /** The single line explicitly selected when adding a comment. */
-  code?: { lineText: string };
+  code?: Infer<typeof lineComment>["code"];
 };
 
 /** Where New Chat keeps its quotes, beside each Chat's own. */
@@ -47,6 +57,14 @@ export function addQuote(chatId: string, quote: Omit<Quote, "id">) {
 
 export function quoteDraft(chatId: string) {
   return store.get(chatId) ?? NONE;
+}
+
+export function requireCurrentCommentDraft(chatId: string, submitted: Quote[]) {
+  const current = quoteDraft(chatId);
+  if (submitted.some((quote) => quote.code && !current.includes(quote)))
+    throw new LineCommentSendError(
+      "Your comments changed during verification. Send the draft again.",
+    );
 }
 
 export function clearQuoteDrafts() {
@@ -150,13 +168,18 @@ export function useQuotes(chatId: string, recoverComments = false) {
     [chatId],
   );
   const addComment = useCallback(
-    (source: string, lineText: string, text: string) => {
+    (
+      location: CommentLocation,
+      recipient: string | null,
+      lineText: string,
+      text: string,
+    ) => {
       setLineComment(chatId, {
         id: crypto.randomUUID(),
         record: null,
-        source,
+        source: commentSource(location),
         text,
-        code: { lineText },
+        code: { lineText, location, recipient },
       });
     },
     [chatId],

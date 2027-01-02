@@ -82,6 +82,7 @@ function inspectorDiff(path: string): ChatFileDiff {
   return {
     path,
     binary: false,
+    revision: `recorded ${path}`,
     hunks: [
       {
         old_start: 1,
@@ -1639,6 +1640,22 @@ test.each([
     await user.type(edit, "Handle pragma errors.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await user.clear(composer);
+    const read = vi.mocked(client.fileDiff);
+    const previous = read.getMockImplementation()!;
+    read.mockImplementation(async (chatId, path, toolId) => {
+      const diff = await previous(chatId, path, toolId);
+      return path.endsWith("storage.rs")
+        ? { ...diff, revision: "edited elsewhere" }
+        : diff;
+    });
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText(
+      /source for the comment on src\/storage\.rs:2 changed/i,
+    );
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(screen.getByText("Handle pragma errors.")).toBeTruthy();
+    expect(screen.getByText("Document workspace invariant.")).toBeTruthy();
+    read.mockImplementation(previous);
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
     expect(sendSpy.mock.calls[0]?.[1]).toBe(

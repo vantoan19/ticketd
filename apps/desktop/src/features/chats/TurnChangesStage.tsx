@@ -67,6 +67,7 @@ export function TurnChangesStage({
   showLineNumbers = true,
   comparisonControls,
   commentChatId,
+  commentToolId,
   onShowDraft,
 }: {
   changes: TurnChanges;
@@ -78,12 +79,14 @@ export function TurnChangesStage({
   showLineNumbers?: boolean;
   comparisonControls?: ReactNode;
   commentChatId?: string | undefined;
+  commentToolId?: string | undefined;
   onShowDraft?: (() => void) | undefined;
 }) {
   const target = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const open = useContext(CurrentFileOpener);
   const comments = useLineCommentRows(commentChatId, onShowDraft);
+  const commentScope = changes.selected ?? null;
   const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
@@ -170,6 +173,13 @@ export function TurnChangesStage({
           <p className="p-4 text-muted-foreground">
             No file changes in this comparison.
           </p>
+        )}
+        {comments?.detached((source) =>
+          source.kind === "comparison" && source.scope === commentScope
+            ? changes.files.find(
+                (file) => (file.anchor ?? file.path) === source.file,
+              )?.diffs[source.patch]?.revision
+            : undefined,
         )}
         {changes.files.map((file, index) => {
           const key = file.anchor ?? file.path;
@@ -320,11 +330,21 @@ export function TurnChangesStage({
                             columns={columns && !change && !diff.change}
                             showLineNumbers={showLineNumbers}
                             review={
-                              comments
+                              comments && diff.revision
                                 ? {
                                     comments,
-                                    path: diff.path,
-                                    patch: `${patchIndex}:${hunkIndex}`,
+                                    location: {
+                                      path: diff.path,
+                                      revision: diff.revision,
+                                      hunk: hunkIndex,
+                                      source: {
+                                        kind: "comparison",
+                                        toolId: commentToolId ?? null,
+                                        scope: commentScope,
+                                        file: key,
+                                        patch: patchIndex,
+                                      },
+                                    },
                                   }
                                 : undefined
                             }

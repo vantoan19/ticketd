@@ -40,8 +40,13 @@ import {
   clearQuotes,
   quoteLinks,
   quotedMessage,
+  requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
+import {
+  LineCommentSendError,
+  revalidateLineComments,
+} from "./comment-anchors";
 import { lastAsk, lastUserMessageText } from "@/features/chats/reports";
 
 export type InspectorComposerBridge = {
@@ -182,7 +187,11 @@ export function FloatingComposerPill({
         setLocalFailure(null);
         return result;
       } catch (reason: unknown) {
-        setLocalFailure(chatFailure(reason, name, retry));
+        setLocalFailure(
+          chatFailure(reason, name, retry, {
+            readable: reason instanceof LineCommentSendError,
+          }),
+        );
         throw reason;
       }
     },
@@ -195,10 +204,25 @@ export function FloatingComposerPill({
       text: string,
       linksToSend: LinkRef[],
       attachmentsToSend?: ChatAttachmentInput[],
+      recipient?: string,
     ): Promise<SaveResult> => {
+      const verifiedRecipient = quotes.some((quote) => quote.code)
+        ? await revalidateLineComments(client, chat.id, quotes, recipient)
+        : undefined;
+      if (!draft.belongsToWorkspace()) return "keep_draft";
+      requireCurrentCommentDraft(chat.id, quotes);
       const outgoingText = quotedMessage(quotes, text);
       const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
-      if (attachmentsToSend) {
+      if (verifiedRecipient) {
+        await client[action](
+          chat.id,
+          outgoingText,
+          outgoingLinks,
+          attachmentsToSend,
+          undefined,
+          verifiedRecipient,
+        );
+      } else if (attachmentsToSend) {
         await client[action](
           chat.id,
           outgoingText,
@@ -208,10 +232,10 @@ export function FloatingComposerPill({
       } else {
         await client[action](chat.id, outgoingText, outgoingLinks);
       }
-      clearQuotes(chat.id, quotes);
+      if (draft.belongsToWorkspace()) clearQuotes(chat.id, quotes);
       return undefined;
     },
-    [chat.id, client, quotes],
+    [chat.id, client, draft, quotes],
   );
 
   const answering = bridge?.answering ?? false;
@@ -306,7 +330,13 @@ export function FloatingComposerPill({
                     attachmentsToSend,
                     ...addressed,
                   )
-                : submitDirect("send", text, linksToSend, attachmentsToSend),
+                : submitDirect(
+                    "send",
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    addressed[0],
+                  ),
             () => retryRef.current?.(),
           )
         }
@@ -321,7 +351,13 @@ export function FloatingComposerPill({
                     attachmentsToSend,
                     ...addressed,
                   )
-                : submitDirect("queue", text, linksToSend, attachmentsToSend),
+                : submitDirect(
+                    "queue",
+                    text,
+                    linksToSend,
+                    attachmentsToSend,
+                    addressed[0],
+                  ),
             () => retryRef.current?.(),
           )
         }

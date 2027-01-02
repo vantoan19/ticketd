@@ -20,6 +20,7 @@ import { plural } from "@/lib/format";
 import { useChatClient, type ChatClient, type ChatFileDiff } from "./client";
 import { addQuote, useQuotes } from "./quotes";
 import { languageOf } from "@/features/markdown/code-language";
+import { useLineCommentRecipient } from "./line-comment-rows";
 import "./diff-review.css";
 
 type DiffReviewSide = "old" | "new";
@@ -31,6 +32,8 @@ type OpenDraft = {
   side: DiffReviewSide;
   lineText: string;
   hunkKey: string;
+  revision: string;
+  recipient: string | null;
   body: string;
 };
 
@@ -188,6 +191,8 @@ export function InlineDiffView({
   variant,
   targetLine,
   jumpId,
+  reviewPath = diff.path,
+  reviewToolId,
   onShowDraft,
 }: {
   diff: ChatFileDiff;
@@ -197,10 +202,14 @@ export function InlineDiffView({
   variant?: "chat";
   targetLine?: number | undefined;
   jumpId?: number | undefined;
+  reviewPath?: string | undefined;
+  reviewToolId?: string | undefined;
   onShowDraft?: (() => void) | undefined;
 }) {
   const client = useChatClient();
-  const reviewEnabled = Boolean(chatId) && canReview;
+  const revision = diff.revision;
+  const reviewEnabled = Boolean(chatId && revision) && canReview;
+  const recipient = useLineCommentRecipient(chatId);
   const { addComment } = useQuotes(chatId ?? "", reviewEnabled);
   const containerRef = useRef<HTMLDivElement>(null);
   const attachScroller = useCallback((element: HTMLDivElement | null) => {
@@ -214,7 +223,7 @@ export function InlineDiffView({
   }, []);
   const draftInputRef = useRef<HTMLTextAreaElement>(null);
   const gutterRefs = useRef(new Map<string, HTMLButtonElement>());
-  const scopeKey = `${chatId ?? ""}\0${diff.path}`;
+  const scopeKey = JSON.stringify([chatId, reviewPath, reviewToolId]);
   const [draft, setDraft] = useState(
     () => typedDraftsByClient.get(client)?.get(scopeKey) ?? null,
   );
@@ -298,12 +307,14 @@ export function InlineDiffView({
   const draftLine = draft?.line;
   const draftLineText = draft?.lineText;
   const draftHunkKey = draft?.hunkKey;
+  const draftRevision = draft?.revision;
   // A shifted duplicate can have the original line's text and coordinates.
   const draftHunkIndex = useMemo(
     () =>
       reviewEnabled &&
       !diff.binary &&
       !diff.baseline_missing &&
+      draftRevision === revision &&
       draftSide !== undefined &&
       draftLine !== undefined &&
       draftLineText !== undefined &&
@@ -322,12 +333,14 @@ export function InlineDiffView({
       diff.baseline_missing,
       diff.binary,
       draftHunkKey,
+      draftRevision,
       draftLine,
       draftLineText,
       draftSide,
       hunkKeys,
       numberedHunks.mapped,
       reviewEnabled,
+      revision,
     ],
   );
   const openDraftKey =
@@ -384,11 +397,23 @@ export function InlineDiffView({
   };
 
   const commitDraft = (rawBody: string) => {
-    if (!chatId || !draft) return;
+    if (!chatId || !draft || draftHunkIndex < 0) return;
     const body = rawBody.trim();
     if (!body) return;
     addComment(
-      `${diff.path}:${draft.line}${draft.side === "old" ? " (before)" : ""}`,
+      {
+        source: {
+          kind: "diff",
+          path: reviewPath,
+          toolId: reviewToolId ?? null,
+        },
+        path: diff.path,
+        revision: draft.revision,
+        line: draft.line,
+        side: draft.side,
+        hunk: draftHunkIndex,
+      },
+      draft.recipient,
       draft.lineText,
       body,
     );
@@ -495,7 +520,7 @@ export function InlineDiffView({
                   data-kind={line.kind}
                   data-comment-open={isDraftOpen ? "" : undefined}
                 >
-                  {reviewEnabled && displayLine !== undefined && (
+                  {reviewEnabled && revision && displayLine !== undefined && (
                     <button
                       ref={(node) => {
                         if (node) gutterRefs.current.set(rowKey, node);
@@ -520,6 +545,8 @@ export function InlineDiffView({
                           side,
                           lineText: line.text,
                           hunkKey: hunkKeys[index] ?? JSON.stringify(hunk),
+                          revision,
+                          recipient: recipient(),
                           body: "",
                         });
                       }}

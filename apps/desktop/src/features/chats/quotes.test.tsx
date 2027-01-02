@@ -3,6 +3,12 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { readWorkspaceId } from "@/lib/api/workspace-id";
 import {
+  revalidateLineComments,
+  type CommentLocation,
+} from "./comment-anchors";
+import { ChatError } from "./client";
+import { createMockChatClient } from "./mock-client";
+import {
   clearQuoteDrafts,
   clearQuotes,
   quotedMessage,
@@ -20,6 +26,13 @@ afterEach(() => {
 });
 
 test("line comments reopen only in their own Workspace and Chat and clear after submission", async () => {
+  const location: CommentLocation = {
+    source: { kind: "file", path: "src/main.ts" },
+    path: "src/main.ts",
+    revision: "observed version",
+    line: 10,
+    side: "new",
+  };
   const open = async (workspace: string, chat: string) => {
     vi.mocked(readWorkspaceId).mockResolvedValue(workspace);
     const view = renderHook(() => useQuotes(chat, true));
@@ -33,12 +46,14 @@ test("line comments reopen only in their own Workspace and Chat and clear after 
   const original = await open("first", "chat-1");
   act(() => {
     original.result.current.addComment(
-      "src/main.ts:10",
+      location,
+      "reviewer",
       "  render();",
       "Handle failure.",
     );
     original.result.current.addComment(
-      "src/main.ts:11",
+      { ...location, line: 11 },
+      "reviewer",
       "  report();",
       "Explain it.",
     );
@@ -58,6 +73,32 @@ test("line comments reopen only in their own Workspace and Chat and clear after 
   const restored = await open("first", "chat-1");
   expect(quotedMessage(restored.result.current.quotes, "")).toBe(
     "> From src/main.ts:10:\n> Line text:   render();\n>\n> Comment:\n> Report a failure.",
+  );
+  const quotes = restored.result.current.quotes;
+  const previewLocalFile = vi.fn().mockResolvedValue({
+    kind: "text",
+    revision: "observed version",
+    text: "unselected line\r\n".repeat(9) + "  render();\r\n  report();",
+  });
+  const client = { ...createMockChatClient(), previewLocalFile };
+  await expect(
+    revalidateLineComments(client, "chat-1", quotes, "other"),
+  ).rejects.toThrow(/different recipient/);
+  expect(previewLocalFile).not.toHaveBeenCalled();
+  await expect(
+    revalidateLineComments(client, "chat-1", quotes, "reviewer"),
+  ).resolves.toBe("reviewer");
+  expect(previewLocalFile).toHaveBeenCalledExactlyOnceWith(
+    "chat-1",
+    "src/main.ts",
+  );
+  previewLocalFile.mockRejectedValue(new ChatError("gone", "Removed"));
+  await expect(
+    revalidateLineComments(client, "chat-1", quotes, "reviewer"),
+  ).rejects.toThrow(/no longer available/);
+  expect(restored.result.current.quotes).toBe(quotes);
+  expect(localStorage.getItem(localStorage.key(0)!)).not.toContain(
+    "unselected line",
   );
   act(() => clearQuotes("chat-1", restored.result.current.quotes));
   restart();
