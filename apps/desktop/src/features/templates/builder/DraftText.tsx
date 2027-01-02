@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { LazyMarkdownEditor } from "@/features/markdown/LazyMarkdownEditor";
 
 /** How long after the last key a text is saved, should the window close. */
 const IDLE = 800;
@@ -21,7 +22,10 @@ export function DraftText({
   placeholder,
   note,
   focus = false,
+  bare = false,
 }: {
+  /** The box alone, for a place that names it itself. */
+  bare?: boolean;
   label: string;
   value: string;
   onSave: (text: string) => void;
@@ -95,8 +99,11 @@ export function DraftText({
     },
   };
   return (
-    <label className="flow-panel-section" htmlFor={id}>
-      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
+    <label
+      className={bare ? "tpl-bare" : "flow-panel-section"}
+      htmlFor={id}
+    >
+      <span className={hideLabel || bare ? "sr-only" : undefined}>{label}</span>
       {area ? (
         <Textarea {...props} rows={4} />
       ) : (
@@ -121,5 +128,32 @@ export function DraftText({
       )}
       {note && <small>{note}</small>}
     </label>
+  );
+}
+
+/**
+ * A long text of the draft, in the app's editor. The editor reports only what
+ * the person changed, so opening a text and leaving it writes nothing.
+ */
+export function DraftMarkdown({
+  label,
+  value,
+  onSave,
+}: {
+  label: string;
+  value: string;
+  onSave: (text: string) => void;
+}) {
+  return (
+    <LazyMarkdownEditor
+      label={label}
+      value={value}
+      onChange={(text) => {
+        if (text !== value) onSave(text);
+      }}
+      chrome="compact"
+      showAttachmentButton={false}
+      attachmentCaptureUnavailable="Add attachments after using the template."
+    />
   );
 }

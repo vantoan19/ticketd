@@ -25,6 +25,7 @@ import type {
 } from "@/lib/api/workflow-contract";
 import { moved } from "./drag";
 import { ColorIcon } from "./StepPanels";
+import { StatusIcon } from "@/features/tickets/StatusIcon";
 import type { Step } from "./steps";
 
 type Draft = {
@@ -130,6 +131,175 @@ export function StepOutcomes({
     );
   }
 
+  const addButton = (
+    <Button
+      variant="ghost"
+      size={auto ? "compact" : "sm"}
+      className={auto ? "tpl-add" : "self-start"}
+      disabled={busy || outcomes.length >= 20}
+      onClick={() => {
+        const id = crypto.randomUUID();
+        focusName.current = id;
+        replace([
+          ...outcomes,
+          { id, name: "", to: { kind: "step", id: "" } },
+        ]);
+      }}
+    >
+      <DesktopIcon name="Plus" data-icon="inline-start" />
+      Add an outcome
+    </Button>
+  );
+
+  const nameBox = (outcome: Outcome, number: number, className: string) => (
+    <Input
+      variant="inline"
+      className={className}
+      ref={(node) => {
+        if (node) namesById.current.set(outcome.id, node);
+        else namesById.current.delete(outcome.id);
+        if (node && focusName.current === outcome.id) {
+          focusName.current = null;
+          node.focus();
+        }
+      }}
+      aria-label={`Outcome ${number} name`}
+      placeholder="Outcome name"
+      value={outcome.name}
+      onBlur={() => {
+        if (auto && draft) commit(draft);
+      }}
+      disabled={busy}
+      onChange={(event) =>
+        update(outcome.id, { name: event.currentTarget.value })
+      }
+    />
+  );
+
+  const destinationSelect = (outcome: Outcome, number: number) => {
+    const key = targetKey(outcome.to);
+    const destination = destinations.find(({ id }) => key === `step:${id}`);
+    const missing =
+      key.startsWith("step:") && key !== "step:" && !destination;
+    const specialName = specialTargets.find(
+      ({ value }) => value === key,
+    )?.name;
+    return (
+      <Select
+        value={key === "step:" ? "" : key}
+        disabled={busy}
+        onValueChange={(value) =>
+          update(outcome.id, {
+            to:
+              value === "needs_info" || value === "duplicate"
+                ? { kind: value }
+                : { kind: "step", id: value.slice("step:".length) },
+          })
+        }
+      >
+        <SelectTrigger
+          size="compact"
+          variant="filled"
+          aria-label={`Outcome ${number} leads to`}
+        >
+          <SelectValue placeholder="Choose destination">
+            {destination ? (
+              <>
+                <ColorIcon item={destination} />
+                <span className="wf-outcome-destination">
+                  {destination.name}
+                </span>
+              </>
+            ) : specialName && auto ? (
+              <>
+                <StatusIcon
+                  status={key === "duplicate" ? "Duplicate" : "Todo"}
+                  color={key === "duplicate" ? "neutral" : "orange"}
+                  decorative
+                />
+                <span className="wf-outcome-destination">{specialName}</span>
+              </>
+            ) : (
+              (specialName ?? (missing ? "Step removed" : undefined))
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent
+          data-outcome-choices=""
+          align="end"
+          onKeyDown={(event) => {
+            if (event.key === "Escape") event.stopPropagation();
+          }}
+        >
+          {missing && (
+            <SelectItem value={key} disabled>
+              Step removed
+            </SelectItem>
+          )}
+          {destinations.map((step) => (
+            <SelectItem key={step.key} value={`step:${step.id}`}>
+              <ColorIcon item={step} />
+              <span className="wf-outcome-destination">{step.name}</span>
+            </SelectItem>
+          ))}
+          <SelectSeparator />
+          {specialTargets.map(({ value, name, hint }) => (
+            <SelectItem key={value} value={value} aria-label={name}>
+              <span>{name}</span>
+              <small className="flow-panel-note">{hint}</small>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  };
+
+  // A template's rows: the name, whether it leads on or back, and where.
+  if (auto) {
+    const here = steps.findIndex((step) => step.id === item.id);
+    return (
+      <section className="flow-panel-section" aria-labelledby={heading}>
+        <span id={heading}>Outcomes</span>
+        {outcomes.length > 0 && (
+          <ul className="wfl-outs">
+            {outcomes.map((outcome, index) => {
+              const to =
+                outcome.to.kind === "step" ? outcome.to.id : undefined;
+              const back =
+                to !== undefined &&
+                to !== "" &&
+                steps.findIndex((step) => step.id === to) < here;
+              return (
+                <li className="wfl-out" key={outcome.id}>
+                  {nameBox(outcome, index + 1, "wfl-out-name")}
+                  <span className="wfl-out-arrow">
+                    <DesktopIcon
+                      name={back ? "CornerUpLeft" : "ArrowRight"}
+                      size={14}
+                    />
+                  </span>
+                  {destinationSelect(outcome, index + 1)}
+                  <Button
+                    variant="ghost"
+                    size="icon-compact"
+                    className="wfl-out-remove"
+                    aria-label={`Remove outcome ${index + 1}`}
+                    onClick={() =>
+                      replace(outcomes.filter(({ id }) => id !== outcome.id))
+                    }
+                  >
+                    <DesktopIcon name="X" size={12} />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {addButton}
+      </section>
+    );
+  }
+
   return (
     <section
       className="flow-panel-section wf-outcomes"
@@ -141,14 +311,10 @@ export function StepOutcomes({
           {outcomes.map((outcome, index) => {
             const number = index + 1;
             const key = targetKey(outcome.to);
-            const destination = destinations.find(
-              ({ id }) => key === `step:${id}`,
-            );
             const missing =
-              key.startsWith("step:") && key !== "step:" && !destination;
-            const specialName = specialTargets.find(
-              ({ value }) => value === key,
-            )?.name;
+              key.startsWith("step:") &&
+              key !== "step:" &&
+              !destinations.some(({ id }) => key === `step:${id}`);
             return (
               <li className="wf-outcome-row" key={outcome.id}>
                 <Tooltip
@@ -156,91 +322,12 @@ export function StepOutcomes({
                   disabled={!outcome.name}
                   overflowOnly
                 >
-                  <Input
-                    variant="inline"
-                    className="h-8"
-                    ref={(node) => {
-                      if (node) namesById.current.set(outcome.id, node);
-                      else namesById.current.delete(outcome.id);
-                      if (node && focusName.current === outcome.id) {
-                        focusName.current = null;
-                        node.focus();
-                      }
-                    }}
-                    aria-label={`Outcome ${number} name`}
-                    placeholder="Outcome name"
-                    value={outcome.name}
-                    onBlur={() => {
-                      if (auto && draft) commit(draft);
-                    }}
-                    disabled={busy}
-                    onChange={(event) =>
-                      update(outcome.id, { name: event.currentTarget.value })
-                    }
-                  />
+                  {nameBox(outcome, number, "h-8")}
                 </Tooltip>
                 <span className="wf-outcome-arrow text-muted-foreground">
                   <DesktopIcon name="ArrowRight" size={14} />
                 </span>
-                <Select
-                  value={key === "step:" ? "" : key}
-                  disabled={busy}
-                  onValueChange={(value) =>
-                    update(outcome.id, {
-                      to:
-                        value === "needs_info" || value === "duplicate"
-                          ? { kind: value }
-                          : { kind: "step", id: value.slice("step:".length) },
-                    })
-                  }
-                >
-                  <SelectTrigger
-                    size="compact"
-                    variant="filled"
-                    aria-label={`Outcome ${number} leads to`}
-                  >
-                    <SelectValue placeholder="Choose destination">
-                      {destination ? (
-                        <>
-                          <ColorIcon item={destination} />
-                          <span className="wf-outcome-destination">
-                            {destination.name}
-                          </span>
-                        </>
-                      ) : (
-                        (specialName ?? (missing ? "Step removed" : undefined))
-                      )}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent
-                    data-outcome-choices=""
-                    align="end"
-                    onKeyDown={(event) => {
-                      if (event.key === "Escape") event.stopPropagation();
-                    }}
-                  >
-                    {missing && (
-                      <SelectItem value={key} disabled>
-                        Step removed
-                      </SelectItem>
-                    )}
-                    {destinations.map((step) => (
-                      <SelectItem key={step.key} value={`step:${step.id}`}>
-                        <ColorIcon item={step} />
-                        <span className="wf-outcome-destination">
-                          {step.name}
-                        </span>
-                      </SelectItem>
-                    ))}
-                    <SelectSeparator />
-                    {specialTargets.map(({ value, name, hint }) => (
-                      <SelectItem key={value} value={value} aria-label={name}>
-                        <span>{name}</span>
-                        <small className="flow-panel-note">{hint}</small>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {destinationSelect(outcome, number)}
                 {missing && (
                   <p className="flow-panel-note">
                     The destination was removed. Choose a current step to change
@@ -289,23 +376,7 @@ export function StepOutcomes({
           })}
         </ol>
       )}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="self-start"
-        disabled={busy || outcomes.length >= 20}
-        onClick={() => {
-          const id = crypto.randomUUID();
-          focusName.current = id;
-          replace([
-            ...outcomes,
-            { id, name: "", to: { kind: "step", id: "" } },
-          ]);
-        }}
-      >
-        <DesktopIcon name="Plus" data-icon="inline-start" />
-        Add an outcome
-      </Button>
+      {addButton}
       <label className="flow-panel-section wf-switch">
         <span>Only move where its outcomes lead</span>
         <Switch

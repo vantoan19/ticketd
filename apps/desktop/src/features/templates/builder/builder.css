@@ -66,43 +66,240 @@ body[data-building] aside.settings-nav {
   overflow: auto;
 }
 
+/* The panel beside the Workflow, drawn as design version 9 draws it. The
+   `data-management-pane` rules of the flow editor give it its head and rows. */
 .tpl-builder-body > .flow-panel {
-  display: flex;
-  width: 360px;
+  width: 372px;
   flex: none;
-  min-height: 0;
-  flex-direction: column;
-  border-inline-start: 1px solid var(--border);
 }
-
-.tpl-panel-head {
-  display: flex;
+.tpl-builder .flow-panel > * {
+  flex: none;
+}
+.tpl-builder .flow-panel-head h3 .ticket-tag-marker svg {
+  color: inherit;
+}
+.tpl-builder .flow-panel-head .ui-input.tpl-type-name {
+  flex: 1;
+  height: 32px;
+  min-width: 0;
+  margin-inline-start: -6px;
+  font-weight: 500;
+}
+.tpl-props {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) 28px;
   align-items: center;
   gap: 8px;
 }
-.tpl-panel-head h2 {
-  flex: 1;
-  min-width: 0;
+.tpl-props > :is(span, label) {
+  overflow: hidden;
+  color: var(--muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.tpl-field-row {
-  align-items: center;
-  grid-template-columns: minmax(0, 96px) minmax(0, 1fr) auto;
+.tpl-props > [role="combobox"] {
+  width: 100%;
+}
+.tpl-props > .ui-button:not([data-size="icon-compact"]) {
+  min-height: 32px;
+  justify-content: start;
+}
+.tpl-props
+  > :is(.ui-button, [role="combobox"], input, [data-slot="segmented-control"]):not(
+    [data-size="icon-compact"]
+  ):not(:has(+ [data-size="icon-compact"])) {
+  grid-column: 2 / -1;
+}
+.tpl-props > [data-size="icon-compact"] {
+  color: var(--icon-foreground);
+}
+.tpl-props > .flow-panel-note {
+  grid-column: 1 / -1;
 }
 
-.tpl-field-row > :nth-child(2),
-.tpl-section ~ .flow-panel-section .wf-who-row > :nth-child(2) {
+.wfl-from {
+  display: grid;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.wfl-from button {
+  display: grid;
+  width: 100%;
+  min-height: 32px;
+  grid-template-columns: 20px minmax(0, auto) minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  text-align: start;
+  cursor: pointer;
+}
+.wfl-from button:hover {
+  background: var(--hover);
+}
+.wfl-from button:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.wfl-from button > :first-child {
+  justify-self: center;
+}
+.wfl-from :is(span, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wfl-from small,
+.wfl-from svg:last-child {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.wfl-from small {
+  text-align: end;
+}
+
+.tpl-builder .flow-panel .ui-button.tpl-add {
+  align-self: flex-start;
+  margin-inline-start: -8px;
+  color: var(--muted-foreground);
+}
+.tpl-builder .flow-panel .ui-button.tpl-add:hover {
+  color: var(--foreground);
+}
+
+.tpl-builder .flow-panel .wfl-details {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-inline: -16px;
+  padding-inline: 16px 12px;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.tpl-builder .flow-panel .wfl-details:hover {
+  background: var(--hover);
+}
+.tpl-builder .flow-panel .wfl-details:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.wfl-about {
+  flex-basis: 100%;
+  color: var(--muted-foreground);
+}
+.tpl-builder .flow-panel .wfl-details > .wfl-opens {
+  color: var(--foreground);
+}
+.wfl-details > span:last-child {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  color: var(--muted-foreground);
+}
+
+.wfl-outs {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+.wfl-out {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px 192px;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius);
+}
+.wfl-out-arrow {
+  display: grid;
+  place-items: center;
+  color: var(--icon-foreground);
+}
+.tpl-builder .flow-panel-section .wfl-out .wfl-out-name {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  overflow: hidden;
+  background: none;
+  text-overflow: ellipsis;
+}
+.tpl-builder .flow-panel-section .wfl-out [role="combobox"] {
+  width: 100%;
+  height: 28px;
+  background: none;
+}
+.tpl-builder .flow-panel-section .wfl-out > .wfl-out-remove {
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline-end: -8px;
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+  opacity: 0;
+}
+.wfl-out:is(:hover, :focus-within) > .wfl-out-remove.wfl-out-remove {
+  opacity: 1;
+}
+.tpl-builder .flow-panel-section > .wfl-from + .ui-button,
+.tpl-builder .flow-panel-section > .wfl-outs + .ui-button {
+  margin-block-start: 0;
+}
+
+/* Who does a step, as rows with their labels beside them. */
+.tpl-builder .wf-who-row {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tpl-builder .wf-who-row > :nth-child(2) {
   width: 100%;
   justify-self: stretch;
 }
-
-.tpl-value {
-  display: flex;
-  min-height: 32px;
-  align-items: center;
+.tpl-builder .wf-who-says {
+  display: grid;
   gap: 6px;
-  padding-inline: 10px;
-  border-radius: var(--radius);
-  background: var(--recessed);
+}
+.tpl-builder .flow-panel-section .wf-who-says > textarea {
+  field-sizing: content;
+  height: auto;
+  min-height: 84px;
+  padding-block: 6px;
+  line-height: var(--text-ui-line);
+  resize: none;
+}
+.tpl-builder .flow-panel-section.tpl-end {
+  margin-block-start: auto;
+  gap: 2px;
+}
+.tpl-builder .flow-panel-section > .ui-input.tpl-group-name {
+  height: 28px;
+  margin-inline: -6px;
+  background: none;
+  font-weight: 500;
+}
+.tpl-builder .flow-panel-note {
+  grid-column: 1 / -1;
 }
 
 .tpl-crumbs {
@@ -232,6 +429,8 @@ body[data-building] aside.settings-nav {
   }
   .tpl-builder-body > .flow-panel {
     width: auto;
+    flex: none;
+    overflow: visible;
     min-height: 320px;
     border-inline-start: 0;
     border-block-start: 1px solid var(--border);
@@ -271,4 +470,56 @@ body[data-building] aside.settings-nav {
 .tpl-bar-action {
   display: flex;
   gap: 8px;
+}
+
+/* A box that takes its name from what is around it. */
+.tpl-bare {
+  display: block;
+}
+
+.tpl-value {
+  display: flex;
+  height: 32px;
+  grid-column: 2 / -1;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 8px;
+  border-radius: var(--radius);
+  background: var(--well);
+}
+.tpl-builder .tpl-props > .tpl-value {
+  color: var(--foreground);
+}
+.tpl-builder .flow-panel-head .ui-input.tpl-type-name:not(:hover, :focus) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.tpl-builder .flow-panel-section .tpl-props > .ui-button:has(.flow-pick-text) {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: var(--well);
+  box-shadow: none;
+}
+
+.tpl-builder .flow-panel .ui-button.tpl-add,
+.tpl-builder .flow-panel .wf-panel-end > .ui-button {
+  padding-inline: 8px;
+}
+.tpl-builder .flow-panel-section > small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.tpl-builder .flow-panel-section > .ui-input.tpl-group-name:not(:hover, :focus) {
+  border-color: transparent;
+  background: none;
+  box-shadow: none;
+}
+.tpl-builder .wf-who [role="combobox"] span {
+  gap: 4px;
+}
+.tpl-props > .tpl-bare {
+  grid-column: 2 / -1;
 }

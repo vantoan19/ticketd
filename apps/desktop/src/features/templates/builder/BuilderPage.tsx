@@ -62,6 +62,7 @@ import { TypeView, type Shown } from "./TypeView";
 import { useDraft, type DraftEditing } from "./use-draft";
 import "@/features/automations/automations.css";
 import "@/features/workflow/workflow.css";
+import "@/features/workflow/fields-studio.css";
 import "../templates.css";
 import "./builder.css";
 
@@ -287,7 +288,7 @@ export function BuilderPage({
       {empty && mode === "build" ? (
         <EmptyDraft editing={editing} onNew={newType} />
       ) : (
-        <div className="tpl-builder-body">
+        <div className="tpl-builder-body" data-management-pane="">
           <div className="tpl-builder-main">
             <div className="tpl-window-bar">
               {draft.types.length > 0 && type && (
@@ -363,20 +364,9 @@ export function BuilderPage({
                 key={shown.id}
                 editing={editing}
                 agentId={shown.id}
+                workflow={workflow}
                 onClose={close}
-                onStep={(workflowId, id) => {
-                  const follows = draft.workflows.find(
-                    (one) => one.id === workflowId,
-                  );
-                  const owner = draft.types.find(
-                    (one) =>
-                      one.workflow &&
-                      follows &&
-                      same(one.workflow, follows.name),
-                  );
-                  if (owner) setTypeId(owner.id);
-                  setShown({ kind: "step", id });
-                }}
+                onStep={(id) => setShown({ kind: "step", id })}
               />
             ) : shown.kind === "tags" ? (
               <TagsView editing={editing} onClose={close} />

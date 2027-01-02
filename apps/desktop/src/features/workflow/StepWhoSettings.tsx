@@ -399,6 +399,7 @@ export function StepWhoSettings({
               </span>
             </p>
           )}
+          {!template && (
           <div className="wf-who-row">
             <span id={accessHeading} className="text-muted-foreground">
               Access
@@ -431,6 +432,7 @@ export function StepWhoSettings({
               </SelectContent>
             </Select>
           </div>
+          )}
           <p className="flow-panel-note">
             {note && note.filter(Boolean).join(" ")}
           </p>

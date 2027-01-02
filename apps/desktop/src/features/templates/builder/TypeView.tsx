@@ -1,5 +1,5 @@
 /** What a ticket of one type is made of in a template: an example, its way and who. */
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -10,6 +10,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import {
@@ -30,6 +35,7 @@ import {
   TYPE_LABELS,
 } from "@/features/workflow/field-types";
 import type { FieldType } from "@/lib/api/client";
+
 import { DraftText } from "./DraftText";
 import {
   addAgent,
@@ -37,6 +43,7 @@ import {
   addWorkflow,
   editorAgents,
   EVERY_TICKET,
+  renameType,
   same,
   type Draft,
   type DraftExample,
@@ -62,15 +69,6 @@ export type Shown =
       rename?: boolean;
     };
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flow-panel-section tpl-section">
-      <span>{title}</span>
-      {children}
-    </div>
-  );
-}
-
 function Row({
   icon,
   name,
@@ -83,24 +81,26 @@ function Row({
   onOpen: () => void;
 }) {
   return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="w-full justify-start"
-      onClick={onOpen}
-    >
-      {icon}
-      <span className="truncate">{name}</span>
-      <small className="ms-auto text-muted-foreground">{says}</small>
-      <DesktopIcon name="ChevronRight" size={14} />
-    </Button>
+    <li>
+      <button type="button" onClick={onOpen}>
+        {icon}
+        <span>{name}</span>
+        <small>{says}</small>
+        <DesktopIcon name="ChevronRight" size={14} />
+      </button>
+    </li>
   );
 }
 
 function Add({ label, onAdd }: { label: string; onAdd: () => void }) {
   return (
-    <Button variant="ghost" size="sm" className="self-start" onClick={onAdd}>
-      <DesktopIcon name="Plus" size={14} />
+    <Button
+      variant="ghost"
+      size="compact"
+      className="tpl-add"
+      onClick={onAdd}
+    >
+      <DesktopIcon name="Plus" data-icon="inline-start" />
       {label}
     </Button>
   );
@@ -147,6 +147,21 @@ export function TypeView({
       read_for === EVERY_TICKET || same(read_for, type.name),
   );
   const agents = editorAgents(draft.agents);
+  // The Agents of this type's Workflow, and any that no Workflow names yet.
+  const named = (flows: readonly DraftWorkflow[], name: string) =>
+    flows.some((flow) =>
+      flow.steps.some(
+        ({ who }) => typeof who === "object" && same(who.agent, name),
+      ),
+    );
+  const listed = draft.agents
+    .map((agent, at) => ({ agent, face: agents[at]! }))
+    .filter(
+      ({ agent }) =>
+        (workflow && named([workflow], agent.name)) ||
+        (!!type.agent && same(type.agent, agent.name)) ||
+        !named(draft.workflows, agent.name),
+    );
 
   function addField(kind: FieldType) {
     const id = crypto.randomUUID();
@@ -163,44 +178,73 @@ export function TypeView({
 
   return (
     <aside className="flow-panel" aria-label={type.name}>
-      <div className="flow-panel-head tpl-panel-head">
-        <TagChoiceIcon
-          color={type.color ?? "neutral"}
-          icon={type.icon ? { kind: "builtin", glyph: type.icon } : null}
-          size="small"
-        />
-        <h2 className="truncate">{type.name}</h2>
-        <IconButton
-          label={`Name and look of ${type.name}`}
-          size="icon-compact"
-          onClick={() => onShow({ kind: "look" })}
-        >
-          <DesktopIcon name="Ellipsis" size={14} />
-        </IconButton>
-      </div>
-      <div className="wf-step-inspector-body q-scroll">
-        <Section title="Example ticket">
-          <DraftText
-            hideLabel
-            label="Example title"
-            placeholder="Name an example ticket"
-            value={example?.title ?? ""}
-            onSave={(title) => changeExample((one) => (one.title = title))}
+      <div className="flow-panel-head">
+        <h3>
+          <TagChoiceIcon
+            color={type.color ?? "neutral"}
+            icon={type.icon ? { kind: "builtin", glyph: type.icon } : null}
+            size="small"
           />
-          <DraftText
-            area
-            label="Description"
-            value={example?.ask ?? ""}
-            onSave={(ask) =>
-              changeExample((one) => {
-                if (ask) one.ask = ask;
-                else delete one.ask;
-              })
+          <NameInput
+            key={type.name}
+            value={type.name}
+            refuse={(name) =>
+              draft.types.some(
+                (one) => one.id !== type.id && same(one.name, name),
+              )
+            }
+            onSave={(name) =>
+              change((found, next) => renameType(next, found, name))
             }
           />
+        </h3>
+        <IconButton
+          label={`Name and look of ${type.name}`}
+          onClick={() => onShow({ kind: "look" })}
+        >
+          <DesktopIcon name="Ellipsis" />
+        </IconButton>
+      </div>
+
+      <div className="flow-panel-section">
+        <span>Example ticket</span>
+        <DraftText
+          hideLabel
+          bare
+          label="Example title"
+          placeholder="Name an example ticket"
+          value={example?.title ?? ""}
+          onSave={(title) => changeExample((one) => (one.title = title))}
+        />
+        <div className="tpl-props">
+          <span>Description</span>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="outline" size="compact">
+                <span className="flow-pick-text">
+                  {example?.ask || "Add a description"}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-90">
+              <DraftText
+                area
+                hideLabel
+                bare
+                label="Description"
+                value={example?.ask ?? ""}
+                onSave={(ask) =>
+                  changeExample((one) => {
+                    if (ask) one.ask = ask;
+                    else delete one.ask;
+                  })
+                }
+              />
+            </PopoverContent>
+          </Popover>
           {start && (
-            <div className="wf-who-row tpl-field-row">
-              <span className="text-muted-foreground">Status</span>
+            <>
+              <span>Status</span>
               <span className="tpl-value">
                 <StatusIcon
                   status={start.kind}
@@ -209,13 +253,11 @@ export function TypeView({
                 />
                 {start.name}
               </span>
-            </div>
+            </>
           )}
           {fields.map((field) => (
-            <div key={field.id} className="wf-who-row tpl-field-row">
-              <span className="text-muted-foreground truncate">
-                {field.name}
-              </span>
+            <Fragment key={field.id}>
+              <span>{field.name}</span>
               <FieldValue
                 field={field}
                 value={exampleValue(example, field)}
@@ -238,124 +280,127 @@ export function TypeView({
               >
                 <DesktopIcon name="Pencil" size={14} />
               </IconButton>
-            </div>
+            </Fragment>
           ))}
-          <div className="wf-who-row tpl-field-row">
-            <span className="text-muted-foreground">Tags</span>
-            <Select
-              value={example?.tags?.[0] ?? "-"}
-              onValueChange={(name) =>
-                changeExample((one) => {
-                  one.tags = name === "-" ? [] : [name];
-                })
-              }
+          <span>Tags</span>
+          <Select
+            value={example?.tags?.[0] ?? "-"}
+            onValueChange={(name) =>
+              changeExample((one) => {
+                one.tags = name === "-" ? [] : [name];
+              })
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              variant="filled"
+              aria-label="Example tags"
             >
-              <SelectTrigger
-                size="sm"
-                variant="filled"
-                aria-label="Example tags"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="-">None</SelectItem>
-                {draft.tags.map(({ id, name }) => (
-                  <SelectItem key={id} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <IconButton
-              label="Edit tags"
-              size="icon-compact"
-              onClick={() => onShow({ kind: "tags" })}
-            >
-              <DesktopIcon name="Pencil" size={14} />
-            </IconButton>
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="self-start">
-                <DesktopIcon name="Plus" size={14} />
-                Add a field
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {others.length > 0 && (
-                <>
-                  <DropdownMenuLabel>In this template</DropdownMenuLabel>
-                  {others.map((field) => (
-                    <DropdownMenuItem
-                      key={field.id}
-                      onSelect={() =>
-                        change((found) => {
-                          found.fields = [...(found.fields ?? []), field.name];
-                        })
-                      }
-                    >
-                      <DesktopIcon name={FIELD_ICONS[field.type]} size={14} />
-                      {field.name}
-                    </DropdownMenuItem>
-                  ))}
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              <DropdownMenuLabel>New field</DropdownMenuLabel>
-              {TYPES.filter((kind) => kind !== "agent").map((kind) => (
-                <DropdownMenuItem key={kind} onSelect={() => addField(kind)}>
-                  <DesktopIcon name={FIELD_ICONS[kind]} size={14} />
-                  {TYPE_LABELS[kind]}
-                </DropdownMenuItem>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="-">None</SelectItem>
+              {draft.tags.map(({ id, name }) => (
+                <SelectItem key={id} value={name}>
+                  {name}
+                </SelectItem>
               ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </Section>
-
-        <div className="flow-panel-section">
-          <div className="wf-who-row">
-            <span id="tpl-follows" className="text-muted-foreground">
-              Follows
-            </span>
-            <Select
-              value={workflow?.name ?? ""}
-              onValueChange={(name) =>
-                change((found, next) => {
-                  found.workflow =
-                    name === "\u0000new"
-                      ? addWorkflow(next, `${found.name} workflow`).name
-                      : name;
-                })
-              }
-            >
-              <SelectTrigger
-                size="sm"
-                variant="filled"
-                aria-labelledby="tpl-follows"
-              >
-                <SelectValue placeholder="Choose a workflow" />
-              </SelectTrigger>
-              <SelectContent>
-                {draft.workflows.map(({ id, name }) => (
-                  <SelectItem key={id} value={name}>
-                    {name}
-                  </SelectItem>
-                ))}
-                <SelectSeparator />
-                <SelectItem value={"\u0000new"}>New workflow</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <p className="flow-panel-note">
-            Automatic starts are off at first. You turn them on after adding it.
-          </p>
+            </SelectContent>
+          </Select>
+          <IconButton
+            label="Edit tags"
+            size="icon-compact"
+            onClick={() => onShow({ kind: "tags" })}
+          >
+            <DesktopIcon name="Pencil" size={14} />
+          </IconButton>
         </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="compact" className="tpl-add">
+              <DesktopIcon name="Plus" data-icon="inline-start" />
+              Add a field
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {others.length > 0 && (
+              <>
+                <DropdownMenuLabel>In this template</DropdownMenuLabel>
+                {others.map((field) => (
+                  <DropdownMenuItem
+                    key={field.id}
+                    onSelect={() =>
+                      change((found) => {
+                        found.fields = [...(found.fields ?? []), field.name];
+                      })
+                    }
+                  >
+                    <DesktopIcon name={FIELD_ICONS[field.type]} size={14} />
+                    {field.name}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuLabel>New field</DropdownMenuLabel>
+            {TYPES.filter((kind) => kind !== "agent").map((kind) => (
+              <DropdownMenuItem key={kind} onSelect={() => addField(kind)}>
+                <DesktopIcon name={FIELD_ICONS[kind]} size={14} />
+                {TYPE_LABELS[kind]}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
 
-        <Section title="Instructions">
+      <div className="flow-panel-section">
+        <div className="tpl-props">
+          <span id="tpl-follows">Follows</span>
+          <Select
+            value={workflow?.name ?? ""}
+            onValueChange={(name) =>
+              change((found, next) => {
+                found.workflow =
+                  name === "\u0000new"
+                    ? addWorkflow(next, `${found.name} workflow`).name
+                    : name;
+              })
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              variant="filled"
+              aria-labelledby="tpl-follows"
+            >
+              <SelectValue placeholder="Choose a workflow" />
+            </SelectTrigger>
+            <SelectContent>
+              {draft.workflows.map(({ id, name }) => (
+                <SelectItem key={id} value={name}>
+                  {name}
+                </SelectItem>
+              ))}
+              <SelectSeparator />
+              <SelectItem value={"\u0000new"}>New workflow</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <p className="flow-panel-note">
+          Automatic starts are off at first. You turn them on after adding it.
+        </p>
+      </div>
+
+      <div className="flow-panel-section">
+        <span>Instructions</span>
+        <ul className="wfl-from">
           {instructions.map(({ id, name, read_for = EVERY_TICKET }) => (
             <Row
               key={id}
-              icon={<DesktopIcon name="FileText" size={14} />}
+              icon={
+                <DesktopIcon
+                  name={name === "Agent guide" ? "BookOpen" : "FileText"}
+                />
+              }
               name={name}
               says={
                 read_for === EVERY_TICKET ? "Every type" : `Only ${type.name}`
@@ -363,28 +408,33 @@ export function TypeView({
               onOpen={() => onShow({ kind: "instruction", id })}
             />
           ))}
-          <Add
-            label="Add an instruction"
-            onAdd={() => {
-              const id = edit((next) => {
-                const found = next.types.find((one) => one.id === type.id);
-                return addInstruction(next, found).id;
-              });
-              onShow({ kind: "instruction", id });
-            }}
-          />
-        </Section>
+        </ul>
+        <Add
+          label="Add an instruction"
+          onAdd={() => {
+            const id = edit((next) => {
+              const found = next.types.find((one) => one.id === type.id);
+              return addInstruction(next, found).id;
+            });
+            onShow({ kind: "instruction", id });
+          }}
+        />
+      </div>
 
-        <Section title="Agents">
-          {draft.agents.map((agent, at) => (
+      <div className="flow-panel-section">
+        <span>Agents</span>
+        <ul className="wfl-from">
+          {listed.map(({ agent, face }) => (
             <Row
               key={agent.id}
-              icon={<AgentFace agent={agents[at]!} size={18} />}
+              icon={<AgentFace agent={face} size={20} />}
               name={agent.name}
               says={agent.role}
               onOpen={() => onShow({ kind: "agent", id: agent.id })}
             />
           ))}
+        </ul>
+        {listed.length === 0 && (
           <Add
             label="Add an Agent"
             onAdd={() => {
@@ -392,12 +442,44 @@ export function TypeView({
               onShow({ kind: "agent", id });
             }}
           />
-          {draft.agents.length > 0 && (
-            <p className="flow-panel-note">They can only read at first.</p>
-          )}
-        </Section>
+        )}
+        {listed.length > 0 && (
+          <p className="flow-panel-note">They can only read at first.</p>
+        )}
       </div>
     </aside>
+  );
+}
+
+/** The type's name, edited where the panel says it. */
+function NameInput({
+  value,
+  refuse,
+  onSave,
+}: {
+  value: string;
+  refuse: (name: string) => boolean;
+  onSave: (name: string) => void;
+}) {
+  return (
+    <Input
+      variant="inline"
+      className="tpl-type-name"
+      aria-label="Name of this type"
+      defaultValue={value}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          event.currentTarget.value = value;
+          event.currentTarget.blur();
+        }
+      }}
+      onBlur={(event) => {
+        const name = event.target.value.trim();
+        if (name && name !== value && !refuse(name)) onSave(name);
+        else event.target.value = value;
+      }}
+    />
   );
 }
 
@@ -440,8 +522,9 @@ function FieldValue({
         </SelectTrigger>
         <SelectContent>
           <SelectItem value="-">Empty</SelectItem>
-          {field.options.map(({ id, name }) => (
+          {field.options.map(({ id, name, color }) => (
             <SelectItem key={id} value={name}>
+              <TagChoiceIcon color={color} size="small" />
               {name}
             </SelectItem>
           ))}

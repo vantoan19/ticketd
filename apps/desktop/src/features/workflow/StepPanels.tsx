@@ -55,7 +55,10 @@ export function StepSettings({
   who,
   disclosure,
   deleteLabel = "Delete status",
+  bare = false,
 }: {
+  /** Name, kind and color alone, for a panel that lays out the rest itself. */
+  bare?: boolean;
   deleteLabel?: string;
   starts: ReactNode;
   outcomes?: ReactNode;
@@ -192,6 +195,7 @@ export function StepSettings({
       )}
     </>
   );
+  if (bare) return details;
   return (
     <>
       {disclosure ? (
