@@ -246,6 +246,7 @@ export type BridgeCommand =
   | "chat_ticket_agents"
   | "chat_worktree_branch_choices"
   | "chat_worktree_folders"
+  | "check_again"
   | "check_chat_handover"
   | "preview_chat_handover"
   | "send_chat_handover"
