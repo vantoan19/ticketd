@@ -9,6 +9,7 @@ import type { Attachment } from "@/lib/api/attachments";
 import { skip, useRead } from "@/lib/workspace-reads";
 import { artifactPresentationRead } from "./artifact-viewer-reads";
 import { fileIcon, typeIcons } from "./artifact-words";
+import { DesignPicture } from "./design-picture/DesignPicture";
 import { SlideCanvas } from "./slides/SlideCanvas";
 import { WAVE } from "./wave";
 import "./slides/slides.css";
@@ -95,22 +96,22 @@ function DeckCover({ deck: member }: { deck: ArtifactMemberRef | undefined }) {
 }
 
 /**
- * The picture of an Artifact: its own picture, first page, first slide or a film's
- * first picture. A kind without one
+ * The picture of an Artifact: a Design's first screen, its own picture, first page,
+ * first slide or a film's first picture. A kind without one
  * gets a drawn cover that shows no content, or its kind's mark.
  */
 export function ArtifactThumb({
   type,
   thumbnail,
   primary,
-  deck,
+  version,
 }: {
   type: ArtifactType;
   thumbnail: ThumbSource;
   /** The name of the primary File, for the mark of a plain file without a picture. */
   primary: string | undefined;
-  /** Where a Presentation's first slide is read from. */
-  deck?: ArtifactMemberRef | undefined;
+  /** The version shown, whose first slide or screen makes its picture. */
+  version?: ArtifactMemberRef | undefined;
 }) {
   const filename = thumbnail?.locator.split("/").pop();
   const file: Attachment | null =
@@ -124,33 +125,41 @@ export function ArtifactThumb({
           locator: thumbnail.locator,
         }
       : null;
+  const picture =
+    type === "video" ? (
+      <VideoCover file={file} />
+    ) : file ? (
+      <AttachmentThumbnail file={file} size="navigator" />
+    ) : type === "audio" ? (
+      <span className="artifact-cover is-wave">
+        {WAVE.map((height, bar) => (
+          <i key={bar} style={{ height }} />
+        ))}
+      </span>
+    ) : type === "spreadsheet" ? (
+      <span className="artifact-cover is-sheet" />
+    ) : type === "presentation" ? (
+      <DeckCover deck={version} />
+    ) : (
+      <DesktopIcon
+        name={type === "file" && primary ? fileIcon(primary) : typeIcons[type]}
+        size={20}
+      />
+    );
   return (
     <span
       className="artifact-thumb"
       data-page={/\.pdf$/i.test(primary ?? filename ?? "") || undefined}
       aria-hidden="true"
     >
-      {type === "video" ? (
-        <VideoCover file={file} />
-      ) : file ? (
-        <AttachmentThumbnail file={file} size="navigator" />
-      ) : type === "audio" ? (
-        <span className="artifact-cover is-wave">
-          {WAVE.map((height, bar) => (
-            <i key={bar} style={{ height }} />
-          ))}
-        </span>
-      ) : type === "spreadsheet" ? (
-        <span className="artifact-cover is-sheet" />
-      ) : type === "presentation" ? (
-        <DeckCover deck={deck} />
-      ) : (
-        <DesktopIcon
-          name={
-            type === "file" && primary ? fileIcon(primary) : typeIcons[type]
-          }
-          size={20}
+      {type === "design" && version ? (
+        <DesignPicture
+          artifactId={version.artifactId}
+          versionId={version.versionId}
+          fallback={picture}
         />
+      ) : (
+        picture
       )}
     </span>
   );

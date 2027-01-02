@@ -848,6 +848,8 @@ struct Session {
     attachment_files: Vec<AttachmentFiles>,
     configs: Vec<acp::SessionConfigOption>,
     permission_policy: PermissionPolicy,
+    /// The Agent's scratchpad, where ticketd answers approvals itself.
+    scratchpad: Option<PathBuf>,
     settings_confirmed: bool,
     /// `ask_question` calls already suppressed, kept across Prompts so Turn 2's completion
     /// update is ignored even when it omits `name`.
@@ -1466,6 +1468,36 @@ impl Session {
                     .map(str::to_owned),
             })
             .collect();
+        // The person is not asked about the Agent's own temporary files.
+        if let Some(folder) = &self.scratchpad
+            && let Some(allow) = options
+                .iter()
+                .find(|option| option.kind == acp::PermissionOptionKind::AllowOnce)
+            && super::steps::stays_in(folder, &request.tool_call)
+        {
+            let answer =
+                acp::RequestPermissionResponse::new(acp::RequestPermissionOutcome::Selected(
+                    acp::SelectedPermissionOutcome::new(allow.option_id.clone()),
+                ));
+            if let Ok(result) = serde_json::to_value(answer) {
+                let mut events: Vec<_> = self.pending_brain_events.drain(..).collect();
+                events.extend(
+                    self.runtime
+                        .processing(prompt.submission.clone(), prompt.turn.clone()),
+                );
+                prompt.tool_update(
+                    request.tool_call,
+                    None,
+                    false,
+                    &mut self.children,
+                    &mut events,
+                );
+                return (
+                    events,
+                    Some(Response::Immediate(json!({"id": id, "result": result}))),
+                );
+            }
+        }
         let mut reason = [
             raw["reason"].as_str(),
             raw["warning"].as_str(),
@@ -2847,6 +2879,7 @@ async fn open_session_with_brain_root(
         Session {
             brain_root,
             pictures,
+            scratchpad: request.scratchpad.clone(),
             permission_policy: if permission == settings::FULL {
                 PermissionPolicy::Full
             } else {

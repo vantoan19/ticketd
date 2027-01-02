@@ -243,7 +243,7 @@ const IS_RELEASED_BEFORE_DISCUSSIONS_SQL: &str = "SELECT EXISTS(
           WHERE p.artifact_id = r.artifact_id AND p.version_id = r.version_id)
 )";
 
-pub(super) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
+pub(crate) fn is_released(connection: &Connection, version_id: &str) -> Result<bool, Error> {
     match connection.prepare_cached(IS_RELEASED_SQL) {
         Ok(mut stmt) => Ok(stmt.query_row([version_id], |row| row.get(0))?),
         Err(
@@ -507,6 +507,7 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
     use ArtifactProtectionCode as Code;
     read_artifact(connection, artifact_id, None)?;
     let drafts = artifact_links::draft_pins(connection)?;
+    let hand_edited = super::design::draft::drafted_version(connection, artifact_id)?;
     let released = releases(connection, artifact_id)?;
     let all_versions = read_all_versions(connection, artifact_id)?;
     let heads = artifact_heads::heads(connection, artifact_id)?;
@@ -584,6 +585,12 @@ fn survey(connection: &Connection, artifact_id: &str) -> Result<ArtifactCleanup,
                 reasons.push(reason(
                     Code::Draft,
                     "is linked from a recoverable draft on this computer",
+                ));
+            }
+            if hand_edited.as_ref() == Some(id) {
+                reasons.push(reason(
+                    Code::Draft,
+                    "has changes by hand on this computer that are not saved",
                 ));
             }
             if reasons.is_empty() {
@@ -715,7 +722,7 @@ impl Workspace {
         {
             return Ok(outcome);
         }
-        write_scope::run(&self.connection, |tx| {
+        let outcome: ArtifactReleaseOutcome = write_scope::run(&self.connection, |tx| {
             if let Some(outcome) = write_scope::replay_outcome(tx, request_id, &request)? {
                 return Ok(outcome);
             }
@@ -771,6 +778,8 @@ impl Workspace {
             };
             write_scope::save_outcome(tx, request_id, &request, &outcome)?;
             Ok(outcome)
-        })
+        })?;
+        crate::attachment_previews::forget_versions(&self.connection, &outcome.released);
+        Ok(outcome)
     }
 }

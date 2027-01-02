@@ -1,0 +1,9 @@
+{"note":"Hand-built like resume.jsonl, with a call of the tool the thread was started with. Not captured from a live session."}
+{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"},"capabilities":{"experimentalApi":true}}}}
+{"server":{"id":1,"result":{"userAgent":"ticketd/0.162.1 (Windows 10.0.26200; x86_64)","codexHome":"/home/example/.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"client":{"method":"initialized"}}
+{"client":{"id":2,"method":"thread/resume","params":{"threadId":"thr_1","cwd":"/work/chat-1","excludeTurns":true}}}
+{"server":{"id":2,"result":{"thread":{"id":"thr_1","sessionId":"thr_1","cliVersion":"0.163.0","preview":"","ephemeral":false,"modelProvider":"openai","createdAt":1730910000,"updatedAt":1730910000,"cwd":"/work/chat-1","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"model":"gpt-test","modelProvider":"openai","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"workspaceWrite"},"cwd":"/work/chat-1","instructionSources":["/work/chat-1/AGENTS.md"]}}}
+{"mark":"the thread is open"}
+{"server":{"id":"call-1","method":"item/tool/call","params":{"threadId":"thr_1","turnId":"turn_1","callId":"call-1","namespace":null,"tool":"ticketd_design","arguments":{"arguments":["show","T-1"]}}}}
+{"client":{"id":"call-1","result":{"success":false,"contentItems":[{"type":"inputText","text":"ticketd_design tool: give a Design command first: $VERBS. Run other commands in the shell."}]}}}

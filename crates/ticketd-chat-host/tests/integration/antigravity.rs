@@ -132,9 +132,9 @@ async fn reopens_with_permission(workspace: &Path, permission: &str) {
 
     let calls = fs::read_to_string(folder.join("agy.calls")).unwrap();
     let launch = if permission == "full-access" {
-        "launch acp --dangerously-skip-permissions"
+        "launch acp --dangerously-skip-permissions --add-dir $TICKETD_SCRATCHPAD"
     } else {
-        "launch acp"
+        "launch acp --add-dir $TICKETD_SCRATCHPAD"
     };
     let mut expected = Vec::new();
     for open in ["new", "resume fixture-session"] {
@@ -177,7 +177,7 @@ async fn refused_startup_keeps_the_unconfigured_chat(workspace: &Path) {
     assert_eq!(
         calls.lines().collect::<Vec<_>>(),
         [
-            "launch acp",
+            "launch acp --add-dir $TICKETD_SCRATCHPAD",
             "new",
             "configure accept-edits",
             "configure high"
@@ -311,11 +311,11 @@ async fn restart_with_held_model(
 
 fn restart_calls(model: &str) -> Vec<String> {
     vec![
-        "launch acp".to_owned(),
+        "launch acp --add-dir $TICKETD_SCRATCHPAD".to_owned(),
         "new".to_owned(),
         "configure high".to_owned(),
         "prompt initial high".to_owned(),
-        "launch acp --dangerously-skip-permissions".to_owned(),
+        "launch acp --dangerously-skip-permissions --add-dir $TICKETD_SCRATCHPAD".to_owned(),
         "resume fixture-session".to_owned(),
         format!("configure {model}"),
     ]

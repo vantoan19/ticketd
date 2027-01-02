@@ -321,6 +321,13 @@ pub struct OpenRequest {
     /// The session answers for a saved Agent: the Harness's own shared memory is turned
     /// off for it, so it neither reads nor keeps what that Agent is told.
     pub isolate_memory: bool,
+    /// The Agent's scratchpad, which exists: the harness is let write there without
+    /// asking, for this session only. `None` for an Automation that may not edit files.
+    pub scratchpad: Option<PathBuf>,
+    /// A person's own Chat, not an adviser's: the session is given the tool that runs
+    /// the Design commands without a question for each (ADR 0081). An adapter that has
+    /// no way to give one leaves the Agent its shell, which asks.
+    pub design_tool: bool,
 }
 
 /// How a harness runs when nobody is there to approve: it never asks, and anything

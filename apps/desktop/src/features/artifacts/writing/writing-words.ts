@@ -59,6 +59,7 @@ const causes: Record<string, string> = {
   workspace_unreadable: "ticketd can’t read the workspace file.",
   too_large: "A file is larger than the upload limit.",
   not_found: "A file to be saved is gone.",
+  newer_version: "A newer version was saved first.",
 };
 
 /** Why the save failed, by kind. The raw message is never shown in the flow. */

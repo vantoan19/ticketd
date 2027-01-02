@@ -27,6 +27,7 @@ pub use artifact_links::{
     ArtifactCandidate, ArtifactOwner, ArtifactPin, ArtifactPlace, ArtifactReference,
     ArtifactReferenceOwner, ArtifactResolution, ArtifactTarget, LinkedArtifact,
 };
+pub use artifacts::DESIGN_ARRIVALS;
 pub use artifacts::grouping::{
     ArtifactGrouping, ArtifactGroupingMember, ArtifactGroupingPlan, ArtifactGroupingResult,
     ArtifactGroupingUndo, ArtifactProposal, ArtifactProposalInput, ArtifactProposalOwner,
@@ -40,8 +41,12 @@ pub use artifacts::older::{
 pub use artifacts::{
     ARTIFACT_DESIGN_MEMBER, ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail,
     ArtifactAttemptFinish, ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState,
-    ArtifactAttemptTarget, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignScreen, DesignState, NewArtifactAttempt,
+    ArtifactAttemptTarget, ArtifactCombined, ArtifactCombinedSave, ArtifactDesign,
+    ArtifactDesignStatus, CombineChoice, CombineSide, DesignControl, DesignControlChoice,
+    DesignControlKind, DesignControlValue, DesignDestination, DesignEdit, DesignFlow,
+    DesignGoneScreen, DesignHand, DesignHandSave, DesignList, DesignMissing, DesignNote,
+    DesignOmission, DesignPage, DesignPosition, DesignScreen, DesignSection, DesignState,
+    DesignThing, DesignVersionChanges, DesignWords, NewArtifactAttempt, WordsRefused,
 };
 pub use artifacts::{
     Artifact, ArtifactAcceptance, ArtifactAvailability, ArtifactCleanup, ArtifactCleanupStatus,
@@ -53,6 +58,14 @@ pub use artifacts::{
     ArtifactViewApproval, ArtifactViewFile, ArtifactViewLink, ArtifactViewPin, ArtifactViewVersion,
     MissingArtifactMember, NewArtifact, NewArtifactMember,
 };
+pub use artifacts::{
+    DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignFault,
+    DesignFaultKind, DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignNew,
+    DesignOpened, DesignOutcome, DesignPartFound, DesignPartPage, DesignQuestionExchange,
+    DesignReplied, DesignSaved, DesignScreenFile, DesignSeen, DesignVersion, DrawnPage,
+    design_faults, design_part,
+};
+pub use artifacts::{DesignCopy, DesignCopySkip, has_design_copy};
 pub use office::{
     Deck, DeckCrop, DeckFill, DeckLine, DeckParagraph, DeckPicture, DeckRun, DeckShape, DeckSlide,
     DeckStop, DeckText, PresentationContent, Sheet, SpreadsheetContent, WordPage,
@@ -117,13 +130,17 @@ pub use discussions::{
     DiscussionAnchor, DiscussionEntry, DiscussionOutcome, DiscussionOutcomeKind, DiscussionPage,
     DiscussionSource, DiscussionSourceKind, DiscussionThread, FileAnchor, FileLocator,
     FileRevisionRef, HtmlStep, NewSelection, OutcomeTarget, OutcomeTicket, REGION_SCALE,
-    TicketDiscussionOrigin,
+    TicketDiscussionOrigin, WishedSize,
 };
 pub use participation::{
     AgentRequest, AgentRequestState, AgentWork, ChatAgentChoice, ChatAgentElsewhere,
     ChatAgentInput, ChatAgents, ChatFollowUp, ChatInputSkips, DiscussionHistory, FirstMessage,
     MessageReference, MessageReferences, NewAgentRequest, TicketStart,
 };
+mod design_answerers;
+mod design_messages;
+mod design_questions;
+mod design_waiting;
 mod documents;
 mod note_links;
 mod note_tags;
@@ -133,6 +150,16 @@ mod whiteboard_chat;
 mod whiteboard_find;
 mod whiteboard_trash;
 mod whiteboards;
+pub use design_answerers::{DesignAnswerers, DesignAway, DesignChatAnswerer};
+pub use design_messages::{
+    DesignChanges, DesignHeldComment, DesignLooking, DesignMention, DesignPurpose, DesignRequest,
+    DesignRequestComment, DesignRequestResult, DesignRequests, DesignSentLine, DesignTalkAnswer,
+    DesignTalkBody, DesignTalkChange, DesignTalkChapter, DesignTalkComment, DesignTalkEntry,
+    DesignTalkFilter, DesignTalkMessage, DesignTalkPage, DesignTalkPin, DesignTalkQuery,
+    DesignTalkReply, DesignTalkScreen, DesignWork, DesignWorkJob,
+};
+pub use design_questions::DesignQuestion;
+pub use design_waiting::{DesignDraft, DesignSending, DesignSpot, DesignWaiting};
 pub use documents::{
     Document, DocumentInstructionProject, DocumentPatch, DocumentPlanContext, DocumentSearchResult,
     DocumentSummary, DocumentTicketContext,
@@ -333,9 +360,9 @@ mod versions;
 pub use attachment_previews::{
     ArtifactAttemptHtmlSession, ArtifactHtmlSession, AttachmentFileView, AttachmentHtmlBundle,
     AttachmentHtmlEntry, AttachmentHtmlPreview, AttachmentHtmlSession, AttachmentMedia,
-    AttachmentPreview, HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES, PictureSize,
-    PreviewStatus, PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES, TEXT_WHOLE_BYTES,
-    TextExcerpt, TextScope,
+    AttachmentPreview, DesignPictureKey, HTML_PREVIEW_BYTES, HTML_PREVIEW_ENTRY, PDF_PREVIEW_BYTES,
+    PictureSize, PreviewStatus, PreviewUsage, PreviewUse, TEXT_EXCERPT_BYTES, TEXT_TAIL_BYTES,
+    TEXT_WHOLE_BYTES, TextExcerpt, TextScope,
 };
 pub use upload_destination::{AttachmentUploadDestination, GoogleSignIn};
 pub use versions::{RecordKind, Version, VersionSummary};
@@ -433,12 +460,12 @@ pub use chats::{
     ChatWorkflowGuideStatus, ChatWorkflowGuideView, ChatWriteCredit, CheckedChatFile,
     CliChatLinkResult, CliChatLinksResult, ClickedChatFileConsent, CodexAccount, FolderChat,
     NewBranchChat, NewChat, PreparedChatInput, RefreshableChatFilePreview, ReviewHandoff,
-    ReviewHandoffUnavailable, RewrittenNote, SelectedChatFile, SubAgentLinkedTicket,
-    TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt, TicketWorkReceipt, TicketWorkState,
-    TicketWorkWorker, TicketWriteCredits, TicketWritingAgent, ZipPreviewEntry, checked_chat_file,
-    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh, preview_heic,
-    preview_local_chat_file_with_refresh, read_zip_entry, read_zip_listing, recorded_diffs,
-    sub_agent_title,
+    ReviewHandoffUnavailable, RewrittenNote, SCRATCHPAD_VARIABLE, SelectedChatFile,
+    SubAgentLinkedTicket, TicketLinkedSubAgent, TicketWorkAction, TicketWorkAttempt,
+    TicketWorkReceipt, TicketWorkState, TicketWorkWorker, TicketWriteCredits, TicketWritingAgent,
+    UnusedStartPicks, ZipPreviewEntry, checked_chat_file, preview_clicked_chat_file,
+    preview_clicked_chat_file_with_refresh, preview_heic, preview_local_chat_file_with_refresh,
+    read_zip_entry, read_zip_listing, recorded_diffs, sub_agent_title,
 };
 pub use chats::{ChatGitComparison, ChatRecording, GitChanges, GitComparisonScope};
 pub use events::{AUTOMATION_RUN_ID_VARIABLE, WorkspaceActor, WorkspaceEvent, WorkspaceEventType};
@@ -521,7 +548,7 @@ pub enum Error {
     )]
     InstructionTargetChanged,
     #[error(
-        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today"
+        "unknown instructions topic '{0}'; use tickets, updates, documents, files, evidence, plans, whiteboards or today; for a Design run `ticketd skills get design`"
     )]
     UnknownInstructionTopic(String),
     #[error("unknown instruction mode '{0}'; use append or replace")]

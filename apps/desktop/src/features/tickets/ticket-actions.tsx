@@ -53,6 +53,16 @@ export function ChatAboutRow({ onSelect }: { onSelect: () => void }) {
   );
 }
 
+export function NewDesignItem({ onSelect }: { onSelect: () => void }) {
+  const { Item } = useMenuParts();
+  return (
+    <Item onSelect={onSelect}>
+      <DesktopIcon name="PenTool" size="inherit" />
+      New Design
+    </Item>
+  );
+}
+
 /** A publish that cannot go ahead says why under its label. */
 export function PublishRow({
   providerName,

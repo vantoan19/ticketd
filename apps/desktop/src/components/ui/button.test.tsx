@@ -128,6 +128,7 @@ test("compact and sm buttons size icons to 14px while default and icon-only butt
   for (const size of [
     "compact",
     "compact-caption",
+    "field-action",
     "compact-wrap",
     "compact-responsive",
     "quiet",

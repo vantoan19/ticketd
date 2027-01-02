@@ -36,3 +36,16 @@ the session pins the opened archive with write sharing disabled and delete
 sharing enabled. This excludes in-place writes while allowing ticketd to move
 the retained payload. An unverifiable file cannot serve entries from an earlier
 authorization.
+
+## Amendment, 2026-12-31: a send no longer needs the database to be fenced
+
+The delivery gate gained a turnstile beside it. Every send takes the turnstile,
+then shares the gate and lets the turnstile go. A File change holds the turnstile
+while it takes the gate alone, so a stream of overlapping sends cannot keep it
+waiting. Persisting a revision's expiry now removes a marker for the expired
+payload as well as draining, and restoring the Workspace drains before it removes
+the bookkeeping.
+
+With that, a preview of an Artifact version ([ADR 0066](0066-design-destinations-and-version-previews.md))
+delivers without SQLite. A report or ZIP preview of a File, whose current target
+can move, still takes the writer lock and checks the target as described above.

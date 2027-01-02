@@ -13,14 +13,35 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use uuid::Uuid;
+
+mod combine;
+mod combine_whole;
+mod design_commands;
+mod design_faults;
+mod design_look;
+mod new_design;
+mod working_copy;
+pub use combine::{ArtifactCombined, ArtifactCombinedSave};
+pub(crate) use design_commands::DESIGN_TOOL_HINT;
+pub use design_commands::{
+    DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand, DesignComment, DesignOpened,
+    DesignOutcome, DesignPartFound, DesignPartPage, DesignQuestionExchange, DesignReplied,
+    DesignSaved, DesignScreenFile, DesignVersion, design_part,
+};
+pub use design_faults::{DesignFault, DesignFaultKind, DrawnPage, design_faults};
+pub use design_look::{DesignLook, DesignLookPages, DesignLookScreen, DesignLooked, DesignSeen};
+pub use new_design::DesignNew;
+pub(crate) use working_copy::replaced_zip;
+pub use working_copy::{DesignCopy, DesignCopySkip, has_design_copy};
 
 type VerifiedAttemptMembers = (Vec<Result<(), Error>>, HashMap<String, Attachment>);
 
 use super::{
-    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactMember, ArtifactSave,
-    ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
+    ARTIFACT_DESIGN_MEMBER, Artifact, ArtifactDesign, ArtifactDesignStatus, ArtifactMember,
+    ArtifactSave, ArtifactSaveStatus, ArtifactSource, ArtifactStart, ArtifactType, ArtifactVersion,
     ArtifactViewFile, NewArtifactMember, PENDING_MARKER, Staged, artifact_type, commit_member,
     design, insert_artifact, insert_version, invalid, json_column, locator, name_members,
     next_number, normalize_note, normalize_summary, one_line, path_digest, read_artifact,
@@ -35,10 +56,21 @@ use crate::{
 
 /// Marks a File folder that only an attempt holds, so upload recovery leaves it alone.
 const ATTEMPT_MARKER: &str = ".ticketd-artifact-attempt";
-const DESIGN_ROLE: &str = "design";
 const UNIT_LIMIT: usize = 40;
 /// The part of a type that is counted rather than named.
 const COUNTED_PART: &str = "";
+/// The part that holds what an imported canvas became, until screens are handed over.
+/// No screen's ID holds a '*'.
+const CONVERTED_PART: &str = "*canvas";
+
+/// The turn that was writing when the person stopped an unfinished version, so that the
+/// same turn cannot take it up again.
+pub(super) const ATTEMPT_STOPS: Migration = Migration {
+    id: "artifacts.attempt_stops",
+    requires: &["artifacts.attempts"],
+    apply: |tx| Ok(tx.execute_batch("ALTER TABLE artifact_attempts ADD COLUMN stopped_turn TEXT")?),
+    tables: &[],
+};
 
 pub(super) const ATTEMPTS: Migration = Migration {
     id: "artifacts.attempts",
@@ -262,6 +294,9 @@ pub struct ArtifactAttemptFinish {
     #[serde(default)]
     pub primary: Option<String>,
     pub agent: Option<String>,
+    /// Save the combined result the person looked at, onto the version above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub combined: Option<ArtifactCombinedSave>,
 }
 
 /// The operation a failed save left to do again.
@@ -270,6 +305,12 @@ pub struct ArtifactAttemptFinish {
 enum Pending {
     Add(ArtifactAttemptAdd),
     Finish(ArtifactAttemptFinish),
+}
+
+/// Who an attempt is started for by a Design command.
+struct SessionStart<'a> {
+    chat_id: &'a str,
+    version_id: &'a str,
 }
 
 struct Record {
@@ -328,7 +369,10 @@ fn verify_attempt_check(
         }
         AttemptCheck::Unregistered => {
             let missing = |reason: String| {
-                invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                invalid(format!(
+                    "member '{}' is unavailable: {reason}",
+                    member.known_as()
+                ))
             };
             let path = root.join(locator(
                 &member.file_id,
@@ -554,7 +598,15 @@ fn read_record(connection: &Connection, id: &str) -> Result<Record, Error> {
     Ok(record)
 }
 
+/// The Files of the work itself, without the rows of a combined candidate.
 fn files(connection: &Connection, id: &str) -> Result<Vec<ArtifactMember>, Error> {
+    let mut members = all_files(connection, id)?;
+    members.retain(|member| !member.name.starts_with(combine::CANDIDATE));
+    Ok(members)
+}
+
+/// Everything the attempt holds.
+fn all_files(connection: &Connection, id: &str) -> Result<Vec<ArtifactMember>, Error> {
     Ok(connection
         .prepare_cached(
             "SELECT name, role, attachment_id, revision_id, payload_id, filename, size_bytes, sha256
@@ -633,6 +685,23 @@ pub(super) fn is_being_written(connection: &Connection, artifact_id: &str) -> Re
         [artifact_id],
         |row| row.get(0),
     )?)
+}
+
+/// Whether the person stopped, in one of these turns, the unfinished version that this
+/// Chat writes of an Artifact.
+pub(crate) fn stopped_in(
+    connection: &Connection,
+    artifact_id: &str,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM artifact_attempts
+             WHERE artifact_id = ?1 AND chat_id = ?2 AND reason = 'stopped'
+               AND stopped_turn = ?3)",
+        )?
+        .query_row(params![artifact_id, chat_id, turn_id], |row| row.get(0))?)
 }
 
 /// A Chat ended: what it was writing is unfinished. Runs inside the caller's write.
@@ -721,8 +790,12 @@ impl Workspace {
         if is_registered(&self.connection, &member.file_id)? {
             return self.open_member(member);
         }
-        let missing =
-            |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+        let missing = |reason: String| {
+            invalid(format!(
+                "member '{}' is unavailable: {reason}",
+                member.known_as()
+            ))
+        };
         let path = self.attachment_directory()?.join(locator(
             &member.file_id,
             &member.payload_id,
@@ -1030,7 +1103,18 @@ impl Workspace {
     pub fn start_artifact_attempt(
         &mut self,
         request_id: &str,
+        new: NewArtifactAttempt,
+    ) -> Result<ArtifactAttempt, Error> {
+        self.start_attempt(request_id, new, None)
+    }
+
+    /// As `start_artifact_attempt`. A Design command names the version to start from and
+    /// the Chat it works for, which it knows from the live session.
+    fn start_attempt(
+        &mut self,
+        request_id: &str,
         mut new: NewArtifactAttempt,
+        session: Option<SessionStart<'_>>,
     ) -> Result<ArtifactAttempt, Error> {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
@@ -1064,9 +1148,13 @@ impl Workspace {
                         artifact.current_version_id
                     )));
                 }
+                let base = match &session {
+                    Some(start) => self.artifact(artifact_id, Some(start.version_id))?.version,
+                    None => artifact.version,
+                };
                 (
                     Some(artifact.id),
-                    Some(artifact.version),
+                    Some(base),
                     artifact.title,
                     artifact.summary,
                     artifact.artifact_type,
@@ -1089,6 +1177,11 @@ impl Workspace {
             .as_deref()
             .map(|unit| one_line(unit, "the unit", UNIT_LIMIT))
             .transpose()?;
+        // A Claude Design ZIP becomes an ordinary Design with its first change.
+        let converted = match &base {
+            Some(base) if artifact_type == ArtifactType::Design => self.converted_canvas(base)?,
+            _ => None,
+        };
         let design = match (&new.design, artifact_type) {
             (Some(path), ArtifactType::Design) => {
                 if unit.is_some() || new.total.is_some() {
@@ -1106,13 +1199,18 @@ impl Workspace {
                         "{ARTIFACT_DESIGN_MEMBER} is larger than 256 KiB"
                     )));
                 }
-                Some(design::parse(&bytes, None)?)
+                Some(design::parse(&bytes, None, &Default::default())?)
             }
-            (None, ArtifactType::Design) => {
-                return Err(invalid(format!(
-                    "give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}"
-                )));
+            // New Design: the Agent writes the first list into its folder.
+            (None, ArtifactType::Design)
+                if converted.is_none() && base.is_none() && session.is_some() =>
+            {
+                Some(ArtifactDesign::default())
             }
+            (None, ArtifactType::Design) => Some(match &converted {
+                Some(converted) => design::parse(&converted.list, None, &Default::default())?,
+                None => self.base_design(base.as_ref())?,
+            }),
             (Some(_), _) => return Err(invalid("only a Design declares screens")),
             (None, _) => {
                 if new.total == Some(0) {
@@ -1122,13 +1220,24 @@ impl Workspace {
             }
         };
         let root = self.attachment_directory()?;
+        // The list keeps the role it was saved with, or a version with nothing new in it
+        // would differ from the one it started from.
+        let list_role = base
+            .as_ref()
+            .and_then(|base| {
+                base.members
+                    .iter()
+                    .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+            })
+            .map_or(design::DESIGN_ROLE, |member| member.role.as_str())
+            .to_owned();
         let manifest = new
             .design
             .as_ref()
             .map(|path| {
                 let member = NewArtifactMember {
                     name: Some(ARTIFACT_DESIGN_MEMBER.into()),
-                    role: DESIGN_ROLE.into(),
+                    role: list_role.clone(),
                     source: ArtifactSource::Path(path.clone()),
                 };
                 let mut incoming = self.hold(&root, &member, &[], base.as_ref())?;
@@ -1137,6 +1246,56 @@ impl Workspace {
                 Ok::<_, Error>(incoming)
             })
             .transpose()?;
+        // The files of a converted canvas are the attempt's own from the start.
+        let staging = TempDir::new()?;
+        let held = converted
+            .map(|converted| {
+                let list = (
+                    ARTIFACT_DESIGN_MEMBER.to_owned(),
+                    design::DESIGN_ROLE,
+                    converted.list.clone(),
+                );
+                let list = manifest.is_none().then_some(list);
+                let members = converted
+                    .files
+                    .iter()
+                    .cloned()
+                    .chain(list)
+                    .map(|(name, role, bytes)| {
+                        let path = staging.path().join(&name);
+                        fs::write(&path, bytes)?;
+                        Ok(NewArtifactMember {
+                            name: Some(name),
+                            role: role.to_owned(),
+                            source: ArtifactSource::Path(path),
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?;
+                self.hold_all(&root, &members, &[], None)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        // Without a list of its own an attempt keeps the starting version's.
+        let manifest = match manifest {
+            None if design.is_some() && base.is_some() && held.is_empty() => {
+                // A single page has no list to keep: this attempt writes it.
+                let source = match base.as_ref().map(|base| self.version_list(base)) {
+                    Some(Ok(Some(design::VersionList::Page(text)))) => {
+                        let path = staging.path().join(ARTIFACT_DESIGN_MEMBER);
+                        fs::write(&path, text)?;
+                        ArtifactSource::Path(path)
+                    }
+                    _ => ArtifactSource::Member(ARTIFACT_DESIGN_MEMBER.into()),
+                };
+                let member = NewArtifactMember {
+                    name: Some(ARTIFACT_DESIGN_MEMBER.into()),
+                    role: list_role.clone(),
+                    source,
+                };
+                Some(self.hold(&root, &member, &[], base.as_ref())?)
+            }
+            manifest => manifest,
+        };
         let id = Uuid::new_v4().to_string();
         self.publish(request_id, &request, |tx, published| {
             let time = provenance::now(tx)?;
@@ -1163,17 +1322,49 @@ impl Workspace {
                     new.primary,
                     new.note,
                     serde_json::to_string(&origin)?,
-                    crate::chats::writer_chat(tx)?,
+                    match &session {
+                        Some(start) => Some(start.chat_id.to_owned()),
+                        None => crate::chats::writer_chat(tx)?,
+                    },
                     time
                 ],
             )?;
-            if let Some(manifest) = &manifest
-                && Self::keep(tx, &root, &id, manifest, published)?
-            {
+            let mut moved = false;
+            for next in manifest.iter().chain(&held) {
+                moved |= Self::keep(tx, &root, &id, next, published)?;
+                if held.iter().any(|held| held.member.name == next.member.name)
+                    && next.member.name != ARTIFACT_DESIGN_MEMBER
+                {
+                    tx.execute(
+                        "INSERT INTO artifact_attempt_parts(attempt_id, part, name)
+                         VALUES (?1, ?2, ?3)",
+                        params![id, CONVERTED_PART, next.member.name],
+                    )?;
+                }
+            }
+            if moved {
                 attachments::sync_directory(&root)?;
             }
             Ok(read_record(tx, &id)?.attempt)
         })
+    }
+
+    /// The list of screens of the version an attempt starts from.
+    fn base_design(&self, base: Option<&ArtifactVersion>) -> Result<ArtifactDesign, Error> {
+        if let Some(base) = base
+            && let Some(list) = self.version_list(base)?
+        {
+            return design::parse(list.bytes(), None, &Default::default());
+        }
+        Err(invalid(if base.is_some() {
+            format!(
+                "this Design has no list of screens, and only a single page gets one by \
+                 itself: name the screens in {ARTIFACT_DESIGN_MEMBER} and give it with \
+                 `ticketd artifact attempt start --artifact <id> --design {ARTIFACT_DESIGN_MEMBER}`"
+            )
+        } else {
+            format!("give the Design's screens: --design {ARTIFACT_DESIGN_MEMBER}")
+        }))
     }
 
     /// Hand over one screen, or the newest complete set of another type. Repeating it
@@ -1446,12 +1637,37 @@ impl Workspace {
                 attempt.unit.as_deref().unwrap_or("parts")
             )));
         }
-        let held = files(&self.connection, id)?;
-        if held.is_empty() {
+        if files(&self.connection, id)?.is_empty() {
             return Err(invalid("nothing was handed over"));
         }
-        let primary = self.attempt_primary(&record, &held, finish.primary.as_ref())?;
+        let (held, primary) = match &finish.combined {
+            None => {
+                let held = files(&self.connection, id)?;
+                let primary = self.attempt_primary(&record, &held, finish.primary.as_ref())?;
+                (held, primary)
+            }
+            Some(seen) => {
+                let onto = finish.expected_version_id.clone().unwrap_or_default();
+                let candidate = self.combine_onto(id, &seen.decisions, Some(&onto))?;
+                // The work changed since the person looked: show it to them again.
+                if candidate.answer.candidate != seen.candidate {
+                    let artifact_id = attempt.artifact_id.clone().unwrap_or_default();
+                    return Ok(ArtifactSave {
+                        status: ArtifactSaveStatus::Conflict,
+                        expected_version_id: onto,
+                        artifact: self.artifact(&artifact_id, None)?,
+                    });
+                }
+                if candidate.answer.choices.iter().any(|c| c.chosen.is_none()) {
+                    return Err(invalid("choose one side for each overlap first"));
+                }
+                (candidate.members, candidate.primary)
+            }
+        };
         let alternative = finish.alternative;
+        if alternative && finish.combined.is_some() {
+            return Err(invalid("a separate alternative keeps the work as it is"));
+        }
         if alternative && attempt.artifact_id.is_none() {
             return Err(invalid(
                 "a new Artifact has nothing to be an alternative of",
@@ -1608,7 +1824,7 @@ impl Workspace {
             .filter(|_| !finish.alternative);
         // Saved onto a later version than it started from: that version's changes stay.
         let merged = match (target, &base) {
-            (Some(artifact), Some(base)) if base.id != expected => {
+            (Some(artifact), Some(base)) if base.id != expected && finish.combined.is_none() => {
                 let onto = self.artifact(artifact, Some(&expected))?.version;
                 let written = ArtifactVersion {
                     primary: primary.to_owned(),
@@ -1623,6 +1839,7 @@ impl Workspace {
             || (primary, held),
             |(primary, members)| (primary.as_str(), members.as_slice()),
         );
+        let everything = all_files(&self.connection, &attempt.id)?;
         let outcome = self.publish(request_id, request, |tx, published| {
             require_open(&read_record(tx, &attempt.id)?.attempt)?;
             let current = target
@@ -1660,111 +1877,32 @@ impl Workspace {
                 }
                 if !unresolved && version_key(&current.version) == submitted {
                     finished(tx, &attempt.id, &current.version)?;
+                    crate::discussions::revisions::decided_attempt(
+                        tx,
+                        &attempt.id,
+                        &current.id,
+                        None,
+                    )?;
                     return Ok(outcome(ArtifactSaveStatus::Unchanged, current.clone()));
                 }
                 if unresolved || current.current_version_id != expected {
                     return Ok(outcome(ArtifactSaveStatus::Conflict, current.clone()));
                 }
             }
-            let time = provenance::now(tx)?;
-            let origin = RecordOrigin::capture(
+            let (artifact_id, version) = insert_attempt_version(
                 tx,
-                time,
-                finish.agent.as_deref().or(attempt.agent.as_deref()),
-                Some("Artifact"),
+                &root,
+                record,
+                &AttemptVersion {
+                    primary,
+                    members: members_to_save,
+                    base: base.as_ref(),
+                    current: current.as_ref(),
+                    expected: &expected,
+                    finish,
+                },
+                published,
             )?;
-            let known: Vec<&ArtifactMember> = current
-                .iter()
-                .map(|current| &current.version)
-                .chain(&base)
-                .flat_map(|version| &version.members)
-                .collect();
-            let members = members_to_save
-                .iter()
-                .map(|member| {
-                    let kept = known.iter().find(|kept| {
-                        kept.file_id == member.file_id && kept.payload_id == member.payload_id
-                    });
-                    let staged = if !is_registered(tx, &member.file_id)? {
-                        Staged::Held(Box::new(member.clone()))
-                    } else if let Some(kept) = kept {
-                        Staged::Kept(Box::new((*kept).clone()))
-                    } else {
-                        Staged::Existing {
-                            file_id: member.file_id.clone(),
-                            revision_id: member.revision_id.clone(),
-                            payload_id: member.payload_id.clone(),
-                            sha256: member.sha256.clone(),
-                        }
-                    };
-                    let named = NewArtifactMember {
-                        name: Some(member.name.clone()),
-                        role: member.role.clone(),
-                        source: ArtifactSource::Member(member.name.clone()),
-                    };
-                    commit_member(tx, &root, &named, &staged, &origin, published)
-                })
-                .collect::<Result<Vec<_>, Error>>()?;
-            let number = match &current {
-                // Saving onto a later version keeps the numbers rising.
-                Some(current) if current.version.number >= attempt.number => {
-                    next_number(tx, &current.id, current.version.number)?
-                }
-                Some(_) => attempt.number,
-                None => 1,
-            };
-            let start = finish
-                .alternative
-                .then(|| {
-                    attempt
-                        .artifact_id
-                        .clone()
-                        .zip(attempt.starting_version_id.clone())
-                })
-                .flatten()
-                .map(|(artifact_id, version_id)| ArtifactStart {
-                    artifact_id,
-                    version_id,
-                });
-            let predecessor = current.as_ref().map(|_| expected.clone());
-            let version = ArtifactVersion {
-                id: Uuid::new_v4().to_string(),
-                number,
-                predecessor_id: predecessor.clone(),
-                starting_version_id: predecessor
-                    .or_else(|| start.as_ref().map(|start| start.version_id.clone())),
-                restored_from_id: None,
-                note: record.attempt.note.clone(),
-                origin: origin.clone(),
-                primary: primary.to_owned(),
-                members,
-            };
-            let artifact_id = if let Some(current) = &current {
-                insert_version(tx, &current.id, &version)?;
-                set_current(tx, &current.id, &version.id)?;
-                current.id.clone()
-            } else {
-                let artifact = Artifact {
-                    id: Uuid::new_v4().to_string(),
-                    title: finish
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| attempt.title.clone()),
-                    summary: record.summary.clone(),
-                    artifact_type: attempt.artifact_type,
-                    origin,
-                    current_version_id: version.id.clone(),
-                    alternative_of: start.map(|start| start.artifact_id),
-                    tags: Vec::new(),
-                    archived: false,
-                    favorite: false,
-                    unresolved: None,
-                    version: version.clone(),
-                };
-                insert_artifact(tx, &artifact)?;
-                insert_version(tx, &artifact.id, &artifact.version)?;
-                artifact.id
-            };
             crate::chats::artifacts::saved(tx, &version.id, &[])?;
             if let Some(asked) = &asked {
                 asked.saved(tx, &version.id)?;
@@ -1774,21 +1912,33 @@ impl Workspace {
                 "UPDATE artifact_attempts SET artifact_id = ?2 WHERE id = ?1",
                 params![attempt.id, artifact_id],
             )?;
+            crate::discussions::revisions::decided_attempt(
+                tx,
+                &attempt.id,
+                &artifact_id,
+                Some(&version.id),
+            )?;
             Ok(outcome(
                 ArtifactSaveStatus::Saved,
                 read_artifact(tx, &artifact_id, Some(&version.id))?,
             ))
         })?;
         if outcome.status != ArtifactSaveStatus::Conflict {
-            for member in held {
-                if matches!(is_registered(&self.connection, &member.file_id), Ok(true)) {
-                    // A leftover marker is harmless once the File is registered.
-                    let _ = fs::remove_file(root.join(&member.file_id).join(ATTEMPT_MARKER));
-                }
-            }
-            self.drop_folders(&root, held.iter().map(|member| member.file_id.clone()));
+            self.release_held(&root, &everything);
         }
         Ok(outcome)
+    }
+
+    /// Let go of the contents a finished attempt held: they are a version's now, or
+    /// nothing's.
+    fn release_held(&self, root: &Path, held: &[ArtifactMember]) {
+        for member in held {
+            if matches!(is_registered(&self.connection, &member.file_id), Ok(true)) {
+                // A leftover marker is harmless once the File is registered.
+                let _ = fs::remove_file(root.join(&member.file_id).join(ATTEMPT_MARKER));
+            }
+        }
+        self.drop_folders(root, held.iter().map(|member| member.file_id.clone()));
     }
 
     /// Stop the writer. The delivered parts stay, and its next call is told.
@@ -1797,13 +1947,32 @@ impl Workspace {
             let record = read_record(tx, id)?;
             require_open(&record.attempt)?;
             if record.attempt.state == ArtifactAttemptState::Writing {
+                // A Chat that stops its own writing may take it up again at once.
+                let by_the_person = crate::chats::writer_chat(tx)?.is_none();
                 tx.execute(
-                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped'
+                    "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                         stopped_turn = CASE WHEN ?2 THEN (SELECT id FROM chat_turns
+                             WHERE chat_turns.chat_id = artifact_attempts.chat_id
+                               AND chat_turns.state = 'active') END
                      WHERE id = ?1",
-                    [id],
+                    params![id, by_the_person],
                 )?;
             }
             Ok(read_record(tx, id)?.attempt)
+        })
+    }
+
+    /// The person stopped this turn in its Chat: what the Chat was writing is unfinished,
+    /// as after Stop on the version itself, so nothing reads as still being written.
+    pub fn stop_chat_attempts(&mut self, chat_id: &str, turn_id: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            tx.execute(
+                "UPDATE artifact_attempts SET state = 'unfinished', reason = 'stopped',
+                     stopped_turn = ?2
+                 WHERE chat_id = ?1 AND state = 'writing'",
+                params![chat_id, turn_id],
+            )?;
+            Ok(())
         })
     }
 
@@ -1811,12 +1980,18 @@ impl Workspace {
     pub fn continue_artifact_attempt(&mut self, id: &str) -> Result<ArtifactAttempt, Error> {
         write_scope::run(&self.connection, |tx| {
             require_open(&read_record(tx, id)?.attempt)?;
+            let writer = crate::chats::writer_chat(tx)?;
+            if writer.is_some() && crate::discussions::revisions::waits_on(tx, id)? {
+                return Err(invalid(
+                    "this unfinished version waits for the person's decision; leave it to them",
+                ));
+            }
             tx.execute(
                 "UPDATE artifact_attempts SET state = 'writing', reason = NULL, error = NULL, error_code = NULL,
-                     pending = NULL, chat_id = COALESCE(?2, chat_id),
+                     pending = NULL, stopped_turn = NULL, chat_id = COALESCE(?2, chat_id),
                      last_activity_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                  WHERE id = ?1",
-                params![id, crate::chats::writer_chat(tx)?],
+                params![id, writer],
             )?;
             Ok(read_record(tx, id)?.attempt)
         })
@@ -1998,6 +2173,7 @@ impl Workspace {
                 missing: missing
                     .contains(member.name.as_str())
                     .then(|| "its stored bytes are unavailable".to_owned()),
+                removed: false,
             })
             .collect();
         let chat = record
@@ -2007,11 +2183,15 @@ impl Workspace {
             .map(|chat_id| self.attempt_chat(chat_id))
             .transpose()?
             .flatten();
+        let design = record.design.map(|mut design| {
+            design.missing = self.converted_lacks(&held, &design);
+            design
+        });
         Ok(ArtifactAttemptDetail {
             attempt: record.attempt,
             parts,
             files,
-            design: record.design,
+            design,
             chat,
         })
     }
@@ -2020,6 +2200,7 @@ impl Workspace {
     pub(crate) fn attempt_files(
         &self,
         id: &str,
+        candidate: bool,
     ) -> Result<(ArtifactDesign, Vec<ArtifactMember>), Error> {
         crate::read_scope::run(&self.connection, |tx| {
             let record = read_record(tx, id)?;
@@ -2027,9 +2208,145 @@ impl Workspace {
             let design = record
                 .design
                 .ok_or_else(|| invalid("only a Design has a preview while it is written"))?;
-            Ok((design, files(tx, id)?))
+            let members = if candidate {
+                combine::candidate_files(tx, id)?
+            } else {
+                files(tx, id)?
+            };
+            Ok((design, members))
         })
     }
+}
+
+/// Where an attempt's contents go.
+struct AttemptVersion<'a> {
+    primary: &'a str,
+    members: &'a [ArtifactMember],
+    base: Option<&'a ArtifactVersion>,
+    /// The Artifact as it is now; none while the attempt creates one.
+    current: Option<&'a Artifact>,
+    expected: &'a str,
+    finish: &'a ArtifactAttemptFinish,
+}
+
+/// Make the version an attempt becomes and point its Artifact at it, inside the caller's
+/// write. Answers with the Artifact's ID and the version.
+fn insert_attempt_version(
+    tx: &Connection,
+    root: &Path,
+    record: &Record,
+    into: &AttemptVersion<'_>,
+    published: &mut Vec<PathBuf>,
+) -> Result<(String, ArtifactVersion), Error> {
+    let AttemptVersion {
+        primary,
+        members: members_to_save,
+        base,
+        current,
+        expected,
+        finish,
+    } = *into;
+    let attempt = &record.attempt;
+    let time = provenance::now(tx)?;
+    let origin = RecordOrigin::capture(
+        tx,
+        time,
+        finish.agent.as_deref().or(attempt.agent.as_deref()),
+        Some("Artifact"),
+    )?;
+    let known: Vec<&ArtifactMember> = current
+        .iter()
+        .map(|current| &current.version)
+        .chain(base)
+        .flat_map(|version| &version.members)
+        .collect();
+    let members = members_to_save
+        .iter()
+        .map(|member| {
+            let kept = known.iter().find(|kept| {
+                kept.file_id == member.file_id && kept.payload_id == member.payload_id
+            });
+            let staged = if !is_registered(tx, &member.file_id)? {
+                Staged::Held(Box::new(member.clone()))
+            } else if let Some(kept) = kept {
+                Staged::Kept(Box::new((*kept).clone()))
+            } else {
+                Staged::Existing {
+                    file_id: member.file_id.clone(),
+                    revision_id: member.revision_id.clone(),
+                    payload_id: member.payload_id.clone(),
+                    sha256: member.sha256.clone(),
+                }
+            };
+            let named = NewArtifactMember {
+                name: Some(member.name.clone()),
+                role: member.role.clone(),
+                source: ArtifactSource::Member(member.name.clone()),
+            };
+            commit_member(tx, root, &named, &staged, &origin, published)
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let number = match current {
+        // Saving onto a later version keeps the numbers rising.
+        Some(current) if current.version.number >= attempt.number => {
+            next_number(tx, &current.id, current.version.number)?
+        }
+        Some(_) => attempt.number,
+        None => 1,
+    };
+    let start = finish
+        .alternative
+        .then(|| {
+            attempt
+                .artifact_id
+                .clone()
+                .zip(attempt.starting_version_id.clone())
+        })
+        .flatten()
+        .map(|(artifact_id, version_id)| ArtifactStart {
+            artifact_id,
+            version_id,
+        });
+    let predecessor = current.map(|_| expected.to_owned());
+    let version = ArtifactVersion {
+        id: Uuid::new_v4().to_string(),
+        number,
+        predecessor_id: predecessor.clone(),
+        starting_version_id: predecessor
+            .or_else(|| start.as_ref().map(|start| start.version_id.clone())),
+        restored_from_id: None,
+        note: record.attempt.note.clone(),
+        origin: origin.clone(),
+        primary: primary.to_owned(),
+        members,
+    };
+    let artifact_id = if let Some(current) = current {
+        insert_version(tx, &current.id, &version)?;
+        set_current(tx, &current.id, &version.id)?;
+        current.id.clone()
+    } else {
+        let artifact = Artifact {
+            id: Uuid::new_v4().to_string(),
+            title: finish
+                .title
+                .clone()
+                .unwrap_or_else(|| attempt.title.clone()),
+            summary: record.summary.clone(),
+            artifact_type: attempt.artifact_type,
+            origin,
+            current_version_id: version.id.clone(),
+            alternative_of: start.map(|start| start.artifact_id),
+            tags: Vec::new(),
+            archived: false,
+            favorite: false,
+            unresolved: None,
+            version: version.clone(),
+        };
+        insert_artifact(tx, &artifact)?;
+        insert_version(tx, &artifact.id, &artifact.version)?;
+        artifact.id
+    };
+    Ok((artifact_id, version))
 }
 
 /// Record the version an attempt became and let go of its own list of Files.

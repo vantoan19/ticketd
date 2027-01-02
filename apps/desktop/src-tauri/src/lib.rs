@@ -33,6 +33,12 @@ mod cli_status;
 mod codex_install_commands;
 mod codex_sign_in_commands;
 mod connector_ipc;
+mod design_ahead;
+mod design_commands;
+mod design_draft_pictures;
+mod design_hand_commands;
+mod design_look;
+mod design_pictures;
 #[cfg(test)]
 mod desktop_bindings;
 mod diagnostics_commands;
@@ -853,6 +859,7 @@ pub fn run() -> Result<(), tauri::Error> {
         )
         .manage(browser::BrowserManager::default())
         .manage(html_preview::PreviewHost::default())
+        .manage(design_pictures::Pictures::default())
         .manage::<OpenWorkspace>(Box::new(open_workspace))
         .manage(drive_commands::DrivePickerOperations::default())
         .manage(std::sync::Arc::new(
@@ -1023,6 +1030,10 @@ pub fn run() -> Result<(), tauri::Error> {
                                 chat.chats(),
                             ),
                             advice_commands::part(terminal_registry.open_workspace_fn()),
+                            design_commands::part(
+                                terminal_registry.open_workspace_fn(),
+                                design_look::Looker::new(design_pictures::camera(app.handle())),
+                            ),
                         ],
                     ) {
                         Ok(server) => {
@@ -1058,6 +1069,7 @@ pub fn run() -> Result<(), tauri::Error> {
             publish_source_shutdown_notices(app.handle().clone(), setup_sources.clone());
             start_periodic_refresh(coordinator, setup_sources, startup_gate.clone());
             pull_request_refresh::start(app.handle().clone(), startup_gate.clone());
+            design_ahead::start(app.handle().clone(), startup_gate.clone());
             start_reminder_timer_after(
                 open_workspace,
                 startup_gate.clone(),
@@ -1086,6 +1098,9 @@ pub fn run() -> Result<(), tauri::Error> {
             use tauri::Manager;
 
             browser::on_window_event(window.app_handle(), window.label(), event);
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<design_pictures::Pictures>().close();
+            }
             chat_drop::notify(window, event);
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Focused(false)) {
                 pull_request_refresh::clear_foreground(window.app_handle());

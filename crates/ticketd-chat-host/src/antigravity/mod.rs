@@ -10,6 +10,7 @@ mod usage;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -32,6 +33,9 @@ pub(crate) use steps::{read_patches, read_steps};
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
 pub(super) const DISABLE_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
+/// The oldest version known to take `--add-dir`. An older one may exit on the flag,
+/// and ticketd answers its file requests in the scratchpad itself (ADR 0079).
+const ADD_DIR_MINIMUM_VERSION: (u64, u64, u64) = (1, 6, 4);
 const REQUIREMENT: &str = "Antigravity CLI 1.5.2 or newer";
 /// Antigravity's native question tool. Over ACP, agy writes the question straight into
 /// `agent_message_chunk` instead of requesting an interactive reply, so it has no step row.
@@ -226,6 +230,19 @@ fn opening_permission(request: &OpenRequest) -> String {
         .clone()
         .or(recorded.permission)
         .unwrap_or_else(|| settings::OWN.to_owned())
+}
+
+/// What `agy` of this version is started with.
+fn launch_args(version: &str, permission: &str, scratchpad: Option<&Path>) -> Vec<OsString> {
+    let mut args = vec![OsString::from("acp")];
+    if permission == settings::FULL {
+        args.push("--dangerously-skip-permissions".into());
+    }
+    let adds = parse_version(version).is_some_and(|found| found >= ADD_DIR_MINIMUM_VERSION);
+    if let Some(scratchpad) = scratchpad.filter(|_| adds) {
+        args.extend(["--add-dir".into(), scratchpad.into()]);
+    }
+    args
 }
 
 fn problem(kind: ProblemKind, message: impl Into<String>) -> Problem {
@@ -475,8 +492,11 @@ impl HarnessAdapter for Antigravity {
                 "Antigravity is available only for Chats you drive.",
             ));
         }
-        let executable = match self.inspect_installation().await {
-            Installation::Compatible { executable, .. } => executable,
+        let (executable, version) = match self.inspect_installation().await {
+            Installation::Compatible {
+                executable,
+                version,
+            } => (executable, version),
             Installation::NotInstalled => {
                 return Err(problem(
                     ProblemKind::NotInstalled,
@@ -492,19 +512,17 @@ impl HarnessAdapter for Antigravity {
         };
         let folder = &request.working_directory;
         let permission = opening_permission(&request);
-        let args: &[&str] = if permission == settings::FULL {
-            &["acp", "--dangerously-skip-permissions"]
-        } else {
-            &["acp"]
-        };
+        let args = launch_args(&version, &permission, request.scratchpad.as_deref());
         let io = spawn_configured(
             &executable,
-            args,
+            &[],
             Serving::of(&request),
             self.harness(),
             Some(folder),
             |command| {
+                // For this process only: the person's Antigravity settings are not touched.
                 command
+                    .args(&args)
                     .current_dir(folder)
                     .env(DISABLE_AUTO_UPDATE.0, DISABLE_AUTO_UPDATE.1);
             },
@@ -548,6 +566,28 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
 #[cfg(test)]
 pub(crate) fn adapter_for_conformance() -> Arc<dyn HarnessAdapter> {
     Arc::new(Antigravity::default())
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use std::path::Path;
+
+    use super::{launch_args, settings};
+
+    #[test]
+    fn the_scratchpad_is_added_only_for_a_version_that_takes_the_flag() {
+        let folder = Some(Path::new("/tmp/pad"));
+        assert_eq!(launch_args("agy 1.6.3", settings::OWN, folder), ["acp"]);
+        assert_eq!(
+            launch_args("agy 1.6.4", settings::OWN, folder),
+            ["acp", "--add-dir", "/tmp/pad"]
+        );
+        assert_eq!(
+            launch_args("agy 1.5.2", settings::FULL, folder),
+            ["acp", "--dangerously-skip-permissions"]
+        );
+        assert_eq!(launch_args("agy 2.0.0", settings::OWN, None), ["acp"]);
+    }
 }
 
 #[cfg(test)]

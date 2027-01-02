@@ -217,6 +217,7 @@ impl Fixture {
             message: message.to_owned(),
             attachments: Vec::new(),
             notes: Vec::new(),
+            new_design: false,
             model: None,
             effort: None,
             permission: None,
@@ -10317,6 +10318,7 @@ async fn delayed_open_after_restore_refuses_stale_snapshot_and_leaves_replacemen
             message: "first".to_owned(),
             attachments: Vec::new(),
             notes: Vec::new(),
+            new_design: false,
             model: None,
             effort: None,
             permission: None,
@@ -13183,5 +13185,207 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
             {"kind": "remove", "text": "before"},
             {"kind": "add", "text": "newest"},
         ])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_chat_started_from_a_design_is_named_after_it() {
+    let f = Fixture::new().await;
+    let file = f.dir.path().join("canvas.html");
+    std::fs::write(&file, "<h1>Bag</h1>").unwrap();
+    let artifact = f
+        .core()
+        .save_artifact(
+            "save",
+            ticketd_core::NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ticketd_core::ArtifactType::Design,
+                members: vec![ticketd_core::NewArtifactMember {
+                    name: Some("canvas.html".into()),
+                    role: "page".into(),
+                    source: ticketd_core::ArtifactSource::Path(file),
+                }],
+                primary: Some("canvas.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let send = super::participation::DesignSendInput {
+        request_id: uuid::Uuid::new_v4().to_string(),
+        artifact_id: artifact.id,
+        version_id: artifact.current_version_id,
+        discussion_ids: Vec::new(),
+        chat_id: None,
+        agent_id: None,
+        harness_id: Some("codex".into()),
+        continues: None,
+        words: Some("Make this change to Checkout:".into()),
+        looking: None,
+        answers: None,
+        again: None,
+        attachments: Vec::new(),
+        model: None,
+        effort: None,
+        permission: None,
+    };
+
+    let created = f.chats.send_design_changes(send).await.unwrap();
+
+    let chat = f.core().chat(&created.chat_id).unwrap();
+    assert_eq!(chat.title.as_deref(), Some("Checkout"));
+}
+
+#[tokio::test]
+async fn a_chat_started_for_new_design_keeps_its_first_message_as_the_request() {
+    let f = Fixture::new().await;
+    let created = f
+        .chats
+        .create(NewChatInput {
+            new_design: true,
+            ..f.input("A gift card")
+        })
+        .await
+        .unwrap();
+    settle().await;
+    let found = f.chats.workspace().unwrap().design_new(&created.chat_id);
+    let found = found.unwrap().expect("the Chat started a New Design");
+    assert_eq!(found.attempt_id, None);
+    assert_eq!(found.artifact_id, None);
+}
+
+/// A Design that words can be sent from.
+fn sketched_design(f: &Fixture) -> ticketd_core::Artifact {
+    let page = f.dir.path().join("index.html");
+    std::fs::write(&page, "<p>bag</p>").unwrap();
+    f.core()
+        .save_artifact(
+            &uuid::Uuid::new_v4().to_string(),
+            ticketd_core::NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ticketd_core::ArtifactType::Design,
+                members: vec![ticketd_core::NewArtifactMember {
+                    name: Some("index.html".into()),
+                    role: "page".into(),
+                    source: ticketd_core::ArtifactSource::Path(page),
+                }],
+                primary: Some("index.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap()
+}
+
+/// Words typed on the canvas with a sketch, to `chat_id` or to a new Chat.
+fn with_a_sketch(
+    design: &ticketd_core::Artifact,
+    chat_id: Option<&str>,
+) -> participation::DesignSendInput {
+    serde_json::from_value(json!({
+        "request_id": uuid::Uuid::new_v4().to_string(),
+        "artifact_id": design.id,
+        "version_id": design.version.id,
+        "discussion_ids": [],
+        "chat_id": chat_id,
+        "agent_id": null,
+        "harness_id": "codex",
+        "words": "Make it like this",
+        "attachments": [{ "name": "sketch.txt", "dataUrl": "data:text/plain;base64,bm90ZXM=" }],
+    }))
+    .unwrap()
+}
+
+/// The sketch stands on the Send's message, once.
+fn assert_sketch_went(f: &Fixture, chat_id: &str) {
+    let workspace = f.core();
+    let sent: Vec<_> = messages(&workspace, chat_id)
+        .unwrap()
+        .into_iter()
+        .filter(|message| message.text == "Make it like this")
+        .collect();
+    assert_eq!(sent.len(), 1);
+    let files = workspace
+        .chat_message_attachment_contents(chat_id, &sent[0].id)
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].bytes(), b"notes");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_from_a_design_takes_its_picture_into_the_chat_that_exists() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let input = with_a_sketch(&sketched_design(&f), Some(&chat));
+
+    for _ in 0..2 {
+        f.chats.send_design_changes(input.clone()).await.unwrap();
+        settle().await;
+    }
+
+    assert_sketch_went(&f, &chat);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_from_a_design_takes_its_picture_into_a_new_chat() {
+    let f = Fixture::new().await;
+    let input = with_a_sketch(&sketched_design(&f), None);
+    let artifact_id = input.artifact_id.clone();
+
+    let first = f.chats.send_design_changes(input.clone()).await.unwrap();
+    settle().await;
+    assert_eq!(first.send_error, None);
+    let again = f.chats.send_design_changes(input).await.unwrap();
+    settle().await;
+
+    assert_eq!(again, first);
+    assert_sketch_went(&f, &first.chat_id);
+    // The Design's conversation names what went along.
+    let talk = f
+        .core()
+        .design_conversation(&ticketd_core::DesignTalkQuery {
+            artifact_id,
+            ..Default::default()
+        })
+        .unwrap();
+    let named: Vec<_> = talk
+        .entries
+        .into_iter()
+        .filter_map(|entry| match entry.body {
+            ticketd_core::DesignTalkBody::Message { message } => Some(message.attachments),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, [["sketch.txt"]]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_harness_that_takes_no_pictures_refuses_a_send_from_a_design() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let design = sketched_design(&f);
+    f.fake
+        .set_attachment_refusal(ticketd_chat_host::Refusal::Unsupported);
+
+    for to in [Some(chat.as_str()), None] {
+        let refused = f
+            .chats
+            .send_design_changes(with_a_sketch(&design, to))
+            .await
+            .unwrap_err();
+        assert!(refused.message.contains("attachments"), "{refused:?}");
+    }
+
+    assert_eq!(messages(&f.core(), &chat).unwrap().len(), 1);
+    assert!(
+        f.core()
+            .design_requests(&design.id)
+            .unwrap()
+            .requests
+            .is_empty()
     );
 }

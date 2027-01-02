@@ -257,7 +257,9 @@ function CurrentDay(
     <TodayListContent
       {...props}
       needsCount={
-        attention.rows.length + Number(attention.conflicts.length > 0)
+        attention.rows.length +
+        attention.questions.length +
+        Number(attention.conflicts.length > 0)
       }
       occupied={attention.occupied}
       occupiedTodos={attention.occupiedTodos}

@@ -1,21 +1,23 @@
 //! Commands for inviting a saved Agent from a discussion. Only `agent_request_send`
 //! starts work; reading, previewing and opening never do.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Emitter as _, State};
 use ticketd_core::{
     AgentRequest, AgentWork, ChangeRequest, ChangeTarget, ChatAgents, ChatLink, ContextSection,
-    DiscussionHistory, DiscussionOutcome, DiscussionSource, MessageReferences, NewSelection,
-    Ticket,
+    DesignDraft, DesignNew, DesignQuestion, DesignRequests, DesignSentLine, DesignTalkPage,
+    DesignTalkQuery, DesignWaiting, DesignWork, Discussion, DiscussionHistory, DiscussionOutcome,
+    DiscussionSource, MessageReferences, NewSelection, Ticket,
 };
 
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, FileAsk, LinkRef,
-    StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignAnswerersView,
+    DesignSendInput, FileAsk, LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -205,6 +207,156 @@ async fn agent_request_send(
     bridge.chats().request_agent(send).await
 }
 
+/// Sends the chosen comments of a Design as one Chat message.
+#[tauri::command]
+async fn design_send(
+    bridge: State<'_, ChatBridge>,
+    send: DesignSendInput,
+) -> Result<Created, ChatFailure> {
+    bridge.chats().send_design_changes(send).await
+}
+
+/// Who can answer a request from a Design.
+#[tauri::command]
+async fn design_answerers(
+    bridge: State<'_, ChatBridge>,
+    artifact_id: String,
+) -> Result<DesignAnswerersView, ChatFailure> {
+    bridge.chats().design_answerers(artifact_id).await
+}
+
+/// The context lines of a Chat's messages that were sent from a Design.
+#[tauri::command]
+fn design_sent_lines(chat_id: String) -> Result<Vec<DesignSentLine>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_sent_lines(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The questions Agents asked about a Design.
+#[tauri::command]
+fn design_questions(artifact_id: String) -> Result<Vec<DesignQuestion>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_questions(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The design questions that wait for the person, for Today.
+#[tauri::command]
+fn design_questions_open() -> Result<Vec<DesignQuestion>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.open_design_questions())
+        .map_err(BridgeFailure::from)
+}
+
+/// The Sends of a Design and where each stands.
+#[tauri::command]
+fn design_requests(artifact_id: String) -> Result<DesignRequests, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_requests(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// One page of the conversation about a Design.
+#[tauri::command]
+fn design_conversation(query: DesignTalkQuery) -> Result<DesignTalkPage, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_conversation(&query))
+        .map_err(BridgeFailure::from)
+}
+
+/// Who works on a Design, what waits after that and how the last request ended.
+#[tauri::command]
+fn design_work(artifact_id: String) -> Result<DesignWork, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_work(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// Told to every window when what waits on a Design changed.
+const WAITING_CHANGED: &str = "design-waiting-changed";
+
+fn waiting_changed(app: &AppHandle, artifact_id: &str) {
+    if app.emit(WAITING_CHANGED, artifact_id).is_err() {
+        tracing::warn!("could not tell the windows that a waiting comment changed");
+    }
+}
+
+/// The comments that wait on a Design.
+#[tauri::command]
+fn design_waiting(artifact_id: String) -> Result<Vec<DesignWaiting>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_waiting(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The number of each comment on a Design.
+#[tauri::command]
+fn design_comment_numbers(artifact_id: String) -> Result<HashMap<String, u32>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_comment_numbers(&artifact_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// Keeps what is typed beside a part, so that it waits.
+#[tauri::command]
+fn design_waiting_keep(app: AppHandle, draft: DesignDraft) -> Result<DesignWaiting, BridgeFailure> {
+    let kept = open_workspace()
+        .and_then(|mut workspace| workspace.keep_design_comment(&draft))
+        .map_err(BridgeFailure::from)?;
+    waiting_changed(&app, &kept.artifact_id);
+    Ok(kept)
+}
+
+/// The bin of a comment that waits. Answers with what was there, for Undo.
+#[tauri::command]
+fn design_waiting_delete(
+    app: AppHandle,
+    discussion_id: String,
+) -> Result<Option<DesignWaiting>, BridgeFailure> {
+    let removed = open_workspace()
+        .and_then(|mut workspace| workspace.delete_design_comment(&discussion_id))
+        .map_err(BridgeFailure::from)?;
+    if let Some(removed) = &removed {
+        waiting_changed(&app, &removed.artifact_id);
+    }
+    Ok(removed)
+}
+
+/// "Only a note": shares a waiting comment without asking anyone.
+#[tauri::command]
+fn design_note_keep(app: AppHandle, discussion_id: String) -> Result<Discussion, BridgeFailure> {
+    let note = open_workspace()
+        .and_then(|mut workspace| workspace.keep_design_note(&discussion_id))
+        .map_err(BridgeFailure::from)?;
+    waiting_changed(&app, &note.source.id);
+    Ok(note)
+}
+
+/// Where the New Design of a Chat stands.
+#[tauri::command]
+fn design_new(chat_id: String) -> Result<Option<DesignNew>, BridgeFailure> {
+    open_workspace()
+        .and_then(|workspace| workspace.design_new(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// New Design in a Chat that exists: the next message is its request.
+#[tauri::command]
+fn design_new_start(chat_id: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.start_new_design(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
+/// The tab of a New Design was closed. True when nothing had been made of it.
+#[tauri::command]
+fn design_new_close(chat_id: String) -> Result<bool, BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.close_new_design(&chat_id))
+        .map_err(BridgeFailure::from)
+}
+
 /// Starts the Agent assigned to a ticket in a Chat of its own.
 #[tauri::command]
 async fn chat_start_on_ticket(
@@ -281,6 +433,22 @@ command_family![
     chat_message_references: blocking,
     chat_assign_to_start: blocking,
     discussion_change_requests: blocking,
+    design_conversation: blocking,
+    design_questions: blocking,
+    design_questions_open: blocking,
+    design_requests: blocking,
+    design_send,
+    design_answerers,
+    design_sent_lines: blocking,
+    design_waiting: blocking,
+    design_comment_numbers: blocking,
+    design_waiting_keep: blocking,
+    design_work: blocking,
+    design_waiting_delete: blocking,
+    design_note_keep: blocking,
+    design_new: blocking,
+    design_new_start: blocking,
+    design_new_close: blocking,
     discussion_record_change: blocking,
     chat_agents: blocking,
     chat_context_preview: blocking,

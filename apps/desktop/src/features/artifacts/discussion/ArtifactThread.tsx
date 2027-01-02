@@ -59,7 +59,6 @@ export function ArtifactThread({
 
   const made = discussion.outcomes.filter((each) => each.kind === "artifact");
   const canAsk = !thread.readOnly && discussion.resolved_at === null;
-
   const version = (outcome: (typeof made)[number]) =>
     outcome.revision ? (
       <button
@@ -97,6 +96,13 @@ export function ArtifactThread({
             Review draft
           </Button>
         </div>
+      );
+    if (check.state === "artifact_waiting")
+      return (
+        <p key={request.id} className="artifact-result-note">
+          A newer version came first. v{check.number} is kept as unfinished
+          work: choose Save again on it.
+        </p>
       );
     if (check.state === "unchanged" && !running(request.state))
       return (

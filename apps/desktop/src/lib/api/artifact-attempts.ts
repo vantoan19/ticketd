@@ -14,10 +14,16 @@ import type { ArtifactAttempt as WireAttempt } from "./bindings/ArtifactAttempt"
 import type { ArtifactAttemptChoice } from "./bindings/ArtifactAttemptChoice";
 import type { ArtifactAttemptDetail as WireDetail } from "./bindings/ArtifactAttemptDetail";
 import type { ArtifactAttemptSaved as WireSaved } from "./bindings/ArtifactAttemptSaved";
+import type { ArtifactCombined as WireCombined } from "./bindings/ArtifactCombined";
+import type { CombineChoice } from "./bindings/CombineChoice";
+import type { CombineSide } from "./bindings/CombineSide";
 import type { ArtifactLibraryAttempt as WireLibraryAttempt } from "./bindings/ArtifactLibraryAttempt";
 import type { ValidatedWire } from "./validated-wire";
 
-export type { ArtifactAttemptChoice };
+export type { ArtifactAttemptChoice, CombineChoice, CombineSide };
+
+/** The side a person chose for each overlap, by its ID. */
+export type CombineDecisions = Record<string, CombineSide>;
 
 const attemptShape = {
   id: z.string(),
@@ -85,6 +91,37 @@ const savedSchema = lazySchema(() =>
 );
 export type ArtifactAttemptSaved = ValidatedWire<typeof savedSchema, WireSaved>;
 
+const sideSchema = lazySchema(() => z.enum(["yours", "theirs"]));
+const combinedSchema = lazySchema(() =>
+  z.object({
+    current_version_id: z.string(),
+    current_number: z.number().int(),
+    current_agent: z.string().nullable(),
+    starting_number: z.number().int(),
+    candidate: z.string(),
+    choices: z.array(
+      z.object({
+        id: z.string(),
+        screens: z.array(z.string()),
+        title: z.string(),
+        subject: z.string(),
+        yours: z.string(),
+        theirs: z.string(),
+        can_yours: z.boolean(),
+        can_theirs: z.boolean(),
+        chosen: sideSchema.nullable(),
+      }),
+    ),
+    removed: z.array(z.string()),
+    design: designSchema,
+    whole: z.record(z.string(), sideSchema),
+  }),
+);
+export type ArtifactCombined = ValidatedWire<
+  typeof combinedSchema,
+  WireCombined
+>;
+
 const retriedSchema = lazySchema(() =>
   z.object({ status: z.enum(["saved", "unchanged", "conflict"]) }),
 );
@@ -129,6 +166,28 @@ export const artifactAttempts = {
   async openPreview(attemptId: string) {
     return htmlPreviewSessionSchema.parse(
       await invoke("open_artifact_attempt_preview", { attemptId }),
+    );
+  },
+  async openPlayPreview(attemptId: string) {
+    return htmlPreviewSessionSchema.parse(
+      await invoke("open_artifact_attempt_preview", {
+        attemptId,
+        forPlay: true,
+      }),
+    );
+  },
+  /** Write what the work and current make together, and say what is left to choose. */
+  async combine(
+    id: string,
+    decisions: CombineDecisions,
+  ): Promise<ArtifactCombined> {
+    return combinedSchema.parse(
+      await invoke("combine_artifact_attempt", { id, decisions }),
+    );
+  },
+  async openCombinedPreview(attemptId: string, candidate: string) {
+    return htmlPreviewSessionSchema.parse(
+      await invoke("open_artifact_combined_preview", { attemptId, candidate }),
     );
   },
   closePreview(token: string) {

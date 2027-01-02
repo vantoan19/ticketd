@@ -22,10 +22,13 @@ function ReportMenu({
   align,
   locked,
   showOptions,
+  segmentCorners,
 }: {
   align: "start" | "center" | "end";
   locked: boolean;
   showOptions: boolean;
+  /** Use the tighter row corners of compact Design menus. */
+  segmentCorners: boolean;
 }) {
   const [totals, setTotals] = useState(false);
   const [sort, setSort] = useState("Most recent");
@@ -38,7 +41,11 @@ function ReportMenu({
             Report actions
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} indicators={showOptions}>
+        <DropdownMenuContent
+          align={align}
+          indicators={showOptions}
+          {...(segmentCorners && { rowRadius: "segment" })}
+        >
           <DropdownMenuItem onSelect={() => setOutcome("Report pinned")}>
             <DesktopIcon name="Pin" size={14} />
             Pin report
@@ -112,7 +119,12 @@ const meta = {
       },
     },
   },
-  args: { align: "end", locked: true, showOptions: true },
+  args: {
+    align: "end",
+    locked: true,
+    showOptions: true,
+    segmentCorners: false,
+  },
   argTypes: {
     align: { control: "inline-radio", options: ["start", "center", "end"] },
   },

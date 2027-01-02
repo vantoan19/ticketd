@@ -12,6 +12,8 @@ use zip::{
     unstable::read::ZipIterable,
 };
 
+use crate::artifacts::design::claude::{self, Canvas};
+
 use super::{
     AttachmentHtmlBundle, AttachmentHtmlEntry, HTML_MEDIA_TYPE, PreviewStatus, SnapshotFailure,
     is_html_name, snapshot_stamp::SnapshotStamp,
@@ -30,6 +32,9 @@ const UNSAFE_ZIP: &str = "This ZIP archive contains an unsafe or ambiguous path.
 
 pub(crate) struct ZipBundle {
     files: BTreeMap<String, OwnedZipFileEntry>,
+    /// Set when the entries are a Claude Design canvas: its screens are pages, and
+    /// ticketd answers for their script and for a screen that is not there.
+    canvas: Option<Box<Canvas>>,
 }
 
 pub(super) struct LiveZipBundle {
@@ -120,7 +125,12 @@ impl ZipBundle {
         #[cfg(test)]
         INSPECTIONS.with(|count| count.set(count.get() + 1));
         let size = checked_archive_size(file)?;
-        Self::inspect_reader(BufReader::new(file), size, true)
+        let mut bundle = Self::inspect_reader(BufReader::new(file), size, true)?;
+        let canvas = Canvas::find(bundle.names(), &mut |path| {
+            bundle.bytes(path, BufReader::new(file), claude::CANVAS_BYTES as u64)
+        });
+        bundle.canvas = canvas.map(Box::new);
+        Ok(bundle)
     }
 
     pub(crate) fn inspect_working(
@@ -223,23 +233,58 @@ impl ZipBundle {
                 "This ZIP archive contains a file whose path is too long to preview.",
             ));
         }
-        Ok(Self { files: entries })
+        Ok(Self {
+            files: entries,
+            canvas: None,
+        })
+    }
+
+    pub(super) fn canvas(&self) -> Option<&Canvas> {
+        self.canvas.as_deref()
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.files.contains_key(path)
+    }
+
+    /// An entry's bytes as they are, unless it is larger than `limit`.
+    pub(super) fn bytes(
+        &self,
+        path: &str,
+        reader: impl Read + Seek,
+        limit: u64,
+    ) -> Option<Vec<u8>> {
+        self.read_entry(path, reader, limit).ok()
+    }
+
+    fn page(&self, path: &str) -> bool {
+        is_page(path)
+            || (claude::is_screen_file(path)
+                && self.canvas().is_some_and(|canvas| canvas.is_board(path)))
     }
 
     pub(super) fn has_pages(&self) -> bool {
-        self.files.keys().any(|path| is_page(path))
+        self.canvas.is_some() || self.files.keys().any(|path| is_page(path))
     }
 
     pub(super) fn preview(&self) -> Option<AttachmentHtmlBundle> {
-        let pages: Vec<_> = self
+        let mut pages: Vec<_> = self
             .files
             .keys()
-            .filter(|path| is_page(path))
+            .filter(|path| self.page(path))
             .cloned()
             .collect();
+        // A screen whose file is not there still opens, to say so.
+        let boards = self.canvas().map_or(&[][..], Canvas::boards);
+        pages.extend(boards.iter().filter(|board| !self.has(board)).cloned());
         let default_entry = ["index.html", "index.htm"]
             .iter()
             .find_map(|name| pages.iter().find(|page| page.eq_ignore_ascii_case(name)))
+            .or_else(|| boards.first())
             .or_else(|| pages.first())?
             .clone();
         Some(AttachmentHtmlBundle {
@@ -253,10 +298,36 @@ impl ZipBundle {
         path: &str,
         reader: impl Read + Seek,
     ) -> Result<AttachmentHtmlEntry, Error> {
-        let bytes = self.read_entry(path, reader, ZIP_UNCOMPRESSED_BYTES)?;
-        let media_type = media_type(path);
+        if let Some(canvas) = self.canvas() {
+            // Claude Design's own script is never served, even from a ZIP that has it.
+            if canvas.serves_runtime(path) {
+                return Ok(AttachmentHtmlEntry {
+                    bytes: claude::RUNTIME.as_bytes().to_vec(),
+                    media_type: media_type(path),
+                });
+            }
+            if canvas.is_board(path) && !self.has(path) {
+                return Ok(AttachmentHtmlEntry {
+                    bytes: canvas.placeholder(path),
+                    media_type: HTML_MEDIA_TYPE,
+                });
+            }
+        }
+        let mut bytes = self.read_entry(path, reader, ZIP_UNCOMPRESSED_BYTES)?;
+        let media_type = if self.page(path) {
+            HTML_MEDIA_TYPE
+        } else {
+            media_type(path)
+        };
         if media_type == HTML_MEDIA_TYPE && std::str::from_utf8(&bytes).is_err() {
             return Err(Error::Attachment(super::HTML_UTF8_MESSAGE.into()));
+        }
+        // `/_blob/<id>` names a file of the ZIP, which a page can only ask for by path.
+        if let Some(canvas) = self.canvas()
+            && (media_type == HTML_MEDIA_TYPE || media_type.starts_with("text/css"))
+            && let Ok(text) = std::str::from_utf8(&bytes)
+        {
+            bytes = canvas.point_blobs(path, text).into_bytes();
         }
         Ok(AttachmentHtmlEntry { bytes, media_type })
     }

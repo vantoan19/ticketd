@@ -1,4 +1,5 @@
 import { projectStatusRefZodSchema as projectStatusRefSchema } from "@/lib/api/zod-shared";
+import { designRequests } from "@/lib/api/design-requests";
 import { z } from "zod";
 import { rawBytes } from "@/lib/api/attachments-schemas";
 import { chatFailureCodes } from "@/lib/api/bridge-failure";
@@ -196,10 +197,8 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
     });
     return () => {
       stopped = true;
-      void stop.then(
-        (unlisten) => unlisten(),
-        () => {},
-      );
+      // Stopping can fail as the window goes, and then nothing is left to hear.
+      void stop.then((unlisten) => unlisten()).catch(() => {});
     };
   }
 
@@ -580,6 +579,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       z
         .array(sharedNotesSchema)
         .parse(await call("chat_shared_notes", { chatId })),
+    sentDesigns: (chatId) => designRequests.sentLines(chatId),
     linkedTo: async (link) =>
       z.array(chatSummarySchema).parse(await call("chat_linked_to", { link })),
     ticketAgents: async (ticketId) =>

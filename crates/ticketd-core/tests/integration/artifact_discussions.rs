@@ -287,6 +287,7 @@ fn pay() -> FileLocator {
         y: 9200,
         width: 0,
         height: 0,
+        wish: None,
     }
 }
 

@@ -72,6 +72,8 @@ export type TabTarget = { title: string } & (
   | { kind: "document"; id: string }
   /** A Chat beside a board; `chatId` starts with `new:` until the first message makes the Chat. */
   | { kind: "chat"; chatId: string }
+  /** A Design this Chat was asked for and has not saved yet. */
+  | { kind: "new-design"; chatId: string }
   | {
       kind: "file";
       [releaseFileTab]?: () => void;
@@ -162,6 +164,7 @@ function targetIdentity(target: TabTarget): string {
     case "document":
       return JSON.stringify([target.kind, target.id]);
     case "chat":
+    case "new-design":
       return JSON.stringify([target.kind, target.chatId]);
     case "background-task":
       return JSON.stringify([target.kind, target.taskId]);
@@ -243,6 +246,12 @@ const chatTabSchema = g.object({
   chatId: g.string().min(1),
 });
 
+const newDesignTabSchema = g.object({
+  kind: g.literal("new-design"),
+  title: g.string(),
+  chatId: g.string().min(1),
+});
+
 const fileTabSchema = g.object({
   kind: g.literal("file"),
   title: g.string(),
@@ -261,6 +270,7 @@ const tabTargetSchema = g.discriminatedUnion("kind", [
   backgroundTaskTabSchema,
   documentTabSchema,
   chatTabSchema,
+  newDesignTabSchema,
   fileTabSchema,
   recordTabSchema,
   terminalTabSchema,

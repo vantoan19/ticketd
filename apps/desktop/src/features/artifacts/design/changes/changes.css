@@ -1,0 +1,146 @@
+/* What a new version changed: the version before, and outlines on what is new. */
+.design-change-page {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  border: 0;
+  border-radius: inherit;
+  background: var(--card);
+  visibility: hidden;
+  pointer-events: none;
+}
+.design-change-page[data-shown] {
+  visibility: visible;
+}
+.design-change-picture,
+.design-change-blank {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--card);
+  pointer-events: none;
+}
+.design-change-blank {
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.design-change-blank > span {
+  scale: var(--k);
+}
+/* Beside the name, while the screen shows that version. */
+.design-change-was {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-segment);
+  background: var(--foreground);
+  color: var(--background);
+}
+/* Blue is what you have not seen yet. */
+.design-change-new {
+  position: absolute;
+  z-index: 1;
+  border: calc(1px * var(--k)) solid var(--status-unread);
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--status-unread) 8%, transparent);
+  pointer-events: none;
+  animation: design-change-in var(--dur-4) var(--ease-out);
+}
+@keyframes design-change-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-change-new {
+    animation: none;
+  }
+}
+/*
+ * The line says what it brought in one row: the words give way first, and where
+ * that is not enough, the way to the screens.
+ */
+.design-line {
+  container: design-line / inline-size;
+}
+.design-line > p:has(> .design-brought-words) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.design-brought-words {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.design-brought-words ~ * {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+.design-brought-words:empty {
+  display: none;
+}
+.design-brought-quiet {
+  color: var(--muted-foreground);
+}
+@container design-line (width < 400px) {
+  .design-brought-words ~ * {
+    display: none;
+  }
+}
+/* The result stands alone beside Chat, level with the zoom control. */
+.artifact-tab .design-line[data-short] {
+  min-height: 44px;
+  padding-right: 8px;
+}
+.design-line > p + span:has(> [data-compare]) {
+  gap: 2px;
+}
+.design-line [data-compare] {
+  margin-inline-end: 4px;
+}
+.design-line .ui-button[data-size="compact"] {
+  padding-inline: 8px;
+}
+.design-line[data-short] .design-brought-words {
+  max-width: 220px;
+}
+/* Alone on the canvas the controls are as wide as they are, in its middle. */
+.design-field:has(> .design-line[data-bare]) {
+  grid-column: 2;
+  justify-self: center;
+}
+.design-line[data-bare] {
+  /* A line measured for its container has no width of its own. */
+  container-type: normal;
+  min-height: 44px;
+  padding: 4px 8px 4px 14px;
+  gap: 2px;
+}
+/* In a narrow review, the bulk action gives way to Before and Now.
+ * Comments can still be resolved at their pins or in Discussion. */
+@container design-line (width <= 460px) {
+  .design-line:has([data-compare]) [data-resolve-all] {
+    display: none;
+  }
+}
+@container artifact-main (width <= 480px) {
+  .design-line[data-bare]:has([data-compare]) [data-resolve-all] {
+    display: none;
+  }
+}
+/* A page read for its parts only. */
+.design-probe {
+  position: fixed;
+  top: 0;
+  left: -100000px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}

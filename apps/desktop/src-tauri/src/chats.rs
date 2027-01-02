@@ -44,6 +44,8 @@ mod advice;
 pub(crate) use advice::tend_advice;
 mod file_previews;
 pub(crate) use file_previews::{ChatFilePreview, PickedFilePreview};
+mod design_answerers;
+pub use design_answerers::DesignAnswerersView;
 mod participation;
 mod planning;
 mod today;
@@ -52,7 +54,7 @@ pub(crate) use today::{TodayGiveInput, TodayGiven, TodayStartStatus};
 mod readiness;
 use crate::ticket_agents::{self, TicketAgentView};
 pub use participation::{
-    AgentSend, ArtifactAsk, ContinueChatInput, FileAsk, StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ContinueChatInput, DesignSendInput, FileAsk, StartTicketInput, asked_on,
 };
 pub(crate) use readiness::{HarnessReadiness, HarnessSnapshotView, LiveProfiles};
 #[cfg(test)]
@@ -366,6 +368,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
     pub notes: Vec<String>,
+    /// New Design: the first message is its request.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional, as = "Option<_>"))]
+    pub new_design: bool,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -1387,7 +1393,11 @@ fn list_surroundings(
     )?;
     let links = ticket_links(workspace, &chat.id, inputs.tickets)?;
     let queue = if matches!(live.problem, Some(ChatProblem::DispatchRefused { .. })) {
-        visible_queue(workspace.chat_queue(&chat.id)?, live)
+        visible_queue(
+            workspace.chat_queue(&chat.id)?,
+            live,
+            &workspace.design_sent_messages(&chat.id)?,
+        )
     } else {
         Vec::new()
     };
@@ -1484,6 +1494,7 @@ struct PostCreateBindings<'a> {
     board: Option<&'a str>,
     follows: Option<participation::Follows>,
     today: Option<&'a today::TodayDispatch>,
+    new_design: bool,
 }
 
 impl PostCreateBindings<'_> {
@@ -1493,6 +1504,7 @@ impl PostCreateBindings<'_> {
             && self.board.is_none()
             && self.follows.is_none()
             && self.today.is_none()
+            && !self.new_design
     }
 }
 
@@ -1621,7 +1633,11 @@ impl Chats {
                     .collect();
                 editable_message_ids.sort();
                 let frozen_workflow_guide = workspace.chat_workflow_guide_view(&chat.id)?;
-                let queue = visible_queue(workspace.chat_queue(&chat.id)?, live);
+                let queue = visible_queue(
+                    workspace.chat_queue(&chat.id)?,
+                    live,
+                    &workspace.design_sent_messages(&chat.id)?,
+                );
                 (
                     first_line,
                     background_restart_notice,
@@ -1700,6 +1716,7 @@ fn recorded_start_settings(recorded: Option<&str>) -> StartSettings {
 fn visible_queue(
     messages: impl IntoIterator<Item = ticketd_core::ChatMessage>,
     live: &ChatLive,
+    from_design: &HashSet<String>,
 ) -> Vec<Queued> {
     messages
         .into_iter()
@@ -1726,6 +1743,7 @@ fn visible_queue(
                         .clone()
                         .unwrap_or("the harness did not take it".to_owned())
                 }),
+            from_design: from_design.contains(&message.id),
             id: message.id,
             text: message.text,
             editing: message.editing,
@@ -4426,6 +4444,7 @@ impl Chats {
             board,
             follows,
             today,
+            new_design,
         } = bindings;
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
@@ -4433,6 +4452,10 @@ impl Chats {
             if !home.excluded.is_empty() {
                 workspace.prepare_chat_input(first, chat_id, None, &home.excluded)?;
             }
+        }
+        // Recorded before the first send, which it makes the request of the Design.
+        if new_design {
+            workspace.start_new_design(chat_id)?;
         }
         if !notes.is_empty() {
             workspace.prepare_chat_input_notes(first, chat_id, notes)?;
@@ -4458,7 +4481,7 @@ impl Chats {
                 first,
                 chat_id,
                 &earlier_chat_id,
-                &agent_id,
+                Some(&agent_id),
                 &excluded,
             )?,
             Some(participation::Follows::Ticket {
@@ -4466,6 +4489,18 @@ impl Chats {
                 agent_id,
                 ..
             }) => workspace.begin_ticket_start(first, chat_id, &ticket_id, &agent_id)?,
+            Some(participation::Follows::Design {
+                changes, continues, ..
+            }) => {
+                let agent_id = changes.agent_id.as_deref();
+                match continues {
+                    Some(earlier) => {
+                        workspace.begin_chat_follow_up(first, chat_id, &earlier, agent_id, &[])?;
+                    }
+                    None => workspace.prepare_chat_input(first, chat_id, agent_id, &[])?,
+                }
+                workspace.prepare_design_changes(first, chat_id, &changes)?;
+            }
             None => {}
         }
         Ok(())
@@ -4497,12 +4532,22 @@ impl Chats {
             home: Option<AgentHomeStart>,
             notes: Vec<String>,
             board: Option<String>,
+            new_design: bool,
         }
         enum CreatePrecheck {
             Done(Created),
             Ready(Box<CreatePrepared>),
         }
 
+        // Nobody named this Chat, and a Design's request is a poor name for it.
+        let named_after = match &follows {
+            Some(participation::Follows::Design {
+                continues: None,
+                title,
+                ..
+            }) => Some(title.clone()),
+            _ => None,
+        };
         let generation = lock(&self.restore_state).generation;
         let chats = Arc::clone(self);
         let prechecked = blocking(move || -> Outcome<CreatePrecheck> {
@@ -4603,7 +4648,9 @@ impl Chats {
                 input.attachments,
                 new_limit.unwrap_or(MAX_BACKUP_FILE_BYTES),
             )?;
-            let first_line = chat_view::first_line_of(&input.message).or(attachment_title);
+            let first_line = named_after
+                .or_else(|| chat_view::first_line_of(&input.message))
+                .or(attachment_title);
             let previous_title = first_line
                 .as_ref()
                 .map(|line| line.chars().take(80).collect());
@@ -4718,6 +4765,7 @@ impl Chats {
                 home: input.home,
                 notes: input.notes,
                 board: input.board,
+                new_design: input.new_design,
             })))
         })
         .await
@@ -4742,6 +4790,7 @@ impl Chats {
             home,
             notes,
             board,
+            new_design,
         } = match prechecked {
             CreatePrecheck::Done(created) => return Ok(created),
             CreatePrecheck::Ready(prepared) => *prepared,
@@ -4789,6 +4838,7 @@ impl Chats {
                 board: board.as_deref(),
                 follows,
                 today: today_for_create.as_ref(),
+                new_design,
             };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input
@@ -5254,7 +5304,9 @@ impl Chats {
                 });
                 (
                     Surroundings {
-                        queue: visible_queue(messages, &attached.live),
+                        // The Workspace is locked, so nothing says which came from a
+                        // Design; an edit of one is refused anyway.
+                        queue: visible_queue(messages, &attached.live, &HashSet::new()),
                         ..chats.live_surroundings(&chat)
                     },
                     None,
