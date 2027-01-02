@@ -59,6 +59,7 @@ pub(crate) enum TemplateOf {
     Everything,
     Type { name: String },
     Project { id: String },
+    Draft { id: String },
 }
 
 impl From<TemplateOf> for TemplateSource {
@@ -67,6 +68,7 @@ impl From<TemplateOf> for TemplateSource {
             TemplateOf::Everything => Self::Everything,
             TemplateOf::Type { name } => Self::Type(name),
             TemplateOf::Project { id } => Self::Project(id),
+            TemplateOf::Draft { id } => Self::Draft(id),
         }
     }
 }

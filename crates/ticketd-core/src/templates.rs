@@ -2,6 +2,7 @@
 mod agents;
 mod allow;
 mod apply;
+mod draft;
 mod file;
 mod library;
 mod plan;
@@ -16,6 +17,7 @@ use crate::{Error, SetupPreview, Workspace, workflows::outcomes};
 
 pub use agents::{TemplateNeed, TemplateNeedKind};
 pub use allow::{AgentMayDo, AgentsAllowed, AgentsQuestion};
+pub use draft::TemplateMissing;
 pub use file::{MAX_TEMPLATE_BYTES, Template, TemplateError};
 pub(crate) use library::STORAGE;
 pub use library::SavedTemplate;

@@ -380,37 +380,44 @@ fn unique<'a>(path: &str, names: impl IntoIterator<Item = &'a str>) -> Result<()
     Ok(())
 }
 
+fn note(found: &mut Vec<TemplateError>, result: Result<(), TemplateError>) {
+    found.extend(result.err());
+}
+
 impl TemplateWorkflow {
-    fn validate(&self, path: &str) -> Result<(), TemplateError> {
+    fn check(&self, path: &str, found: &mut Vec<TemplateError>) {
         if self.steps.len() > 50 {
-            return Err(invalid(path, "a Workflow can have at most 50 steps"));
+            found.push(invalid(path, "a Workflow can have at most 50 steps"));
         }
-        unique(
-            &format!("{path}.steps"),
-            self.steps.iter().map(|step| step.name.as_str()),
-        )?;
+        note(
+            found,
+            unique(
+                &format!("{path}.steps"),
+                self.steps.iter().map(|step| step.name.as_str()),
+            ),
+        );
         if !self.steps.iter().any(|step| step.kind == Status::Done) {
-            return Err(invalid(path, "a Workflow needs a Done step"));
+            found.push(invalid(path, "a Workflow needs a Done step"));
         }
         if self.steps.iter().filter(|step| step.start).count() != 1 {
-            return Err(invalid(path, "choose one start step"));
+            found.push(invalid(path, "choose one start step"));
         }
         let names: HashSet<_> = self.steps.iter().map(|step| name_key(&step.name)).collect();
         let mut defaults = Vec::new();
         for (index, step) in self.steps.iter().enumerate() {
             let path = format!("{path}.steps[{index}]");
             if (step.start && !step.kind.is_local_progress()) || step.kind == Status::Duplicate {
-                return Err(invalid(path, "choose a valid kind for this step"));
+                found.push(invalid(&path, "choose a valid kind for this step"));
             }
             if matches!(name_key(&step.name).as_str(), "needs info" | "duplicate") {
-                return Err(invalid(
-                    path,
+                found.push(invalid(
+                    &path,
                     "that name is reserved for a shared destination",
                 ));
             }
             if step.default {
                 if defaults.contains(&step.kind) {
-                    return Err(invalid(path, "choose one default for this kind"));
+                    found.push(invalid(&path, "choose one default for this kind"));
                 }
                 defaults.push(step.kind);
             }
@@ -418,9 +425,9 @@ impl TemplateWorkflow {
             for (group, entries) in step.outcome_groups() {
                 let group_path = format!("{path}.{group}");
                 for (name, target) in entries {
-                    require_name(&group_path, name)?;
+                    note(found, require_name(&group_path, name));
                     if !outcomes.insert(name_key(name)) {
-                        return Err(invalid(
+                        found.push(invalid(
                             &group_path,
                             format!("the outcome {name:?} appears twice"),
                         ));
@@ -430,7 +437,7 @@ impl TemplateWorkflow {
                         || (!names.contains(&target_key)
                             && !matches!(target_key.as_str(), "needs info" | "duplicate"))
                     {
-                        return Err(invalid(
+                        found.push(invalid(
                             &group_path,
                             format!(
                                 "where {name:?} leads, {target:?}, is not another step in this Workflow"
@@ -440,10 +447,9 @@ impl TemplateWorkflow {
                 }
             }
             if outcomes.len() > 20 {
-                return Err(invalid(path, "a step can have at most 20 outcomes"));
+                found.push(invalid(path, "a step can have at most 20 outcomes"));
             }
         }
-        Ok(())
     }
 }
 
@@ -529,6 +535,18 @@ impl Template {
     }
 
     pub fn read(bytes: &[u8]) -> Result<Self, TemplateError> {
+        let template = Self::parse(bytes)?;
+        template.validate()?;
+        Ok(template)
+    }
+
+    /// Reads a file that may still be unfinished: see [`Template::missing`]. What is
+    /// damaged, too large, newer or unknown is refused as in a finished one.
+    pub fn read_draft(bytes: &[u8]) -> Result<Self, TemplateError> {
+        Self::parse(bytes)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, TemplateError> {
         if bytes.len() as u64 > MAX_TEMPLATE_BYTES {
             return Err(TemplateError::TooLarge);
         }
@@ -565,7 +583,6 @@ impl Template {
             }
             invalid(path, message)
         })?;
-        template.validate()?;
         Ok(template)
     }
 
@@ -587,37 +604,66 @@ impl Template {
         if self.format != 1 {
             return Err(TemplateError::Format(self.format));
         }
-        require_name("name", &self.name)?;
-        require_name("author", &self.author)?;
-        unique("types", self.types.iter().map(|entry| entry.name.as_str()))?;
-        unique(
-            "workflows",
-            self.workflows.iter().map(|entry| entry.name.as_str()),
-        )?;
-        unique(
-            "fields",
-            self.fields.iter().map(|entry| entry.name.as_str()),
-        )?;
-        unique("tags", self.tags.iter().map(|entry| entry.name.as_str()))?;
-        unique(
-            "instructions",
-            self.instructions.iter().map(|entry| entry.name.as_str()),
-        )?;
-        unique(
-            "agents",
-            self.agents.iter().map(|entry| entry.name.as_str()),
-        )?;
+        match self.problems().into_iter().next() {
+            Some(problem) => Err(problem),
+            None => Ok(()),
+        }
+    }
+
+    /// Everything that keeps this from being a finished template, in the order of the file.
+    pub(super) fn problems(&self) -> Vec<TemplateError> {
+        let mut found = Vec::new();
+        note(&mut found, require_name("name", &self.name));
+        note(&mut found, require_name("author", &self.author));
+        note(
+            &mut found,
+            unique("types", self.types.iter().map(|entry| entry.name.as_str())),
+        );
+        note(
+            &mut found,
+            unique(
+                "workflows",
+                self.workflows.iter().map(|entry| entry.name.as_str()),
+            ),
+        );
+        note(
+            &mut found,
+            unique(
+                "fields",
+                self.fields.iter().map(|entry| entry.name.as_str()),
+            ),
+        );
+        note(
+            &mut found,
+            unique("tags", self.tags.iter().map(|entry| entry.name.as_str())),
+        );
+        note(
+            &mut found,
+            unique(
+                "instructions",
+                self.instructions.iter().map(|entry| entry.name.as_str()),
+            ),
+        );
+        note(
+            &mut found,
+            unique(
+                "agents",
+                self.agents.iter().map(|entry| entry.name.as_str()),
+            ),
+        );
         for (index, kind) in self.types.iter().enumerate() {
-            portable_texts(
+            let texts = portable_texts(
                 &format!("types[{index}]"),
                 [
                     ("about", kind.about.as_deref()),
                     ("starting_description", kind.starting_description.as_deref()),
                 ],
-            )?;
+            );
+            note(&mut found, texts);
         }
         for (index, instruction) in self.instructions.iter().enumerate() {
-            portable(&format!("instructions[{index}].body"), &instruction.body)?;
+            let body = format!("instructions[{index}].body");
+            note(&mut found, portable(&body, &instruction.body));
         }
         for (index, agent) in self.agents.iter().enumerate() {
             let path = format!("agents[{index}]");
@@ -626,7 +672,7 @@ impl Template {
                 .parse::<crate::harnesses::HarnessKey>()
                 .is_err()
             {
-                return Err(invalid(
+                found.push(invalid(
                     format!("{path}.runs_with"),
                     "name an app in lowercase letters, digits and hyphens",
                 ));
@@ -645,7 +691,7 @@ impl Template {
                 ),
             ] {
                 if text.chars().count() > limit {
-                    return Err(invalid(
+                    found.push(invalid(
                         format!("{path}.{field}"),
                         format!("use at most {limit} characters"),
                     ));
@@ -656,37 +702,42 @@ impl Template {
                 .as_ref()
                 .is_some_and(|picture| picture.trim().chars().count() > crate::agents::AVATAR_LIMIT)
             {
-                return Err(invalid(
+                found.push(invalid(
                     format!("{path}.picture"),
                     format!("use at most {} characters", crate::agents::AVATAR_LIMIT),
                 ));
             }
-            portable(
-                &format!("agents[{index}].instructions"),
-                &agent.instructions,
-            )?;
+            let says = format!("{path}.instructions");
+            note(&mut found, portable(&says, &agent.instructions));
         }
         for (index, example) in self.examples.iter().enumerate() {
-            example.validate(&format!("examples[{index}]"))?;
+            note(&mut found, example.validate(&format!("examples[{index}]")));
         }
         for (index, workflow) in self.workflows.iter().enumerate() {
             let path = format!("workflows[{index}]");
-            workflow.validate(&path)?;
-            portable_texts(&path, [("about", workflow.about.as_deref())])?;
+            workflow.check(&path, &mut found);
+            note(
+                &mut found,
+                portable_texts(&path, [("about", workflow.about.as_deref())]),
+            );
             for (index, step) in workflow.steps.iter().enumerate() {
                 let step_path = format!("{path}.steps[{index}]");
-                portable_texts(&step_path, [("about", step.about.as_deref())])?;
+                note(
+                    &mut found,
+                    portable_texts(&step_path, [("about", step.about.as_deref())]),
+                );
                 if let Some(TemplateWho::Agent(agent)) = &step.who {
-                    portable_texts(
-                        &format!("{step_path}.who"),
-                        [("says", agent.says.as_deref())],
-                    )?;
+                    let who = format!("{step_path}.who");
+                    note(
+                        &mut found,
+                        portable_texts(&who, [("says", agent.says.as_deref())]),
+                    );
                 }
             }
         }
         for (index, field) in self.fields.iter().enumerate() {
             if field.kind == FieldType::Agent {
-                return Err(invalid(
+                found.push(invalid(
                     format!("fields[{index}].type"),
                     "the Agent field belongs to the Workspace or Project",
                 ));
@@ -694,15 +745,18 @@ impl Template {
             if !field.options.is_empty()
                 && !matches!(field.kind, FieldType::Single | FieldType::Multiple)
             {
-                return Err(invalid(
+                found.push(invalid(
                     format!("fields[{index}].options"),
                     "only choice fields have options",
                 ));
             }
             for (name, _) in &field.options.0 {
-                require_name(&format!("fields[{index}].options"), name)?;
+                note(
+                    &mut found,
+                    require_name(&format!("fields[{index}].options"), name),
+                );
             }
         }
-        Ok(())
+        found
     }
 }

@@ -11,7 +11,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useStatusLine } from "@/components/ui/use-status-line";
 import type { Project } from "@/lib/api/client";
 import {
   describeFailure,
@@ -21,7 +20,6 @@ import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import { countParts, readTemplate } from "./template-file";
-import { useShareTemplate } from "./use-share";
 import {
   fileName,
   yoursClient,
@@ -46,23 +44,34 @@ const KINDS = {
 
 const EVERYTHING = "everything";
 
+/** What the builder's draft says of itself, to start the dialog with. */
+export type SavedDraft = {
+  id: string;
+  name: string;
+  audience: string | undefined;
+  author: string | undefined;
+};
+
 /** Makes one of your templates. What may be private is left out until you keep it. */
 export function SaveTemplateDialog({
   projects,
+  draft,
   onClose,
   onSaved,
 }: {
   projects: readonly Project[];
+  /** Saves this draft of the builder, so there is nothing to choose. */
+  draft?: SavedDraft;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (kept: { id: string; name: string; file: string }) => void;
 }) {
   const setup = useWorkflowSetup();
   const types = setup.value?.ticket_types ?? [];
   const live = projects.filter(({ archived }) => !archived);
   const [from, setFrom] = useState(EVERYTHING);
   const [typed, setName] = useState<string | null>(null);
-  const [audience, setAudience] = useState("");
-  const [author, setAuthor] = useState("");
+  const [audience, setAudience] = useState(draft?.audience ?? "");
+  const [author, setAuthor] = useState(draft?.author ?? "");
   const [keep, setKeep] = useState<string[]>([]);
   const [seeing, setSeeing] = useState(false);
   const [built, setBuilt] = useState<BuiltTemplate | null>(null);
@@ -72,18 +81,19 @@ export function SaveTemplateDialog({
   const [busy, setBusy] = useState(false);
   const [tries, setTries] = useState(0);
   const wrote = useWrote();
-  const line = useStatusLine();
-  const share = useShareTemplate();
 
   const [kind, id] = from.split(":", 2);
   const type = kind === "type" ? types.find((entry) => entry.id === id) : null;
   const project = kind === "project" ? live.find((p) => p.id === id) : null;
-  const name = typed ?? type?.name ?? project?.name ?? "My setup";
-  const source: TemplateOf = type
-    ? { kind: "type", name: type.name }
-    : project
-      ? { kind: "project", id: project.id }
-      : { kind: "everything" };
+  const name =
+    typed ?? draft?.name ?? type?.name ?? project?.name ?? "My setup";
+  const source: TemplateOf = draft
+    ? { kind: "draft", id: draft.id }
+    : type
+      ? { kind: "type", name: type.name }
+      : project
+        ? { kind: "project", id: project.id }
+        : { kind: "everything" };
   const request = JSON.stringify({
     source,
     name: name.trim(),
@@ -120,17 +130,10 @@ export function SaveTemplateDialog({
     setBusy(true);
     setFailure(null);
     try {
-      await yoursClient.keep(built.file);
-      void wrote();
       const saved = built.file;
-      line.show({
-        message: `Saved ${name.trim()} to Yours`,
-        action: {
-          label: "Share…",
-          run: () => share(name.trim(), saved),
-        },
-      });
-      onSaved();
+      const id = await yoursClient.keep(saved);
+      void wrote();
+      onSaved({ id, name: name.trim(), file: saved });
     } catch (reason) {
       setFailure(describeFailure(reason, "save the template"));
     } finally {
@@ -196,34 +199,36 @@ export function SaveTemplateDialog({
         </pre>
       ) : (
         <div className="tpl-save">
-          <label className="tpl-save-field">
-            <span>What to save</span>
-            <Select
-              value={from}
-              onValueChange={(value) => {
-                setFrom(value);
-                setName(null);
-                setKeep([]);
-              }}
-            >
-              <SelectTrigger aria-label="What to save">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={EVERYTHING}>Everything</SelectItem>
-                {types.map((entry) => (
-                  <SelectItem key={entry.id} value={`type:${entry.id}`}>
-                    Ticket type: {entry.name}
-                  </SelectItem>
-                ))}
-                {live.map((entry) => (
-                  <SelectItem key={entry.id} value={`project:${entry.id}`}>
-                    Project: {entry.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </label>
+          {!draft && (
+            <label className="tpl-save-field">
+              <span>What to save</span>
+              <Select
+                value={from}
+                onValueChange={(value) => {
+                  setFrom(value);
+                  setName(null);
+                  setKeep([]);
+                }}
+              >
+                <SelectTrigger aria-label="What to save">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={EVERYTHING}>Everything</SelectItem>
+                  {types.map((entry) => (
+                    <SelectItem key={entry.id} value={`type:${entry.id}`}>
+                      Ticket type: {entry.name}
+                    </SelectItem>
+                  ))}
+                  {live.map((entry) => (
+                    <SelectItem key={entry.id} value={`project:${entry.id}`}>
+                      Project: {entry.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          )}
           <label className="tpl-save-field">
             <span>Name</span>
             <Input

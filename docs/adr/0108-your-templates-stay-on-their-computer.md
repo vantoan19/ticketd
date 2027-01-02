@@ -26,6 +26,9 @@ export do not: what travels is the file. A draft carries a revision, so that a
 person and a builder's Chat cannot overwrite each other. An Agent may save a
 draft, never write your setup to a file and never add a template.
 
+A draft may be unfinished. It is read for its shape and says what is still
+missing; keeping or using it needs the whole check.
+
 ## Consequences
 
 Two computers of one person have their own lists. Syncing them can be added

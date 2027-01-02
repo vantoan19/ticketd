@@ -42,6 +42,12 @@ export function useYours(
   meta: SettingsPageMeta,
   others: readonly Template[],
   onOpen: (id: string) => void,
+  builder: {
+    /** "Build your own", from nothing. */
+    build: () => void;
+    /** "Customize", on the page of one template. */
+    customize: (template: Template) => ReactNode;
+  },
 ) {
   const saved = useSavedTemplates();
   const [shown, setShown] = useState<Shown | null>(null);
@@ -123,29 +129,34 @@ export function useYours(
           )
         }
         actions={
-          shown.kind === "saved" && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  label={`More for ${template.data.name}`}
-                  size="icon-compact"
-                >
-                  <DesktopIcon name="Ellipsis" size="inherit" />
-                </IconButton>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {rows(template)}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )
+          <>
+            {builder.customize(template)}
+            {shown.kind === "saved" && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    label={`More for ${template.data.name}`}
+                    size="icon-compact"
+                  >
+                    <DesktopIcon name="Ellipsis" size="inherit" />
+                  </IconButton>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {rows(template)}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </>
         }
       />
     );
   }
 
+  // "Build your own" leads. Saving your whole setup is done rarely, so it waits
+  // behind one quiet button, as everything else does in a narrow window.
   const openLabel = "Open a file…";
-  const saveLabel = "Save as template…";
-  const actions = mobile ? (
+  const buildLabel = "Build your own";
+  const more = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <IconButton label="Your templates" size="icon-compact">
@@ -153,16 +164,27 @@ export function useYours(
         </IconButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => setDialog("open")}>
-          {openLabel}
-        </DropdownMenuItem>
+        {mobile && (
+          <>
+            <DropdownMenuItem onSelect={builder.build}>
+              {buildLabel}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDialog("open")}>
+              {openLabel}
+            </DropdownMenuItem>
+          </>
+        )}
         <DropdownMenuItem onSelect={() => setDialog("save")}>
-          {saveLabel}
+          Save as template…
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  const actions = mobile ? (
+    more
   ) : (
     <>
+      {more}
       <Button
         type="button"
         variant="ghost"
@@ -175,9 +197,10 @@ export function useYours(
         type="button"
         variant="outline"
         size="compact"
-        onClick={() => setDialog("save")}
+        onClick={builder.build}
       >
-        {saveLabel}
+        <DesktopIcon name="Plus" size={14} />
+        {buildLabel}
       </Button>
     </>
   );
@@ -201,7 +224,13 @@ export function useYours(
         <SaveTemplateDialog
           projects={projects}
           onClose={() => setDialog(null)}
-          onSaved={() => setDialog(null)}
+          onSaved={({ name, file }) => {
+            setDialog(null);
+            line.show({
+              message: `Saved ${name} to Yours`,
+              action: { label: "Share…", run: () => share(name, file) },
+            });
+          }}
         />
       )}
     </>
