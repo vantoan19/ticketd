@@ -487,7 +487,7 @@ export function Gets({
           variant={review || over ? "secondary" : "ghost"}
           size={review || over ? "compact" : "quiet"}
         >
-          <span className="min-w-0 wrap-anywhere whitespace-normal text-start">
+          <span className="min-w-0 wrap-anywhere text-balance whitespace-normal text-start">
             {review
               ? "Review account"
               : over

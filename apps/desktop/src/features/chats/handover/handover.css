@@ -392,6 +392,11 @@
   min-inline-size: 0;
   max-inline-size: 42%;
 }
+/* Keep the quiet action on the status rhythm even when its label wraps. */
+.takes-over > [data-handover-preview][data-size="quiet"] > span {
+  padding-block: 3px;
+  line-height: var(--text-row-line);
+}
 .takes-over[data-stuck] {
   color: var(--foreground);
 }
