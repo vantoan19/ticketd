@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   agentActivity,
+  chatIdentities,
   elapsed,
   type ActivityInput,
 } from "@/features/agents/activity";
@@ -60,6 +61,7 @@ const of = (input: Partial<ActivityInput>) =>
         name: "Scout",
         harness: "codex",
         chat_ids: ["one", "two"],
+        responsible_for: [],
       },
     ],
     chats: [],
@@ -104,8 +106,20 @@ test("a Chat shared by two Agents gives its state to the one it is on", () => {
   const activity = agentActivity({
     agents: [scout, { ...scout, id: "a2" }],
     agentChats: [
-      { agent_id: "a1", name: "Scout", harness: "codex", chat_ids: ["one"] },
-      { agent_id: "a2", name: "Payments", harness: "codex", chat_ids: ["one"] },
+      {
+        agent_id: "a1",
+        name: "Scout",
+        harness: "codex",
+        chat_ids: ["one"],
+        responsible_for: [],
+      },
+      {
+        agent_id: "a2",
+        name: "Payments",
+        harness: "codex",
+        chat_ids: ["one"],
+        responsible_for: [],
+      },
     ],
     chats: [chat("one", "working", "2026-12-20T10:00:00Z")],
     // Newest first: the Chat is on the other Agent's question.
@@ -143,4 +157,22 @@ test("elapsed time is read in two units at most", () => {
     "38m 5s",
     "1h 4m",
   ]);
+});
+
+test("a shared Chat shows nobody, and a handed-over one who has it now", () => {
+  const entry = (agent_id: string, responsible_for: string[]) => ({
+    agent_id,
+    name: agent_id,
+    harness: "codex",
+    chat_ids: ["shared", "handed"],
+    responsible_for,
+  });
+  expect(
+    chatIdentities([entry("reviewer", ["handed"]), entry("builder", [])]),
+  ).toEqual(
+    new Map([
+      ["shared", null],
+      ["handed", "reviewer"],
+    ]),
+  );
 });

@@ -534,7 +534,9 @@ mod tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        crate::test_hooks::restart_after_limit(&host, &chat.id)
+            .await
+            .unwrap();
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();
@@ -790,7 +792,9 @@ mod shared_limit_tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        crate::test_hooks::restart_after_limit(&host, &chat.id)
+            .await
+            .unwrap();
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();
@@ -862,7 +866,9 @@ mod shared_limit_tests {
             vec![Arc::new(fake.clone())],
         )
         .unwrap();
-        host.continue_after_limit(&chat.id).await.unwrap();
+        crate::test_hooks::restart_after_limit(&host, &chat.id)
+            .await
+            .unwrap();
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();
@@ -964,7 +970,9 @@ mod shared_limit_tests {
                 vec![Arc::new(fake.clone())],
             )
             .unwrap();
-            host.continue_after_limit(&chat.id).await.unwrap();
+            crate::test_hooks::restart_after_limit(&host, &chat.id)
+                .await
+                .unwrap();
             timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
                 .await
                 .unwrap();

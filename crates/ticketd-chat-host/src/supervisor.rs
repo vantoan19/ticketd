@@ -6,6 +6,9 @@
 //! being handled while they are pending. Every durable write goes through the core.
 
 mod background_tasks;
+mod handover;
+mod held;
+pub(crate) use handover::OpeningRequest;
 mod journal;
 mod link_context;
 mod permissions;
@@ -25,10 +28,11 @@ mod questions;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::{Future, pending};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
+use ticketd_core::HandoverWait;
 use ticketd_core::{
     AddressedInput, Addressing, Chat, ChatAttachmentContent, ChatBackgroundTaskRuns,
     ChatContextRecord, ChatDispatch, ChatInputChange, ChatInputReceipt, ChatInteractionKind,
@@ -125,6 +129,12 @@ pub(crate) enum Command {
         message_id: String,
         reply: Reply<()>,
     },
+    /// A held message the person has released and now sends.
+    SendReleased {
+        message_id: String,
+        stop_epoch: u64,
+        reply: Reply<()>,
+    },
     SendUnattended {
         owner: Arc<UnattendedChat>,
         text: String,
@@ -188,7 +198,7 @@ pub(crate) enum Command {
         reply: Reply<()>,
     },
     /// Continues a Chat after a claimed usage-limit reset.
-    ContinueAfterLimit(Reply<()>),
+    ContinueAfterLimit(SystemTime, Reply<()>),
     ContinueInterrupted {
         turn_id: String,
         reply: Reply<()>,
@@ -210,6 +220,28 @@ pub(crate) enum Command {
         settings: StartSettings,
         reply: Reply<()>,
     },
+    /// The Chat's handover hold began or ended.
+    HandoverChanged(Reply<()>),
+    /// Proves the held Chat's work has ended, closing its program once it can.
+    Release(Reply<crate::Release>),
+    /// The Stop a handover begins with. Not the person's separate Stop, so it does not
+    /// cancel the handover.
+    StopForHandover(Reply<()>),
+    /// Stops one thing a held Chat has not finished, and answers with what is left.
+    StopHandoverWork {
+        work_id: String,
+        reply: Reply<crate::Release>,
+    },
+    /// Settles what can be known of a delivery nobody is sure of, without sending.
+    LookAgain(Reply<crate::Release>),
+    /// Open the handover's destination and give it the reviewed message.
+    SendOpening(Box<OpeningRequest>, Reply<()>),
+    /// Whether a fresh supervisor may take this one's place.
+    Replaceable(Reply<()>),
+    /// End, handing over what is still waiting. Answers `None` when a program of its
+    /// own stops it from ending.
+    Retire(oneshot::Sender<Option<Retired>>),
+    HistoryChanged,
     Changed,
     #[cfg(test)]
     StallNextClaimedWrite(Box<dyn FnOnce() + Send + Sync>),
@@ -379,14 +411,25 @@ struct ContinueState {
     prompt_epoch: Option<u64>,
     origin_pending: bool,
     sent: bool,
+    /// A hold began while the prompt was being written.
+    held_while_sent: bool,
     count: u32,
 }
 
 impl ContinueState {
+    /// Gives up a prompt that has not gone out. One being written still starts a
+    /// Turn, which is waited for like any other.
+    fn cancel_unsent(&mut self) {
+        if !self.sent {
+            self.cancel();
+        }
+    }
+
     fn cancel(&mut self) {
         self.prompt_epoch = None;
         self.origin_pending = false;
         self.sent = false;
+        self.held_while_sent = false;
     }
 
     fn take_origin(&mut self) -> Option<TurnOrigin> {
@@ -556,7 +599,7 @@ static NEXT_SUPERVISOR: AtomicU64 = AtomicU64::new(1);
 // Replacement supervisors must reject events and commands left by earlier runtimes.
 static NEXT_RUNTIME_GENERATION: AtomicU64 = AtomicU64::new(1);
 
-struct RoutedCommand {
+pub(crate) struct RoutedCommand {
     stop_epoch: u64,
     command: Command,
 }
@@ -568,10 +611,15 @@ pub(crate) struct CommandSender {
     control: mpsc::UnboundedSender<RoutedCommand>,
     stop_epoch: Arc<AtomicU64>,
     ordinary_workspace: Option<u64>,
+    /// The route of the supervisor that replaces this one. A command this one no longer
+    /// takes goes there, so whoever fetched the old route loses nothing.
+    successor: Arc<Mutex<Option<CommandSender>>>,
 }
 
 pub(crate) struct CommandMailbox {
     pending_control: Option<RoutedCommand>,
+    /// What a replaced supervisor had not taken yet, in the order it was sent.
+    inherited: VecDeque<RoutedCommand>,
     ordinary: mpsc::Receiver<RoutedCommand>,
     control: mpsc::UnboundedReceiver<RoutedCommand>,
 }
@@ -586,26 +634,66 @@ impl CommandSender {
                 control,
                 stop_epoch: Arc::new(AtomicU64::new(0)),
                 ordinary_workspace: None,
+                successor: Arc::default(),
             },
             CommandMailbox {
                 pending_control: None,
+                inherited: VecDeque::new(),
                 ordinary: pending,
                 control: priority,
             },
         )
     }
 
-    pub(crate) async fn send(&self, command: Command) -> Result<(), ()> {
+    pub(crate) async fn send(&self, mut command: Command) -> Result<(), ()> {
+        let mut route = self.clone();
+        loop {
+            match route.deliver(command).await {
+                Ok(()) => return Ok(()),
+                Err(refused) => command = *refused,
+            }
+            let next = route.successor().clone();
+            route = next.ok_or(())?;
+        }
+    }
+
+    fn successor(&self) -> std::sync::MutexGuard<'_, Option<CommandSender>> {
+        self.successor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn same_route(&self, other: &CommandSender) -> bool {
+        self.ordinary.same_channel(&other.ordinary)
+    }
+
+    /// Takes over again after `next` could not: what waited for it comes back here.
+    pub(crate) fn take_back(&self, mut next: CommandMailbox) {
+        *self.successor() = None;
+        let route = self.clone();
+        tokio::spawn(async move {
+            for routed in next.drain().await {
+                // A supervisor that has gone drops the reply, which answers the caller.
+                let _ = route.deliver(routed.command).await;
+            }
+        });
+    }
+
+    /// Delivers to this route's own supervisor only.
+    async fn deliver(&self, command: Command) -> Result<(), Box<Command>> {
         // Stamp before waiting for space, so newer Stop also fences old blocked senders.
-        match command {
-            Command::Stop(_) | Command::StopOrdinary(_) | Command::Shutdown(..) => {
+        let refused = match command {
+            Command::Stop(_)
+            | Command::StopOrdinary(_)
+            | Command::StopForHandover(_)
+            | Command::Shutdown(..) => {
                 let stop_epoch = self.stop_epoch.fetch_add(1, Ordering::Relaxed) + 1;
                 self.control
                     .send(RoutedCommand {
                         stop_epoch,
                         command,
                     })
-                    .map_err(|_| ())
+                    .map_err(|refused| refused.0)
             }
             _ => {
                 let stop_epoch = self.stop_epoch.load(Ordering::Relaxed);
@@ -615,9 +703,29 @@ impl CommandSender {
                         command,
                     })
                     .await
-                    .map_err(|_| ())
+                    .map_err(|refused| refused.0)
             }
+        };
+        refused.map_err(|routed| Box::new(routed.command))
+    }
+
+    /// One count of Stops for both, so a command keeps its place relative to them.
+    pub(crate) fn count_stops_with(&mut self, old: &CommandSender) {
+        self.stop_epoch = old.stop_epoch.clone();
+    }
+
+    /// Makes `next` the route that follows this one, and asks this one's supervisor to
+    /// end. What it had not taken is answered to the caller, in order.
+    /// `None` when the supervisor stays: it refused, and it keeps its own route.
+    pub(crate) async fn retire_into(&self, next: &CommandSender) -> Option<Retired> {
+        *self.successor() = Some(next.clone());
+        let (reply, retired) = oneshot::channel();
+        if self.deliver(Command::Retire(reply)).await.is_err() {
+            // It has ended already.
+            return Some(Retired::default());
         }
+        // A supervisor that goes without answering took nothing with it.
+        retired.await.unwrap_or_else(|_| Some(Retired::default()))
     }
 
     pub(crate) fn with_ordinary_workspace(mut self, generation: Option<u64>) -> Self {
@@ -640,7 +748,11 @@ impl CommandSender {
 
 impl CommandMailbox {
     async fn recv_routed(&mut self) -> Option<RoutedCommand> {
-        if let Some(command) = self.pending_control.take() {
+        if let Some(command) = self
+            .pending_control
+            .take()
+            .or_else(|| self.inherited.pop_front())
+        {
             return Some(command);
         }
         tokio::select! {
@@ -659,6 +771,31 @@ impl CommandMailbox {
         self.ordinary.close();
         self.control.close();
     }
+
+    /// Closes the mailbox and empties it.
+    async fn drain(&mut self) -> Vec<RoutedCommand> {
+        self.close();
+        let mut left: Vec<_> = self.pending_control.take().into_iter().collect();
+        left.extend(self.inherited.drain(..));
+        while let Some(command) = self.control.recv().await {
+            left.push(command);
+        }
+        while let Some(command) = self.ordinary.recv().await {
+            left.push(command);
+        }
+        left
+    }
+
+    pub(crate) fn inherit(&mut self, commands: Vec<RoutedCommand>) {
+        self.inherited.extend(commands);
+    }
+}
+
+/// What a supervisor leaves to the one that replaces it.
+#[derive(Default)]
+pub(crate) struct Retired {
+    pub(crate) commands: Vec<RoutedCommand>,
+    pub(crate) accepted_stop_epoch: u64,
 }
 
 pub(crate) struct Supervisor {
@@ -691,6 +828,8 @@ pub(crate) struct Supervisor {
     pending_shutdown: Option<StopReason>,
     pending_shutdown_save: Option<crate::unattended::ShutdownSaveSender>,
     accepted_stop_epoch: u64,
+    /// The Chat's Stop epoch when this task last acted on a Stop.
+    processed_stop_epoch: u64,
     stop_pause_epoch: u64,
     stop_revision: u64,
     direct_held_after_off: bool,
@@ -767,6 +906,7 @@ pub(crate) struct Supervisor {
     closing: bool,
     permissions: permissions::PermissionSettings,
     lifecycle: Arc<HostLifecycle>,
+    handover: handover::Watch,
 }
 
 async fn next_event(runtime: &mut Option<Runtime>) -> Option<RuntimeEvent> {
@@ -803,7 +943,11 @@ pub(crate) async fn bounded_close(handle: &dyn HarnessRuntime) -> Option<String>
 fn prompt_admission_refused(refusal: &Refusal) -> bool {
     matches!(
         refusal,
-        Refusal::AutomationPromptNotAllowed | Refusal::AutomationPromptOwnershipUnavailable
+        Refusal::AutomationPromptNotAllowed
+            | Refusal::AutomationPromptOwnershipUnavailable
+            | Refusal::HandoverDestinationGone
+            | Refusal::HandoverContextChanged
+            | Refusal::HandoverContextUnavailable
     )
 }
 
@@ -812,6 +956,24 @@ pub(crate) struct Sources {
     pub(crate) context: Option<ContextSource>,
     pub(crate) addressing: Option<AddressSource>,
     pub(crate) find_cli: crate::host::FindCli,
+}
+
+/// A route made before its supervisor, so commands wait for it in order.
+pub(crate) struct Route {
+    pub(crate) sender: CommandSender,
+    pub(crate) mailbox: CommandMailbox,
+    pub(crate) accepted_stop_epoch: u64,
+}
+
+impl Route {
+    pub(crate) fn new() -> Self {
+        let (sender, mailbox) = CommandSender::channel(64);
+        Self {
+            sender,
+            mailbox,
+            accepted_stop_epoch: 0,
+        }
+    }
 }
 
 impl Supervisor {
@@ -826,8 +988,9 @@ impl Supervisor {
         monitor: Arc<crate::HarnessMonitor>,
         unattended: Option<Arc<UnattendedChat>>,
         lifecycle: Arc<HostLifecycle>,
+        route: Route,
     ) -> CommandSender {
-        let (mut supervisor, sender) = Self::new(
+        let (mut supervisor, _) = Self::new(
             chat,
             persistence,
             adapter,
@@ -838,10 +1001,12 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.commands = route.mailbox;
+        supervisor.accepted_stop_epoch = route.accepted_stop_epoch;
         supervisor.find_cli = sources.find_cli;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
-        sender
+        route.sender
     }
 
     // Matches `Supervisor::spawn`; dependencies are already owned by `ChatHost`.
@@ -872,6 +1037,7 @@ impl Supervisor {
             harness_id: adapter.harness().key.as_str(),
             profile_id: chat.codex_account.as_ref().map(|account| account.id),
         });
+        let processed_stop_epoch = lifecycle.advice_stops().epoch(&chat.id);
         let supervisor = Self {
             span,
             chat_id: chat.id.clone(),
@@ -897,6 +1063,7 @@ impl Supervisor {
             pending_shutdown: None,
             pending_shutdown_save: None,
             accepted_stop_epoch: 0,
+            processed_stop_epoch,
             stop_pause_epoch: 0,
             stop_revision: 0,
             direct_held_after_off: false,
@@ -947,6 +1114,7 @@ impl Supervisor {
             closing: false,
             permissions: permissions::PermissionSettings::new(chat.effective_settings.clone()),
             lifecycle,
+            handover: handover::Watch::default(),
         };
         (supervisor, sender)
     }
@@ -978,6 +1146,9 @@ impl Supervisor {
                     Some(RoutedCommand { stop_epoch, command: Command::Shutdown(why, reply) }) => {
                         self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
                         self.shutting_down = true;
+                        // Nothing is sent later by itself, also by a supervisor kept
+                        // to finish its saves.
+                        self.end_opening(HandoverWait::Reopened, None);
                         self.views.cancel_attaches();
                         let keep_permission_recovery = self.permissions.restart_pending()
                             && self.runtime.is_none()
@@ -1083,6 +1254,26 @@ impl Supervisor {
                         }
                         return;
                     }
+                    Some(RoutedCommand { command: Command::Retire(reply), .. }) => {
+                        // Nobody waits any more: whoever asked has kept this one.
+                        if reply.is_closed() {
+                            continue;
+                        }
+                        if self.saving() {
+                            let _ = self.wait_for_save_bounded().await;
+                        }
+                        if self.require_replaceable_now().is_err() {
+                            let _ = reply.send(None);
+                            continue;
+                        }
+                        let commands = self.commands.drain().await;
+                        let _ = self.views.finish_history_read().await;
+                        self.board.report(&self.chat_id, self.number, None);
+                        let accepted_stop_epoch = self.accepted_stop_epoch;
+                        drop(self);
+                        let _ = reply.send(Some(Retired { commands, accepted_stop_epoch }));
+                        return;
+                    }
                     Some(routed) => {
                         if self.shutting_down {
                             if self.lifecycle.is_off() {
@@ -1139,7 +1330,9 @@ impl Supervisor {
                 continue;
             }
             self.stop_if_storage_failed().await;
+            // A held Chat keeps its program: a reopen waits for the hold to end.
             if !self.journal.waiting_for_admission()
+                && !self.held()
                 && let Some(value) = self.permissions.take_reopen()
             {
                 self.reopen_for_permission(value).await;
@@ -1153,6 +1346,7 @@ impl Supervisor {
             // Dispatch preparation can fail without sending anything that would wake us.
             self.stop_if_storage_failed().await;
             self.publish();
+            self.signal_handover();
         }
     }
 
@@ -1160,8 +1354,10 @@ impl Supervisor {
         let Some(error) = self.journal.failure() else {
             return;
         };
+        let error = error.to_string();
         self.persistence
-            .fail_unadmitted_sub_agent_replies(self.number, error);
+            .fail_unadmitted_sub_agent_replies(self.number, &error);
+        self.fail_opening(&error);
         if self.runtime.is_some() || self.opening.is_some() {
             // Publish the storage failure while the Harness is still being closed.
             self.publish();
@@ -1192,6 +1388,13 @@ impl Supervisor {
     }
 
     fn pause(&mut self, problem: ChatProblem) {
+        match &problem {
+            ChatProblem::OpenFailed { problem, .. } => self.fail_opening_with(problem),
+            ChatProblem::DispatchRefused { detail } | ChatProblem::RuntimeLost { detail } => {
+                self.fail_opening(detail);
+            }
+            _ => {}
+        }
         self.hold_queue();
         self.problem = Some(problem);
     }
@@ -1241,7 +1444,7 @@ impl Supervisor {
         } = routed;
         if matches!(command, Command::Shutdown(..))
             || !self.shutting_down
-                && (matches!(command, Command::Stop(_))
+                && (matches!(command, Command::Stop(_) | Command::StopForHandover(_))
                     || self.unattended.is_none() && matches!(command, Command::StopOrdinary(_)))
         {
             self.accepted_stop_epoch = self.accepted_stop_epoch.max(stop_epoch);
@@ -1268,6 +1471,7 @@ impl Supervisor {
             | Command::PrepareFirstSend { reply, .. }
             | Command::SendSubAgent { reply, .. }
             | Command::Respond { reply, .. }
+            | Command::SendOpening(_, reply)
             | Command::ContinueInterrupted { reply, .. } => {
                 let _ = reply.send(Err(superseded()));
                 None
@@ -1282,12 +1486,13 @@ impl Supervisor {
             }
             Command::ScheduleSaved { reply, .. }
             | Command::ScheduleReviewHandoff(reply)
-            | Command::ContinueAfterLimit(reply) => {
+            | Command::ContinueAfterLimit(_, reply)
+            | Command::SendReleased { reply, .. } => {
                 // Their input was already saved. The newer Stop holds it in the queue.
                 let _ = reply.send(Ok(()));
                 None
             }
-            Command::Stop(reply) => {
+            Command::Stop(reply) | Command::StopForHandover(reply) => {
                 let _ = reply.send(Ok(()));
                 None
             }
@@ -1310,13 +1515,17 @@ impl Supervisor {
             | Command::AskConnectorApproval { .. }
             | Command::StopSubAgent { .. }
             | Command::StopBackgroundTask { .. }
+            | Command::StopForHandover(_)
+            | Command::StopHandoverWork { .. }
             | Command::SendSubAgent { .. }
             | Command::PrepareQueueEdit { .. }
             | Command::Trash(_)
             | Command::ChangeSetting { .. }
+            | Command::HistoryChanged
             | Command::Shutdown(..) => false,
             Command::Send { .. }
             | Command::ScheduleSaved { .. }
+            | Command::SendReleased { .. }
             | Command::SendUnattended { .. }
             | Command::RecoverStorage(_)
             | Command::ResumeQueue(..)
@@ -1326,11 +1535,17 @@ impl Supervisor {
             | Command::ConfirmQueueEdit { .. }
             | Command::Respond { .. }
             | Command::Resume { .. }
-            | Command::ContinueAfterLimit(_)
+            | Command::ContinueAfterLimit(..)
             | Command::ContinueInterrupted { .. }
             | Command::Resend { .. }
             | Command::StartWith(_)
             | Command::PrepareFirstSend { .. }
+            | Command::HandoverChanged(_)
+            | Command::Release(_)
+            | Command::LookAgain(_)
+            | Command::Replaceable(_)
+            | Command::SendOpening(..)
+            | Command::Retire(_)
             | Command::Changed
             | Command::LinksChanged => true,
             #[cfg(test)]
@@ -1339,7 +1554,39 @@ impl Supervisor {
         if needs_queue_probe {
             self.queue_probe_needed = true;
         }
+        let Some(command) = self.refuse_while_held(command) else {
+            return;
+        };
         match command {
+            Command::SendOpening(request, reply) => self.start_opening(*request, reply),
+            Command::Replaceable(reply) => {
+                let _ = reply.send(self.require_replaceable());
+            }
+            // Taken by the loop itself, which owns the mailbox.
+            Command::Retire(reply) => {
+                let _ = reply.send(None);
+            }
+            Command::HandoverChanged(reply) => {
+                self.on_handover_changed();
+                let _ = reply.send(Ok(()));
+            }
+            Command::Release(reply) => {
+                let release = self.release().await;
+                if let Ok(found) = &release {
+                    self.handover.outstanding.clone_from(&found.outstanding);
+                }
+                let _ = reply.send(release);
+            }
+            Command::StopHandoverWork { work_id, reply } => {
+                let _ = reply.send(self.stop_handover_work(&work_id).await);
+            }
+            Command::LookAgain(reply) => {
+                let looked = self.look_again().await;
+                if let Ok(found) = &looked {
+                    self.handover.outstanding.clone_from(&found.outstanding);
+                }
+                let _ = reply.send(looked);
+            }
             Command::Attach {
                 start,
                 load_earlier,
@@ -1352,10 +1599,21 @@ impl Supervisor {
                 });
             }
             Command::SendUnattended { owner, text, reply } => {
-                if self.unattended.is_none()
+                let planning = ticketd_core::today::is_planning_claim(&owner.settings.run_id);
+                // A handover opens a planning Chat as an ordinary program, which waits idle
+                // after its Turn. The next planning Turn starts its own.
+                if planning
+                    && self.unattended.is_none()
+                    && self.runtime.is_some()
+                    && self.active.is_none()
+                    && self.sub_agents.is_empty()
+                {
+                    self.stop_runtime(StopReason::ExplicitResume).await;
+                }
+                if planning
+                    && self.unattended.is_none()
                     && self.runtime.is_none()
                     && self.opening.is_none()
-                    && ticketd_core::today::is_planning_claim(&owner.settings.run_id)
                 {
                     // The Chat may already have an idle history subscriber.
                     self.unattended = Some(owner);
@@ -1417,10 +1675,18 @@ impl Supervisor {
                 self.saved_reply = Some(message_id);
                 let _ = reply.send(Ok(()));
             }
+            Command::SendReleased {
+                message_id,
+                stop_epoch,
+                reply,
+            } => {
+                let _ = reply.send(self.send_released(message_id, stop_epoch).await);
+            }
             Command::Stop(reply) => {
                 let stopped = if self.shutting_down {
                     Err(HostError::Quitting)
                 } else {
+                    self.note_stop_for_handover();
                     self.stop_requested(false).await
                 };
                 let _ = reply.send(stopped);
@@ -1431,9 +1697,17 @@ impl Supervisor {
                 } else if self.unattended.is_some() {
                     Ok(false)
                 } else {
+                    self.note_stop_for_handover();
                     self.stop_requested(false).await.map(|()| true)
                 };
                 let _ = reply.send(stopped);
+            }
+            Command::StopForHandover(reply) => {
+                let _ = reply.send(if self.shutting_down {
+                    Err(HostError::Quitting)
+                } else {
+                    self.stop_for_handover().await
+                });
             }
             Command::StopInput { message_id, reply } => {
                 let _ = reply.send(self.stop_input(message_id).await);
@@ -1497,8 +1771,8 @@ impl Supervisor {
             Command::ResumeQueue(admission, reply) => {
                 let _ = reply.send(self.resume_queue(admission).await);
             }
-            Command::ContinueAfterLimit(reply) => {
-                let _ = reply.send(self.continue_after_limit().await);
+            Command::ContinueAfterLimit(now, reply) => {
+                let _ = reply.send(self.continue_after_limit(now).await);
             }
             Command::ContinueInterrupted { turn_id, reply } => {
                 let _ = reply.send(self.continue_interrupted(turn_id).await);
@@ -1566,9 +1840,10 @@ impl Supervisor {
                 self.continue_state.cancel();
                 let chat = self.chat_id.clone();
                 let result = async {
+                    let kept = self.close_destination_before_trash().await?;
                     self.write_workspace_command(move |core| core.set_chat_trashed(&chat, true))
                         .await?;
-                    let unconfirmed = self.stop_runtime(StopReason::Trashed).await;
+                    let unconfirmed = kept.or(self.stop_runtime(StopReason::Trashed).await);
                     // Retention already committed. A pending history save has its
                     // own status and must not change the result of moving to Trash.
                     if self.saving() {
@@ -1605,7 +1880,7 @@ impl Supervisor {
             }
             #[cfg(test)]
             Command::BeforeNextNoteWrite(hook) => self.journal.before_note_write = Some(hook),
-            Command::Shutdown(..) => {}
+            Command::HistoryChanged | Command::Shutdown(..) => {}
         }
     }
 
@@ -1953,6 +2228,9 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
+        // Saved during a hold, the input waits in the Queue even if the hold ends
+        // before this returns.
+        let held = self.held();
         let auto = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
@@ -1987,8 +2265,14 @@ impl Supervisor {
         if linked {
             self.refresh_context(ContextRefreshScope::LinkedInput);
         }
-        self.continue_state.cancel();
+        if held || self.held() {
+            self.continue_state.cancel_unsent();
+        } else {
+            self.continue_state.cancel();
+        }
         if auto
+            && !held
+            && !self.held()
             && self.stop_revision == stop_revision
             && runtime == self.runtime.as_ref().map(|runtime| runtime.generation)
             && let Some(message) = &receipt.message
@@ -2233,7 +2517,7 @@ impl Supervisor {
         Ok(())
     }
 
-    async fn continue_after_limit(&mut self) -> Result<(), HostError> {
+    async fn continue_after_limit(&mut self, now: SystemTime) -> Result<(), HostError> {
         self.queue_probe_needed = true;
         if self.shutting_down || self.unattended.is_some() || self.lifecycle.serving().is_err() {
             return Ok(());
@@ -2251,7 +2535,15 @@ impl Supervisor {
                 Ok((chat, queue))
             })
             .await?;
-        if chat.trashed
+        // Taken here and nowhere else, so that what can't run it now still has it.
+        let chat_id = self.chat_id.clone();
+        let taken = self
+            .write_workspace_command(move |core| {
+                core.take_due_chat_continue_at(&chat_id, now.into())
+            })
+            .await?;
+        if !taken
+            || chat.trashed
             || self.active.is_some()
             || self.dispatching.is_some()
             || self.unconfirmed_start.is_some()
@@ -2309,11 +2601,12 @@ impl Supervisor {
             .read_workspace_command(move |core| {
                 let chat = core.chat(&chat_id)?;
                 let current = core.chat_latest_turn(&chat_id)?;
+                let since = core.chat_program_position(&chat_id)?;
                 let Some(turn) = current.filter(|turn| {
                     !chat.archived
                         && !chat.trashed
                         && turn.id == turn_id
-                        && turn.position > chat.attention_dismissed_through
+                        && turn.position > chat.attention_dismissed_through.max(since)
                 }) else {
                     return Ok(false);
                 };
@@ -2356,7 +2649,9 @@ impl Supervisor {
         let Some(epoch) = self.continue_state.prompt_epoch else {
             return false;
         };
+        // A hold may be a `begin` that is still being saved and may be refused.
         if chat.trashed
+            || self.held()
             || self.unattended.is_some()
             || self.shutting_down
             || self.active.is_some()
@@ -2399,6 +2694,7 @@ impl Supervisor {
         self.chat_admission = Some(admission.clone());
         self.continue_state.prompt_epoch = None;
         self.continue_state.sent = true;
+        self.continue_state.held_while_sent = false;
         self.continue_state.count += 1;
         let attempt = format!("continue-{}", self.continue_state.count);
         self.dispatching = Some(Dispatch {
@@ -2441,6 +2737,18 @@ impl Supervisor {
 
     fn on_continue_dispatched(&mut self, attempt: String, current: bool, outcome: DispatchOutcome) {
         match outcome {
+            // Nothing went out. A hold that has since begun for good ends the prompt;
+            // before that, its `begin` may still be refused.
+            DispatchOutcome::NotSent(Refusal::Held) => {
+                if self.continue_state.sent && !(self.continue_state.held_while_sent && self.held())
+                {
+                    self.continue_state.sent = false;
+                    self.continue_state.prompt_epoch =
+                        Some(self.lifecycle.advice_stops().epoch(&self.chat_id));
+                } else {
+                    self.continue_state.cancel();
+                }
+            }
             DispatchOutcome::NotSent(refusal) => self.continue_failed(refusal.reason()),
             DispatchOutcome::Rejected { reason } => self.continue_failed(&reason),
             DispatchOutcome::Written => {
@@ -2567,6 +2875,11 @@ impl Supervisor {
                 let message = core
                     .chat_queue(&chat)?
                     .into_iter()
+                    .chain(
+                        core.chat_held_messages(&chat)?
+                            .into_iter()
+                            .map(|held| held.message),
+                    )
                     .find(|message| message.id == message_id)
                     .ok_or_else(|| Error::Chat("this input is not in the queue".to_owned()))?;
                 let attachments = core.chat_message_attachment_contents(&chat, &message_id)?;
@@ -2641,6 +2954,7 @@ impl Supervisor {
     }
 
     async fn stop_requested(&mut self, write_in_progress: bool) -> Result<(), HostError> {
+        self.processed_stop_epoch = self.lifecycle.advice_stops().epoch(&self.chat_id);
         self.expire_part_questions();
         self.continue_state.cancel();
         self.clear_continue_at_if_set().await;
@@ -2664,6 +2978,8 @@ impl Supervisor {
     /// nothing to hold back, and the pause would outlive the Stop: with no turn to end, no
     /// later wake or message would be dispatched, and the Chat would read as working.
     fn request_stop(&mut self, pause_queue: bool) -> Result<(), HostError> {
+        self.end_opening(HandoverWait::Stopped, None);
+        self.handover.leaves_helpers = false;
         self.fence_queue_dispatch();
         let paused = if pause_queue {
             self.stage_stop_pause()
@@ -2749,6 +3065,7 @@ impl Supervisor {
                 if core.chat(&lookup_chat)?.trashed {
                     return Err(Error::ChatTrashed(lookup_chat));
                 }
+                core.require_not_held_chat_input(&lookup_message)?;
                 Ok(linked_context
                     && core.chat_input_requires_link_context(&lookup_chat, &lookup_message)?)
             })
@@ -2969,6 +3286,11 @@ impl Supervisor {
             let _ = reply.send(Err(error));
             return;
         }
+        // The hold can have landed during the waits above: keep the program.
+        if let Err(error) = self.require_unheld() {
+            let _ = reply.send(Err(error));
+            return;
+        }
         if self.runtime.is_some() {
             self.stop_runtime(StopReason::ExplicitResume).await;
         }
@@ -3039,6 +3361,9 @@ impl Supervisor {
     ) {
         self.queue_probe_needed = true;
         let readiness = self.lifecycle.serving().and_then(|()| {
+            if !self.opening_waits() {
+                self.require_unheld()?;
+            }
             if self.lifecycle.has_runtime_cleanup(&self.chat_id) {
                 return Err(HostError::PermissionRestartCleanupUnconfirmed);
             }
@@ -3074,7 +3399,12 @@ impl Supervisor {
             }
             return;
         }
-        let Some(adapter) = self.adapter.clone() else {
+        // A supervisor only ever opens the Harness it was made for.
+        let Some(adapter) = self
+            .adapter
+            .clone()
+            .filter(|adapter| adapter.harness().key.as_str() == chat.harness)
+        else {
             self.pause(ChatProblem::OpenFailed {
                 problem: Problem {
                     kind: crate::ProblemKind::NotInstalled,
@@ -3114,6 +3444,12 @@ impl Supervisor {
             scratchpad: None,
             design_tool: false,
         };
+        let handover_opening = self.handover.opening.is_some();
+        let approved_account = self
+            .handover
+            .opening
+            .as_ref()
+            .and_then(|opening| opening.approved_account.clone());
         let may_use_scratchpad = self.may_use_scratchpad();
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
@@ -3124,6 +3460,7 @@ impl Supervisor {
         let workspace_generation = self.workspace_generation;
         let open_workspace = self.open_workspace.clone();
         let admission_chat = chat.clone();
+        let request_harness = chat.harness.clone();
         let worker = tokio::spawn(
             async move {
                 let ordinary_chat = request.unattended.is_none();
@@ -3138,8 +3475,12 @@ impl Supervisor {
                         ));
                     }
                     let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
+                    // The opening of a handover is a planning Turn the person asked for.
                     if planning
                         && ordinary_chat
+                        && workspace
+                            .handover_planning_turn(&admission_chat.id)?
+                            .is_none()
                         && (admission_chat.harness != "antigravity"
                             || workspace
                                 .working_planning_turn(&admission_chat.id)?
@@ -3169,22 +3510,30 @@ impl Supervisor {
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
                     // A participant's session is told the records again: the latest
                     // context record may belong to another session of this Chat.
-                    let previous_context = (origin == ChatSessionOrigin::NativeResume
-                        && participant.is_none())
-                    .then(|| {
-                        workspace
-                            .chat_latest_context_record(&admission_chat.id, CONTEXT_RECORD_NAME)
-                            .ok()
-                            .flatten()
-                    })
-                    .flatten();
+                    let previous_context = (origin == ChatSessionOrigin::NativeResume)
+                        .then(|| {
+                            workspace
+                                .chat_session_context_record(
+                                    &admission_chat.id,
+                                    participant.as_deref(),
+                                    CONTEXT_RECORD_NAME,
+                                )
+                                .ok()
+                                .flatten()
+                        })
+                        .flatten();
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
-                    // A first start that failed did not use what the person picked.
-                    let unused = workspace
-                        .chat_unused_start_picks(&admission_chat.id)
-                        .unwrap_or_default();
+                    let marks = workspace.chat_program_marks(&admission_chat.id)?;
+                    // A failed first start keeps its picks, but a handoff opens with the destination's.
+                    let unused = if handover_opening {
+                        Default::default()
+                    } else {
+                        workspace
+                            .chat_unused_start_picks(&admission_chat.id)
+                            .unwrap_or_default()
+                    };
                     // After a restart the folder may hold work nobody saved yet.
                     crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
                     crate::scratchpad::sweep(&workspace);
@@ -3192,6 +3541,7 @@ impl Supervisor {
                         .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
                         .flatten();
                     Ok((
+                        marks,
                         folder,
                         worktree_use,
                         silent_link_seq,
@@ -3212,6 +3562,7 @@ impl Supervisor {
                     .map_err(|error| error.to_string())
                     .and_then(|result| result.map_err(|error| error.to_string()));
                 let (
+                    marks,
                     folder,
                     worker_use,
                     silent_link_seq,
@@ -3274,7 +3625,10 @@ impl Supervisor {
                 request.working_directory = folder;
                 request.taken_over = taken_over;
                 if planning && ordinary_chat {
-                    request.settings.permission = Some("default".to_owned());
+                    request.settings.permission =
+                        ticketd_core::harnesses::descriptor(request_harness.as_str())
+                            .and_then(ticketd_core::harnesses::HarnessDescriptor::asking_permission)
+                            .map(str::to_owned);
                     request.recorded_settings = None;
                 }
                 request.ticketd_cli = ticketd_cli.ok().flatten();
@@ -3299,9 +3653,10 @@ impl Supervisor {
                     },
                 );
                 request.secret = session.as_ref().map(|session| session.secret);
-                let result = crate::stdio::OPENING_WORKTREE
-                    .scope(worker_use.clone(), adapter.open(request))
-                    .await;
+                let opening = crate::handover::account::OPENING_ACCOUNT
+                    .scope(approved_account, adapter.open(request));
+                let opening = crate::stdio::OPENING_WORKTREE.scope(worker_use.clone(), opening);
+                let result = crate::stdio::OPENING_CHAT_MARKS.scope(marks, opening).await;
                 let session = if result.is_ok() { session } else { None };
                 let context = if result.is_ok() { context } else { Ok(None) };
                 let (accepted, received) = oneshot::channel();
@@ -3664,6 +4019,7 @@ impl Supervisor {
     }
 
     fn on_loss(&mut self, detail: String) {
+        self.fail_opening(&detail);
         self.queue_probe_needed = true;
         // With nothing in flight, or while ticketd itself closes the runtime, the
         // session simply ended: no turn failed, and the next message opens it again.
@@ -3683,15 +4039,19 @@ impl Supervisor {
         }
         if let Some(runtime) = taken_runtime
             && !self.closing
-            && (self.unattended.is_some() || runtime.worktree_use.is_some())
         {
             // Losing the protocol does not prove the process has exited.
-            self.lifecycle.retire_runtime(
-                &self.chat_id,
-                runtime.handle,
-                true,
-                runtime.worktree_use,
-            );
+            if self.unattended.is_some() || runtime.worktree_use.is_some() {
+                self.lifecycle.retire_runtime(
+                    &self.chat_id,
+                    runtime.handle,
+                    true,
+                    runtime.worktree_use,
+                );
+            } else {
+                self.lifecycle
+                    .keep_lost_runtime(&self.chat_id, runtime.handle);
+            }
         }
         if self.closing {
             // `stop_runtime` settles what was open, with its own reason.
@@ -3798,6 +4158,7 @@ impl Supervisor {
         }
         if self.shutting_down
             || self.direct_held_after_off
+            || self.held() && !self.opening_waits()
             || self.lifecycle.serving().is_err()
             || self.lifecycle.has_runtime_cleanup(&self.chat_id)
             || self.journal.failure().is_some()
@@ -3813,6 +4174,10 @@ impl Supervisor {
             || self.unconfirmed_start.is_some()
             || self.setting_on_its_way()
         {
+            return;
+        }
+        if self.opening_waits() {
+            self.pump_opening().await;
             return;
         }
         if !self.schedule_takeover_reply().await {
@@ -4121,7 +4486,11 @@ impl Supervisor {
                 continue;
             }
             if self.runtime.is_none() {
-                if self.unattended.is_some() {
+                // A run's Chat says which Harness it may start. A planning Chat belongs
+                // to no run: its Turn's claim is what allows it.
+                if self.unattended.as_ref().is_some_and(|run| {
+                    !ticketd_core::today::is_planning_claim(&run.settings.run_id)
+                }) {
                     let has_harness = match prefetched_automation_harness.take() {
                         Some(present) => present,
                         None => {
@@ -4242,7 +4611,10 @@ impl Supervisor {
             let progress = self
                 .defer_image_steer_or_dispatch(&input.id, resend.is_some(), from_queue)
                 .await;
-            if self.stop_revision != stop_revision || self.lifecycle.serving().is_err() {
+            if self.stop_revision != stop_revision
+                || self.lifecycle.serving().is_err()
+                || self.held()
+            {
                 return;
             }
             match progress {
@@ -4300,11 +4672,9 @@ impl Supervisor {
             .write_input_off_task(Duration::ZERO, move |core| {
                 let (participant, retire, model) = match source(core, &chat, &message) {
                     Ok(Addressing::Ordinary) => (None, false, SessionModel::Chat),
-                    Ok(Addressing::Addressed(address)) => (
-                        Some(address.participant),
-                        address.retire_session,
-                        address.model,
-                    ),
+                    Ok(Addressing::Addressed(address)) => {
+                        (address.participant, address.retire_session, address.model)
+                    }
                     Ok(Addressing::Held { reason }) | Err(reason) => return Ok(Err(reason)),
                 };
                 let switched = core.set_chat_participant(&chat, participant.as_deref())?;
@@ -4346,6 +4716,7 @@ impl Supervisor {
 
     /// The input stays saved and unsent, and the queue waits for the person.
     fn hold_addressed(&mut self, reason: &str) {
+        self.fail_opening(reason);
         self.notice(format!("A message was not sent: {reason}"));
         let _ = self.stage_pause();
     }
@@ -4375,10 +4746,22 @@ impl Supervisor {
             None => (SubmissionKind::StartTurn, ChatSubmissionIntent::NewTurn),
         };
         let starts_turn = kind == SubmissionKind::StartTurn;
-        let carries_context =
-            starts_turn && !self.links.refresh_pending() && self.links.has_pending_delivery();
+        // A handover's own message carries what was reviewed and nothing ticketd would
+        // otherwise add.
+        let handover = self
+            .handover
+            .opening
+            .as_ref()
+            .filter(|opening| opening.attempt.is_none() && opening.message_id == message_id)
+            .map(|opening| (opening.handover_id.clone(), opening.stop_epoch));
+        let reviewed = handover.is_some();
+        let carries_context = starts_turn
+            && !reviewed
+            && !self.links.refresh_pending()
+            && self.links.has_pending_delivery();
         // The frozen guide can go on its own while link context is refreshing.
-        let needs_guide = starts_turn && (carries_context || !runtime.links.guide_given());
+        let needs_guide =
+            starts_turn && !reviewed && (carries_context || !runtime.links.guide_given());
         let native_session = runtime.native_session.clone();
         let runtime_participant = runtime.participant.clone();
         let session = runtime.session.as_ref().map(|session| session.secret);
@@ -4389,9 +4772,18 @@ impl Supervisor {
         let prepare_chat = chat.clone();
         let prepare_id = message_id.to_owned();
         let prepare_attempt = attempt.clone();
+        let opener = self.open_workspace.clone();
         let allows_images = handle.supports_steer_image_input() != Some(false);
         let stop_revision = self.stop_revision;
-        let addressing = self.addressing.clone().filter(|_| unattended.is_none());
+        let addressing = if reviewed {
+            let saved: AddressSource = Arc::new(|core, chat, message| {
+                core.address_chat_input(chat, message)
+                    .map_err(|error| error.to_string())
+            });
+            Some(saved)
+        } else {
+            self.addressing.clone().filter(|_| unattended.is_none())
+        };
         let lifecycle = self.lifecycle.clone();
         // Opening another session closes this one, which ends whatever it still runs.
         let background_work = !self.background_tasks.is_empty()
@@ -4451,8 +4843,16 @@ impl Supervisor {
                     lead,
                     starts_turn,
                     session,
-                    None,
+                    handover.as_ref().map(|(_, stop_epoch)| *stop_epoch),
                 );
+                let chat_admission = match &handover {
+                    Some((handover, _)) => chat_admission.map(|input| {
+                        input
+                            .for_handover(handover)
+                            .with_handover_context(opener, prepare_id.clone())
+                    }),
+                    None => chat_admission,
+                };
                 if chat_admission.is_none() {
                     return Ok(PreparedDispatch::Held("you stopped this request".into()));
                 }
@@ -4466,10 +4866,13 @@ impl Supervisor {
                         Ok(Addressing::Ordinary) => None,
                         Ok(Addressing::Addressed(address)) => Some(address),
                         Ok(Addressing::Held { reason }) | Err(reason) => {
+                            if reviewed {
+                                core.require_chat_handover_context(chat, message_id)?;
+                            }
                             return Ok(PreparedDispatch::Held(reason));
                         }
                     };
-                    let participant = address.as_ref().map(|to| to.participant.as_str());
+                    let participant = address.as_ref().and_then(|to| to.participant.as_deref());
                     if participant != runtime_participant.as_deref() {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
@@ -4484,14 +4887,15 @@ impl Supervisor {
                                 .is_none_or(|to| to.model == SessionModel::Chat),
                         });
                     }
-                    if let Some(to) = address.as_ref().filter(|to| to.retire_session) {
+                    let retired = address.as_ref().filter(|to| to.retire_session);
+                    if let Some(participant) = retired.and_then(|to| to.participant.as_deref()) {
                         if !starts_turn {
                             return Ok(PreparedDispatch::NeedsNewTurn);
                         }
                         if background_work {
                             return Ok(PreparedDispatch::Held(BACKGROUND_WORK.to_owned()));
                         }
-                        core.retire_chat_participant_session(chat, &to.participant)?;
+                        core.retire_chat_participant_session(chat, participant)?;
                         return Ok(PreparedDispatch::FreshSession);
                     }
                     // A Steer is the person's correction only: any change of context
@@ -4521,7 +4925,12 @@ impl Supervisor {
                     } else {
                         ChatDispatch::Direct(intent)
                     };
-                    (dispatch, lost_work_note(core, chat, resume)?)
+                    let note = if reviewed {
+                        None
+                    } else {
+                        lost_work_note(core, chat, resume)?
+                    };
+                    (dispatch, note)
                 };
                 #[cfg(test)]
                 if note.is_some()
@@ -4553,7 +4962,7 @@ impl Supervisor {
                         .iter()
                         .any(|section| section.kind == ContextSectionKind::AgentDefaults)
                 });
-                let agent = if starts_turn && !unattended_run && !has_defaults {
+                let agent = if starts_turn && !unattended_run && !has_defaults && !reviewed {
                     core.agent_turn_context(chat)
                 } else {
                     Ok(None)
@@ -4592,6 +5001,14 @@ impl Supervisor {
             Ok(PreparedDispatch::Skipped) => return DispatchProgress::Skipped,
             Err(HostError::Core(error)) if error.kind() == FailureKind::WorkspaceLocked => {
                 return DispatchProgress::WorkspaceBusy;
+            }
+            // The hold landed during preparation: the input stays queued.
+            Err(HostError::Core(Error::ChatHandoverPending(_))) => {
+                return DispatchProgress::Finished;
+            }
+            Err(HostError::Core(Error::HandoverWaits { why, message })) => {
+                self.end_opening(why, Some(message));
+                return DispatchProgress::Finished;
             }
             Err(HostError::Core(error)) => {
                 // A storage failure is already reported; a refusal is said here.
@@ -4654,6 +5071,7 @@ impl Supervisor {
             || self.stop_revision != stop_revision
             || self.lifecycle.serving().is_err()
             || self.journal.failure().is_some()
+            || self.held() && !reviewed
         {
             self.record(vec![ChatObservation::SubmissionNotDelivered {
                 attempt_id: attempt,
@@ -4688,7 +5106,7 @@ impl Supervisor {
         };
         // What finished since their last message goes ahead of this one, in place of the
         // message ticketd would have sent.
-        let finished = if self.unattended.is_none() {
+        let finished = if self.unattended.is_none() && !reviewed {
             self.sub_agents.take_finished()
         } else {
             Vec::new()
@@ -4761,6 +5179,9 @@ impl Supervisor {
                     written: false,
                 },
             );
+        }
+        if reviewed && let Some(opening) = &mut self.handover.opening {
+            opening.attempt = Some(attempt.clone());
         }
         self.dispatching = Some(Dispatch {
             attempt,
@@ -4856,7 +5277,8 @@ impl Supervisor {
             self.queue_probe_needed = true;
         }
         match done {
-            Done::OpenCleanupComplete => {}
+            // A late start is gone: nothing was saved for it, so the handoff is told.
+            Done::OpenCleanupComplete => self.handover.seen = None,
             Done::HistoryRead {
                 cursor,
                 committed,
@@ -5051,6 +5473,13 @@ impl Supervisor {
             return;
         };
         let _ = accepted.send(());
+        let handover = self
+            .handover
+            .opening
+            .as_ref()
+            .filter(|_| self.opening_waits())
+            .map(|opening| opening.handover_id.clone());
+        let mut told = None;
         let result = match result {
             Ok(opened) => {
                 self.permissions.opened();
@@ -5095,6 +5524,12 @@ impl Supervisor {
                 }
                 if let Some(runtime) = &mut self.runtime {
                     match context {
+                        // The reviewed message carries what the person chose to say of
+                        // the Chat's records.
+                        Ok(context) if handover.is_some() => {
+                            runtime.links.told(context.clone(), silent_link_seq);
+                            told = context;
+                        }
                         Ok(Some(context))
                             if opening.origin == ChatSessionOrigin::NativeResume
                                 && !silent_changed_since_context
@@ -5156,6 +5591,16 @@ impl Supervisor {
         if let Some(reply) = opening.reply {
             let _ = reply.send(result);
         }
+        if let (Some(handover), Some(links)) = (handover, told) {
+            let saved = self
+                .write_user_input(move |core| {
+                    core.record_chat_handover_links(&handover, &links, silent_link_seq)
+                })
+                .await;
+            if saved.is_err() {
+                tracing::warn!("could not save what a handoff's destination was told");
+            }
+        }
     }
 
     async fn fresh_fallback_chat(&mut self, native_only: bool) -> Option<Chat> {
@@ -5178,7 +5623,10 @@ impl Supervisor {
                 if !native_only {
                     // Codex can identify a session before it saves a first turn.
                     // After an early Automation takeover, there may be no history to resume.
-                    if !core.chat_ran_an_automation_agent(&chat_id)? {
+                    // A handover's session holds what was handed over: never replace it.
+                    if !core.chat_ran_an_automation_agent(&chat_id)?
+                        || core.chat_program_position(&chat_id)? > 0
+                    {
                         return Ok(None);
                     }
                     const COMPLETED_TURN_SEARCH_WINDOW: usize = 200;
@@ -5207,6 +5655,12 @@ impl Supervisor {
             return;
         };
         let attempt_id = dispatch.attempt.clone();
+        // Its evidence is recorded below; dropping it then has the host look.
+        let opening = self
+            .handover
+            .opening
+            .take_if(|opening| opening.attempt.as_ref() == Some(&attempt_id));
+        let stopped = opening.is_some() && self.lifecycle.advice_stops().stopped(&self.chat_id);
         let current = self
             .runtime
             .as_ref()
@@ -5230,7 +5684,7 @@ impl Supervisor {
             return;
         }
         if is_wake(&attempt_id) {
-            self.on_wake_dispatched(attempt_id, current, outcome);
+            self.on_wake_dispatched(attempt_id, current, outcome, dispatch.finished);
             return;
         }
         // Only a written steer with no answer stays open; every other outcome settles it.
@@ -5243,12 +5697,20 @@ impl Supervisor {
         }
         match outcome {
             DispatchOutcome::NotSent(refusal) => {
-                let detail = refusal.reason().to_owned();
+                let detail = if stopped {
+                    "You stopped it before it was sent.".to_owned()
+                } else if refusal == Refusal::SystemCodexAccountChanged {
+                    crate::handover::account::ACCOUNT_CHANGED.to_owned()
+                } else {
+                    refusal.reason().to_owned()
+                };
                 self.record(vec![ChatObservation::SubmissionNotDelivered {
                     attempt_id,
                     detail: Some(detail.clone()),
                 }]);
                 let admission_refused = prompt_admission_refused(&refusal);
+                // A held input goes back to the Queue with no problem card.
+                let held = refusal == Refusal::Held;
                 if current && admission_refused {
                     self.problem = Some(match refusal {
                         Refusal::AutomationPromptOwnershipUnavailable => {
@@ -5263,7 +5725,7 @@ impl Supervisor {
                 }
                 self.not_accepted(
                     dispatch,
-                    current && !admission_refused && !codex_unavailable,
+                    current && !admission_refused && !codex_unavailable && !held,
                     detail,
                 );
             }
@@ -5404,6 +5866,13 @@ impl Supervisor {
     // Runtime events
     // ------------------------------------------------------------------
 
+    /// The Harness of the runtime's adapter, which an observation keeps with it: it may
+    /// be saved long after the Chat moved to another.
+    fn harness_id(&self) -> Option<String> {
+        self.harness_target
+            .map(|target| target.harness_id.to_owned())
+    }
+
     /// The record ID of a native turn, starting the turn if this is its first sighting.
     /// `None` when the event names a turn that cannot be the active one.
     fn turn(
@@ -5446,6 +5915,7 @@ impl Supervisor {
                     })
             });
         runtime.turns.insert(native.0.clone());
+        let native_session_id = runtime.native_session.as_ref().map(|id| id.0.clone());
         if let Some(session) = &runtime.session {
             self.lifecycle
                 .sessions
@@ -5468,6 +5938,8 @@ impl Supervisor {
                 },
                 sub_agent: origin.sub_agent.as_ref().map(|agent| agent.0.clone()),
             }),
+            harness: self.harness_id(),
+            native_session_id,
         });
         // The main agent resumed: the grace for it to do so is over.
         self.sub_agents.clear_grace();
@@ -5535,9 +6007,19 @@ impl Supervisor {
         let mut observations = Vec::new();
         match event.kind {
             EventKind::SessionIdentified { native_session } => {
+                // A Turn that began before its session was known gets it now.
+                let turns = self.runtime.as_ref().map_or_else(Vec::new, |runtime| {
+                    runtime
+                        .turns
+                        .iter()
+                        .map(|native| format!("{run}:{native}"))
+                        .collect()
+                });
                 self.record(vec![ChatObservation::SessionIdentified {
                     native_session_id: native_session.0.clone(),
                     origin,
+                    harness: self.harness_id(),
+                    turns,
                 }]);
                 if let Some(runtime) = &mut self.runtime {
                     runtime.native_session = Some(native_session);
@@ -5824,9 +6306,16 @@ impl Supervisor {
                 let pause_queue = ending != TurnEnding::Completed
                     && self.shut_down_for != Some(StopReason::TakenOver)
                     && !by_itself;
+                let model = self
+                    .answering_model()
+                    .map(|model| ChatObservation::TurnModel {
+                        turn_id: turn_id.clone(),
+                        model,
+                    });
                 if let Some(receipt) = receipt {
                     self.observe_ending(&turn_id, &ending, observed_at);
                     let mut preceding = self.observation_batch(observations);
+                    preceding.extend(model);
                     preceding.push(ending.observation(turn_id.clone()));
                     preceding.push(ChatObservation::CaptureAgentChanges {
                         turn_id: turn_id.clone(),
@@ -5837,6 +6326,7 @@ impl Supervisor {
                     batch.pause_queue = pause_queue;
                     self.record_observed_ending(batch, turn_id.clone());
                 } else {
+                    observations.extend(model);
                     observations.push(ending.observation(turn_id.clone()));
                     self.record(observations);
                 }
@@ -5857,7 +6347,8 @@ impl Supervisor {
                     self.sub_agents.keep_background();
                     // Takeover also shows Stop in the dock. Its remaining background
                     // sub-agents are attributed to ticketd once closing is confirmed.
-                    if stopped && self.shut_down_for != Some(StopReason::TakenOver) {
+                    let alone = std::mem::take(&mut self.handover.leaves_helpers);
+                    if stopped && !alone && self.shut_down_for != Some(StopReason::TakenOver) {
                         self.end_sub_agents_stopped(&mut Vec::new(), None);
                     }
                     self.chat_admission = None;
@@ -6327,6 +6818,9 @@ impl Supervisor {
                 .collect(),
             stop: self.stop,
             can_retry_stop,
+            held: self.held(),
+            held_idle: self.held_idle(),
+            outstanding: self.outstanding(),
             // A failed drain blocks every Chat behind it, including one with
             // nothing of its own waiting to be saved.
             problem: match self.journal.failure().or(shared_failure.as_ref()) {
@@ -6422,6 +6916,9 @@ impl Supervisor {
             || prev.saving != self.saving()
             || prev.stop != self.stop
             || prev.can_retry_stop != can_retry_stop
+            || prev.held != self.held()
+            || prev.held_idle != self.held_idle()
+            || prev.outstanding != self.outstanding()
         {
             return false;
         }
@@ -7784,6 +8281,8 @@ mod tests {
                         turn_id: turn_id.into(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     }],
                 )
             })
@@ -7896,6 +8395,8 @@ mod tests {
                                 by: ChatTurnStarter::Harness,
                                 sub_agent: Some("agent-1".into()),
                             }),
+                            harness: None,
+                            native_session_id: None,
                         }],
                     )
                 })
@@ -8692,8 +9193,7 @@ mod tests {
     async fn a_harness_that_resumes_the_main_agent_itself_is_not_woken() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("workspace.sqlite3");
-        let (mut supervisor, chat) = supervisor(path);
-        supervisor.adapter = Some(Arc::new(FakeAdapter::claude()));
+        let (mut supervisor, chat) = supervisor_with(path, FakeAdapter::claude());
         let generation = open(&mut supervisor, &chat).await;
         sub_agent_finishes_at_rest(&mut supervisor, generation).await;
         assert!(supervisor.dispatching.is_none());
@@ -10096,6 +10596,8 @@ mod tests {
                         turn_id: "quit-turn".to_owned(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::TurnEnded {
                         turn_id: "quit-turn".to_owned(),
@@ -10218,7 +10720,6 @@ mod tests {
         workspace
             .save_chat_input(Some("queued-1"), &chat.id, "Finish the patch")
             .unwrap();
-        workspace.set_chat_queue_paused(&chat.id, true).unwrap();
         // Idle Stop cancels continue_at even though nothing is running.
         workspace
             .set_chat_continue_at(&chat.id, Some("2099-01-01T00:00:00Z"))
@@ -10232,6 +10733,20 @@ mod tests {
         )
         .unwrap();
         host.stop(&chat.id).await.unwrap();
+        // The Stop answers before its pause is saved, and the pause cancels it once more.
+        timeout(Duration::from_secs(5), async {
+            while !host
+                .workspace()
+                .unwrap()
+                .chat(&chat.id)
+                .unwrap()
+                .queue_paused
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         assert_eq!(
             host.workspace()
                 .unwrap()
@@ -10241,7 +10756,9 @@ mod tests {
             None
         );
 
-        host.continue_after_limit(&chat.id).await.unwrap();
+        crate::test_hooks::restart_after_limit(&host, &chat.id)
+            .await
+            .unwrap();
         timeout(Duration::from_secs(5), fake.wait_for_submissions(1))
             .await
             .unwrap();

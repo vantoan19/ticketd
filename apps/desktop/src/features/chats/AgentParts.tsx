@@ -16,9 +16,12 @@ import "./agent-chat.css";
 export function AgentAuthor({
   agent,
   time,
+  ranOn,
 }: {
   agent: { id: string; name: string };
   time?: ReactNode;
+  /** Named once a Chat has changed hands. */
+  ranOn?: string | undefined;
 }) {
   const profile = useAgentProfile(agent);
   return (
@@ -27,7 +30,13 @@ export function AgentAuthor({
       <Tooltip content={profile.name} overflowOnly>
         <strong>{profile.name}</strong>
       </Tooltip>
-      {profile.handle && <small>@{profile.handle}</small>}
+      {(profile.handle || ranOn) && (
+        <small>
+          {[profile.handle && `@${profile.handle}`, ranOn]
+            .filter(Boolean)
+            .join(" · ")}
+        </small>
+      )}
       {time}
     </div>
   );

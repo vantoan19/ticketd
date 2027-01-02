@@ -353,7 +353,7 @@ export function useTranscriptScroll(
     height: number;
     heightBeforeJumpStrip: number | undefined;
   } | null>(null);
-  const awaitingHistoryLayout = useRef(false);
+  const awaitingAnchorLayout = useRef(false);
   // The offset after the last scroll, ours or the reader's.
   const lastTop = useRef(0);
   // The scroller's height at the last scroll or resize: a taller one (the Jump
@@ -405,7 +405,7 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box || opened.current === chatId) return;
     opened.current = chatId;
-    awaitingHistoryLayout.current = false;
+    awaitingAnchorLayout.current = false;
     disclosure.current = null;
     const saved = positions.get(chatId);
     const line = marker.current;
@@ -423,14 +423,17 @@ export function useTranscriptScroll(
       box.scrollTop = saved.top;
       if (saved.anchor) {
         anchor.current = saved.anchor;
-        awaitingHistoryLayout.current = !restoreAnchor(box, saved.anchor);
+        // A remounted turn can still change height after this first layout.
+        // Keep the saved offset through the resize and its queued scroll event.
+        awaitingAnchorLayout.current = true;
+        restoreAnchor(box, saved.anchor);
       }
     } else box.scrollTop = box.scrollHeight;
     follows.current =
       (line !== null || !saved || saved === "end") && atBottom(box);
     lastTop.current = box.scrollTop;
     lastHeight.current = box.clientHeight;
-    if (!awaitingHistoryLayout.current) {
+    if (!awaitingAnchorLayout.current) {
       read(box);
       remember(chatId, follows.current, box, anchor.current);
     }
@@ -442,11 +445,17 @@ export function useTranscriptScroll(
   // event can replace it, including when WebKit delays resize delivery.
   useLayoutEffect(() => {
     const box = root.current;
-    if (!box || historyStart == null || follows.current || !anchor.current)
+    if (
+      !box ||
+      historyStart == null ||
+      follows.current ||
+      !anchor.current ||
+      awaitingAnchorLayout.current
+    )
       return;
-    awaitingHistoryLayout.current = !restoreAnchor(box, anchor.current);
+    awaitingAnchorLayout.current = !restoreAnchor(box, anchor.current);
     lastTop.current = box.scrollTop;
-    if (!awaitingHistoryLayout.current)
+    if (!awaitingAnchorLayout.current)
       remember(chatId, follows.current, box, anchor.current);
   }, [chatId, historyStart]);
 
@@ -458,7 +467,7 @@ export function useTranscriptScroll(
     const detachQuietScroll = attachQuietScroll(box);
     const mark = () => {
       input.current = performance.now();
-      awaitingHistoryLayout.current = false;
+      awaitingAnchorLayout.current = false;
       disclosure.current = null;
     };
     const wheel = (event: WheelEvent) => {
@@ -472,7 +481,7 @@ export function useTranscriptScroll(
     };
     const press = () => {
       pressed.current = true;
-      awaitingHistoryLayout.current = false;
+      awaitingAnchorLayout.current = false;
       disclosure.current = null;
     };
     const release = () => {
@@ -547,7 +556,7 @@ export function useTranscriptScroll(
         lastTop.current = box.scrollTop;
       } else if (anchor.current) {
         const restored = restoreAnchor(box, anchor.current);
-        if (restored) awaitingHistoryLayout.current = false;
+        if (restored) awaitingAnchorLayout.current = false;
         const opened = disclosure.current;
         const detail = opened && document.getElementById(opened.id);
         if (opened && detail && box.contains(detail)) {
@@ -604,7 +613,7 @@ export function useTranscriptScroll(
         lastHeight.current = box.clientHeight;
         lastTop.current = box.scrollTop;
       }
-      if (!awaitingHistoryLayout.current) {
+      if (!awaitingAnchorLayout.current) {
         read(box, revealed);
         remember(chatId, follows.current, box, anchor.current);
       }
@@ -619,7 +628,7 @@ export function useTranscriptScroll(
 
   const onScroll = () => {
     const box = root.current;
-    if (!box || awaitingHistoryLayout.current) return;
+    if (!box || awaitingAnchorLayout.current) return;
     const top = box.scrollTop;
     const grew = box.clientHeight > lastHeight.current;
     lastHeight.current = box.clientHeight;
@@ -643,7 +652,7 @@ export function useTranscriptScroll(
   const follow = () => {
     const box = root.current;
     heldDisclosure.current = null;
-    awaitingHistoryLayout.current = false;
+    awaitingAnchorLayout.current = false;
     disclosure.current = null;
     setFollows(true);
     if (box) {
@@ -658,7 +667,7 @@ export function useTranscriptScroll(
     const box = root.current;
     if (!box?.contains(element)) return;
     heldDisclosure.current = null;
-    awaitingHistoryLayout.current = false;
+    awaitingAnchorLayout.current = false;
     disclosure.current = null;
     const target = rect?.height ? rect : element.getBoundingClientRect();
     box.scrollTop +=

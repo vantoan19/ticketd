@@ -1096,6 +1096,23 @@ impl From<ChangeEnd> for Terminal {
     }
 }
 
+/// Closes the changes of a Chat that still wait for approval as not sent: whoever would
+/// have sent them is gone.
+pub(crate) fn close_waiting(db: &Connection, chat_id: &str) -> Result<(), Error> {
+    let waiting = db
+        .prepare("SELECT id FROM connector_calls WHERE chat_id = ?1 AND state = 'waiting'")?
+        .query_map([chat_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for id in waiting {
+        let end = ChangeEnd::NotMade {
+            why: "The Chat was handed off before this change was approved.".into(),
+            next: "Ask for it again if it is still needed.",
+        };
+        finish(db, &id, &end.into())?;
+    }
+    Ok(())
+}
+
 fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
     let state = end.state.name();
     let outcome = db
@@ -1136,7 +1153,7 @@ fn finish(db: &Connection, id: &str, end: &Terminal) -> Result<(), Error> {
         &chat_id,
         &ChatObservation::Tool {
             tool_id: format!("ticketd:connector:{id}"),
-            turn_id: Some(turn_id),
+            turn_id: Some(turn_id.clone()),
             owner: ChatOwner::Main,
             name: CHANGE_STEP_RECORD.into(),
             input: serde_json::to_string(&step)?,

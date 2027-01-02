@@ -244,3 +244,15 @@ export function dayTime(at: string) {
     minute: "2-digit",
   });
 }
+
+/** The Agent each Chat shows, by Chat ID; null where several share it. */
+export function chatIdentities(agentChats: readonly AgentChats[]) {
+  const byChat = new Map<string, string | null>();
+  for (const entry of agentChats)
+    for (const id of entry.chat_ids)
+      byChat.set(id, byChat.has(id) ? null : entry.agent_id);
+  // A Chat that was handed over belongs to one of them.
+  for (const entry of agentChats)
+    for (const id of entry.responsible_for) byChat.set(id, entry.agent_id);
+  return byChat;
+}

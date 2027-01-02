@@ -233,8 +233,12 @@ impl Preview {
                 turn_id,
                 native_turn_id,
                 origin,
+                harness,
+                ..
             } => ChatItem::Turn(ChatTurn {
+                model: None,
                 id: turn_id.clone(),
+                harness: harness.clone().unwrap_or_default(),
                 position,
                 native_turn_id: native_turn_id.clone(),
                 state: ChatTurnState::Active,
@@ -640,8 +644,10 @@ pub(crate) fn assistant_message(
         turn_id,
         owner,
         queued: false,
+        held: false,
         editing: false,
         requires_link_context: false,
+        handover: None,
         note: None,
         attempts: Vec::new(),
         created_at: String::new(),

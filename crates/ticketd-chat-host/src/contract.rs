@@ -252,6 +252,57 @@ pub(crate) fn device_usage_identity(value: impl std::hash::Hash) -> String {
     )
 }
 
+pub type HandoverAccountNonce = uuid::Uuid;
+
+/// A fresh login check. The process identity still matches the displayed preview
+/// and live session. The proof only compares fresh observations for one handoff.
+pub struct HandoverAccountProbe {
+    pub login: LoginState,
+    pub identity: Option<String>,
+    pub binding: Option<ticketd_core::HandoverAccountBinding>,
+}
+
+impl HandoverAccountProbe {
+    pub fn without_binding(login: LoginState, identity: Option<String>) -> Self {
+        Self {
+            login,
+            identity,
+            binding: None,
+        }
+    }
+
+    pub fn with_binding(
+        login: LoginState,
+        identity: Option<String>,
+        nonce: uuid::Uuid,
+        account: &[Option<&str>],
+    ) -> Self {
+        use sha2::{Digest, Sha256};
+        let binding = (login == LoginState::SignedIn
+            && identity.is_some()
+            && account
+                .first()
+                .is_some_and(|first| first.is_some_and(|id| !id.trim().is_empty())))
+        .then(|| {
+            let encoded = serde_json::json!(account).to_string();
+            let digest = Sha256::new()
+                .chain_update(b"ticketd:handoff:account:v1")
+                .chain_update(nonce.as_bytes())
+                .chain_update(encoded)
+                .finalize();
+            ticketd_core::HandoverAccountBinding {
+                nonce,
+                proof: format!("{digest:x}"),
+            }
+        });
+        Self {
+            login,
+            identity,
+            binding,
+        }
+    }
+}
+
 /// Effective support for one operation, with the behavior it has and why we believe it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capability<B> {
@@ -593,10 +644,20 @@ pub enum Refusal {
     RuntimeClosed,
     /// The named Codex account must be checked before accepting new input.
     CodexAccountUnavailable,
+    /// The login approved for an opening handoff could not be verified.
+    SystemCodexAccountChanged,
     /// The Automation has lost ownership at the write boundary.
     AutomationPromptNotAllowed,
     /// The Host could not read Automation ownership at the write boundary.
     AutomationPromptOwnershipUnavailable,
+    /// The opening can no longer go to that Agent or continue that assignment.
+    HandoverDestinationGone,
+    /// The opening contains private context that changed before the write.
+    HandoverContextChanged,
+    /// The Host could not verify the opening at the write boundary.
+    HandoverContextUnavailable,
+    /// A pending change of who does the Chat's work holds it.
+    Held,
 }
 
 impl Refusal {
@@ -619,6 +680,15 @@ impl Refusal {
             Self::CodexAccountUnavailable => {
                 "the original Codex account must be checked in Settings"
             }
+            Self::SystemCodexAccountChanged => {
+                "the system Codex login changed or could not be verified"
+            }
+            Self::Held => "a handoff is waiting in this Chat",
+            Self::HandoverDestinationGone => {
+                "the new Agent or its assignment was no longer available"
+            }
+            Self::HandoverContextChanged => "what was agreed to for this handoff changed",
+            Self::HandoverContextUnavailable => "ticketd could not check the handoff context",
             Self::AutomationPromptNotAllowed => "the Automation no longer had confirmed ownership",
             Self::AutomationPromptOwnershipUnavailable => {
                 "ticketd could not check whether the Automation still owned this Chat"
@@ -1690,6 +1760,20 @@ pub trait HarnessAdapter: Send + Sync {
             usage,
             options: None,
         }
+    }
+
+    /// Observes the system login for a handoff. The identity is opaque and may
+    /// only be compared within this process. An adapter whose account observation
+    /// can go stale should make a fresh one here.
+    async fn probe_handover_account(&self, _nonce: uuid::Uuid) -> HandoverAccountProbe {
+        let found = self
+            .probe_target(HarnessTarget::system(self.harness().key.as_str()))
+            .await;
+        let login = match found.inspection {
+            Inspection::Installed { login, .. } => login,
+            _ => LoginState::Unknown,
+        };
+        HandoverAccountProbe::without_binding(login, found.usage.and_then(|usage| usage.identity))
     }
 
     /// Probes installation and login state for `target`.

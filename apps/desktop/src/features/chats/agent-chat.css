@@ -16,6 +16,9 @@
   text-overflow: ellipsis;
 }
 .agent-author small {
+  min-width: 0;
+  /* The name is read first: what ran the answer gives way before it. */
+  flex-shrink: 100;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

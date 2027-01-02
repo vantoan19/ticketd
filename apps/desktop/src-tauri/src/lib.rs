@@ -48,6 +48,9 @@ mod extension_requests;
 mod folder_probe;
 mod github_commands;
 mod graph_commands;
+mod handover_access;
+mod handover_commands;
+mod handover_view;
 mod html_preview;
 mod inbox_commands;
 mod instruction_commands;
@@ -970,6 +973,7 @@ pub fn run() -> Result<(), tauri::Error> {
                         .map(std::path::PathBuf::from)
                 }),
             ));
+            chat.chats().set_handover_terminals(&terminal_registry);
             let connector_recovery = terminal_registry.open_workspace_fn()()
                 .and_then(|mut workspace| workspace.recover_connector_changes());
             let connectors = connector_ipc::broker(

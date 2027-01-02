@@ -568,6 +568,8 @@ fn command_rechecks_creation_permission_and_allows_manual_attachment_after_revoc
                 turn_id: uuid::Uuid::new_v4().to_string(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -713,6 +715,8 @@ fn chat_caller(workspace: &mut Workspace, tracker: &Tracker) -> super::Publicati
                 turn_id: uuid::Uuid::new_v4().to_string(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();
@@ -915,6 +919,8 @@ fn a_stopped_publication_sends_no_more_preflight_reads() {
                             turn_id: uuid::Uuid::new_v4().to_string(),
                             native_turn_id: None,
                             origin: None,
+                            harness: None,
+                            native_session_id: None,
                         },
                     ],
                 )
@@ -1456,6 +1462,8 @@ fn automation_publication_with_a_lost_reply_blocks_the_next_issue_and_appears_in
                 turn_id: uuid::Uuid::new_v4().to_string(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         )
         .unwrap();

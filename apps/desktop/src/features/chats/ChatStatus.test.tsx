@@ -32,7 +32,7 @@ const asking: Status = {
 function Line({ status }: { status: Status }) {
   return (
     <MotionProvider>
-      <ChatStatus status={status} activity="idle" />
+      <ChatStatus status={status} />
     </MotionProvider>
   );
 }
@@ -77,7 +77,7 @@ test("a word that changes with no dot arriving crossfades at once", async () => 
 test("working is the word in ink with no spinner and no dot", () => {
   render(
     <MotionProvider>
-      <ChatStatus status={working} activity="working" />
+      <ChatStatus status={working} />
     </MotionProvider>,
   );
   expect(word("Working")).toBeTruthy();
@@ -89,7 +89,7 @@ test("working is the word in ink with no spinner and no dot", () => {
 test("a menu can ask for the spinner on a working row", () => {
   render(
     <MotionProvider>
-      <ChatStatus status={working} activity="working" spinner />
+      <ChatStatus status={working} spinner />
     </MotionProvider>,
   );
   expect(line().querySelector(".ui-spin")).not.toBeNull();
@@ -99,7 +99,7 @@ test("a menu can ask for the spinner on a working row", () => {
 test("the spinner is for working only, and a dot takes its place", () => {
   const { rerender } = render(
     <MotionProvider>
-      <ChatStatus status={asking} activity="idle" spinner />
+      <ChatStatus status={asking} spinner />
     </MotionProvider>,
   );
   expect(line().querySelector(".ui-spin")).toBeNull();
@@ -108,7 +108,7 @@ test("the spinner is for working only, and a dot takes its place", () => {
     <MotionProvider>
       <ChatStatus
         status={{ rank: "idle", unseen: false, word: "Done" }}
-        activity="idle"
+
         spinner
       />
     </MotionProvider>,

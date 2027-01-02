@@ -6,6 +6,7 @@ pub use planning::*;
 #[path = "today_choices.rs"]
 mod choices;
 pub use chat_starts::TodayChatStart;
+pub(crate) use chat_starts::TodayWork;
 pub use choices::{TodayChoice, TodayChoices};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};

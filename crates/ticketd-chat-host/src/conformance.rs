@@ -14,6 +14,7 @@
 //!
 //! The adapters' own tests keep what is specific to their protocol.
 
+mod limit;
 mod stops;
 
 use std::path::PathBuf;
@@ -707,6 +708,34 @@ async fn a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on(p: &mut d
     p.assert_nothing_else_written().await;
 }
 
+/// A steer for a held Chat is refused before the adapter prepares it, so nothing is
+/// written or remembered and the running turn goes on.
+async fn a_steer_held_by_a_handoff_is_refused_before_it_is_prepared_and_the_turn_goes_on(
+    p: &mut dyn Provider,
+) {
+    if p.steering() == Steering::Unsupported {
+        return;
+    }
+    let turn = an_active_turn(p, "s1").await;
+    let lifecycle = std::sync::Arc::new(crate::host::HostLifecycle::default());
+    let admission =
+        crate::advice::ChatPromptAdmission::register(&lifecycle, "chat", None, false, None, None)
+            .map(crate::PromptAdmission::Chat);
+    lifecycle
+        .advice_stops()
+        .set_hold("chat", Some("handover".to_owned()));
+
+    let outcome = p
+        .runtime()
+        .submit_with_admission(steer("s2", &turn), admission)
+        .await;
+
+    assert_eq!(outcome, DispatchOutcome::NotSent(Refusal::Held));
+    assert_turn_still_running(p, &turn).await;
+    p.assert_nothing_else_written().await;
+    assert_eq!(p.submit_steer("s3", &turn).await, p.accepted_steer(&turn));
+}
+
 /// An interrupt asked while a steer's reply is outstanding is written once, and does not
 /// write the steer again; the steer can still be settled afterwards.
 async fn interrupting_with_a_steer_pending_never_resends_the_steer(p: &mut dyn Provider) {
@@ -981,6 +1010,16 @@ macro_rules! conformance {
             async fn a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on() {
                 let mut p = $provider.await;
                 super::a_steer_refused_late_settles_as_rejected_and_the_turn_goes_on(&mut *p).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn a_steer_held_by_a_handoff_is_refused_before_it_is_prepared_and_the_turn_goes_on()
+             {
+                let mut p = $provider.await;
+                super::a_steer_held_by_a_handoff_is_refused_before_it_is_prepared_and_the_turn_goes_on(
+                    &mut *p,
+                )
+                .await;
             }
 
             #[tokio::test(start_paused = true)]

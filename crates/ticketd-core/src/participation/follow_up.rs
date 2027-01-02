@@ -7,7 +7,11 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::{NEW_DISCUSSION, THREAD_CHARS, chat::Recipient};
-use crate::chats::{QUEUED_CHAT_INPUT, addressing::quoted};
+use crate::chats::{
+    UNSENT_CHAT_INPUT,
+    addressing::quoted,
+    handover::{CLOSED_OPENING, PENDING_OPENING},
+};
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
 use crate::harnesses::{HARNESS_DESCRIPTORS, find_descriptor};
 use crate::{ChatLink, ContextSection, ContextSectionKind, Error, Workspace};
@@ -197,7 +201,7 @@ impl Workspace {
         ))
     }
 
-    fn last_chat_position(&self, chat_id: &str) -> Result<i64, Error> {
+    pub(crate) fn last_chat_position(&self, chat_id: &str) -> Result<i64, Error> {
         Ok(self.connection.query_row(
             "SELECT COALESCE(MAX(position), 0) FROM chat_messages WHERE chat_id = ?1",
             [chat_id],
@@ -206,7 +210,7 @@ impl Workspace {
     }
 
     /// The messages and finished replies of a Chat as the person sees them, newest kept.
-    fn earlier_chat(
+    pub(crate) fn earlier_chat(
         &self,
         chat_id: &str,
         through: i64,
@@ -216,13 +220,17 @@ impl Workspace {
         if excluded.contains(&id) {
             return Ok(None);
         }
+        // What came before a handoff was reviewed then and is not carried again.
+        let since = crate::chats::handover::since_handover(&self.connection, chat_id)?;
         let mut statement = self.connection.prepare_cached(&format!(
             "SELECT m.id, m.role = 'user', m.text, m.position FROM chat_messages m
-             WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.sub_agent_id IS NULL
-               AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+             WHERE m.chat_id = ?1 AND m.position <= ?2 AND m.position >= ?3
+               AND m.sub_agent_id IS NULL
+               AND m.complete = 1 AND trim(m.text) <> '' AND NOT ({UNSENT_CHAT_INPUT})
+               AND NOT {PENDING_OPENING} AND NOT {CLOSED_OPENING}
              ORDER BY m.position DESC"
         ))?;
-        let mut rows = statement.query(params![chat_id, through])?;
+        let mut rows = statement.query(params![chat_id, through, since])?;
         let mut room = THREAD_CHARS;
         let mut tail: Vec<(String, bool, String, i64)> = Vec::new();
         while let Some(row) = rows.next()? {
@@ -256,7 +264,8 @@ impl Workspace {
                     "SELECT m.id FROM chat_messages m
                      WHERE m.chat_id = ?1 AND m.position < ?2 AND m.role = 'user'
                        AND m.sub_agent_id IS NULL AND m.complete = 1
-                       AND trim(m.text) <> '' AND NOT ({QUEUED_CHAT_INPUT})
+                       AND trim(m.text) <> '' AND NOT ({UNSENT_CHAT_INPUT})
+                       AND NOT {PENDING_OPENING} AND NOT {CLOSED_OPENING}
                      ORDER BY m.position DESC LIMIT 1"
                 ))?
                 .query_row(params![chat_id, first_pos], |row| row.get(0))

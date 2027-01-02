@@ -20,14 +20,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use ticketd_core::{DESIGN_TOOL, DesignCommand, ManagedWorktreeUse};
+use ticketd_core::{ChatProgramMarks, DESIGN_TOOL, DesignCommand, ManagedWorktreeUse};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Semaphore, TryAcquireError};
 use tokio::time::timeout;
 
 use crate::OpenRequest;
 use crate::json_rpc::Response;
-use crate::stdio::{Process, Serving, command, opening_worktree_use};
+use crate::stdio::{Process, Serving, command, opening_chat_marks, opening_worktree_use};
 
 /// The request Codex sends to run a tool the client declared on `thread/start`.
 pub(super) const CALL_METHOD: &str = "item/tool/call";
@@ -122,6 +122,8 @@ pub(super) struct TicketTool {
     /// The Chat's folder.
     working_directory: PathBuf,
     worktree_use: Option<ManagedWorktreeUse>,
+    /// The command runs in a process group of its own, so it is marked like the Harness.
+    marks: Option<ChatProgramMarks>,
     chat_id: String,
     /// `None` for a Chat the person took over from a run.
     run_id: Option<String>,
@@ -233,6 +235,7 @@ impl TicketTool {
             cli: request.ticketd_cli.clone()?,
             working_directory: request.working_directory.clone(),
             worktree_use: opening_worktree_use(),
+            marks: opening_chat_marks(),
             chat_id: request.chat_id.clone(),
             run_id: request.unattended.as_ref().map(|run| run.run_id.clone()),
             secret: request.secret,
@@ -312,7 +315,7 @@ impl TicketTool {
             if self.slots.is_closed() {
                 return Err(CLOSED.to_owned());
             }
-            Process::spawn(process, self.worktree_use.as_ref())
+            Process::spawn(process, self.worktree_use.as_ref(), self.marks.as_ref())
         }
         .map_err(|error| format!("could not start the ticketd command line: {error}"))?;
         let raw_child = child.child().map_err(|error| error.to_string())?;
@@ -493,6 +496,7 @@ mod tests {
             cli: std::env::current_exe().unwrap(),
             working_directory: std::env::temp_dir(),
             worktree_use: None,
+            marks: None,
             chat_id: "chat-1".into(),
             run_id: Some("run-1".into()),
             secret: None,

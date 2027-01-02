@@ -620,6 +620,7 @@ fn save_snapshot_packed_inner(
     // `source`; re-assert `OFF` for staging updates and attachment packing below.
     destination.execute_batch("PRAGMA journal_mode = OFF;")?;
     crate::connector_calls::policy::forget_backup(&destination)?;
+    crate::chats::handover::forget_account_bindings(&destination)?;
     if check_schema {
         crate::source::forget_connections(&destination)?;
         crate::connector_calls::automation::forget(&destination)?;

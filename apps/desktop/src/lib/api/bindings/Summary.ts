@@ -8,7 +8,15 @@ import type { ProjectRef } from "./ProjectRef";
 import type { TicketRef } from "./TicketRef";
 import type { TodayAnswer } from "./TodayAnswer";
 
-export type Summary = { today_answer?: TodayAnswer, id: string, title: string, harness_id: string, harness_name: string, folder_name: string | null, model?: string, turn_running: boolean, tracked_main_turn: boolean, today_todo_id?: string, planning?: boolean, first_ticket_title?: string, started_agent_name?: string, turn_started_at?: string, continue_at?: string, legacy_ticket_request: ChatInteractionKind | null, first_ticket: string | null,
+export type Summary = { today_answer?: TodayAnswer, id: string, title: string, harness_id: string, harness_name: string, folder_name: string | null, model?: string, turn_running: boolean, tracked_main_turn: boolean, today_todo_id?: string, planning?: boolean,
+/**
+ * Its question is a handoff that waits for the person: to review, or not confirmed.
+ */
+handoff_waits?: boolean, first_ticket_title?: string, started_agent_name?: string,
+/**
+ * The Agent is on another Harness than their profile names, in this Chat only.
+ */
+for_this_chat_only?: boolean, turn_started_at?: string, continue_at?: string, legacy_ticket_request: ChatInteractionKind | null, first_ticket: string | null,
 /**
  * The Chat's Project, as the header names its folder's Project.
  */

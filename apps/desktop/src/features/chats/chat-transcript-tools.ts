@@ -124,6 +124,8 @@ export function findChatMatches(
       matches.push({ ...target, occurrence }),
     );
   };
+  // Who wrote the Turn being searched; outside a Turn, the Chat's Harness.
+  let writer = harness;
   const addWarnings = (
     items: readonly ItemOf<"marker">[],
     anchorKey: string,
@@ -136,7 +138,7 @@ export function findChatMatches(
       ...(stretch !== undefined && { stretch }),
     };
     const count = items.length;
-    add(`${count} ${harness} ${count === 1 ? "warning" : "warnings"}`, {
+    add(`${count} ${writer} ${count === 1 ? "warning" : "warnings"}`, {
       anchor: `warnings:${items[0]?.id ?? anchorKey}`,
       ...context,
     });
@@ -166,7 +168,7 @@ export function findChatMatches(
       add(words.suffix ? `${label} · ${words.suffix.text}` : label, target);
     }
     if (row.kind === "progress") add(replyText(row.item), target);
-    if (row.kind === "note") add(markerText(row.item, harness, false), target);
+    if (row.kind === "note") add(markerText(row.item, writer, false), target);
     if (row.kind === "receipt") {
       add(receiptLine(row.item), {
         anchor: `receipt:${row.item.id}`,
@@ -192,6 +194,7 @@ export function findChatMatches(
     }
   };
   for (const part of parts) {
+    writer = (part.kind === "turn" && part.turn.harness?.name) || harness;
     if (part.kind === "item") {
       const { item } = part;
       if (item.kind === "user") add(item.text, { anchor: item.id });
@@ -199,7 +202,7 @@ export function findChatMatches(
       if (item.kind === "marker") {
         if (item.reason === "warning") addWarnings([item], item.id);
         else {
-          add(stopMarkerText(item, harness, false, inSubAgent), {
+          add(stopMarkerText(item, writer, false, inSubAgent), {
             anchor: item.id,
           });
         }
@@ -269,7 +272,7 @@ export function findChatMatches(
         add(
           stopMarkerText(
             turn.marker,
-            harness,
+            writer,
             failureMarkerMatches(turn.marker, turn.final?.text),
             inSubAgent,
           ),

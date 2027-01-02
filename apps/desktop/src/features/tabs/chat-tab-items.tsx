@@ -17,8 +17,13 @@ export function useChatTabs(owner: MainObjectOwner, store: OwnerTabs) {
     if (tab.kind !== "chat") return undefined;
     const chat = chats?.find((one) => one.id === tab.chatId);
     const harness = chat?.harness_id ?? newChatHarness;
+    const title = chat?.title ?? tab.title;
+    const name = chat?.started_agent_name
+      ? `${title} · ${chat.started_agent_name}`
+      : undefined;
     return {
-      title: chat?.title ?? tab.title,
+      title,
+      ...(name && { tooltip: name, tooltipAlways: true, listName: name }),
       icon:
         chat?.activity === "working" ? (
           <Spinner size={15} aria-hidden="true" />

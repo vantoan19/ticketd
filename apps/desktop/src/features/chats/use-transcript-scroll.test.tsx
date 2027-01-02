@@ -614,6 +614,78 @@ test("reopening after a layout change keeps the same Step in view", () => {
   }
 });
 
+test("reopening keeps the saved row through provisional layout and its scroll event", () => {
+  const offsets = new WeakMap<Element, number>();
+  let rowTop = 330;
+  let provisionalTop: number | undefined;
+  const rect = (top: number, height: number) =>
+    new DOMRect(0, top, 600, height);
+  const getTop = vi
+    .spyOn(Element.prototype, "scrollTop", "get")
+    .mockImplementation(function (this: Element) {
+      return offsets.get(this) ?? 0;
+    });
+  const setTop = vi
+    .spyOn(Element.prototype, "scrollTop", "set")
+    .mockImplementation(function (this: Element, value: number) {
+      offsets.set(this, Math.max(0, Math.min(value, 598)));
+    });
+  const clientHeight = vi
+    .spyOn(Element.prototype, "clientHeight", "get")
+    .mockReturnValue(306);
+  const scrollHeight = vi
+    .spyOn(Element.prototype, "scrollHeight", "get")
+    .mockReturnValue(904);
+  const layout = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const box = this.closest<HTMLElement>('[data-testid="box"]');
+      if (this === box) return rect(48, 306);
+      if (this.dataset.anchor !== "step" || !box) return rect(0, 0);
+      const top = provisionalTop ?? rowTop;
+      provisionalTop = undefined;
+      return rect(48 + top - box.scrollTop, 52);
+    });
+  const chatId = "reopening-provisional-layout";
+  try {
+    const initial = setup(chatId);
+    wheelUp(initial.box, 318);
+    initial.view.unmount();
+
+    for (let index = 0; index < 3; index += 1) {
+      // The opening layout can temporarily measure an extra wrapped line
+      // above the saved row. The programmatic scroll event arrives first.
+      provisionalTop = rowTop + 22;
+      const reopened = setup(chatId);
+      fireEvent.scroll(reopened.box);
+      resized(reopened.column);
+      const row = reopened.view.getByRole("button", { name: "Expand Step" });
+      expect(reopened.box.scrollTop).toBe(318);
+      expect(row.getBoundingClientRect().top).toBe(60);
+      expect(reopened.state()).toBe("stopped");
+      reopened.view.unmount();
+    }
+
+    // When the wrapping really changed, preserve the position in the row.
+    rowTop += 22;
+    const rewrapped = setup(chatId);
+    fireEvent.scroll(rewrapped.box);
+    resized(rewrapped.column);
+    expect(rewrapped.box.scrollTop).toBe(340);
+    expect(
+      rewrapped.view
+        .getByRole("button", { name: "Expand Step" })
+        .getBoundingClientRect().top,
+    ).toBe(60);
+  } finally {
+    layout.mockRestore();
+    scrollHeight.mockRestore();
+    clientHeight.mockRestore();
+    setTop.mockRestore();
+    getTop.mockRestore();
+  }
+});
+
 function Folding({ folded }: { folded: boolean }) {
   const { root, content, onScroll } = useTranscriptScroll("folding");
   return (

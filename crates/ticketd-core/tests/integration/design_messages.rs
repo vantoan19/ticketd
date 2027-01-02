@@ -283,7 +283,8 @@ fn a_later_send_into_a_chat_goes_to_the_agent_of_the_one_before() {
         .address_chat_input(&desk.chat, &message.id)
         .unwrap();
     assert!(
-        matches!(&addressing, Addressing::Addressed(to) if to.participant.contains(&agent)),
+        matches!(&addressing, Addressing::Addressed(to)
+            if to.participant.as_deref().and_then(|id| id.split('/').next()) == Some(agent.as_str())),
         "{addressing:?}"
     );
 }
@@ -463,6 +464,8 @@ fn delivered_with_comments(
             attempt_id: "attempt".into(),
         },
         ChatObservation::TurnStarted {
+            harness: None,
+            native_session_id: None,
             turn_id: "1".into(),
             native_turn_id: None,
             origin: None,
@@ -486,6 +489,8 @@ impl Sent {
     /// A turn that no message started.
     pub(crate) fn start(&mut self, turn: &str, by: ChatTurnStarter) {
         self.observe(vec![ChatObservation::TurnStarted {
+            harness: None,
+            native_session_id: None,
             turn_id: turn.into(),
             native_turn_id: None,
             origin: Some(ChatTurnOrigin {
@@ -644,6 +649,8 @@ impl Sent {
                 attempt_id: attempt.clone(),
             },
             ChatObservation::TurnStarted {
+                harness: None,
+                native_session_id: None,
                 turn_id: turn.into(),
                 native_turn_id: None,
                 origin: None,
@@ -1309,6 +1316,8 @@ impl Desk {
                         attempt_id: attempt_id.clone(),
                     },
                     ChatObservation::TurnStarted {
+                        harness: None,
+                        native_session_id: None,
                         turn_id: turn.into(),
                         native_turn_id: None,
                         origin: None,

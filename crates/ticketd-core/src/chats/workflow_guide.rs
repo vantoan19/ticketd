@@ -18,7 +18,7 @@ use crate::{
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatWorkflowGuide {
-    document_id: String,
+    pub(super) document_id: String,
     pub title: String,
     pub markdown: String,
     markdown_hash: String,
@@ -267,6 +267,34 @@ pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error
     if !pending {
         return Ok(());
     }
+    let guide = selected_for(connection, chat_id)?;
+    connection.execute(
+        "UPDATE chats SET workflow_guide = ?2 WHERE id = ?1",
+        params![chat_id, serde_json::to_string(&guide)?],
+    )?;
+    Ok(())
+}
+
+/// The guide the next input of this Chat carries: the frozen one, or for a Chat that
+/// never submitted, the one it would freeze.
+pub(super) fn for_next_input(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Option<ChatWorkflowGuide>, Error> {
+    let guide = match stored(connection, chat_id)? {
+        Some(text) => serde_json::from_str(&text)?,
+        None => selected_for(connection, chat_id)?,
+    };
+    Ok(match guide {
+        Some(FrozenWorkflowGuide::Guide(guide)) => Some(guide),
+        Some(FrozenWorkflowGuide::NoGuide(_)) | None => None,
+    })
+}
+
+fn selected_for(
+    connection: &Connection,
+    chat_id: &str,
+) -> Result<Option<FrozenWorkflowGuide>, Error> {
     let project = resolve_chat_project_on(connection, chat_id, &[])?;
     let (guide_id, source, _) = selected_guide_on(
         connection,
@@ -290,11 +318,7 @@ pub(super) fn freeze(connection: &Connection, chat_id: &str) -> Result<(), Error
             .flatten()
             .map(FrozenWorkflowGuide::Guide),
     };
-    connection.execute(
-        "UPDATE chats SET workflow_guide = ?2 WHERE id = ?1",
-        params![chat_id, serde_json::to_string(&guide)?],
-    )?;
-    Ok(())
+    Ok(guide)
 }
 
 impl Workspace {

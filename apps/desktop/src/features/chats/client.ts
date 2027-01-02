@@ -4,6 +4,30 @@ import {
   projectStatusRefZodSchema as projectStatusRefSchema,
   retentionZodSchema,
 } from "@/lib/api/zod-shared";
+import {
+  type ChatAttachment,
+  chatAttachmentSchema,
+} from "@/features/chats/chat-attachment";
+import type {
+  HandoverCheck,
+  HandoverChoices,
+  HandoverPreview,
+  HandoverSent,
+  HandoverSetAside,
+  PreviewHandover,
+  SendHandover,
+  TakenBack,
+} from "@/features/chats/handover/commands";
+import {
+  heldMessageSchema,
+  type SendHeld,
+} from "@/features/chats/handover/held";
+import {
+  handoverPartySchema,
+  nameSchema,
+} from "@/features/chats/handover/party";
+import { waitingReplySchema } from "@/features/chats/handover/replies";
+import { handoverStateSchema } from "@/features/chats/handover/state";
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
@@ -295,7 +319,10 @@ export const chatSummarySchema = z.object({
     })
     .optional(),
   planning: z.boolean().optional(),
+  /** Its question is a handoff that waits for the person. */
+  handoff_waits: z.boolean().optional(),
   started_agent_name: z.string().nullish(),
+  for_this_chat_only: z.boolean().optional(),
   first_ticket_title: z.string().nullish(),
   turn_started_at: z.string().nullish(),
   continue_at: z.string().nullish(),
@@ -861,6 +888,8 @@ export const backgroundTaskSchema = z.object({
   output_file: z.string().nullish(),
   /** The exit code, when the harness reported one. */
   exit_code: z.number().int().nullish(),
+  /** The Harness that ran it, by name, when not the one the Chat is on now. */
+  harness_name: z.string().optional(),
 });
 export type BackgroundTask = z.infer<typeof backgroundTaskSchema>;
 
@@ -887,12 +916,7 @@ const planStepSchema = z.object({
 });
 export type PlanStep = z.infer<typeof planStepSchema>;
 
-const chatAttachmentSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  media_type: z.string(),
-});
-export type ChatAttachment = z.infer<typeof chatAttachmentSchema>;
+export type { ChatAttachment };
 
 // The host classifies passive image bytes before constructing these URLs.
 export const chatImageSource = z
@@ -1011,6 +1035,10 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     attachments: z.array(chatAttachmentSchema).optional(),
     /** What ticketd added to this message, shown under it ("With a note on 2 lost sub-agents"). */
     note: messageNoteSchema.nullish(),
+    /** Set when a handoff sent this and nobody knows whether it arrived. */
+    handoff: z
+      .object({ to: handoverPartySchema, set_aside: z.boolean() })
+      .optional(),
   }),
   z.object({
     ...item,
@@ -1042,6 +1070,10 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
     turn_id: z.string(),
     started_at: z.string(),
     ended_at: z.string().nullish(),
+    /** The Harness that ran it. Absent from older hosts: the Chat's then counts. */
+    harness: nameSchema.optional(),
+    /** The model that answered it, by name; absent while it runs or when untold. */
+    model: z.string().optional(),
     /** `stopped` by the person, `quit` with ticketd, `lost`: contact was lost. */
     outcome: z.enum([
       "active",
@@ -1129,6 +1161,16 @@ export const transcriptItemSchema = z.discriminatedUnion("kind", [
       "picked",
     ]),
     count: z.number().int().nonnegative(),
+  }),
+  /** Where the work changed hands, right before the message that did it. */
+  z.object({
+    ...item,
+    kind: z.literal("handover"),
+    handover_id: z.string(),
+    from: handoverPartySchema,
+    to: handoverPartySchema,
+    /** How many parts went with the message. */
+    parts: z.number().int().nonnegative(),
   }),
   /** One reasoning item. Times are milliseconds since the Unix epoch, as reported. */
   z.object({
@@ -1446,6 +1488,8 @@ export const chatStateSchema = z.object({
       from_design: z.boolean().optional(),
     }),
   ),
+  /** Messages a handoff left waiting, which the person sends by hand. */
+  held: z.array(heldMessageSchema).optional(),
   queue_paused: z.boolean(),
   /** The live session's context window; absent until the harness reports it. */
   context: contextSchema.nullish(),
@@ -1514,6 +1558,14 @@ export const chatStateSchema = z.object({
     .nullish(),
   /** RFC 3339 UTC time when ticketd will continue this Chat after a usage limit resets. */
   continue_at: z.string().nullish(),
+  /** The handoff that holds this Chat; absent without one. */
+  handover: handoverStateSchema.optional(),
+  /** Private replies nobody was given yet, without a handoff to hold them. */
+  waiting_replies: z.array(waitingReplySchema).optional(),
+  agent_name: z.string().optional(),
+  for_this_chat_only: z.boolean().optional(),
+  /** In a Chat that was handed over: the messages since, all a fresh session gets by itself. */
+  messages_since_handover: z.number().int().nonnegative().optional(),
   /** Source Chat and message when this Chat branched from an earlier message. */
   continued_from: z
     .object({
@@ -1627,6 +1679,8 @@ export const chatChangeSchema = z.discriminatedUnion("kind", [
     seq: z.number(),
     kind: z.literal("item"),
     item: transcriptItemSchema,
+    /** A new row that stands before this one, not at the end. */
+    before: z.string().optional(),
   }),
   /** Streamed text appended to a response. */
   z.object({
@@ -1904,6 +1958,31 @@ export interface ChatClient {
   ): Promise<void>;
   /** The notes each message shared. Refetch on `revision`. */
   sharedNotes?(id: string): Promise<ChatSharedNotes[]>;
+  /** Who has the Chat and who could take over, with what stands in the way. */
+  handoverChoices?(chatId: string): Promise<HandoverChoices>;
+  /** What the destination would get. Saves nothing, and works while a Turn runs. */
+  previewHandover?(input: PreviewHandover): Promise<HandoverPreview>;
+  /** Saves the message with its handoff and answers its ID. Safe to repeat. */
+  sendHandover?(input: SendHandover): Promise<string>;
+  /** Stops the outgoing side, so that the waiting message goes. */
+  takeOverNow?(handoverId: string): Promise<void>;
+  /** Start, Try again: agrees to everything as it is now. */
+  startHandover?(handoverId: string, expectedRevision?: string): Promise<void>;
+  /** The message with its files and choices, cancelling its handoff. */
+  takeBackHandover?(handoverId: string): Promise<TakenBack>;
+  /** Looks again at what the outgoing side still has running. Safe to repeat. */
+  checkHandover?(chatId: string): Promise<HandoverCheck>;
+  cancelHandover?(handoverId: string): Promise<void>;
+  /** Gives up on a message nobody can say arrived. It is never sent again. */
+  setAsideHandover?(handoverId: string): Promise<HandoverSetAside>;
+  /** Stops one thing the outgoing side still runs. The handoff goes on. */
+  stopHandoverWork?(chatId: string, workId: string): Promise<HandoverCheck>;
+  /** What went with an accepted handoff's first message. */
+  handoverSent?(handoverId: string): Promise<HandoverSent>;
+  /** Sends a message a handoff left waiting. One `command_id` per click. */
+  sendHeld?(input: SendHeld): Promise<void>;
+  /** The text of a waiting reply. From then on it is the person's to pass on. */
+  readWaitingReply?(chatId: string, adviceId: string): Promise<string>;
   /** What each message sent from a Design took along. */
   sentDesigns?(id: string): Promise<DesignSentLine[]>;
   /** Who this Chat can address and which of its inputs were addressed. */

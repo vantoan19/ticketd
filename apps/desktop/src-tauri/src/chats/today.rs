@@ -224,7 +224,7 @@ pub(super) fn inbox_badges(
     };
     let waiting = rows.iter().filter(|row| {
         row.status.rank.needs_you()
-            && (!row.planning || row.status.rank == Rank::Approval)
+            && (!row.planning || row.status.rank == Rank::Approval || row.handoff_waits)
             && !matches!(
                 row.problem,
                 Some(

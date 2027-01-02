@@ -487,17 +487,31 @@ impl Workspace {
         // A single read transaction binds the Chat ownership lookup to the BLOB handle.
         // An attachment removed and replaced by another writer cannot reuse that row here.
         let tx = crate::read_scope::begin_snapshot(&self.connection)?;
-        let (rowid, name, media_type) = tx
-            .query_row(
-                "SELECT a.rowid, a.name, a.media_type FROM chat_attachments a
+        let found = |query: &str| {
+            tx.query_row(query, params![chat_id, id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .optional()
+        };
+        let sent = found(
+            "SELECT a.rowid, a.name, a.media_type FROM chat_attachments a
              JOIN chat_messages m ON m.id = a.message_id
              WHERE m.chat_id = ?1 AND a.id = ?2",
-                params![chat_id, id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )
-            .optional()?
-            .ok_or_else(|| invalid("This attachment could not be found in the Chat."))?;
-        let blob = tx.blob_open(MAIN_DB, "chat_attachments", "bytes", rowid, true)?;
+        )?;
+        let (table, (rowid, name, media_type)) = match sent {
+            Some(file) => ("chat_attachments", file),
+            // A message that still waits for a handoff has its files there.
+            None => (
+                "chat_handover_files",
+                found(
+                    "SELECT f.rowid, f.name, f.media_type FROM chat_handover_files f
+                     JOIN chat_handovers h ON h.id = f.handover_id
+                     WHERE h.chat_id = ?1 AND f.id = ?2 AND h.settled_at IS NULL",
+                )?
+                .ok_or_else(|| invalid("This attachment could not be found in the Chat."))?,
+            ),
+        };
+        let blob = tx.blob_open(MAIN_DB, table, "bytes", rowid, true)?;
         let preview = read(name, media_type, blob)?;
         tx.commit()?;
         Ok(preview)
@@ -509,7 +523,10 @@ impl Workspace {
         id: &str,
         destination: &Path,
     ) -> Result<(), Error> {
-        let snapshot = self.chat_attachment_content(chat_id, id)?;
+        let snapshot = match self.chat_attachment_content(chat_id, id) {
+            Ok(file) => file,
+            Err(missing) => self.open_handover_file(chat_id, id)?.ok_or(missing)?,
+        };
         let parent = destination
             .parent()
             .filter(|path| !path.as_os_str().is_empty())
@@ -529,7 +546,7 @@ impl Workspace {
     }
 }
 
-fn read_content(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatAttachmentContent> {
+pub(super) fn read_content(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatAttachmentContent> {
     Ok(ChatAttachmentContent {
         name: row.get(0)?,
         media_type: row.get(1)?,

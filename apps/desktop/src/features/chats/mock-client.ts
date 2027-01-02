@@ -42,6 +42,11 @@ import {
 } from "@/features/chats/client";
 import { changeHeld, changePending } from "@/features/chats/composer-settings";
 import {
+  heldError,
+  mockHandovers,
+} from "@/features/chats/handover/mock-handover";
+import type { HandoverWait } from "@/features/chats/handover/state";
+import {
   canSteer,
   changeLine,
   joinResponseText,
@@ -300,6 +305,16 @@ function mockStatus(chat: ChatState, items: TranscriptItem[]): ChatStatus {
   }
   if (problem?.kind === "stop_unconfirmed")
     return make("working", "Stop not confirmed");
+  const handover = chat.handover;
+  if (handover) {
+    const left = handover.outstanding.some((work) => work.kind !== "turn");
+    if (handover.phase === "unknown") return make("question", "Not confirmed");
+    // What still runs comes first: why it waits shows once nothing does.
+    const waits = handover.phase === "waiting" || handover.phase === "review";
+    return waits && handover.waits && !handover.running && !left
+      ? make("question", "Handoff is waiting")
+      : make("working", "Working");
+  }
   if (chat.activity === "working" || chat.activity === "waiting") {
     const n = chat.sub_agents.filter((one) => one.status === "running").length;
     return make(
@@ -444,7 +459,7 @@ export type MockChat = {
 };
 
 type Change =
-  | { kind: "item"; item: TranscriptItem }
+  | { kind: "item"; item: TranscriptItem; before?: string }
   | { kind: "text"; item_id: string; text: string }
   | { kind: "chat"; chat: ChatState };
 
@@ -473,6 +488,8 @@ export type MockChatClient = ChatClient & {
       problem?: ProblemInput | null;
     },
   ): void;
+  /** Makes the waiting message wait for the person, as the host would. */
+  holdHandover(id: string, why: HandoverWait, sentence?: string): void;
   /** Loses the next `count` changes on the way to subscribers. */
   dropChanges(id: string, count: number): void;
   setHarnesses(harnesses: HarnessInput[]): void;
@@ -851,6 +868,8 @@ export function createMockChatClient(
       title: chat.title,
       harness_id: chat.harness.id,
       harness_name: chat.harness.name,
+      started_agent_name: chat.agent_name,
+      for_this_chat_only: chat.for_this_chat_only,
       project:
         chat.folder.project ??
         chat.links
@@ -868,6 +887,8 @@ export function createMockChatClient(
       first_ticket: ticket?.kind === "ticket" ? ticket.reference : null,
       retention: chat.retention,
       activity: chat.activity,
+      ...(status.rank === "question" &&
+        chat.handover && { handoff_waits: true }),
       ...(runningStep && { current_step: stepWords(runningStep).label }),
       ...(chat.problem?.kind === "usage_limit" &&
         chat.problem.resets_at != null && {
@@ -1225,6 +1246,11 @@ export function createMockChatClient(
   };
   const removeQueued = (id: string, queuedId: string) => {
     const { chat, queuedFiles } = get(id);
+    if (chat.held?.some((item) => item.id === queuedId)) {
+      const held = chat.held.filter((item) => item.id !== queuedId);
+      patch(id, { held: held.length ? held : undefined });
+      return;
+    }
     if (!chat.queue.some((item) => item.id === queuedId)) return;
     queuedFiles.delete(queuedId);
     patch(id, {
@@ -1236,7 +1262,11 @@ export function createMockChatClient(
     if (chat.retention === "trashed")
       throw new ChatError("failed", "This Chat is in Trash.");
     if (chat.continue_at != null) patch(id, { continue_at: null });
-    if (!turnRuns(chat)) startTurn(id, text, files);
+    // A held Chat starts and steers nothing: the message waits.
+    if (chat.handover) {
+      queue(id, text, files);
+      handovers.queuedBehind(id, get(id).chat.queue.at(-1)!.id);
+    } else if (!turnRuns(chat)) startTurn(id, text, files);
     else if (
       canSteer(
         reportedChat(chat),
@@ -1331,6 +1361,51 @@ export function createMockChatClient(
     savedQueueEdits.set(commandId, receipt);
     return result;
   };
+
+  const handovers = mockHandovers({
+    chat: (id) => get(id).chat,
+    turnRuns,
+    set: (id, handover, links) =>
+      commit(get(id), () => patch(id, { handover, ...(links && { links }) })),
+    links: (id, requested) => {
+      const links = [...get(id).chat.links];
+      for (const link of requested) {
+        const record = (seed.records ?? []).find(
+          (item) => item.kind === link.kind && item.id === link.id,
+        );
+        if (
+          record &&
+          !links.some((item) => item.kind === link.kind && item.id === link.id)
+        )
+          links.push(record);
+      }
+      return links;
+    },
+    restartAt: (id, at) =>
+      commit(get(id), () => patch(id, { continue_at: at ?? null })),
+    push: (id, item) => commit(get(id), () => push(id, item)),
+    hold: (id, held) => commit(get(id), () => patch(id, { held })),
+    send: (id, text) => commit(get(id), () => send(id, text)),
+    halt: (id) => commit(get(id), () => halt(id, "stopped")),
+    accepted: (id, to) =>
+      commit(get(id), () =>
+        patch(id, {
+          harness: { ...get(id).chat.harness, ...to.harness },
+          agent_name: to.agent?.name,
+        }),
+      ),
+    unqueue: (id, ids) =>
+      commit(get(id), () =>
+        patch(id, {
+          queue: get(id).chat.queue.filter((item) => !ids.includes(item.id)),
+        }),
+      ),
+    pauseQueue: (id) =>
+      commit(get(id), () => patch(id, { queue_paused: true })),
+    replies: (id, waiting_replies) =>
+      commit(get(id), () => patch(id, { waiting_replies })),
+    now,
+  });
 
   const client: MockChatClient = {
     quit: false,
@@ -1678,6 +1753,7 @@ export function createMockChatClient(
       });
       return { chat_id: id };
     },
+    ...handovers,
     async openChat(id, _signal, history) {
       const entry = get(id);
       // Opening a Chat any way marks it seen.
@@ -1935,7 +2011,9 @@ export function createMockChatClient(
     },
     async editQueued(id, queuedId) {
       const entry = get(id);
-      const queued = entry.chat.queue.find((item) => item.id === queuedId);
+      const queued = [...entry.chat.queue, ...(entry.chat.held ?? [])].find(
+        (item) => item.id === queuedId,
+      );
       if (!queued)
         throw new ChatError("stale", "This message is no longer queued.");
       const attachments = filesForQueued(entry, queued).map((file) => ({
@@ -1960,10 +2038,14 @@ export function createMockChatClient(
     async confirmQueueEdit(id, queuedId, transferId) {
       const previous = queueEdits.get(transferId);
       if (previous) return previous.id === id && previous.queuedId === queuedId;
-      if (!get(id).chat.queue.some((item) => item.id === queuedId))
+      const { queue, held } = get(id).chat;
+      if (![...queue, ...(held ?? [])].some((item) => item.id === queuedId))
         return false;
       queueEdits.set(transferId, { id, queuedId });
       patch(id, {
+        held: held?.map((item) =>
+          item.id === queuedId ? { ...item, editing: true } : item,
+        ),
         queue: get(id).chat.queue.map((item) =>
           item.id === queuedId ? { ...item, editing: true } : item,
         ),
@@ -1975,6 +2057,7 @@ export function createMockChatClient(
       const { chat } = entry;
       if (chat.retention === "trashed")
         throw new ChatError("failed", "This Chat is in Trash.");
+      if (chat.handover) throw heldError();
       const next = turnRuns(chat)
         ? undefined
         : chat.queue.find((item) => !item.editing);
@@ -1990,6 +2073,7 @@ export function createMockChatClient(
     async sendQueuedNow(id, queuedId) {
       const entry = get(id);
       const { chat } = entry;
+      if (chat.handover) throw heldError();
       const queued = chat.queue.find(
         (item) => item.id === queuedId && !item.editing,
       );
@@ -2057,6 +2141,8 @@ export function createMockChatClient(
           halt(id, "stopped");
         }
       });
+      // Stop means stop: a message that waits for this Turn now waits for a click.
+      handovers.turnEnded(id, true);
     },
     async stopSubAgent(id, subAgent) {
       const entry = get(id);

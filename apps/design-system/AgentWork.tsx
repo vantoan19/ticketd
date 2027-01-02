@@ -11,7 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { PaneHeader, ReturnCrumb } from "@/components/ui/list-header";
 import { ChatStatus } from "@/features/chats/ChatStatus";
-import type { Activity, ChatStatus as Status } from "@/features/chats/client";
+import type { ChatStatus as Status } from "@/features/chats/client";
 import { InlineDiffView } from "@/features/chats/InlineDiffView";
 import { OutputBox } from "@/features/chats/OutputBox";
 import { PlanSteps } from "@/features/chats/TurnReports";
@@ -23,18 +23,15 @@ import "@/features/chats/chats.css";
 type Start =
   "new" | "working" | "question" | "review" | "failed" | "interrupted";
 type Stage = Start | "returned" | "approved";
-const status: Record<
-  Stage,
-  { rank: Status["rank"]; word: string; activity: Activity }
-> = {
-  new: { rank: "idle", word: "Ready to start", activity: "idle" },
-  working: { rank: "working", word: "Working", activity: "working" },
-  question: { rank: "question", word: "Question", activity: "waiting" },
-  review: { rank: "approval", word: "Approval needed", activity: "waiting" },
-  interrupted: { rank: "idle", word: "Interrupted", activity: "interrupted" },
-  failed: { rank: "failed", word: "Verification failed", activity: "failed" },
-  returned: { rank: "idle", word: "Changes requested", activity: "idle" },
-  approved: { rank: "done", word: "Done", activity: "idle" },
+const status: Record<Stage, { rank: Status["rank"]; word: string }> = {
+  new: { rank: "idle", word: "Ready to start" },
+  working: { rank: "working", word: "Working" },
+  question: { rank: "question", word: "Question" },
+  review: { rank: "approval", word: "Approval needed" },
+  interrupted: { rank: "idle", word: "Interrupted" },
+  failed: { rank: "failed", word: "Verification failed" },
+  returned: { rank: "idle", word: "Changes requested" },
+  approved: { rank: "done", word: "Done" },
 };
 
 function ToolResult({ evidence = false }: { evidence?: boolean }) {
@@ -290,7 +287,6 @@ function SampleTurn({ start }: { start: Start }) {
         >
           <ChatStatus
             key={stage}
-            activity={current.activity}
             status={{ rank: current.rank, word: current.word, unseen: false }}
             spinner
           />
