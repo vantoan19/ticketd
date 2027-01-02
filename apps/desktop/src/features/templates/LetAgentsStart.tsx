@@ -30,34 +30,51 @@ export function LetAgentsStartRow({
   workflows,
   title,
   started,
+  more,
 }: {
   workflows: readonly string[];
   /** The heading above the row, where it stands in a section of its own. */
   title?: string;
   /** What stands there once nobody waits. */
   started?: ReactNode;
+  /** Rows of the same list that stand there whether or not anyone waits. */
+  more?: ReactNode;
 }) {
   const [asking, setAsking] = useState(false);
   const questions = useAgentsQuestions();
   const waits = questions.value?.some(({ workflow_id }) =>
     workflows.includes(workflow_id),
   );
-  const list = (
-    <SettingsList>
-      <SettingsRow
-        leading={<DesktopIcon name="Zap" />}
-        title="Let the Agents start"
-        description="So far they can only read, and none starts by itself."
-        openText="Switch on…"
-        onOpen={() => setAsking(true)}
-      />
-    </SettingsList>
+  const first = waits ? (
+    <SettingsRow
+      leading={<DesktopIcon name="Zap" />}
+      title="Let the Agents start"
+      description="So far they can only read, and none starts by itself."
+      openText="Switch on…"
+      onOpen={() => setAsking(true)}
+    />
+  ) : (
+    questions.value && started
   );
-  const row = waits ? list : questions.value && started;
+  // Rows that are always there wait for the answer, so none moves down.
+  const known = questions.value !== undefined || Boolean(questions.failure);
+  const rows = more
+    ? known && (
+        <>
+          {first}
+          {more}
+        </>
+      )
+    : first;
+  const list = rows && <SettingsList>{rows}</SettingsList>;
   return (
     <>
-      {row &&
-        (title ? <SettingsSection title={title}>{row}</SettingsSection> : row)}
+      {list &&
+        (title ? (
+          <SettingsSection title={title}>{list}</SettingsSection>
+        ) : (
+          list
+        ))}
       {asking && (
         <LetAgentsStart
           workflows={workflows}
