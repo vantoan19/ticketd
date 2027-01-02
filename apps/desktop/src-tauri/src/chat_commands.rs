@@ -1044,6 +1044,18 @@ pub fn chat_attachment_preview(
 }
 
 #[tauri::command]
+pub fn chat_attachment_zip_entry(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    attachment_id: String,
+    path: String,
+) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+    bridge
+        .chats
+        .attachment_zip_entry(&chat_id, &attachment_id, &path)
+}
+
+#[tauri::command]
 pub async fn chat_attachment_pdf(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2263,6 +2275,7 @@ command_family![
     chat_capture_attachment: blocking,
     chat_export_attachment: blocking,
     chat_attachment_preview: blocking,
+    chat_attachment_zip_entry: blocking,
     chat_attachment_pdf,
     chat_linked_to: blocking,
     chat_ticket_agents: blocking,

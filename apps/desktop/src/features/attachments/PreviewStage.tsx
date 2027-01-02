@@ -517,9 +517,11 @@ export function PreviewStage({
     file &&
     info &&
     (info.status === "unsupported" || info.status === "available") &&
-    /\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm)$/i.test(
+    (/\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm|docx?|heic|heif)$/i.test(
       file.original_filename,
-    )
+    ) ||
+      (info.status === "unsupported" &&
+        archiveFallback?.previewKey === previewKey))
   ) {
     body = (
       <ManagedFileView

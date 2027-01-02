@@ -453,14 +453,31 @@ impl Workspace {
                 .to_ascii_lowercase();
             if matches!(
                 extension.as_str(),
-                "xlsx" | "xlsm" | "pptx" | "pptm" | "csv" | "tsv"
+                "xlsx"
+                    | "xlsm"
+                    | "pptx"
+                    | "pptm"
+                    | "csv"
+                    | "tsv"
+                    | "docx"
+                    | "doc"
+                    | "heic"
+                    | "heif"
+                    | "zip"
             ) {
                 if size as u64 > super::files::local_preview_limit(path) {
                     return Ok(ChatAttachmentPreview::Unsupported);
                 }
-                return Ok(ChatAttachmentPreview::View {
-                    view: super::files::preview_local_bytes(path, read_blob(blob)?),
-                });
+                let bytes = read_blob(blob)?;
+                let view = if extension == "zip" {
+                    match super::read_zip_listing(&bytes) {
+                        Ok(entries) => super::ChatLocalFilePreview::Archive { entries },
+                        Err(reason) => super::ChatLocalFilePreview::Unreadable { reason },
+                    }
+                } else {
+                    super::files::preview_local_bytes(path, bytes)
+                };
+                return Ok(ChatAttachmentPreview::View { view });
             }
             if size as u64 > attachment_previews::PDF_PREVIEW_BYTES {
                 return Ok(ChatAttachmentPreview::Unsupported);
@@ -476,6 +493,22 @@ impl Workspace {
                 bytes: read_blob(blob)?,
             }
             .preview())
+        })
+    }
+
+    pub fn chat_attachment_zip_entry(
+        &self,
+        chat_id: &str,
+        id: &str,
+        entry: &str,
+    ) -> Result<super::ChatLocalFilePreview, Error> {
+        self.with_chat_attachment_blob(chat_id, id, |name, _, blob| {
+            if !attachment_previews::is_zip_name(&name)
+                || blob.len() as u64 > super::files::local_preview_limit(Path::new(&name))
+            {
+                return Err(invalid("This attachment is not a previewable ZIP archive."));
+            }
+            Ok(super::read_zip_entry(&read_blob(blob)?, entry))
         })
     }
 

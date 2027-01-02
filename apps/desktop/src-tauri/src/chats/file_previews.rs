@@ -204,17 +204,28 @@ impl Chats {
         let expired = || stale("The ZIP preview expired. Open the archive again.");
         let id = Uuid::parse_str(archive_id).map_err(|_| expired())?;
         let generation = lock(&self.restore_state).generation;
-        let chat = self.preview_chat(chat_id, generation)?;
+        let chat = if chat_id.is_empty() {
+            self.check_restore_generation(generation)?;
+            None
+        } else {
+            Some(self.preview_chat(chat_id, generation)?)
+        };
         let source = lock(&self.restore_state)
             .archive_previews
             .iter()
             .find(|entry| {
-                entry.id == id && entry.chat_id == chat_id && entry.folder == chat.execution_folder
+                entry.id == id
+                    && entry.chat_id == chat_id
+                    && entry.folder == chat.as_ref().map_or("", |chat| &chat.execution_folder)
             })
             .map(|entry| Arc::clone(&entry.source))
             .ok_or_else(expired)?;
         let preview = source.entry(path);
-        self.validate_preview_chat(&chat, generation)?;
+        if let Some(chat) = chat {
+            self.validate_preview_chat(&chat, generation)?;
+        } else {
+            self.check_restore_generation(generation)?;
+        }
         if !lock(&self.restore_state)
             .archive_previews
             .iter()
@@ -351,7 +362,7 @@ impl Chats {
         };
         self.check_restore_generation(generation)?;
         let path_display = path.to_string_lossy().into_owned();
-        let Some((preview, _, recording, _)) =
+        let Some((preview, _, recording, archive)) =
             preview_clicked_chat_file_with_refresh(Path::new(""), &path, |request| {
                 consent(request) && self.check_restore_generation(generation).is_ok()
             })
@@ -389,13 +400,26 @@ impl Chats {
         } else {
             (None, None)
         };
+        let archive_id = archive.map(|source| {
+            let id = Uuid::new_v4();
+            if restore.archive_previews.len() == MAX_ARCHIVE_PREVIEWS {
+                restore.archive_previews.pop_front();
+            }
+            restore.archive_previews.push_back(ArchivePreview {
+                id,
+                chat_id: String::new(),
+                folder: String::new(),
+                source: Arc::new(source),
+            });
+            id.simple().to_string()
+        });
         Ok(Some(PickedFilePreview {
             path: path_display,
             view: ChatFilePreview {
                 preview,
                 refresh: None,
                 recording_id,
-                archive_id: None,
+                archive_id,
             },
             recording_url,
         }))
