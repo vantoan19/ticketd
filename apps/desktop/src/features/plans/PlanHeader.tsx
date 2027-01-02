@@ -45,6 +45,7 @@ import { noun } from "@/lib/format";
 import { PLAN_NAME_MAX_LENGTH } from "@/lib/limits";
 import { plansClient, type Plan } from "@/lib/api/plans";
 import { lazyView } from "@/app/lazy-view";
+import { useRead } from "@/lib/workspace-reads";
 import { PlanActionRows } from "./PlanActionRows";
 import { PlanDocumentPicker } from "./PlanDocuments";
 import { PlanRing } from "./PlanProgress";
@@ -54,12 +55,17 @@ import {
   type PlanViewState,
 } from "./usePlanView";
 import type { PlanHeaderState } from "./usePlanHeaderState";
+import { planReviewRead } from "./review/reads";
 import "./plan.css";
 
 export type PlanMode = "overview" | "list" | "board" | "dependencies";
 
 const LazyAddTicketsDialog = lazyView(() =>
   import("./AddTicketsDialog").then((module) => module.AddTicketsDialog),
+);
+
+const LazyPlanReviewDialog = lazyView(() =>
+  import("./review/PlanReviewDialog").then((module) => module.PlanReviewDialog),
 );
 
 const CONDENSE_VIEW_BELOW = 520;
@@ -174,7 +180,13 @@ export function PlanHeader({
     return () => observer.disconnect();
   }, [hosting]);
   // What a menu item opened, so the menu does not take focus back from it.
-  const afterMenu = useRef<"rename" | "link" | "options" | null>(null);
+  const afterMenu = useRef<"rename" | "link" | "options" | "review" | null>(
+    null,
+  );
+  const [choosingReview, setChoosingReview] = useState(false);
+  const review = useRead(planReviewRead, plan.id).value;
+  // Nothing to choose, nothing to offer.
+  const reviewable = Boolean(review && (review.can_choose || review.once));
   function startRename() {
     setName(current.name);
     setNameError("");
@@ -468,17 +480,35 @@ export function PlanHeader({
                         ...(openGraph && {
                           onOpenGraph: () => openGraph(plan.id),
                         }),
-                        extra: controls && (
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              afterMenu.current = "options";
-                              onShowTicketView();
-                              setOptionsOpen(true);
-                            }}
-                          >
-                            <DesktopIcon name="SlidersHorizontal" size={14} />
-                            Filter and display…
-                          </DropdownMenuItem>
+                        extra: (reviewable || controls) && (
+                          <>
+                            {reviewable && (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  afterMenu.current = "review";
+                                  setChoosingReview(true);
+                                }}
+                              >
+                                <DesktopIcon name="Check" size={14} />
+                                How you review…
+                              </DropdownMenuItem>
+                            )}
+                            {controls && (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  afterMenu.current = "options";
+                                  onShowTicketView();
+                                  setOptionsOpen(true);
+                                }}
+                              >
+                                <DesktopIcon
+                                  name="SlidersHorizontal"
+                                  size={14}
+                                />
+                                Filter and display…
+                              </DropdownMenuItem>
+                            )}
+                          </>
                         ),
                         rename: {
                           disabled: pending,
@@ -551,6 +581,13 @@ export function PlanHeader({
         >
           {nameError || "Enter saves · Esc cancels"}
         </span>
+      )}
+      {choosingReview && (
+        <LazyPlanReviewDialog
+          planId={plan.id}
+          open={choosingReview}
+          onOpenChange={setChoosingReview}
+        />
       )}
       {view && (
         <PlanDocumentPicker

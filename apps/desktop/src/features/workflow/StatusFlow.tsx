@@ -185,6 +185,7 @@ export function StatusFlow({
           says: entry.says,
           outcomes: entry.outcomes,
           only_outcomes: entry.only_outcomes,
+          always_asks: entry.always_asks,
         }
       : step;
   }
@@ -1471,6 +1472,7 @@ export function StatusFlow({
                   step.id &&
                   outcomeData.has(step.id) && (
                     <StepOutcomes
+                      reviewsOnce={outcomeSetup?.plans_review_once}
                       item={withOutcomes(step)}
                       steps={steps}
                       busy={outcomeChange.busy}

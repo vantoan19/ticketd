@@ -4,4 +4,8 @@ import type { StepWho } from "./StepWho";
 import type { TicketTagColor } from "./TicketTagColor";
 import type { WorkflowOutcome } from "./WorkflowOutcome";
 
-export type WorkflowStep = { id: string, name: string, kind: Status, color: TicketTagColor, default: boolean, start: boolean, who?: StepWho, says?: string, outcomes?: Array<WorkflowOutcome>, only_outcomes?: boolean, };
+export type WorkflowStep = { id: string, name: string, kind: Status, color: TicketTagColor, default: boolean, start: boolean, who?: StepWho, says?: string, outcomes?: Array<WorkflowOutcome>, only_outcomes?: boolean, 
+/**
+ * A review that asks you also in a Plan that is reviewed once.
+ */
+always_asks?: boolean, };

@@ -47,6 +47,8 @@ export type StepOwnerEntries = {
 export type OutcomeStepEntries = {
   outcomes?: Outcome[] | undefined;
   only_outcomes?: boolean | undefined;
+  /** A review that asks you also in a Plan that is reviewed once. */
+  always_asks?: boolean | undefined;
 };
 
 export const workflowStepSchema = lazySchema(() =>
@@ -57,6 +59,7 @@ export const workflowStepSchema = lazySchema(() =>
     says: g.string().optional(),
     outcomes: g.array(outcomeSchema).optional(),
     only_outcomes: g.boolean().optional(),
+    always_asks: g.boolean().optional(),
   }),
 );
 export const workflowSchema = lazySchema(() =>

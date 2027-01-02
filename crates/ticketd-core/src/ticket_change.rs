@@ -590,7 +590,14 @@ fn edit_returning_id(
                 "{reference} waits for a person's answer"
             )));
         }
-        Some(crate::workflows::outcomes::choose(scope, &latest, choice)?)
+        let mut selected = crate::workflows::outcomes::choose(scope, &latest, choice)?;
+        crate::plan_reviews::past_review(
+            scope,
+            &latest,
+            patch.editing_agent.as_deref(),
+            &mut selected.destination,
+        )?;
+        Some(selected)
     } else {
         None
     };
@@ -707,6 +714,11 @@ fn edit_returning_id(
             patch.body.as_deref(),
             asked.as_ref().map_or(ticket.status, |asked| asked.kind),
         )?;
+    }
+    if let Some(Some(plan)) = &patch.plan_id
+        && ticket.plan_id.as_deref() != Some(plan)
+    {
+        crate::plan_reviews::guard_join(scope, plan, patch.editing_agent.as_deref())?;
     }
     if let Some(ref plan_id) = patch.plan_id {
         set_plan(

@@ -6,4 +6,4 @@ import type { Workflow } from "./Workflow";
 import type { WorkflowFollow } from "./WorkflowFollow";
 import type { WorkflowStep } from "./WorkflowStep";
 
-export type WorkflowSetup = { ticket_types: Array<TicketType>, deleted_ticket_types?: Array<TicketTypeName>, workflows: Array<Workflow>, project_steps?: { [key in string]: Array<WorkflowStep> }, routes?: { [key in string]: Array<ResolvedWorkflowOutcome> }, follows: Array<WorkflowFollow>, };
+export type WorkflowSetup = { ticket_types: Array<TicketType>, deleted_ticket_types?: Array<TicketTypeName>, workflows: Array<Workflow>, project_steps?: { [key in string]: Array<WorkflowStep> }, routes?: { [key in string]: Array<ResolvedWorkflowOutcome> }, follows: Array<WorkflowFollow>, plans_review_once?: boolean, };
