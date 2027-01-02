@@ -1093,6 +1093,116 @@ fn the_automations_page_lists_the_same_start() {
     assert!(f.workspace.automations_need_the_runner().unwrap());
 }
 
+/// The steps with this name that start by themselves, as (Workflow, on here).
+fn starts(workspace: &Workspace, name: &str) -> Vec<(String, bool)> {
+    workspace
+        .step_automations()
+        .unwrap()
+        .into_iter()
+        .filter(|step| step.step == name)
+        .map(|step| (step.workflow, step.on))
+        .collect()
+}
+
+#[test]
+fn a_copy_starts_by_itself_only_where_its_source_does() {
+    let mut f = Fixture::with("edit");
+    let check = f.at.check.clone();
+    f.workspace.switch_steps(&[check], false).unwrap();
+
+    setup(
+        &mut f.workspace,
+        "copy",
+        serde_json::json!([{"kind": "save_workflow", "from": EVERYDAY, "name": "Fixing"}]),
+    );
+
+    let on = |workflow: &str, on| (workflow.to_owned(), on);
+    assert_eq!(
+        starts(&f.workspace, "Fix it"),
+        [on("Everyday", true), on("Fixing", true)]
+    );
+    assert_eq!(
+        starts(&f.workspace, "Check it"),
+        [on("Everyday", false), on("Fixing", false)]
+    );
+}
+
+#[test]
+fn a_second_copy_for_a_project_keeps_nothing_of_the_first() {
+    let mut f = Fixture::new();
+    let (folio, fix) = (f.at.folio.clone(), f.at.fix.clone());
+    let folder = f.temp.path().to_str().unwrap().to_owned();
+    let project = f.workspace.create_project("Studio", &folder).unwrap().id;
+    setup(
+        &mut f.workspace,
+        "nobody-fixes",
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": fix,
+            "entries": {"who": {"kind": "you"}, "says": ""}}]),
+    );
+    setup(
+        &mut f.workspace,
+        "fixing",
+        serde_json::json!([{"kind": "save_workflow", "from": EVERYDAY, "name": "Fixing"}]),
+    );
+    let found = |workspace: &Workspace, project: Option<&str>| {
+        let workflows = workspace.workflow_setup().unwrap().workflows;
+        workflows
+            .into_iter()
+            .find(|workflow| workflow.name == "Fixing" && workflow.project_id.as_deref() == project)
+            .unwrap()
+    };
+    let shared = found(&f.workspace, None).id;
+    let copy = serde_json::json!([
+        {"kind": "copy_project_workflow", "project": project, "workflow": shared}
+    ]);
+    setup(&mut f.workspace, "first", copy.clone());
+    let first = found(&f.workspace, Some(&project));
+    let step = first
+        .steps
+        .iter()
+        .find(|step| step.name == "Fix it")
+        .unwrap();
+    setup(
+        &mut f.workspace,
+        "folio-fixes-here",
+        serde_json::json!([{"kind": "save_step", "workflow": first.id, "id": step.id, "entries": {
+            "who": owner(&folio, "edit"), "says": "Change anything.", "about": "Folio's own."
+        }}]),
+    );
+    assert_eq!(starts(&f.workspace, "Fix it").len(), 1);
+
+    setup(
+        &mut f.workspace,
+        "back",
+        serde_json::json!([
+            {"kind": "restore_workspace_workflow", "project": project, "workflow": shared}
+        ]),
+    );
+    setup(&mut f.workspace, "second", copy);
+
+    assert_eq!(found(&f.workspace, Some(&project)), first);
+    assert_eq!(starts(&f.workspace, "Fix it"), []);
+}
+
+#[test]
+fn less_access_for_a_step_that_is_off_keeps_it_off() {
+    let mut f = Fixture::with("edit");
+    let (folio, fix) = (f.at.folio.clone(), f.at.fix.clone());
+    let save = |access: &str| {
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": fix,
+            "entries": {"who": owner(&folio, access)}}])
+    };
+    f.workspace
+        .switch_steps(std::slice::from_ref(&fix), false)
+        .unwrap();
+    setup(&mut f.workspace, "less", save("read"));
+    assert!(!starts(&f.workspace, "Fix it")[0].1);
+
+    // Choosing it again, as "Let it start" does, is a yes.
+    setup(&mut f.workspace, "yes", save("read"));
+    assert!(starts(&f.workspace, "Fix it")[0].1);
+}
+
 #[test]
 fn a_board_of_100_tickets_is_one_read() {
     let mut f = Fixture::new();

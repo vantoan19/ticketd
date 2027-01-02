@@ -186,6 +186,24 @@ pub(super) fn arriving(connection: &Connection, ticket: &str, step: &str) -> Res
     Ok(unread && on_here(connection, step)?)
 }
 
+/// Whether `who` only gives the Agent of a step that is off here less access: that
+/// chooses no start.
+pub(crate) fn lowers_while_off(
+    connection: &Connection,
+    step: &str,
+    who: &StepWho,
+) -> Result<bool, Error> {
+    let now = step_who(connection, step)?;
+    Ok(match (by_itself(now.as_ref()), by_itself(Some(who))) {
+        (Some((agent, access)), Some((same, less))) => {
+            agent == same
+                && rank(less) < rank(access)
+                && switched_on(connection, step, agent, less)?.is_none()
+        }
+        _ => false,
+    })
+}
+
 /// Switches the step on for the Agent and access it has now. A step that does not
 /// start by itself is switched off.
 pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), Error> {
