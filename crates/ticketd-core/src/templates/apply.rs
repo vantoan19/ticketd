@@ -364,6 +364,16 @@ pub(super) fn undo_template(
             .undo
             .ok_or_else(|| refusal("This template added no parts"))?;
         verify_undo(workspace, &undo)?;
+        if let Some(setup) = &undo.setup {
+            let more = workflows::rest_template_access(&workspace.connection, setup)?;
+            if !more.is_empty() {
+                return Err(refusal(format!(
+                    "Some Agents may now do more than read. Set the access back to Read only \
+                     at these steps, then undo: {}.",
+                    more.join(", ")
+                )));
+            }
+        }
         remove_parts(workspace, undo)?;
         let result = TemplateUndone {
             undone: used.into(),

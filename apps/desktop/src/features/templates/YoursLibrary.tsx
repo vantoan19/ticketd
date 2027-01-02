@@ -45,8 +45,8 @@ export function useYours(
   builder: {
     /** "Build your own", from nothing. */
     build: () => void;
-    /** "Customize", on the page of one template. */
-    customize: (template: Template) => ReactNode;
+    /** "…" and "Customize", on the page of one template. */
+    actions: (template: Template, onDelete?: () => void) => ReactNode;
   },
 ) {
   const saved = useSavedTemplates();
@@ -128,26 +128,10 @@ export function useYours(
             />
           )
         }
-        actions={
-          <>
-            {builder.customize(template)}
-            {shown.kind === "saved" && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <IconButton
-                    label={`More for ${template.data.name}`}
-                    size="icon-compact"
-                  >
-                    <DesktopIcon name="Ellipsis" size="inherit" />
-                  </IconButton>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {rows(template)}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </>
-        }
+        actions={builder.actions(
+          template,
+          shown.kind === "saved" ? () => void remove(template) : undefined,
+        )}
       />
     );
   }
