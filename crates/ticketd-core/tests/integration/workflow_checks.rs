@@ -9,9 +9,9 @@ use tempfile::TempDir;
 use ticketd_core::{
     AgentStart, ArtifactOwner, ArtifactPin, ArtifactSource, ArtifactType, AutomationAgentSettings,
     ChatLink, ChatLinkKind, ChatObservation, ChatSessionOrigin, EvidenceInput, EvidenceKind,
-    NewArtifact, NewArtifactMember, NewChat, PlaceCheck, PlanReviewChange, Reason, RunAction,
-    Standing, StartStep, Status, StepStarted, StepState, TakeWorkflowOutcome, TicketPatch,
-    TicketTagColor, Workspace, WriteRequest,
+    NewArtifact, NewArtifactMember, NewChat, PlaceCheck, PlanReviewChange, PointMet, Reason,
+    ReportPoint, ReportProof, RunAction, Standing, StartStep, Status, StepStarted, StepState,
+    TakeWorkflowOutcome, TicketPatch, TicketTagColor, Workspace, WriteRequest,
 };
 
 const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
@@ -573,4 +573,52 @@ fn the_proof_of_a_check_does_not_bring_a_plan_reviewed_once_back_to_you() {
     f.finish(&iris, "Passed").unwrap();
 
     assert_eq!(f.step(), "Checked");
+}
+
+#[test]
+fn a_failed_check_never_stands_in_a_report_as_passed() {
+    let mut f = Fixture::new(false);
+    let plan = f.workspace.create_plan("Caching").unwrap().id;
+    f.workspace.set_plan(&f.ticket, Some(&plan), None).unwrap();
+    f.workspace
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    f.fixed();
+    let iris = f.running(None);
+    f.finish(&iris, "Changes requested").unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                status: Some(Status::Done),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let point = |met| ReportProof {
+        points: vec![ReportPoint {
+            met,
+            asked: "The cache holds".into(),
+            proof: "The check".into(),
+            ticket: Some(f.ticket.clone()),
+        }],
+        not_tried: Vec::new(),
+    };
+
+    let claimed =
+        f.workspace
+            .report_plan_review("met", &plan, "All good.", point(PointMet::Met), None);
+    assert!(claimed.is_err(), "{claimed:?}");
+
+    let report = point(PointMet::Failed);
+    f.workspace
+        .report_plan_review("failed", &plan, "It does not hold.", report, None)
+        .unwrap();
 }

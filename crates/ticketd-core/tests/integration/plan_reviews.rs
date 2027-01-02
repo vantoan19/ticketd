@@ -6,8 +6,8 @@ use std::{thread::sleep, time::Duration};
 
 use ticketd_core::{
     AgentChanges, Error, EvidenceInput, EvidenceKind, OnceFor, PlanChangeTarget, PlanEventChange,
-    PlanFeedEntry, PlanReview, PlanReviewChange, PointMet, ReportPoint, ReportProof, RunAction,
-    RunEnd, SetupRequest, Status, StepOutcome, TicketPatch, Workspace,
+    PlanFeedEntry, PlanReview, PlanReviewChange, RunAction, RunEnd, SetupRequest, Status,
+    StepOutcome, TicketPatch, Workspace,
 };
 
 const FLOW: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a01";
@@ -766,42 +766,4 @@ fn a_report_that_stops_without_one_says_so_and_can_start_again() {
     desk.workspace
         .start_plan_report("again", &desk.plan)
         .unwrap();
-}
-
-#[test]
-fn a_failed_check_never_stands_in_a_report_as_passed() {
-    let mut desk = desk(false);
-    let failed = at_check(&mut desk, "Fails");
-    let mine = at_check(&mut desk, "Mine");
-    choose_once(&mut desk, "once");
-    outcome(&mut desk.workspace, &failed, "Failed", Some("Iris"));
-    for ticket in [&failed, &mine] {
-        desk.workspace
-            .change_ticket(
-                ticket,
-                TicketPatch {
-                    project_status: Some(DONE.into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-    }
-
-    let claimed = desk.workspace.report_plan_review(
-        "report",
-        &desk.plan,
-        "All good.",
-        ReportProof {
-            points: vec![ReportPoint {
-                met: PointMet::Met,
-                asked: "Keep the order".into(),
-                proof: "The check".into(),
-                ticket: Some(failed),
-            }],
-            not_tried: Vec::new(),
-        },
-        None,
-    );
-
-    assert!(claimed.is_err(), "{claimed:?}");
 }
