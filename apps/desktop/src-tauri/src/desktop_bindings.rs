@@ -357,6 +357,18 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         worktree_storage_commands::StorageWorktreeRemovalPreview,
     );
 
+    // Settings > Storage: the inventory, its review, and what freeing did.
+    export!(
+        core::StorageItem,
+        core::StorageDepth,
+        core::StorageRow,
+        core::StorageSnapshot,
+        core::StorageEntryReview,
+        core::StorageReview,
+        core::StorageFreed,
+        worktree_storage_commands::AppliedStorageReview,
+    );
+
     // Saved Agents and their Home Chats.
     export!(
         core::AgentMemory,

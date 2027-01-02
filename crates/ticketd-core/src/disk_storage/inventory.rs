@@ -8,6 +8,7 @@ use uuid::Uuid;
 use super::{StorageItem, cleanup::cleanup_date};
 use crate::{Error, Workspace, WorktreeRemovalBlocker, managed_worktrees::error};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct StorageSnapshot {
     pub rows: Vec<StorageRow>,
@@ -16,6 +17,7 @@ pub struct StorageSnapshot {
     pub unmeasured: usize,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Serialize)]
 pub struct StorageRow {
     pub item: StorageItem,

@@ -59,6 +59,7 @@ pub(crate) const STORAGE: Storage = Storage {
     ],
 };
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum StorageItem {
@@ -66,6 +67,7 @@ pub enum StorageItem {
     ChatFolder(Uuid),
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StorageDepth {
@@ -73,12 +75,14 @@ pub enum StorageDepth {
     Everything,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Deserialize, Serialize)]
 pub struct StorageReview {
     pub depth: StorageDepth,
     pub entries: Vec<StorageEntryReview>,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Deserialize, Serialize)]
 pub struct StorageEntryReview {
     pub item: StorageItem,
@@ -105,6 +109,7 @@ impl StorageEntryReview {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum StorageFreed {

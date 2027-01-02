@@ -357,7 +357,7 @@ fn an_ignored_directory_with_its_own_repository_stays() {
 
 #[test]
 fn an_ignored_bare_repository_stays_in_reviews_made_before_and_after_it_appears() {
-    use ticketd_core::{StorageFreed, Workspace};
+    use ticketd_core::StorageFreed;
 
     let temp = TempDir::new().unwrap();
     let (mut workspace, source, checkout) = removal_fixture(&temp);

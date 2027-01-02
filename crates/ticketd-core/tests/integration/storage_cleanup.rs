@@ -99,7 +99,7 @@ fn finished_ticket_waits_seven_days_and_reopens_at_the_same_checkout() {
         commit
     );
 
-    let reopened = Workspace::open(fixture.temp.path().join("workspace.sqlite3")).unwrap();
+    let mut reopened = Workspace::open(fixture.temp.path().join("workspace.sqlite3")).unwrap();
     reopened
         .record_ticket_opened(&fixture.ticket.reference, due)
         .unwrap();
@@ -251,7 +251,7 @@ fn keep_persists_and_only_an_hourly_pass_can_remove_after_unkeeping() {
         .keep_worktree(fixture.checkout.id, true)
         .unwrap();
     let database = fixture.temp.path().join("workspace.sqlite3");
-    let second = Workspace::open(&database).unwrap();
+    let mut second = Workspace::open(&database).unwrap();
     let now = Utc::now() + Duration::days(8);
     assert!(second.storage().unwrap().rows[0].keep);
     assert_eq!(second.storage().unwrap().rows[0].cleanup_at, None);
