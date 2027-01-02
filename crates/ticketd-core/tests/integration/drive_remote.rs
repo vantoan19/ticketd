@@ -22,6 +22,7 @@ const KIND_FOLDERS: &[&str] = &[
     "documents",
     "workspace_instructions",
     "plans",
+    "plan_reviews",
     "projects",
     "project_statuses",
     "ticket_types",

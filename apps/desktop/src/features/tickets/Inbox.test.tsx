@@ -21,11 +21,11 @@ import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { afterEach, beforeEach, vi, test, expect } from "vitest";
 import type { PlaceStore } from "@/app/navigation";
 import { WorkspaceChangeProvider } from "@/lib/workspace-change";

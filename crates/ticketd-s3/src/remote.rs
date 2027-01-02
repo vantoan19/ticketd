@@ -56,6 +56,7 @@ fn subfolder(kind: RemoteKind) -> &'static str {
         RemoteKind::ProjectStatus => "project_statuses",
         RemoteKind::TicketType => "ticket_types",
         RemoteKind::Workflow => "workflows",
+        RemoteKind::PlanReview => "plan_reviews",
         RemoteKind::TicketField => "ticket_fields",
         RemoteKind::TicketFieldOption => "ticket_field_options",
         RemoteKind::ProjectField => "project_fields",
@@ -102,6 +103,7 @@ fn extension(kind: RemoteKind) -> &'static str {
         | RemoteKind::TodayTodo
         | RemoteKind::TodayTick
         | RemoteKind::ReviewDecision
+        | RemoteKind::PlanReview
         | RemoteKind::TicketTagAppearance => ".md",
     }
 }
@@ -134,6 +136,7 @@ fn content_type(kind: RemoteKind) -> &'static str {
         | RemoteKind::TodayTodo
         | RemoteKind::TodayTick
         | RemoteKind::ReviewDecision
+        | RemoteKind::PlanReview
         | RemoteKind::TicketTagAppearance => "text/markdown",
     }
 }
