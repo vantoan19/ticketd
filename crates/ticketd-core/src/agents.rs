@@ -728,10 +728,6 @@ fn set_runs_with(
     }
 }
 
-/// A profile says what an Agent is told, unattended Automations included, so only the
-/// person changes one. The Harness of a Chat or an Automation run proposes the change
-/// instead ([`Workspace::propose_change`]). Like [`crate::owner_memory_access`], a guard
-/// for well-behaved Harnesses.
 /// A restore replaces the whole Workspace, who works at each step included, so an
 /// Agent does not run one.
 pub fn restore_access(chat_id: Option<&str>, automation_run_id: Option<&str>) -> Result<(), Error> {
@@ -743,6 +739,10 @@ pub fn restore_access(chat_id: Option<&str>, automation_run_id: Option<&str>) ->
     Ok(())
 }
 
+/// A profile says what an Agent is told, unattended Automations included, so only the
+/// person changes one. The Harness of a Chat or an Automation run proposes the change
+/// instead ([`Workspace::propose_change`]). Like [`crate::owner_memory_access`], a guard
+/// for well-behaved Harnesses.
 pub fn owner_profile_access(
     chat_id: Option<&str>,
     automation_run_id: Option<&str>,
