@@ -1641,15 +1641,19 @@ impl Workspace {
             } else {
                 "NULL"
             };
+            let type_col = if presence.ticket_types {
+                "t.type_id"
+            } else {
+                "NULL"
+            };
             let base_columns = format!(
-                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}, {}",
+                "t.id, t.reference, t.title, t.status, t.trashed, t.project_id, t.plan_id, t.updated_at, {}, t.number, {status_col}, {}, {type_col}",
                 crate::readiness::indicator_sql_with(
                     "t",
                     presence.external_ownership,
                     presence.dependencies,
                 ),
                 crate::assigned_agent::ref_sql("t"),
-                crate::workflows::list_ref_sql("t", presence.ticket_types),
             );
             let (sql, values): (String, Vec<Value>) = if filter.order == TicketOrder::Workflow
                 && filter.status.is_none()
@@ -1685,6 +1689,21 @@ impl Workspace {
                 (
                     fixed_status_inlined_sql(&columns, "", use_index),
                     vec![status_name.into(), fetch_limit.into(), offset.into()],
+                )
+            } else if (filter.order == TicketOrder::Newest
+                || (filter.order == TicketOrder::Type && !presence.ticket_types))
+                && filter.status.is_none()
+                && !has_non_status_filters(filter)
+            {
+                // The number order already bounds this read. Joining and sorting a
+                // materialized page adds work without limiting any other reads.
+                (
+                    format!(
+                        "SELECT {base_columns}, NULL FROM tickets t \
+                         WHERE {} = 0 ORDER BY t.number DESC LIMIT ? OFFSET ?",
+                        trashed_column(TicketOrder::Newest),
+                    ),
+                    vec![fetch_limit.into(), offset.into()],
                 )
             } else {
                 let (conditions, mut values) =
@@ -1735,7 +1754,7 @@ impl Workspace {
                             local_number: row.get(9)?,
                             project_status: None,
                             assigned_agent: row.get(11)?,
-                            ticket_type: row.get(12)?,
+                            ticket_type: None,
                             fields: Vec::new(),
                             tags: Vec::new(),
                             latest_update: None,
@@ -1749,6 +1768,7 @@ impl Workspace {
                             sort_value: row.get(13)?,
                         },
                         row.get::<_, Option<String>>(10)?,
+                        row.get::<_, Option<String>>(12)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
@@ -1756,13 +1776,21 @@ impl Workspace {
             let next_offset =
                 (pairs.len() > limit as usize).then(|| filter.offset.saturating_add(limit));
             let take = pairs.len().min(limit as usize);
+            let type_refs = crate::workflows::list_refs(
+                connection,
+                pairs
+                    .iter()
+                    .take(take)
+                    .filter_map(|(_, _, id)| id.as_deref()),
+            )?;
             let mut rows = Vec::with_capacity(take);
             let mut stored_status_ids = if presence.project_statuses {
                 Vec::with_capacity(take)
             } else {
                 Vec::new()
             };
-            for (row, stored_status_id) in pairs.into_iter().take(take) {
+            for (mut row, stored_status_id, type_id) in pairs.into_iter().take(take) {
+                row.ticket_type = type_id.and_then(|id| type_refs.get(&id).cloned());
                 rows.push(row);
                 if presence.project_statuses {
                     stored_status_ids.push(stored_status_id);
@@ -2138,7 +2166,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
     };
 
-    fn instructions<T>(workspace: &Workspace, query: impl FnOnce() -> T) -> (T, usize) {
+    pub(super) fn instructions<T>(workspace: &Workspace, query: impl FnOnce() -> T) -> (T, usize) {
         let instructions = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&instructions);
         workspace.connection.progress_handler(

@@ -7,12 +7,13 @@ use std::sync::{
 
 /// Bulk-load a disposable read workload that includes tickets stored by kind alone
 /// as well as exact steps. Definitions match the same migration and pair triggers as a real write.
-fn fill_typed_board(workspace: &Workspace, first: u32, last: u32) {
+fn fill_board(workspace: &Workspace, first: u32, last: u32, typed: bool) {
+    let types = i32::from(typed);
     workspace.connection.execute_batch(&format!(
         "BEGIN;
          WITH RECURSIVE sequence(n) AS (VALUES ({first}) UNION ALL SELECT n + 1 FROM sequence WHERE n < {last}),
          place AS (
-             SELECT n, n % 20 AS project, (n % 20 + n / 20) % 9 AS type,
+             SELECT n, n % 20 AS project, CASE WHEN {types} THEN (n % 20 + n / 20) % 9 ELSE 8 END AS type,
                     n % 9 AS step FROM sequence
          ),
          locations AS (
@@ -27,8 +28,8 @@ fn fill_typed_board(workspace: &Workspace, first: u32, last: u32) {
                      ELSE 'Canceled' END AS kind
              FROM place
          )
-         INSERT INTO tickets (id, reference, title, status, project_id, chosen_type, type_id, project_status_id)
-         SELECT 'board-ticket-' || n, 'T-WP' || n, 'Board work ' || n, kind,
+         INSERT INTO tickets (number, id, reference, title, status, project_id, chosen_type, type_id, project_status_id)
+         SELECT n, 'board-ticket-' || n, 'T-WP' || n, 'Board work ' || n, kind,
                 'board-p' || project,
                 CASE WHEN type <> 8 THEN 'board-type-' || type END,
                 CASE WHEN type <> 8 THEN 'board-type-' || type END,
@@ -38,8 +39,9 @@ fn fill_typed_board(workspace: &Workspace, first: u32, last: u32) {
     )).unwrap();
 }
 
-fn typed_board_fixture(workspace: &Workspace) {
-    workspace.connection.execute_batch(
+fn board_fixture(workspace: &Workspace, typed: bool) {
+    let types = i32::from(typed);
+    workspace.connection.execute_batch(&format!(
         "BEGIN;
          WITH RECURSIVE indexes(n) AS (VALUES (0) UNION ALL SELECT n + 1 FROM indexes WHERE n < 19)
          INSERT INTO projects (id, name, path, status_source)
@@ -47,10 +49,10 @@ fn typed_board_fixture(workspace: &Workspace) {
                 CASE WHEN n < 3 THEN 'private' WHEN n < 6 THEN 'built_in' ELSE 'workspace' END
          FROM indexes;
          WITH RECURSIVE indexes(n) AS (VALUES (0) UNION ALL SELECT n + 1 FROM indexes WHERE n < 9)
-         INSERT INTO workflows (id, name) SELECT 'board-w' || n, 'Board Workflow ' || n FROM indexes;
+         INSERT INTO workflows (id, name) SELECT 'board-w' || n, 'Board Workflow ' || n FROM indexes WHERE {types};
          WITH RECURSIVE indexes(n) AS (VALUES (0) UNION ALL SELECT n + 1 FROM indexes WHERE n < 7)
          INSERT INTO ticket_types (id, key, name, workflow_id)
-         SELECT 'board-type-' || n, 'board-type-' || n, 'Board type ' || n, 'board-w' || n FROM indexes;
+         SELECT 'board-type-' || n, 'board-type-' || n, 'Board type ' || n, 'board-w' || n FROM indexes WHERE {types};
          WITH steps(position, label, kind) AS (
              VALUES (0, 'Triage', 'Todo'), (1, 'Queued', 'Todo'),
                     (2, 'Fix', 'In progress'), (3, 'Reproduce', 'In progress'),
@@ -65,15 +67,15 @@ fn typed_board_fixture(workspace: &Workspace) {
          INSERT INTO workflow_steps (status_id, start)
          SELECT id, position = 0 FROM project_statuses WHERE project_id IN (SELECT id FROM workflows);
          COMMIT;"
-    ).unwrap();
+    )).unwrap();
 }
 
 #[test]
 fn a_large_typed_board_groups_once_and_direct_moves_have_bounded_sql_work() {
     let dir = tempfile::tempdir().unwrap();
     let mut workspace = Workspace::open(dir.path().join("board.sqlite3")).unwrap();
-    typed_board_fixture(&workspace);
-    fill_typed_board(&workspace, 1, 100);
+    board_fixture(&workspace, true);
+    fill_board(&workspace, 1, 100, true);
 
     let work_to_move = |workspace: &mut Workspace| {
         let path = workspace.connection.path().unwrap().to_owned();
@@ -114,7 +116,7 @@ fn a_large_typed_board_groups_once_and_direct_moves_have_bounded_sql_work() {
             },
         )
         .unwrap();
-    fill_typed_board(&workspace, 101, 10_000);
+    fill_board(&workspace, 101, 10_000, true);
     let large_move = work_to_move(&mut workspace);
     assert!(
         large_move <= 2 * short_move,
@@ -156,5 +158,106 @@ fn a_large_typed_board_groups_once_and_direct_moves_have_bounded_sql_work() {
         &["COVERING INDEX tickets_place"],
         &[],
         &[],
+    );
+}
+
+#[test]
+fn ordinary_row_page_stays_within_legacy_sql_budget_across_projects() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path().join("board.sqlite3")).unwrap();
+    board_fixture(&workspace, false);
+    fill_board(&workspace, 1, 10_000, false);
+
+    let filter = TicketFilter::default();
+    workspace.find_ticket_row_page(&filter).unwrap();
+    let (page, cost) = super::tests::instructions(&workspace, || {
+        workspace.find_ticket_row_page(&filter).unwrap()
+    });
+    assert_eq!(page.next_offset, Some(50));
+    assert_eq!(
+        page.rows
+            .iter()
+            .map(|row| row.reference.clone())
+            .collect::<Vec<_>>(),
+        (9_951..=10_000)
+            .rev()
+            .map(|n| format!("T-WP{n}"))
+            .collect::<Vec<_>>()
+    );
+    let status_id = |index: usize| {
+        page.rows[index]
+            .project_status
+            .as_ref()
+            .map(|step| step.id.as_str())
+    };
+    assert_eq!(status_id(0), Some("board-p0-1")); // Stored private step.
+    assert_eq!(status_id(19), Some("board-p1-0")); // Default private step.
+    assert_eq!(status_id(17), None); // Built-in Project has no named step.
+    assert!(page.rows.iter().all(|row| row.ticket_type.is_none()));
+
+    // The same legacy fixture took 3,648 SQLite instructions before Ticket types.
+    const BASELINE: usize = 3_648;
+    const CEILING: usize = BASELINE + BASELINE / 10;
+    assert!(
+        cost <= CEILING,
+        "a 50-row page used {cost} SQLite instructions, limit {CEILING}"
+    );
+}
+
+#[test]
+fn typed_row_page_reads_only_the_statuses_it_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path().join("board.sqlite3")).unwrap();
+    board_fixture(&workspace, true);
+    fill_board(&workspace, 9_901, 10_000, true);
+
+    let filter = TicketFilter::default();
+    let read_page = || workspace.find_ticket_row_page(&filter).unwrap();
+    read_page();
+    let (small, small_cost) = super::tests::instructions(&workspace, read_page);
+    fill_board(&workspace, 1, 9_900, true);
+    workspace
+        .connection
+        .execute_batch(
+            "INSERT INTO workflows (id, name) VALUES ('unused', 'Unused');
+         INSERT INTO project_statuses (id, project_id, name, kind, color, position, is_default)
+         SELECT 'unused-' || position, 'unused', name, kind, color, position, is_default
+           FROM project_statuses WHERE project_id = 'board-w9';",
+        )
+        .unwrap();
+    let (large, large_cost) = super::tests::instructions(&workspace, read_page);
+
+    for page in [&small, &large] {
+        assert_eq!(page.next_offset, Some(50));
+        assert_eq!(page.rows.len(), 50);
+        assert_eq!(page.rows[0].reference, "T-WP10000");
+        assert_eq!(page.rows[49].reference, "T-WP9951");
+        let values_at = |index: usize| {
+            let row = &page.rows[index];
+            (
+                row.ticket_type.as_ref().map(|ty| ty.id.as_str()),
+                row.project_status
+                    .as_ref()
+                    .map(|step| (step.id.as_str(), step.name.as_str(), step.color)),
+            )
+        };
+        use crate::TicketTagColor::Teal;
+        assert_eq!(
+            values_at(0),
+            (Some("board-type-5"), Some(("board-p0-1", "Queued", Teal)))
+        );
+        assert_eq!(
+            values_at(1),
+            (Some("board-type-5"), Some(("board-w5-0", "Triage", Teal)))
+        );
+        assert_eq!(values_at(17), (Some("board-type-7"), None));
+        assert_eq!(
+            values_at(19),
+            (Some("board-type-5"), Some(("board-p1-0", "Triage", Teal)))
+        );
+    }
+    assert_eq!(
+        small_cost, large_cost,
+        "the same 50 rows used {small_cost} SQLite instructions at 100 tickets and {large_cost} at 10,000 with an extra unused Workflow",
     );
 }
