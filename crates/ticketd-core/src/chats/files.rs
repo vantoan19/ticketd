@@ -1030,8 +1030,41 @@ pub fn preview_clicked_chat_file(
 pub fn preview_clicked_chat_file_with_refresh(
     folder: &Path,
     path: &Path,
-    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
 ) -> Result<Option<RefreshableChatFilePreview>, Error> {
+    with_clicked_file(folder, path, consent, refresh::preview_with_refresh)
+}
+
+pub struct PickedLocalFilePreview {
+    pub preview: RefreshableChatFilePreview,
+    pub original: Option<ChatFilePreviewReceipt>,
+}
+
+/// Bind external opening to the same local file and directories checked for the picker preview.
+pub fn preview_picked_file(
+    path: &Path,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<PickedLocalFilePreview>, Error> {
+    with_clicked_file(
+        Path::new(""),
+        path,
+        consent,
+        |parent, path, file, direct| {
+            let original = direct
+                .then(|| ChatFilePreviewReceipt::capture(parent, path, &file).ok())
+                .flatten();
+            let preview = refresh::preview_with_refresh(parent, path, file, direct)?;
+            Ok(PickedLocalFilePreview { preview, original })
+        },
+    )
+}
+
+fn with_clicked_file<T>(
+    folder: &Path,
+    path: &Path,
+    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    read: impl FnOnce(&Path, &Path, OpenedLocalFile, bool) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
     let mut path = path;
     let mut base = if path.is_absolute() {
         PathBuf::new()
@@ -1055,9 +1088,7 @@ pub fn preview_clicked_chat_file_with_refresh(
         consent(request)
     })?;
     opened
-        .map(|(file, direct)| {
-            refresh::preview_with_refresh(parent, &path, file, direct && !needed_consent)
-        })
+        .map(|(file, direct)| read(parent, &path, file, direct && !needed_consent))
         .transpose()
 }
 

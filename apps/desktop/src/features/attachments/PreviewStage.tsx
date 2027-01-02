@@ -183,6 +183,7 @@ export function PreviewStage({
 }) {
   const { file, info: facts, busy, error, external, awaited, failed } = preview;
   const previewKey = `${preview.workspace}/${file?.id}/${file?.locator}/${preview.attempt}`;
+  const [listingKey, setListingKey] = useState<string>();
   const [archiveFallback, setArchiveFallback] = useState<{
     previewKey: string;
     result: HtmlPreviewArchiveFallback;
@@ -198,6 +199,11 @@ export function PreviewStage({
           html_bundle_pending: false,
         }
       : facts;
+  const reportArchive =
+    file &&
+    /\.zip$/i.test(file.original_filename) &&
+    (info?.html_bundle || info?.html_bundle_pending);
+  const showListing = listingKey === previewKey;
   const drawable = info ? info.status === "available" && info : preview.known;
   const { apply, status: syncStatus } = useSyncStatus();
   const scroller = useRef<HTMLDivElement | null>(null);
@@ -518,9 +524,10 @@ export function PreviewStage({
     file &&
     info &&
     (info.status === "unsupported" || info.status === "available") &&
-    (/\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm|docx?|heic|heif)$/i.test(
-      file.original_filename,
-    ) ||
+    ((reportArchive && showListing) ||
+      /\.(?:md|markdown|csv|tsv|xlsx|xlsm|pptx|pptm|docx?|heic|heif)$/i.test(
+        file.original_filename,
+      ) ||
       (info.status === "unsupported" &&
         archiveFallback?.previewKey === previewKey))
   ) {
@@ -678,6 +685,17 @@ export function PreviewStage({
           failure={preview.availabilityFailure}
           onRetry={preview.availability.retry}
         />
+      )}
+      {reportArchive && (
+        <div className="flex justify-end p-2">
+          <Button
+            size="compact"
+            variant="ghost"
+            onClick={() => setListingKey(showListing ? undefined : previewKey)}
+          >
+            {showListing ? "View report" : "View archive"}
+          </Button>
+        </div>
       )}
       <div
         // Another file is another canvas: it fades in rather than swapping.

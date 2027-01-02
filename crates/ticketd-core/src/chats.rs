@@ -238,9 +238,10 @@ pub use files::{
     ChatArchive, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind,
     ChatFilePatch, ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison,
     ChatLocalFilePreview, ChatPatch, ChatRecording, CheckedChatFile, ClickedChatFileConsent,
-    GitChanges, GitComparisonScope, RefreshableChatFilePreview, ZipPreviewEntry, checked_chat_file,
-    preview_clicked_chat_file, preview_clicked_chat_file_with_refresh, preview_heic,
-    preview_local_chat_file_with_refresh, read_zip_entry, read_zip_listing, recorded_diffs,
+    GitChanges, GitComparisonScope, PickedLocalFilePreview, RefreshableChatFilePreview,
+    ZipPreviewEntry, checked_chat_file, preview_clicked_chat_file,
+    preview_clicked_chat_file_with_refresh, preview_heic, preview_local_chat_file_with_refresh,
+    preview_picked_file, read_zip_entry, read_zip_listing, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 

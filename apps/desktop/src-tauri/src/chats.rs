@@ -2089,6 +2089,7 @@ struct RestoreState {
     replacing: bool,
     generation: u64,
     file_previews: VecDeque<file_previews::FilePreviewReceipt>,
+    picked_file_receipts: VecDeque<file_previews::PickedFileReceipt>,
     archive_previews: VecDeque<file_previews::ArchivePreview>,
     recordings: Vec<file_previews::RecordingPreview>,
 }
@@ -2657,6 +2658,7 @@ impl Chats {
                 let mut restore = lock(&chats.restore_state);
                 restore.generation += 1;
                 restore.file_previews.clear();
+                restore.picked_file_receipts.clear();
                 restore.recordings.clear();
                 restore.archive_previews.clear();
             }

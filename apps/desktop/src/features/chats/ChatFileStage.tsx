@@ -4,7 +4,6 @@ import {
 } from "@/features/artifacts/save-as-artifact";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { sheetsOf } from "@/features/artifacts/sheet/sheet-model";
 import type { ChatArtifactFile } from "@/lib/api/artifacts";
 import { Sheets } from "@/features/artifacts/sheet/Sheets";
 import { Slides } from "@/features/artifacts/slides/Slides";
@@ -35,7 +34,7 @@ import {
 } from "./chat-file-tabs";
 import { useWorkingFileHistory } from "./working-file-history";
 import { fileCounts } from "./reports";
-import { FailureState } from "@/components/ui/failure-alert";
+import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { draftOf } from "./drafts";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
@@ -369,8 +368,8 @@ function WorkspaceStage({
       );
   }, [active]);
   const displayPath = file
-    ? file.kind === "external_reference" && file.locator
-      ? file.locator
+    ? file.kind === "external_reference"
+      ? `Google Drive · ${file.display_name || tab.title}`
       : file.original_filename || file.display_name || tab.title
     : undefined;
   return (
@@ -522,13 +521,6 @@ function SnapshotStage({
   const file = { id: title, original_filename: title, display_name: title };
   const input = { file, attempt, onRetry: retry, scrollerRef, keysRef };
   const picture = preview.kind === "image" || preview.kind === "svg";
-  const sheets = useMemo(
-    () =>
-      preview.kind === "csv"
-        ? sheetsOf({ kind: "text", text: preview.text }, title)
-        : undefined,
-    [preview, title],
-  );
   const unusable = (reason: string) => (
     <FileUnavailable>{reason}</FileUnavailable>
   );
@@ -576,8 +568,6 @@ function SnapshotStage({
       case "unreadable":
         return unusable(preview.reason);
       case "csv":
-        if (sheets?.length) return <Sheets name={title} sheets={sheets} />;
-        return unusable("This file can’t be shown as a table.");
       case "log":
       case "text": {
         const size =
@@ -2040,18 +2030,65 @@ export function PickedFileStage({
   active: boolean;
 }) {
   const picked = tab[pickedFileTab];
+  return picked ? (
+    <PickedPreview
+      key={picked.external_id ?? picked.recording_url ?? tab.key}
+      picked={picked}
+      path={tab.path}
+      title={tab.title}
+      active={active}
+    />
+  ) : null;
+}
+
+function PickedPreview({
+  picked,
+  path,
+  title,
+  active,
+}: {
+  picked: NonNullable<
+    Extract<OwnerTab, { kind: "file" }>[typeof pickedFileTab]
+  >;
+  path: string;
+  title: string;
+  active: boolean;
+}) {
   const [failed, setFailed] = useState(false);
-  if (!picked) return null;
-  const { view, recording_url: url } = picked;
+  const [openFailure, setOpenFailure] = useState<FailureDescription>();
+  const { view, recording_url: url, external_id: externalId } = picked;
   const archiveId = view.archive_id;
   return (
-    <InsetStage path={tab.path}>
+    <InsetStage
+      path={path}
+      action={
+        externalId && (
+          <Button
+            variant="ghost"
+            size="compact"
+            onClick={() => {
+              setOpenFailure(undefined);
+              void invoke("chat_open_file", {
+                chatId: "",
+                path: "",
+                refreshId: externalId,
+              }).catch((error: unknown) =>
+                setOpenFailure(describeFailure(error, `open “${title}”`)),
+              );
+            }}
+          >
+            Open externally
+          </Button>
+        )
+      }
+    >
+      {openFailure && <FailureAlert size="compact" failure={openFailure} />}
       {view.kind === "recording" ? (
         failed || !url ? (
           <FileUnavailable>Couldn’t play this recording.</FileUnavailable>
         ) : (
           <Media
-            name={tab.title}
+            name={title}
             mime={view.media_type}
             url={url}
             onError={() => setFailed(true)}
@@ -2059,9 +2096,11 @@ export function PickedFileStage({
             crossOrigin="anonymous"
           />
         )
+      ) : view.kind === "unsupported" ? (
+        <FileUnavailable>ticketd can’t preview this file.</FileUnavailable>
       ) : (
         <SharedFilePreview
-          title={tab.title}
+          title={title}
           preview={view}
           readEntry={
             archiveId

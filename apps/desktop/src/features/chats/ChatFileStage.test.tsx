@@ -13,7 +13,7 @@ import { attachments } from "@/lib/api/attachments";
 import userEvent from "@testing-library/user-event";
 import { recordChatGitCommit } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
-import { ChatFileStage } from "./ChatFileStage";
+import { ChatFileStage, PickedFileStage } from "./ChatFileStage";
 import {
   clickedPreview,
   clickedFileTarget,
@@ -30,6 +30,7 @@ import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
 import {
   createOwnerTabsRegistry,
+  pickedFileTab,
   type OwnerTab,
 } from "@/features/tabs/owner-tabs";
 
@@ -161,6 +162,43 @@ test("a clicked recording survives panel remount and is revoked with its tab", a
   );
   tabs.close(key);
   expect(client.closeRecording).toHaveBeenCalledExactlyOnceWith(recordingId);
+});
+
+test("picking a failed recording again plays the new preview", async () => {
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+  const tabs = createOwnerTabsRegistry().forOwner({ kind: "chat", id: "chat" });
+  const target = {
+    kind: "file",
+    title: "demo.mp4",
+    path: "demo.mp4",
+  } as const;
+  const pick = (token: string) => {
+    tabs.open({
+      ...target,
+      [pickedFileTab]: {
+        view: {
+          kind: "recording",
+          media_type: "video/mp4",
+          recording_id: token.repeat(32),
+          total_bytes: 120,
+        },
+        recording_url: "http://127.0.0.1:1234/recording/" + token.repeat(32),
+      },
+    });
+    const tab = tabs.snapshot().open[0];
+    if (tab?.kind !== "file") throw new Error("Expected a picked file tab");
+    return tab;
+  };
+  const view = render(<PickedFileStage tab={pick("1")} active />);
+  fireEvent.error(
+    await screen.findByLabelText("demo.mp4", { selector: "video" }),
+  );
+  expect(screen.getByText("Couldn’t play this recording.")).toBeTruthy();
+
+  view.rerender(<PickedFileStage tab={pick("2")} active />);
+  const video = await screen.findByLabelText("demo.mp4", { selector: "video" });
+  expect(video.getAttribute("src")).toMatch(/2{32}$/);
 });
 
 test.each(["gone", "replaced"] as const)(
@@ -1200,6 +1238,30 @@ test("the local preview bridge decodes PDF bytes and validates workbook data", (
   ).toBe(false);
 });
 
+test("sent CSV opens as a table and switches to the original text", async () => {
+  const file = { id: "a1", name: "orders.csv", media_type: "text/csv" };
+  show(
+    { key: "1", kind: "sent", title: file.name, file, preview: false },
+    {
+      attachmentPreview: async () => ({
+        kind: "view",
+        view: { kind: "csv", text: "Item,Count\nPears,12" },
+      }),
+    },
+  );
+
+  expect(
+    (await screen.findByRole("button", { name: "Table" })).getAttribute(
+      "aria-pressed",
+    ),
+  ).toBe("true");
+  expect(screen.getByText("Pears")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Text" }));
+  expect(
+    screen.getByRole("document", { name: "Text of orders.csv" }).textContent,
+  ).toContain("Pears,12");
+});
+
 test("sent HTML opens as a static sandboxed snapshot and can be exported", async () => {
   const livePreview = vi.spyOn(attachments, "openHtmlPreview");
   const file = { id: "a1", name: "report.html", media_type: "text/html" };
@@ -1237,55 +1299,69 @@ test("sent HTML opens as a static sandboxed snapshot and can be exported", async
   );
 });
 
-test("read-only workspace file toolbar displays muted directory prefix, foreground basename, and Open externally", async () => {
-  vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws-1");
-  vi.spyOn(attachments, "preview").mockResolvedValue({
-    attachment: {
-      id: "att-1",
-      display_name: "session.ts",
-      original_filename: "src/auth/session.ts",
-      size_bytes: 120,
-      kind: "external_reference",
-      locator: "src/auth/session.ts",
-    },
-    status: "unsupported",
-    media_type: null,
-    message: null,
-    can_open: true,
-    text: { total_bytes: 28, shown_bytes: 28, partial: false },
-    usage: { total: 0, entries: [], legacy_drafts_pending: false },
-  });
-  vi.spyOn(attachments, "text").mockResolvedValue(
-    "export const session = true;",
-  );
-  vi.spyOn(syncReview, "availability").mockResolvedValue([
-    { id: "att-1", state: "downloaded", progress: null },
-  ]);
-  const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
-  show(
-    {
-      key: "att-1",
-      kind: "attachment",
-      title: "session.ts",
-      target: { id: "att-1" },
-      preview: true,
-    },
-    {},
-  );
-  const openBtn = await screen.findByRole("button", {
-    name: "Open externally",
-  });
-  const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
-  expect(toolbar).toBeTruthy();
-  expect(toolbar.querySelector(".file-stage-path-dir")?.textContent).toBe(
-    "src/auth/",
-  );
-  expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
-    "session.ts",
-  );
-  fireEvent.click(openBtn);
-  expect(openSpy).toHaveBeenCalledExactlyOnceWith("att-1");
-});
+test.each([
+  {
+    kind: "local_snapshot" as const,
+    directory: "src/auth/",
+    basename: "session.ts",
+  },
+  {
+    kind: "external_reference" as const,
+    directory: undefined,
+    basename: "Google Drive · session.ts",
+  },
+])(
+  "a $kind toolbar shows the file’s location and offers Open externally",
+  async ({ kind, directory, basename }) => {
+    vi.spyOn(attachments, "workspaceId").mockResolvedValue("ws-1");
+    vi.spyOn(attachments, "preview").mockResolvedValue({
+      attachment: {
+        id: "att-1",
+        display_name: "session.ts",
+        original_filename: "src/auth/session.ts",
+        size_bytes: 120,
+        kind,
+        locator: "opaque-account/opaque-file",
+      },
+      status: "unsupported",
+      media_type: null,
+      message: null,
+      can_open: true,
+      text: { total_bytes: 28, shown_bytes: 28, partial: false },
+      usage: { total: 0, entries: [], legacy_drafts_pending: false },
+    });
+    vi.spyOn(attachments, "text").mockResolvedValue(
+      "export const session = true;",
+    );
+    vi.spyOn(syncReview, "availability").mockResolvedValue([
+      { id: "att-1", state: "downloaded", progress: null },
+    ]);
+    const openSpy = vi.spyOn(attachments, "open").mockResolvedValue(undefined);
+    show(
+      {
+        key: "att-1",
+        kind: "attachment",
+        title: "session.ts",
+        target: { id: "att-1" },
+        preview: true,
+      },
+      {},
+    );
+    const openBtn = await screen.findByRole("button", {
+      name: "Open externally",
+    });
+    const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
+    expect(toolbar).toBeTruthy();
+    expect(toolbar.querySelector(".file-stage-path-dir")?.textContent).toBe(
+      directory,
+    );
+    expect(toolbar.querySelector(".file-stage-path-base")?.textContent).toBe(
+      basename,
+    );
+    fireEvent.click(openBtn);
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith("att-1");
+  },
+);
 
 test("one row counts the unchanged lines before and between changes", async () => {
   const added = (old_start: number, new_start: number, text: string) => ({

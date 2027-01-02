@@ -138,7 +138,7 @@ impl ChatFilePreviewReceipt {
         })
     }
 
-    fn capture(scope: &Path, path: &Path, opened: &OpenedLocalFile) -> io::Result<Self> {
+    pub(super) fn capture(scope: &Path, path: &Path, opened: &OpenedLocalFile) -> io::Result<Self> {
         Ok(Self {
             scope: scope.to_owned(),
             path: path.to_owned(),
