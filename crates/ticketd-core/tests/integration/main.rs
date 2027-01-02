@@ -200,6 +200,7 @@ mod whiteboard_trash;
 mod whiteboards;
 
 mod workflow_checks;
+mod workflow_computers;
 mod workflow_runs;
 mod workflow_setup;
 mod workflow_starts;

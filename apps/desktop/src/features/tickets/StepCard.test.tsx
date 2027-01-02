@@ -235,3 +235,38 @@ test("a missing app is named with what helps, and a folder without Git is said",
     screen.getByRole("button", { name: "Set up Claude Code" }),
   ).toBeTruthy();
 });
+
+test("another computer that has gone quiet is named, with Start", async () => {
+  answer({
+    kind: "working_elsewhere",
+    computer: "Desk",
+    since: "2027-01-01T14:10:00Z",
+    no_news: true,
+  });
+  show();
+
+  expect(
+    await screen.findByText(/^No news from Desk since .+\.$/),
+  ).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Start Iris" }));
+  await waitFor(() =>
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "start_step",
+      expect.objectContaining({
+        start: { reference: "T-KQ1", visit: "visit-1" },
+      }),
+    ),
+  );
+});
+
+test("a ticket moved on two computers says so and offers no Start", async () => {
+  answer({ kind: "waits", reason: { kind: "moved_twice" } });
+  show();
+
+  expect(
+    await screen.findByText(
+      /moved on two computers\. Choose which move counts/,
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Start/ })).toBeNull();
+});

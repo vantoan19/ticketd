@@ -27,6 +27,7 @@ const reasonSchema = lazySchema(() =>
     g.object({ kind: g.literal("outdated") }),
     g.object({ kind: g.literal("app_missing"), app: g.string() }),
     g.object({ kind: g.literal("off_here") }),
+    g.object({ kind: g.literal("moved_twice") }),
     g.object({ kind: g.literal("too_often") }),
     g.object({ kind: g.literal("made_by_agent") }),
     g.object({ kind: g.literal("trashed") }),
@@ -52,6 +53,7 @@ const standingSchema = lazySchema(() =>
       kind: g.literal("working_elsewhere"),
       computer: g.string(),
       since: g.string(),
+      no_news: g.boolean().optional(),
     }),
     g.object({ kind: g.literal("waits"), reason: reasonSchema }),
     g.object({

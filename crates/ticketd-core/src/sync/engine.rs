@@ -4638,7 +4638,9 @@ impl Workspace {
             {
                 if stored.status_origin.as_deref() == Some(remote) {
                     accepted_origin = None;
-                } else if stored.status_origin.as_deref() != Some(local) {
+                } else if stored.status_origin.as_deref() != Some(local)
+                    && !crate::workflow_runs::first_move_wins(&workspace.connection, id, local)?
+                {
                     accepted_origin = None;
                     conflicts.push(Conflict {
                         field: STATUS_VISIT_CONFLICT.into(),

@@ -19,6 +19,7 @@ use crate::{
 };
 
 use super::check;
+use super::computers;
 use super::step::{Reason, definition, runs_unattended, step_agent};
 
 /// Starts at one step without the person in between, after which the ticket waits.
@@ -516,7 +517,10 @@ fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error
             ],
             |row| row.get(0),
         )?;
-    if known || undone(connection, &ticket.id)? {
+    if known
+        || undone(connection, &ticket.id)?
+        || computers::started_elsewhere(connection, &ticket.id, &visit.since)?
+    {
         return Ok(false);
     }
     let by_you = by_a_person(connection, &ticket.id)?;
@@ -629,8 +633,9 @@ fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error
 /// only wait for an Agent at a step.
 pub(crate) fn blocked_sql() -> String {
     format!(
-        "(r.step_id IS NOT NULL AND r.by_hand = 0 AND {blockers}) OR {at_work}",
+        "(r.step_id IS NOT NULL AND r.by_hand = 0 AND ({blockers} OR {contested})) OR {at_work}",
         blockers = open_blockers_sql(),
+        contested = computers::contested_sql("r.ticket_id"),
         at_work = at_work_sql(),
     )
 }
@@ -765,35 +770,6 @@ pub(crate) fn note_stopped(connection: &Connection, runs: &[&str]) -> Result<(),
         )?;
     }
     Ok(())
-}
-
-/// The computer that says its Agent works on the ticket in this visit, and since when,
-/// when it is not this one.
-pub(super) fn elsewhere(
-    connection: &Connection,
-    ticket: &str,
-    since: &str,
-) -> Result<Option<(String, String)>, Error> {
-    let latest: Option<(String, Option<String>, String)> = connection
-        .prepare_cached(
-            "SELECT work_action, device_label, created_at FROM record_origins
-              WHERE ticket_id = ?1 AND kind = 'activity' AND work_action IS NOT NULL
-                AND julianday(created_at) >= julianday(?2)
-              ORDER BY julianday(created_at) DESC, rowid DESC LIMIT 1",
-        )?
-        .query_row(params![ticket, since], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-        })
-        .optional()?;
-    let here = crate::sync::known_desktop_name(connection)?;
-    Ok(match (latest, here) {
-        (Some((action, Some(computer), at)), Some(here))
-            if action != TicketWorkAction::Finish.key() && computer != here =>
-        {
-            Some((computer, at))
-        }
-        _ => None,
-    })
 }
 
 /// Records how far the tickets created since `head` are from a person's own, when
