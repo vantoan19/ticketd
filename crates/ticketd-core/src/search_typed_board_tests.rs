@@ -5,6 +5,10 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+// The same legacy fixture took 3,648 SQLite instructions before Ticket types.
+const LEGACY_FIRST_PAGE_COST: usize = 3_648;
+const FIRST_PAGE_CEILING: usize = LEGACY_FIRST_PAGE_COST + LEGACY_FIRST_PAGE_COST / 10;
+
 /// Bulk-load a disposable read workload that includes tickets stored by kind alone
 /// as well as exact steps. Definitions match the same migration and pair triggers as a real write.
 fn fill_board(workspace: &Workspace, first: u32, last: u32, typed: bool) {
@@ -195,12 +199,9 @@ fn ordinary_row_page_stays_within_legacy_sql_budget_across_projects() {
     assert_eq!(status_id(17), None); // Built-in Project has no named step.
     assert!(page.rows.iter().all(|row| row.ticket_type.is_none()));
 
-    // The same legacy fixture took 3,648 SQLite instructions before Ticket types.
-    const BASELINE: usize = 3_648;
-    const CEILING: usize = BASELINE + BASELINE / 10;
     assert!(
-        cost <= CEILING,
-        "a 50-row page used {cost} SQLite instructions, limit {CEILING}"
+        cost <= FIRST_PAGE_CEILING,
+        "a 50-row page used {cost} SQLite instructions, limit {FIRST_PAGE_CEILING}"
     );
 }
 
@@ -219,9 +220,8 @@ fn typed_row_page_reads_only_the_statuses_it_shows() {
     workspace
         .connection
         .execute_batch(
-            "INSERT INTO workflows (id, name) VALUES ('unused', 'Unused');
-         INSERT INTO project_statuses (id, project_id, name, kind, color, position, is_default)
-         SELECT 'unused-' || position, 'unused', name, kind, color, position, is_default
+            "INSERT INTO project_statuses (id, project_id, name, kind, color, position, is_default)
+         SELECT 'unused-' || position, project_id, 'Unused ' || name, kind, color, position + 9, 0
            FROM project_statuses WHERE project_id = 'board-w9';",
         )
         .unwrap();
@@ -256,8 +256,12 @@ fn typed_row_page_reads_only_the_statuses_it_shows() {
             (Some("board-type-5"), Some(("board-p1-0", "Triage", Teal)))
         );
     }
+    assert!(
+        large_cost <= FIRST_PAGE_CEILING,
+        "a typed 50-row page used {large_cost} SQLite instructions, limit {FIRST_PAGE_CEILING}"
+    );
     assert_eq!(
         small_cost, large_cost,
-        "the same 50 rows used {small_cost} SQLite instructions at 100 tickets and {large_cost} at 10,000 with an extra unused Workflow",
+        "the same 50 rows used {small_cost} SQLite instructions at 100 tickets and {large_cost} at 10,000 with extra steps in an unused Workflow",
     );
 }

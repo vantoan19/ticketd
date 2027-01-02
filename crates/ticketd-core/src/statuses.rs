@@ -282,6 +282,38 @@ pub(crate) fn hydrate_refs(
 
 type TypedStatusKey<'a> = (Option<&'a str>, Option<&'a str>, Status, Option<&'a str>);
 
+fn has_project_workflow_choices(
+    connection: &Connection,
+    pairs: &HashSet<(Option<&str>, Option<&str>)>,
+) -> Result<bool, Error> {
+    let mut projects = HashSet::new();
+    let mut types = HashSet::new();
+    for &(project, ticket_type) in pairs {
+        if let Some(ticket_type) = ticket_type {
+            types.insert(ticket_type);
+            projects.extend(project);
+        }
+    }
+    if types.is_empty() {
+        return Ok(false);
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflows WHERE copy_of IS NOT NULL AND trashed = 0)
+                 OR EXISTS(SELECT 1 FROM json_each(?1) ids JOIN projects p ON p.id = ids.value
+                            WHERE p.typed_tickets IS NOT NULL)
+                 OR EXISTS(SELECT 1 FROM json_each(?2) ids JOIN ticket_types ty ON ty.id = ids.value
+                            WHERE ty.projects <> '{}' AND ty.trashed = 0)",
+        )?
+        .query_row(
+            params![
+                serde_json::to_string(&projects)?,
+                serde_json::to_string(&types)?
+            ],
+            |row| row.get(0),
+        )?)
+}
+
 pub(crate) fn hydrate_typed_refs(
     connection: &Connection,
     items: &[TypedStatusKey<'_>],
@@ -303,9 +335,15 @@ pub(crate) fn hydrate_typed_refs(
         let pairs = serde_json::to_string(&implicit_pairs)?;
         let project = "json_extract(p.value, '$[0]')";
         let ticket_type = "json_extract(p.value, '$[1]')";
+        // With no Project overrides, opt-outs or copies, the original
+        // typed owner expression is equivalent and skips those lookups per pair.
+        let owner = if has_project_workflow_choices(connection, &implicit_pairs)? {
+            owner_sql_for_type(project, ticket_type)
+        } else {
+            original_typed_owner_sql(project, ticket_type)
+        };
         let mut statement = connection.prepare_cached(&format!(
-            "SELECT {project}, {ticket_type}, {} FROM json_each(?1) p",
-            owner_sql_for_type(project, ticket_type),
+            "SELECT {project}, {ticket_type}, {owner} FROM json_each(?1) p"
         ))?;
         let mut rows = statement.query([pairs])?;
         while let Some(row) = rows.next()? {
