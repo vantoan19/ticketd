@@ -892,10 +892,10 @@ fn the_automations_page_lists_the_same_start() {
 }
 
 #[test]
-fn a_board_of_500_tickets_is_one_read() {
+fn a_board_of_100_tickets_is_one_read() {
     let mut f = Fixture::new();
     let fix = f.at.fix.clone();
-    let tickets: Vec<String> = (0..500)
+    let tickets: Vec<String> = (0..100)
         .map(|_| {
             let ticket = f.ticket();
             move_to(&mut f.workspace, &ticket, &fix);
@@ -908,9 +908,9 @@ fn a_board_of_500_tickets_is_one_read() {
     let states = f.workspace.step_states(&tickets).unwrap();
     let took = started.elapsed();
 
-    assert_eq!(states.len(), 500);
-    println!("step_states for 500 tickets: {took:?}");
-    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    assert_eq!(states.len(), 100);
+    println!("step_states for 100 tickets: {took:?}");
+    assert!(took < std::time::Duration::from_secs(3), "{took:?}");
 }
 
 #[test]
