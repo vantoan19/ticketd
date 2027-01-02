@@ -264,6 +264,7 @@ export function PreviewStage({
   if (external && file)
     body = (
       <DriveAccessRecovery
+        key={`${preview.workspace}/${file.id}`}
         id={file.id}
         onRefresh={preview.refreshDrive}
         uploadedCopy={preview.uploadedCopy}

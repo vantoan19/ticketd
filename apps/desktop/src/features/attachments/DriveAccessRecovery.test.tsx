@@ -57,6 +57,8 @@ test("per-file authorization uses recovery Picker and refreshes without replacin
     await screen.findByRole("button", { name: "Choose in Google Drive…" }),
   );
   await screen.findByText("Preview of Last-known plan");
+  expect(screen.queryByText(/Open the latest version/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Refresh details" })).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("recover_drive_reference", {
     id: "attachment",
     operationId: expect.any(String),

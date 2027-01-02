@@ -148,6 +148,27 @@ export function DriveAccessRecovery({
   }
 
   const kind = access?.failure?.kind;
+  if (access && !kind && !uploadedCopy && confirmed > 0 && renderContent) {
+    return (
+      <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
+        <div className="file-stage-toolbar">
+          <span className="file-stage-path">
+            Current source in Google Drive
+          </span>
+          <Button
+            variant="ghost"
+            size="compact"
+            disabled={busy}
+            onClick={() => void check(false)}
+          >
+            Refresh details
+          </Button>
+        </div>
+        {error && <FailureAlert size="compact" failure={error} />}
+        {renderContent(access.reference.metadata.name, confirmed)}
+      </div>
+    );
+  }
   const title = copy
     ? {
         changed: "This copy has changed in Drive",
@@ -251,11 +272,6 @@ export function DriveAccessRecovery({
               Access applies only to the file you choose.
             </p>
           )}
-          {access &&
-            !kind &&
-            !uploadedCopy &&
-            confirmed > 0 &&
-            renderContent?.(access.reference.metadata.name, confirmed)}
           {configuration && <DriveSetupNotice configuration={configuration} />}
           <small className="attachment-hint">
             Your saved details and links stay in place.
