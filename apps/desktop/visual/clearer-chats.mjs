@@ -453,7 +453,7 @@ async function runViewport(page, capture, width) {
   await assertNoOverflow(page, `${prefix} file preview`);
   await capture(`${prefix}-06-file-preview`);
   await page.keyboard.press("Escape");
-  await page.locator(".chat-files-summary").click();
+  await page.getByRole("button", { name: /^1 file changed\b/ }).click();
   const comparison = page.getByRole("region", {
     name: "Recorded file changes",
   });
