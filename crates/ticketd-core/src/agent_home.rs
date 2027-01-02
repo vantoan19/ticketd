@@ -113,7 +113,9 @@ impl Workspace {
                  UNION ALL SELECT participant, chat_id FROM chat_session_participants
                  UNION ALL SELECT participant, chat_id FROM chat_participants
                  UNION ALL SELECT agent_id, chat_id FROM agent_requests
-                 UNION ALL SELECT agent_id, chat_id FROM chat_agent_requests",
+                 UNION ALL SELECT agent_id, chat_id FROM chat_agent_requests
+                 UNION ALL SELECT agent_id, chat_id FROM workflow_chat_work
+                 WHERE agent_id IS NOT NULL",
             )?;
             let mut rows = statement.query([])?;
             while let Some(row) = rows.next()? {

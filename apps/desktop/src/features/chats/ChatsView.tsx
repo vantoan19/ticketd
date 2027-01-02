@@ -808,9 +808,14 @@ export function ChatsView({
       clearedRequest.current.open !== seenOpen ||
       clearedRequest.current.chat !== nextChat;
     if (requested) {
+      const asked =
+        clearedRequest.current.chat !== nextChat && chatRequest?.request;
       clearedRequest.current = { open: seenOpen, chat: nextChat };
       besideFor.current = openKey;
-      setBeside(null, "close");
+      // A step's Chat is opened from its ticket to be read beside it.
+      if (asked && asked.kind === "open" && asked.beside && asked.from)
+        setBeside(asked.from);
+      else setBeside(null, "close");
       return;
     }
     if (besideFor.current !== openKey) {

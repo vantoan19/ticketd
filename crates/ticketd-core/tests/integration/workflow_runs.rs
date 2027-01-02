@@ -233,6 +233,13 @@ fn an_agent_that_reads_is_sent_the_step_in_a_chat_of_its_own() {
     let chats = f.workspace.list_chats(ChatListFilter::Active).unwrap();
     assert!(chats.iter().any(|chat| chat.id == start.chat_id
         && chat.title.as_deref() == Some(&format!("Check the fix: {} Fix the cache", f.ticket))));
+    // The Chat list shows it with the Agent's face.
+    let of_agents = f.workspace.agent_chats().unwrap();
+    assert!(
+        of_agents
+            .iter()
+            .any(|agent| agent.name == "Folio" && agent.chat_ids.contains(&start.chat_id))
+    );
     assert!(matches!(
         f.standing(),
         Standing::Working { driven: false, .. }
