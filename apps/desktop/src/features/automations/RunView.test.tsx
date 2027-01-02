@@ -13,6 +13,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import userEvent from "@testing-library/user-event";
 import { AutomationsView } from "@/features/automations/AutomationsView";
+import { RunView } from "@/features/automations/RunView";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import type {
   Automation,
   AutomationAgent,
@@ -1040,4 +1042,39 @@ test("a run says a Project's own statuses by name", async () => {
   expect(canvas.getByText("From Editing")).toBeTruthy();
   expect(canvas.getByText("To Ready to publish")).toBeTruthy();
   expect(canvas.getByText("Set status to Editing")).toBeTruthy();
+});
+
+test("a step's run is made again from its ticket, not from the run", async () => {
+  runs = [
+    run({
+      automation_id: "",
+      status: "needs_attention",
+      needs_you: true,
+      ended_at: new Date().toISOString(),
+    }),
+  ];
+  const openTicket = vi.fn();
+  render(
+    <ChatClientContext value={createMockChatClient()}>
+      <TicketNavigation value={openTicket}>
+        <RunView
+          id="run-1"
+          automationName="Iris"
+          agents={[]}
+          expanded={false}
+          single={false}
+          onExpand={() => {}}
+          onReturn={() => {}}
+          onClose={() => {}}
+          onBack={() => {}}
+          onOpenRun={() => {}}
+          onRead={() => {}}
+        />
+      </TicketNavigation>
+    </ChatClientContext>,
+    { wrapper: TestReads },
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Open T-ZB7" }));
+  expect(openTicket).toHaveBeenCalledWith("T-ZB7");
+  expect(screen.queryByRole("button", { name: "Run again" })).toBeNull();
 });

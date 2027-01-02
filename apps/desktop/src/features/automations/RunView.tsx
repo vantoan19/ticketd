@@ -2,7 +2,14 @@ import type { WorkflowSetup } from "@/lib/api/ticket-types";
 import { useWorkspaceStatusColumns } from "@/features/tickets/workspace-statuses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useSources } from "@/features/settings/sources/use-sources";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { Button } from "@/components/ui/button";
@@ -28,6 +35,7 @@ import {
   stepCard,
 } from "@/features/automations/flow-cards";
 import { RunAgainReview } from "@/features/automations/RunAgainReview";
+import { TicketNavigation } from "@/features/tickets/navigation";
 import { RunCanvas } from "@/features/automations/RunCanvas";
 import { RunMark } from "@/features/automations/RunsList";
 import {
@@ -138,6 +146,7 @@ export function RunView({
   onRead: ReportRead;
 }) {
   const catalog = useHarnessCatalog();
+  const openTicket = useContext(TicketNavigation);
   const workspaceStatuses = useWorkspaceStatusColumns();
   const { requestChat } = useChatRequests();
   const untilTakenOver = useRef<string | null>(null);
@@ -456,6 +465,18 @@ export function RunView({
                   <DesktopIcon name="Square" />
                   Stop
                 </Button>
+              ) : !run.automation_id ? (
+                // A step's start is made again from its ticket.
+                run.ticket &&
+                openTicket && (
+                  <Button
+                    variant={run.needs_you ? "default" : "outline"}
+                    size="sm"
+                    onClick={() => openTicket(run.ticket!.reference)}
+                  >
+                    Open {run.ticket.reference}
+                  </Button>
+                )
               ) : run.automation_deleted ? null : (
                 <Button
                   ref={runAgainButton}

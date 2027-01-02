@@ -13,6 +13,7 @@ import {
 } from "@/features/settings/layout/SettingsList";
 import { SettingsPage } from "@/features/settings/layout/SettingsPage";
 import { sectionMeta } from "@/features/settings/settings-sections";
+import { StepStartsSection } from "./StepStartsSection";
 
 /**
  * Settings > Automations: whether ticketd starts when you sign in, which
@@ -30,6 +31,7 @@ export function AutomationsPage({
       titleAccessory={<Badge variant="experimental">Experimental</Badge>}
     >
       <StartAtLogin />
+      <StepStartsSection />
       <section className="settings-section">
         <SettingsList>
           <SettingsRow
