@@ -1224,10 +1224,10 @@ fn a_ticket_github_closed_gives_the_same_list_on_two_computers() {
     }
 }
 
-/// An older ticketd skips a kind of record it does not know, so what it reads is
-/// every other file of the folder.
+/// An older ticketd skips a kind of record it does not know, so what it reads of a
+/// review is what the review changed in every other file.
 #[test]
-fn an_older_ticketd_sees_no_change_from_a_review_and_takes_nothing_from_it() {
+fn an_older_ticketd_reads_what_a_review_leaves_and_takes_nothing_from_it() {
     let mut devices = Devices::new(&["Studio", "Older"]);
     let studio = &mut devices.workspaces[0];
     let plan = studio.create_plan("CSV export").unwrap().id;
@@ -1280,16 +1280,28 @@ fn an_older_ticketd_sees_no_change_from_a_review_and_takes_nothing_from_it() {
         .filter(|(key, version)| before.get(key) != Some(version))
         .map(|(key, _)| key)
         .collect();
-    assert_eq!(changed.len(), 3, "{changed:?}");
+    // Besides its own kind, only the Plan's file changes: it gains the report as an
+    // ordinary update of the Plan, in a format an older ticketd reads.
+    let others: Vec<&RemoteKey> = changed
+        .iter()
+        .copied()
+        .filter(|key| key.kind != RemoteKind::PlanReview)
+        .collect();
+    assert_eq!(changed.len() - others.len(), 3, "{changed:?}");
+    let plan_key = RemoteKey::new(RemoteKind::Plan, &plan);
+    assert_eq!(others, [&plan_key]);
+    let text = String::from_utf8(devices.desks.file(&plan_key).1).unwrap();
+    assert!(text.contains("It exports."), "{text}");
     assert!(
-        changed.iter().all(|key| key.kind == RemoteKind::PlanReview),
-        "{changed:?}"
+        text.lines()
+            .filter_map(|line| line.strip_prefix("format: "))
+            .all(|format| format.parse::<i64>().unwrap() < 25),
+        "{text}"
     );
     assert!(before.keys().all(|key| after.contains_key(key)));
 
     // An older ticketd writes the Plan's file again, knowing nothing of the review.
-    let key = RemoteKey::new(RemoteKind::Plan, &plan);
-    let (version, bytes) = devices.desks.file(&key);
+    let (version, bytes) = devices.desks.file(&plan_key);
     let renamed = String::from_utf8(bytes)
         .unwrap()
         .replace("CSV export", "Renamed by an older desktop");
@@ -1299,7 +1311,7 @@ fn an_older_ticketd_sees_no_change_from_a_review_and_takes_nothing_from_it() {
         .remote
         .write(
             &folder,
-            &key,
+            &plan_key,
             "Renamed by an older desktop.md",
             Some(&version),
             &mut Cursor::new(renamed.into_bytes()),
