@@ -1166,6 +1166,9 @@ pub struct WorkflowDecision {
     previous_step: Option<String>,
     previous_visit: WorkflowVisit,
     duplicate: Option<WorkflowDuplicateDecision>,
+    /// The duplicates of this ticket, which now name its original instead.
+    #[serde(default)]
+    moved_duplicates: Vec<String>,
 }
 
 pub(crate) fn decide_step(
@@ -1207,6 +1210,17 @@ pub(crate) fn decide_step(
             &crate::write_scope::WriteScope::of(&workspace.connection),
             &before.id,
         )?;
+        let moved_duplicates = match &duplicate {
+            Some(_) => workspace
+                .connection
+                .prepare_cached(
+                    "SELECT t.reference FROM duplicate_tickets d
+                       JOIN tickets t ON t.id = d.source_id WHERE d.canonical_id = ?1",
+                )?
+                .query_map([&before.id], |row| row.get(0))?
+                .collect::<Result<_, _>>()?,
+            None => Vec::new(),
+        };
         let activity = if let Some(duplicate) = &duplicate {
             if selected.destination.kind != crate::Status::Duplicate {
                 return Err(Error::ProjectStatus(
@@ -1266,6 +1280,7 @@ pub(crate) fn decide_step(
             previous_step,
             previous_visit,
             duplicate,
+            moved_duplicates,
         })
     })
 }
@@ -1387,6 +1402,29 @@ pub(crate) fn undo_decide_step(
             change::Mode::UndoDecision,
         )?;
         let scope = WriteScope::of(&workspace.connection);
+        // Those that still name the original come back; one a person changed since stays.
+        for duplicate in &saved.moved_duplicates {
+            let original = saved.ticket.duplicate_of.as_deref().unwrap_or_default();
+            let moved: Option<String> = scope
+                .prepare_cached(
+                    "UPDATE duplicate_tickets SET canonical_id = ?1
+                      WHERE source_id = (SELECT id FROM tickets WHERE reference = ?2)
+                        AND canonical_id = (SELECT id FROM tickets WHERE reference = ?3)
+                      RETURNING source_id",
+                )?
+                .query_row(params![current.id, duplicate, original], |row| row.get(0))
+                .optional()?;
+            if let Some(id) = moved {
+                history::record(
+                    &scope,
+                    &id,
+                    "relationship:duplicate",
+                    original,
+                    reference,
+                    None,
+                )?;
+            }
+        }
         let latest = change::last_status_change(&scope, &current.id)?;
         if let Some(number) = latest {
             scope.execute(

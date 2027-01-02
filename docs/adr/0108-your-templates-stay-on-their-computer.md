@@ -18,7 +18,8 @@ Before a file is written, the core looks for the usual shapes of links, folders,
 addresses and keys in every string of the file, without knowing its layout, so a
 new entry is covered by itself. Each find is left out unless the person keeps it.
 In running text a find reads `[left out]`. In a name it reads `left-out`, the
-same everywhere, so parts still point to each other. The search can miss some,
+same everywhere, so parts still point to each other; a second name reads
+`left-out-2`. The search can miss some,
 and every place that saves says so.
 
 Your templates and drafts are one local table. A backup holds it. Sync and
