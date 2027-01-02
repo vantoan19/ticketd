@@ -261,12 +261,32 @@ pub(super) struct TemplateExample {
     fields: NamedValues<ExampleValue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
+    /// One note for each step of the walkthrough; an empty one says nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    says: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    says: Option<String>,
+    result: Option<TemplateResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    result: Option<String>,
+    picture: Option<TemplatePicture>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplateResult {
+    lead: String,
+    text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    picture: Option<String>,
+    open: Option<String>,
+    proof: String,
+}
+
+/// The names of the drawing an app shows beside the example. One it does not
+/// know gets a plain drawing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TemplatePicture {
+    shape: String,
+    thing: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -453,6 +473,48 @@ fn portable_texts<'a>(
     Ok(())
 }
 
+impl TemplateExample {
+    fn validate(&self, path: &str) -> Result<(), TemplateError> {
+        require_name(&format!("{path}.title"), &self.title)?;
+        // As many notes as a Workflow can have steps.
+        if self.says.len() > 50 {
+            return Err(invalid(
+                format!("{path}.says"),
+                "an example can have at most 50 notes",
+            ));
+        }
+        portable_texts(path, [("ask", self.ask.as_deref())])?;
+        for (index, note) in self.says.iter().enumerate() {
+            portable(&format!("{path}.says[{index}]"), note)?;
+        }
+        if let Some(result) = &self.result {
+            let path = format!("{path}.result");
+            require_name(&format!("{path}.lead"), &result.lead)?;
+            if result.text.trim().is_empty() {
+                return Err(invalid(format!("{path}.text"), "say what came back"));
+            }
+            require_name(&format!("{path}.proof"), &result.proof)?;
+            if let Some(open) = &result.open {
+                require_name(&format!("{path}.open"), open)?;
+            }
+            portable_texts(
+                &path,
+                [
+                    ("lead", Some(result.lead.as_str())),
+                    ("text", Some(result.text.as_str())),
+                    ("open", result.open.as_deref()),
+                    ("proof", Some(result.proof.as_str())),
+                ],
+            )?;
+        }
+        if let Some(picture) = &self.picture {
+            require_name(&format!("{path}.picture.shape"), &picture.shape)?;
+            require_name(&format!("{path}.picture.thing"), &picture.thing)?;
+        }
+        Ok(())
+    }
+}
+
 impl Template {
     pub fn read_from(reader: impl Read) -> Result<Self, TemplateError> {
         let mut bytes = Vec::new();
@@ -560,14 +622,7 @@ impl Template {
             )?;
         }
         for (index, example) in self.examples.iter().enumerate() {
-            portable_texts(
-                &format!("examples[{index}]"),
-                [
-                    ("ask", example.ask.as_deref()),
-                    ("says", example.says.as_deref()),
-                    ("result", example.result.as_deref()),
-                ],
-            )?;
+            example.validate(&format!("examples[{index}]"))?;
         }
         for (index, workflow) in self.workflows.iter().enumerate() {
             let path = format!("workflows[{index}]");

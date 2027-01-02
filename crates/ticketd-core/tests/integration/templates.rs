@@ -670,6 +670,36 @@ fn apply_and_sync_template_guide(devices: &mut crate::support::sync_desks::Devic
 }
 
 #[test]
+fn an_example_keeps_one_note_per_step_a_result_in_parts_and_its_picture() {
+    let mut data: serde_json::Value = serde_json::from_str(DATA).unwrap();
+    data["examples"] = serde_json::json!([{
+        "type": "Bug", "title": "Export splits titles", "ask": "13 rows instead of 12.",
+        "says": ["", "I reproduced it."],
+        "result": {"lead": "12 records.", "text": "Quotes survive.", "proof": "Regression check"},
+        "picture": {"shape": "snake", "thing": "window"}
+    }]);
+    let read = |data: &serde_json::Value| Template::read(&serde_json::to_vec(data).unwrap());
+    let written: serde_json::Value =
+        serde_json::from_str(&read(&data).unwrap().write().unwrap()).unwrap();
+    assert_eq!(written["examples"], data["examples"]);
+
+    let refused = |change: fn(&mut serde_json::Value)| {
+        let mut data = data.clone();
+        change(&mut data["examples"][0]);
+        read(&data).unwrap_err().to_string()
+    };
+    assert!(refused(|e| e["says"] = serde_json::json!(vec!["note"; 51])).contains("at most 50"));
+    assert!(refused(|e| e["result"]["lead"] = "".into()).contains("examples[0].result.lead"));
+    assert!(refused(|e| e["result"]["proof"] = " ".into()).contains("examples[0].result.proof"));
+    assert!(refused(|e| e["result"]["score"] = 1.into()).contains("examples[0].result.score"));
+    assert!(refused(|e| e["picture"]["thing"] = "".into()).contains("examples[0].picture.thing"));
+    assert!(
+        refused(|e| e["says"][1] = "[mine](ticketd://ticket/T-1)".into())
+            .contains("examples[0].says[1]")
+    );
+}
+
+#[test]
 fn template_files_refuse_unknown_agent_settings_and_invalid_workflow_shapes() {
     let mut data: serde_json::Value = serde_json::from_str(DATA).unwrap();
     data["workflows"][0]["steps"][0]["who"] = serde_json::json!({
