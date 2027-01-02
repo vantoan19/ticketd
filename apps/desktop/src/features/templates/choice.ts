@@ -148,3 +148,50 @@ export function renamedField(
       shown.toLowerCase(),
   )?.name;
 }
+
+/**
+ * Which workflow types follow in the Project a template was added to, and everywhere
+ * else. Said from what the dialog already knew, so the ready page never moves for it.
+ * Null where both are the same.
+ */
+export function followsLine(
+  template: Template,
+  project: string,
+  added: readonly string[],
+  taken: readonly { name: string; elsewhere: string }[],
+) {
+  const follows = [
+    // A new type follows Everyday outside the Project.
+    ...added.map((name) => ({ name, elsewhere: "Everyday" })),
+    ...taken,
+  ].flatMap(({ name, elsewhere }) => {
+    const here = template.data.types.find(
+      (type) => type.name.toLowerCase() === name.toLowerCase(),
+    )?.workflow;
+    return here && here !== elsewhere ? [{ name, here, elsewhere }] : [];
+  });
+  if (!follows.length) return null;
+  const groups = new Map<string, typeof follows>();
+  for (const one of follows) {
+    const key = JSON.stringify([one.here, one.elsewhere]);
+    groups.set(key, [...(groups.get(key) ?? []), one]);
+  }
+  const only = groups.size === 1 && taken.length === 0;
+  const fresh = added.length
+    ? `${words.format(added)} ${added.length === 1 ? "is a new type" : "are new types"} for everyone. `
+    : "";
+  return (
+    fresh +
+    [...groups.values()]
+      .map((group) => {
+        const { here, elsewhere } = group[0]!;
+        const one = group.length === 1;
+        // The types were just named, unless they go different ways.
+        const who = only
+          ? ` ${one ? "it follows" : "they follow"}`
+          : `, ${words.format(group.map(({ name }) => name))} ${one ? "follows" : "follow"}`;
+        return `In ${project}${who} ${here}, everywhere else ${elsewhere}.`;
+      })
+      .join(" ")
+  );
+}
