@@ -68,6 +68,8 @@ function bridge(library: string[], types: unknown[] = []) {
     switch (command) {
       case "template_library":
         return library;
+      case "template_drafts":
+        return [];
       case "workflow_setup":
         return { ticket_types: types, workflows: [], follows: [] };
       case "workflow_counts":

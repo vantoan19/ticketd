@@ -363,7 +363,7 @@ export function AgentView({
             ))}
           </SelectContent>
         </Select>
-        <small>
+        <small className="ms-auto text-muted-foreground">
           {agent.name} can only read at first. You allow more once you use the
           template.
         </small>
@@ -384,12 +384,14 @@ export function AgentView({
               key={step.id}
               variant="ghost"
               size="sm"
-              className="tpl-row"
+              className="w-full justify-start"
               onClick={() => onStep(workflow.id, step.id)}
             >
               <StatusIcon status={step.kind} color={step.color} decorative />
               <span className="truncate">{step.name}</span>
-              <small>{workflow.name}</small>
+              <small className="ms-auto text-muted-foreground">
+                {workflow.name}
+              </small>
             </Button>
           ))}
         </div>
@@ -489,7 +491,7 @@ export function TagsView({ editing, onClose }: PanelProps) {
         <Button
           variant="ghost"
           size="sm"
-          className="tpl-add"
+          className="self-start"
           onClick={() => setNaming(true)}
         >
           <DesktopIcon name="Plus" size={14} />

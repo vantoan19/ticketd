@@ -158,7 +158,6 @@ export function BuilderPage({
               variant="ghost"
               size="compact"
               onClick={onBack}
-              className="tpl-crumb"
             >
               Templates
             </Button>
@@ -190,7 +189,7 @@ export function BuilderPage({
                     {missing.length} to finish
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="tpl-missing">
+                <DropdownMenuContent align="end" className="max-w-90">
                   <DropdownMenuLabel>Before it can be used</DropdownMenuLabel>
                   {missing.map(({ at, what }) => (
                     <DropdownMenuItem key={`${at} ${what}`}>

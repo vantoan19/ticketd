@@ -215,12 +215,15 @@ export function readDraft(text: string): Draft {
   };
 }
 
-function plain<T extends { id: string }>({ id: _, ...part }: T) {
-  return part;
+/** The part without the ID the window gave it. */
+function plain<T extends { id: string }>(part: T): Omit<T, "id"> {
+  const copy: Partial<T> = { ...part };
+  delete copy.id;
+  return copy as Omit<T, "id">;
 }
 
 function writeStep(step: DraftStep, steps: readonly DraftStep[]): FileStep {
-  const { id: _, outcomes, ...rest } = step;
+  const { outcomes, ...rest } = plain(step);
   const groups: Partial<Record<Way, Record<string, string>>> = {};
   for (const outcome of outcomes) {
     const target =
@@ -244,14 +247,14 @@ export function writeDraft(draft: Draft): string {
     name: draft.name,
     types: list(draft.types.map(plain)),
     workflows: list(
-      draft.workflows.map(({ id: _, steps, ...workflow }) => ({
-        ...workflow,
+      draft.workflows.map(({ steps, ...workflow }) => ({
+        ...plain(workflow),
         steps: steps.map((step) => writeStep(step, steps)),
       })),
     ),
     fields: list(
-      draft.fields.map(({ id: _, options, ...field }) => ({
-        ...field,
+      draft.fields.map(({ options, ...field }) => ({
+        ...plain(field),
         ...(options.length && {
           options: Object.fromEntries(
             options.map(({ name, color }) => [name, color]),

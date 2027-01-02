@@ -83,10 +83,15 @@ function Row({
   onOpen: () => void;
 }) {
   return (
-    <Button variant="ghost" size="sm" className="tpl-row" onClick={onOpen}>
+    <Button
+      variant="ghost"
+      size="sm"
+      className="w-full justify-start"
+      onClick={onOpen}
+    >
       {icon}
       <span className="truncate">{name}</span>
-      <small>{says}</small>
+      <small className="ms-auto text-muted-foreground">{says}</small>
       <DesktopIcon name="ChevronRight" size={14} />
     </Button>
   );
@@ -94,7 +99,7 @@ function Row({
 
 function Add({ label, onAdd }: { label: string; onAdd: () => void }) {
   return (
-    <Button variant="ghost" size="sm" className="tpl-add" onClick={onAdd}>
+    <Button variant="ghost" size="sm" className="self-start" onClick={onAdd}>
       <DesktopIcon name="Plus" size={14} />
       {label}
     </Button>
@@ -271,7 +276,7 @@ export function TypeView({
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="tpl-add">
+              <Button variant="ghost" size="sm" className="self-start">
                 <DesktopIcon name="Plus" size={14} />
                 Add a field
               </Button>

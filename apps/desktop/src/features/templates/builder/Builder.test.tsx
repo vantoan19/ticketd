@@ -1,0 +1,282 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StatusLineRegion } from "@/components/ui/status-line";
+import { TestReads } from "@/lib/workspace-reads/testing";
+import { bridgeDefault } from "@/test/bridge-defaults";
+import { TemplatesPage } from "../TemplatesPage";
+
+const bridge = vi.hoisted(() => ({
+  calls: [] as [string, Record<string, unknown>][],
+  answer: (() => undefined) as (
+    command: string,
+    args: Record<string, unknown>,
+  ) => unknown,
+}));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args: Record<string, unknown>) => {
+    bridge.calls.push([command, args]);
+    return bridge.answer(command, args);
+  },
+}));
+
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.scrollIntoView ??= () => {};
+
+type Stored = {
+  id: string;
+  revision: number;
+  file: string;
+  missing: { at: string; what: string }[];
+};
+
+let drafts: Stored[] = [];
+
+const small = JSON.stringify({
+  ticketd: "template",
+  format: 1,
+  name: "Small fixes",
+  version: 1,
+  author: "Mika",
+  types: [{ name: "Bug", workflow: "Bug Fixing", fields: ["Severity"] }],
+  workflows: [
+    {
+      name: "Bug Fixing",
+      steps: [
+        {
+          name: "Triage",
+          kind: "Todo",
+          start: true,
+          who: { agent: "Folio", starts: "manual", access: "read" },
+          on: { Confirmed: "Done" },
+        },
+        { name: "Done", kind: "Done", who: "nobody" },
+      ],
+    },
+  ],
+  fields: [{ name: "Severity", type: "single", options: { High: "red" } }],
+  tags: [{ name: "prod", color: "red" }],
+  instructions: [
+    { name: "Agent guide", read_for: "every ticket", body: "Read first." },
+  ],
+  agents: [
+    {
+      name: "Folio",
+      role: "Fixes bugs",
+      runs_with: "claude-code",
+      instructions: "Fix.",
+    },
+  ],
+});
+
+/** Reads the builder may make. Everything else it sends changes something. */
+const READS = new Set([
+  "agent_list",
+  "chat_harnesses",
+  "chat_harness_snapshots",
+  "chat_harness_usage_cached",
+  "template_drafts",
+  "template_library",
+  "template_draft_source",
+  "workflow_setup",
+  "workflow_counts",
+  "workspace_change_token",
+]);
+
+const changes = () =>
+  bridge.calls.map(([command]) => command).filter((one) => !READS.has(one));
+
+const saved = () =>
+  bridge.calls
+    .filter(([command]) => command === "save_template_draft")
+    .map(([, args]) => JSON.parse(args.file as string));
+
+beforeEach(() => {
+  drafts = [{ id: "d1", revision: 1, file: small, missing: [] }];
+  bridge.calls = [];
+  bridge.answer = (command, args) => {
+    if (command === "template_drafts") return drafts;
+    if (command === "template_library") return [];
+    if (command === "workflow_setup")
+      return { ticket_types: [], workflows: [], follows: [] };
+    if (command === "save_template_draft") {
+      const over = args.draft as { id: string; revision: number } | null;
+      const draft = {
+        id: over?.id ?? "d2",
+        revision: (over?.revision ?? 0) + 1,
+        file: args.file as string,
+        missing: [],
+      };
+      return { kind: "saved", draft };
+    }
+    if (command === "workspace_change_token") return 1;
+    return bridgeDefault(command, args as never);
+  };
+});
+afterEach(cleanup);
+
+const show = () =>
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <TemplatesPage />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+
+async function openDraft(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: /Small fixes/ }));
+}
+
+test("every edit in the builder sends only the save of the draft", async () => {
+  const user = userEvent.setup();
+  show();
+  await openDraft(user);
+  expect(bridge.calls.filter(([c]) => c === "save_template_draft")).toEqual([]);
+
+  // A step: its name, and when its Agent starts.
+  await user.click(screen.getByRole("button", { name: "Triage, Todo" }));
+  let panel = screen.getByRole("complementary", { name: "Triage" });
+  await user.click(within(panel).getByRole("radio", { name: "Automatic" }));
+  await waitFor(() =>
+    expect(saved().at(-1).workflows[0].steps[0].who.starts).toBe("automatic"),
+  );
+  await user.keyboard("{Escape}");
+
+  // The type's field, and an option of it.
+  await user.click(
+    screen.getByRole("button", { name: "Edit the field Severity" }),
+  );
+  panel = screen.getByRole("complementary", { name: "Severity" });
+  await user.click(
+    within(panel).getByRole("switch", { name: "Show on cards" }),
+  );
+  await waitFor(() => expect(saved().at(-1).fields[0].on_cards).toBe(true));
+  await user.click(within(panel).getByRole("button", { name: "Close" }));
+
+  // What Agents read first.
+  await user.click(screen.getByRole("button", { name: /Agent guide/ }));
+  panel = screen.getByRole("complementary", { name: "Agent guide" });
+  const body = within(panel).getByRole("textbox", { name: "What they read" });
+  await user.clear(body);
+  await user.type(body, "Name the result.");
+  await user.tab();
+  await waitFor(() =>
+    expect(saved().at(-1).instructions[0].body).toBe("Name the result."),
+  );
+  await user.click(within(panel).getByRole("button", { name: "Close" }));
+
+  // An Agent it brings; a rename follows the step that names it.
+  await user.click(screen.getByRole("button", { name: /Folio/ }));
+  panel = screen.getByRole("complementary", { name: "Folio" });
+  const name = within(panel).getByRole("textbox", { name: "Name" });
+  await user.clear(name);
+  await user.type(name, "Iris{Enter}");
+  await waitFor(() =>
+    expect(saved().at(-1).workflows[0].steps[0].who.agent).toBe("Iris"),
+  );
+  await user.click(
+    within(screen.getByRole("complementary", { name: "Iris" })).getByRole(
+      "button",
+      { name: "Close" },
+    ),
+  );
+
+  // The tags it brings.
+  await user.click(screen.getByRole("button", { name: "Edit tags" }));
+  panel = screen.getByRole("complementary", { name: "Tags" });
+  await user.click(within(panel).getByRole("button", { name: "Add tag" }));
+  await user.type(
+    within(panel).getByRole("textbox", { name: "Option 2" }),
+    "dev{Enter}",
+  );
+  await waitFor(() => expect(saved().at(-1).tags).toHaveLength(2));
+  await user.click(within(panel).getByRole("button", { name: "Close" }));
+
+  // Trying the example changes nothing.
+  const before = changes().length;
+  await user.click(screen.getByRole("radio", { name: "Preview" }));
+  await user.click(screen.getByRole("radio", { name: "Build" }));
+  expect(changes()).toHaveLength(before);
+
+  expect([...new Set(changes())]).toEqual(["save_template_draft"]);
+});
+
+test("each change can be undone and redone, and each is saved", async () => {
+  const user = userEvent.setup();
+  show();
+  await openDraft(user);
+  const undo = screen.getByRole("button", { name: "Undo" });
+  const redo = screen.getByRole("button", { name: "Redo" });
+  expect(undo).toBeDisabled();
+
+  await user.click(screen.getByRole("button", { name: "Add type" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New type" }));
+  await waitFor(() => expect(saved().at(-1).types).toHaveLength(2));
+  await user.click(undo);
+  await waitFor(() => expect(saved().at(-1).types).toHaveLength(1));
+  expect(saved().at(-1).workflows).toHaveLength(1);
+  await user.click(redo);
+  await waitFor(() => expect(saved().at(-1).types).toHaveLength(2));
+  expect([...new Set(changes())]).toEqual(["save_template_draft"]);
+});
+
+test("a save over a newer draft says so and shows the newer one", async () => {
+  const user = userEvent.setup();
+  const answer = bridge.answer;
+  const theirs = JSON.parse(small);
+  theirs.name = "Theirs";
+  bridge.answer = (command, args) =>
+    command === "save_template_draft"
+      ? {
+          kind: "changed",
+          draft: {
+            id: "d1",
+            revision: 5,
+            file: JSON.stringify(theirs),
+            missing: [],
+          },
+        }
+      : answer(command, args);
+  show();
+  await openDraft(user);
+  await user.click(screen.getByRole("button", { name: "Add type" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New type" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "your last change was not saved",
+  );
+  expect(screen.getByRole("heading", { name: "Theirs" })).toBeVisible();
+});
+
+test("Build your own is the one name, and it starts with nothing", async () => {
+  const user = userEvent.setup();
+  drafts = [];
+  show();
+  const build = await screen.findAllByRole("button", {
+    name: /Build your own/,
+  });
+  expect(screen.queryByRole("button", { name: /Build a template/ })).toBeNull();
+  await user.click(build[0]!);
+  expect(await screen.findByText("Nothing here yet")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Use this template" }),
+  ).toBeDisabled();
+  expect(saved()[0]).toMatchObject({ format: 1, name: "New template" });
+
+  await user.click(screen.getByRole("button", { name: "Add a ticket type" }));
+  await user.click(await screen.findByRole("menuitem", { name: "New type" }));
+  await waitFor(() => expect(saved().at(-1).types).toHaveLength(1));
+  expect([...new Set(changes())]).toEqual(["save_template_draft"]);
+});
