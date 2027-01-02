@@ -74,7 +74,9 @@ pub use preview::overlay_live_item;
 #[cfg(all(debug_assertions, unix))]
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};
-pub use step_pictures::{StepPicture, StepPictureKind, StepPictureSource, read_step_pictures};
+pub use step_pictures::{
+    PictureComparison, StepPicture, StepPictureKind, StepPictureSource, read_step_pictures,
+};
 pub use subscription::{
     ChatUpdate, SUBSCRIBER_BACKLOG_BYTES, SUBSCRIBER_BACKLOG_ITEMS, Subscription,
 };

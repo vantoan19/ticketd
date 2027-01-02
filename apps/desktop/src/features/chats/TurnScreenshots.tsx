@@ -1,0 +1,221 @@
+import { useCallback, useContext, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { useNearViewport } from "@/features/attachments/use-near-viewport";
+import {
+  useChatClient,
+  type PictureComparison,
+  type StepPicture,
+} from "./client";
+import { ChatFilesContext } from "./files";
+import {
+  usePictureSource,
+  watchStepPictures,
+} from "./step-picture-availability";
+import type { turnScreenshots } from "./turn-screenshots";
+import "./turn-screenshots.css";
+
+type Region = NonNullable<NonNullable<PictureComparison>["region"]>;
+
+function Screenshot({
+  chatId,
+  picture,
+  label,
+  region,
+  onFailure,
+}: {
+  chatId: string;
+  picture: StepPicture;
+  label: string;
+  region?: Region | undefined;
+  onFailure: (id: string) => void;
+}) {
+  const { preview } = useContext(ChatFilesContext);
+  const { source, problem, failed } = usePictureSource(chatId, picture, false);
+  useEffect(() => {
+    if (problem) onFailure(picture.id);
+  }, [onFailure, picture.id, problem]);
+  const { width, height } = picture;
+  const [x, y, w, h] = region ?? [];
+  const crop =
+    width &&
+    height &&
+    x !== undefined &&
+    y !== undefined &&
+    w &&
+    h &&
+    x + w <= width &&
+    y + h <= height &&
+    Math.max(w / width, h / height) < 0.5;
+  const zoom =
+    crop && width && height && w && h
+      ? Math.min(3, width / (2 * w), height / (2 * h))
+      : 1;
+  const position =
+    crop && width && height && w && h
+      ? `${(100 * (x + w / 2)) / width}% ${(100 * (y + h / 2)) / height}%`
+      : undefined;
+  const image = source && (
+    <img
+      src={source}
+      alt={preview ? "" : label}
+      draggable={false}
+      onError={() => failed()}
+      style={
+        position
+          ? { transform: `scale(${zoom})`, transformOrigin: position }
+          : undefined
+      }
+    />
+  );
+  return (
+    <figure className="chat-turn-screenshot">
+      {preview ? (
+        <button
+          className="chat-step-picture"
+          type="button"
+          aria-label={`Open ${label.toLowerCase()}`}
+          onClick={(event) =>
+            preview(
+              { kind: "pictures", pictureId: picture.id, title: "Screenshots" },
+              event.currentTarget,
+            )
+          }
+        >
+          {image}
+        </button>
+      ) : (
+        <div className="chat-step-picture">{image}</div>
+      )}
+      <figcaption className="chat-fine">
+        {label}
+        {picture.capture?.viewport &&
+          ` · ${picture.capture.viewport.width} × ${picture.capture.viewport.height}`}
+        {position && " · close-up"}
+      </figcaption>
+    </figure>
+  );
+}
+
+export function TurnScreenshots({
+  chatId,
+  evidence,
+}: {
+  chatId: string;
+  evidence: NonNullable<ReturnType<typeof turnScreenshots>>;
+}) {
+  const [ref, near] = useNearViewport<HTMLDivElement>("screen");
+  return (
+    <div ref={ref} className="chat-turn-screenshots">
+      {near && <AvailableScreenshots chatId={chatId} evidence={evidence} />}
+    </div>
+  );
+}
+
+function AvailableScreenshots({
+  chatId,
+  evidence,
+}: Parameters<typeof TurnScreenshots>[0]) {
+  const client = useChatClient();
+  const [available, setAvailable] = useState<ReadonlySet<string> | null>(null);
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
+  const [selected, setSelected] = useState<"before" | "after">("after");
+  const [compared, setCompared] = useState<{
+    key: string;
+    result: PictureComparison;
+  }>();
+  const beforeId = evidence.before?.id;
+  const afterId = evidence.after.id;
+  useEffect(
+    () =>
+      watchStepPictures(client, chatId, (ids) => {
+        setAvailable(ids);
+        if (!beforeId || !ids?.has(beforeId) || !ids.has(afterId))
+          setCompared(undefined);
+      }),
+    [client, chatId, beforeId, afterId],
+  );
+  const visible = (id: string) => available?.has(id) && !failed.has(id);
+  const before =
+    evidence.before && visible(evidence.before.id)
+      ? evidence.before.id
+      : undefined;
+  const after = visible(evidence.after.id) ? evidence.after.id : undefined;
+  const pairKey = before && after ? `${before}:${after}` : undefined;
+  useEffect(() => {
+    if (!pairKey || !before || !after) return;
+    let current = true;
+    const setResult = (result: PictureComparison) => {
+      if (current) setCompared({ key: pairKey, result });
+    };
+    void client
+      .compareStepPictures(chatId, before, after)
+      .then(setResult, () => setResult(null));
+    return () => {
+      current = false;
+    };
+  }, [client, chatId, pairKey, before, after]);
+  const comparison =
+    pairKey && compared?.key === pairKey ? compared.result : null;
+  const pair = comparison && evidence.before;
+  const recent = evidence.pictures.filter(({ id }) => visible(id)).slice(-2);
+  const onFailure = useCallback(
+    (id: string) =>
+      setFailed((ids) => (ids.has(id) ? ids : new Set([...ids, id]))),
+    [],
+  );
+  if (!recent.length && !evidence.changedSince) return null;
+  return (
+    <section aria-label="Turn screenshots">
+      {pair && (
+        <div
+          className="chat-turn-screenshot-switch"
+          role="group"
+          aria-label="Screenshot comparison"
+        >
+          <Button
+            type="button"
+            variant={selected === "before" ? "secondary" : "ghost"}
+            size="control"
+            aria-pressed={selected === "before"}
+            onClick={() => setSelected("before")}
+          >
+            Before
+          </Button>
+          <Button
+            type="button"
+            variant={selected === "after" ? "secondary" : "ghost"}
+            size="control"
+            aria-pressed={selected === "after"}
+            onClick={() => setSelected("after")}
+          >
+            After
+          </Button>
+        </div>
+      )}
+      <div
+        className="chat-turn-screenshot-grid"
+        data-selected={pair ? selected : undefined}
+      >
+        {(pair ? [pair, evidence.after] : recent).map((picture, index) => (
+          <Screenshot
+            key={picture.id}
+            chatId={chatId}
+            picture={picture}
+            label={pair ? (index === 0 ? "Before" : "After") : "Screenshot"}
+            region={comparison?.region ?? undefined}
+            onFailure={onFailure}
+          />
+        ))}
+      </div>
+      {comparison?.same && (
+        <p className="chat-fine">Before and after look the same</p>
+      )}
+      {evidence.changedSince > 0 && (
+        <p className="chat-fine">
+          {evidence.changedSince}{" "}
+          {evidence.changedSince === 1 ? "file" : "files"} changed since
+        </p>
+      )}
+    </section>
+  );
+}

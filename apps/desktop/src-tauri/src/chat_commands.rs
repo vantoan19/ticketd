@@ -1250,6 +1250,18 @@ pub fn chat_read_step_picture(
 }
 
 #[tauri::command]
+pub fn chat_compare_step_pictures(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    before: String,
+    after: String,
+) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
+    bridge
+        .chats
+        .compare_step_pictures(&chat_id, &before, &after)
+}
+
+#[tauri::command]
 pub fn chat_turn_changes(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -2328,6 +2340,7 @@ command_family![
     chat_open_file: blocking,
     chat_read_local_image: blocking,
     chat_read_step_picture: blocking,
+    chat_compare_step_pictures: blocking,
     chat_list_step_pictures: blocking,
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,

@@ -14,10 +14,15 @@ const CODE_FILE =
 const TEST_FILE = /(?:^|[/._-])(?:tests?|specs?|__tests__)(?=[/._-])/i;
 const TEST_SUFFIX = /(?:Tests?|Specs?)\.[^./]+$/;
 
-function changedPaths(step: Step): string[] {
-  if (step.kind !== "edit" && step.kind !== "create" && step.kind !== "delete")
-    return [];
-  if ((step.state ?? "done") !== "done" || step.exit_code) return [];
+export const isTestPath = (path: string) =>
+  TEST_FILE.test(path) || TEST_SUFFIX.test(path);
+
+export const appliedFileStep = (step: Step) =>
+  (step.kind === "edit" || step.kind === "create" || step.kind === "delete") &&
+  (step.state ?? "done") === "done" && !step.exit_code;
+
+export function changedPaths(step: Step): string[] {
+  if (!appliedFileStep(step)) return [];
   return (step.targets ?? []).map(({ text }) =>
     text.replaceAll("\\", "/").replace(/^\.\//, ""),
   );
@@ -96,9 +101,7 @@ export function stepRetries(items: readonly TranscriptItem[]) {
       const state = checkStatus(step);
       if (state !== "Failed" && state !== "Passed") continue;
       if (
-        changedPaths(step).some(
-          (path) => TEST_FILE.test(path) || TEST_SUFFIX.test(path),
-        )
+        changedPaths(step).some(isTestPath)
       )
         testRevision += 1;
       const key = attemptKey(step, item.owner);

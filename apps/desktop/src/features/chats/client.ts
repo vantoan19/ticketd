@@ -569,6 +569,7 @@ export const ticketdCallSchema = z.object({
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
 const stepPictureCaptureSchema = z.object({
+  page_id: z.string().uuid().optional(),
   viewport: z
     .object({
       width: z.number().int().min(1).max(65535),
@@ -599,6 +600,20 @@ const stepPictureSchema = z
       : source !== "unverified_file" && width * height <= 8 * 1024 * 1024,
   );
 export type StepPicture = z.infer<typeof stepPictureSchema>;
+
+const pixelCoordinate = z.number().int().min(0).max(4096);
+export const pictureComparisonSchema = z
+  .object({
+    same: z.boolean(),
+    region: z.tuple([
+      pixelCoordinate,
+      pixelCoordinate,
+      pixelCoordinate.min(1),
+      pixelCoordinate.min(1),
+    ]).nullable(),
+  })
+  .nullable();
+export type PictureComparison = z.infer<typeof pictureComparisonSchema>;
 
 /** The host classifies every step; the view only words it (`stepWords`). */
 const stepSchema = z.object({
@@ -2192,6 +2207,11 @@ export interface ChatClient {
     original: boolean,
   ): Promise<Uint8Array>;
   listStepPictures(chatId: string): Promise<string[]>;
+  compareStepPictures(
+    chatId: string,
+    before: string,
+    after: string,
+  ): Promise<PictureComparison>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
   validateLineComments(
