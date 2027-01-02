@@ -452,8 +452,13 @@ export function Options({
   onEdit,
   onRemove,
   onMove,
+  heading = "Options",
+  addLabel = "Add option",
 }: {
-  field: ProjectFieldDetail;
+  /** What the list is called, where it lists something else than options. */
+  heading?: string;
+  addLabel?: string;
+  field: Pick<ProjectFieldDetail, "options">;
   /** The names of the other Projects that use these options. */
   shared: string[];
   onAdd: (name: string, color: TicketTagColor) => Saved;
@@ -478,7 +483,7 @@ export function Options({
   const open = () => setDraft({ key: (made.current += 1), color: next() });
   return (
     <div className="flow-panel-section">
-      <span>Options</span>
+      <span>{heading}</span>
       {shared.length > 0 && (
         <p className="flow-panel-note">
           Shared with {new Intl.ListFormat("en").format(shared)}. Changes to its
@@ -574,7 +579,7 @@ export function Options({
         )}
         <button type="button" className="wf-option-add" onClick={open}>
           <DesktopIcon name="Plus" size={14} />
-          Add option
+          {addLabel}
         </button>
       </div>
     </div>

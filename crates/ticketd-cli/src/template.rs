@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::File,
-    io::Write,
+    io::{Read, Write},
 };
 
 use clap::{Args, Subcommand, ValueEnum};
@@ -189,6 +189,21 @@ fn read_template(file: &str) -> Result<Template, Box<dyn std::error::Error>> {
     })
 }
 
+/// A draft may still be unfinished; the answer says what it misses.
+fn read_draft(file: &str) -> Result<Template, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    let limit = ticketd_core::MAX_TEMPLATE_BYTES + 1;
+    if file == "-" {
+        std::io::stdin()
+            .lock()
+            .take(limit)
+            .read_to_end(&mut bytes)?;
+    } else {
+        File::open(file)?.take(limit).read_to_end(&mut bytes)?;
+    }
+    Ok(Template::read_draft(&bytes)?)
+}
+
 fn open_current() -> Result<Workspace, Box<dyn std::error::Error>> {
     let workspace = match ticketd_core::test_workspace_env() {
         Some(path) => ticketd_core::workspace_file(path)?,
@@ -262,7 +277,7 @@ fn draft(
             output::write_json(output, &draft)
         }
         DraftCommand::Save { file, id, revision } => {
-            let template = read_template(&file)?;
+            let template = read_draft(&file)?;
             let mut workspace = open_current()?;
             workspace.act_from_command_line()?;
             let id = match (id, chat) {

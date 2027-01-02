@@ -8,7 +8,7 @@ use crate::format::named::Migration;
 use crate::format::{ChangeToken::Moves, Storage, Table};
 use crate::{Error, Workspace};
 
-use super::{Template, refusal};
+use super::{Template, TemplateMissing, refusal};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -44,21 +44,34 @@ pub struct SavedTemplate {
     pub revision: i64,
     pub updated_at: String,
     pub template: Template,
+    /// What a draft still needs before it is a finished template.
+    pub missing: Vec<TemplateMissing>,
 }
 
 const COLUMNS: &str = "id, draft, chat_id, revision, updated_at, body";
 
 fn row(row: &Row<'_>) -> rusqlite::Result<SavedTemplate> {
     let body: String = row.get(5)?;
-    let template = Template::read(body.as_bytes()).map_err(|error| {
+    let draft: bool = row.get(1)?;
+    let read = if draft {
+        Template::read_draft
+    } else {
+        Template::read
+    };
+    let template = read(body.as_bytes()).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(error))
     })?;
     Ok(SavedTemplate {
         id: row.get(0)?,
-        draft: row.get(1)?,
+        draft,
         chat_id: row.get(2)?,
         revision: row.get(3)?,
         updated_at: row.get(4)?,
+        missing: if draft {
+            template.missing()
+        } else {
+            Vec::new()
+        },
         template,
     })
 }
@@ -102,6 +115,9 @@ impl Workspace {
 
     /// Puts a template under Yours. The same one again changes nothing.
     pub fn keep_template(&mut self, template: &Template) -> Result<SavedTemplate, Error> {
+        template
+            .validate()
+            .map_err(|error| refusal(error.to_string()))?;
         let body = template.write()?;
         self.in_immediate_write(|workspace| {
             let existing = workspace
@@ -127,8 +143,9 @@ impl Workspace {
         })
     }
 
-    /// Saves a draft: a new one without `draft`, else the one at `revision`. Refused when
-    /// somebody else, such as its Chat, saved it since. It adds nothing to the Workspace.
+    /// Saves a draft, finished or not: a new one without `draft`, else the one at
+    /// `revision`. Refused when somebody else, such as its Chat, saved it since. It adds
+    /// nothing to the Workspace.
     pub fn save_template_draft(
         &mut self,
         draft: Option<(&str, i64)>,
@@ -159,7 +176,9 @@ impl Workspace {
                         params![id, revision, body],
                     )?;
                     if saved == 0 {
-                        return Err(refusal("The draft changed. Read it again."));
+                        return Err(refusal(
+                            "The draft changed since you read it. Read it again, then make your change.",
+                        ));
                     }
                     id.to_owned()
                 }
