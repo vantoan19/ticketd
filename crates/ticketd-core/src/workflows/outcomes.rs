@@ -313,9 +313,11 @@ fn leading_to(
 }
 
 /// Send the outcomes of `steps` that led to `from` on to `to`. Returns what each
-/// changed step had, for [`restore_targets`].
+/// changed step had, for [`restore_targets`]. Only a person may let a review lose
+/// an outcome this way: a review with none left would no longer be protected.
 pub(crate) fn retarget(
     connection: &Connection,
+    agent: Option<&str>,
     steps: &[&str],
     from: &str,
     to: &str,
@@ -324,6 +326,9 @@ pub(crate) fn retarget(
     for &step in steps {
         let (before, only_outcomes) = stored(connection, step)?;
         let after = leading_to(step, &before, from, to);
+        if after.len() < before.len() {
+            guard_review_steps(connection, agent, &[step])?;
+        }
         if after != before {
             store(connection, step, &after, only_outcomes)?;
             changed.push((step.to_owned(), before));

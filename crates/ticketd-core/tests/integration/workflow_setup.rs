@@ -3632,3 +3632,70 @@ fn undoing_a_move_of_several_tickets_leaves_the_one_in_trash_alone() {
     assert!(undone.tickets[0].ticket_type.is_none());
     assert_eq!(workspace.show_ticket(&binned).unwrap(), in_trash);
 }
+
+#[test]
+fn no_agent_removes_an_outcome_of_a_review_by_deleting_where_it_leads() {
+    let (dir, mut workspace) = work();
+    let everyday = workspace.workflow_setup().unwrap().workflows[0].id.clone();
+    workspace
+        .add_workspace_status("Rework", Status::InProgress, TicketTagColor::Teal, None)
+        .unwrap();
+    let statuses = workspace
+        .add_workspace_status("Review", Status::InReview, TicketTagColor::Teal, None)
+        .unwrap();
+    let review = status_id(&statuses, "Review");
+    let rework = status_id(&statuses, "Rework");
+    // Its only outcome: losing it would leave the review unprotected.
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": review, "entries": { "outcomes": [
+            { "id": REVIEW_BACK, "name": "Ask for a change",
+              "to": { "kind": "step", "id": rework } }
+        ] } }
+    ]));
+    applied(workspace.change_setup("only-way-back", &request).unwrap());
+    let ticket = workspace.create_ticket("Waiting").unwrap().reference;
+    let waiting = workspace
+        .change_ticket(
+            &ticket,
+            TicketPatch {
+                project_status: Some(review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let read = |workspace: &mut Workspace| {
+        (
+            workspace.show_ticket(&ticket).unwrap(),
+            workspace.workspace_statuses().unwrap(),
+            workspace.workflow_setup().unwrap().workflows[0].clone(),
+        )
+    };
+    let before = read(&mut workspace);
+    let refused = |error: Error| {
+        let error = error.to_string();
+        assert!(error.contains("person's review"), "{error}");
+    };
+
+    refused(
+        workspace
+            .delete_workspace_status("Rework", Some("Review"), Some("Codex"))
+            .unwrap_err(),
+    );
+    let chat = a_chat(&mut workspace, dir.path());
+    workspace.act_for_chat(&chat).unwrap();
+    refused(
+        workspace
+            .delete_workspace_status("Rework", Some("Review"), None)
+            .unwrap_err(),
+    );
+    assert_eq!(read(&mut workspace), before);
+    let passed = workspace.change_ticket(
+        &ticket,
+        TicketPatch {
+            project_status: Some(status_id(&before.1, "Done")),
+            ..Default::default()
+        },
+    );
+    assert!(passed.is_err(), "{passed:?}");
+    assert_eq!(workspace.show_ticket(&ticket).unwrap(), waiting);
+}

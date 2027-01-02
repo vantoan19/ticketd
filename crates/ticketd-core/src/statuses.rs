@@ -2173,7 +2173,7 @@ impl Workspace {
             let outcomes_before = match target {
                 Some(target) => {
                     let steps: Vec<_> = others.iter().map(|other| other.id.as_str()).collect();
-                    crate::workflows::outcomes::retarget(scope, &steps, &row.id, &target.id)?
+                    crate::workflows::outcomes::retarget(scope, agent, &steps, &row.id, &target.id)?
                 }
                 None => Vec::new(),
             };
