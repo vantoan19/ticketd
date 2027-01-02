@@ -839,8 +839,10 @@
   display: flex;
 }
 .wf-directory-total {
+  min-inline-size: 64px;
   margin-inline-start: auto;
   color: var(--muted-foreground);
+  text-align: end;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1085,12 +1087,15 @@
 }
 
 .wf-directory-agents {
-  display: inline-flex;
   flex: none;
+  inline-size: 50px;
+}
+.wf-directory-faces {
+  display: inline-flex;
   align-items: center;
 }
-.wf-directory-agents > .agent-face + .agent-face {
-  margin-inline-start: -4px;
+.wf-directory-faces > .agent-face + .agent-face {
+  margin-inline-start: -5px;
 }
 
 .wf-outcomes {

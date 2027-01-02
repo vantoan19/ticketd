@@ -27,6 +27,10 @@ import { CompatibilityWarning, TagConversionOffer } from "./TagConversionOffer";
 import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
 import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
 import { selectedStatusMoves } from "@/features/workflow/status-moves";
+import { statusesRead, visibleSteps } from "@/features/workflow/steps";
+import { EVERYDAY, StepStrip } from "@/features/workflow/WorkflowDirectory";
+import "@/features/workflow/workflow.css";
+import "./ticket-types-page.css";
 import {
   WorkflowDeviceWarnings,
   WorkflowSetupReview,
@@ -50,6 +54,7 @@ import {
 } from "@/lib/api/ticket-types";
 import type { Project } from "@/lib/api/client";
 import { useRead, useWrote } from "@/lib/workspace-reads";
+import { plural } from "@/lib/format";
 import {
   fillWorkflowSetup,
   useWorkflowCounts,
@@ -73,6 +78,7 @@ export function TicketTypesPage({
 }) {
   const types = useWorkflowSetup();
   const counts = useWorkflowCounts(null);
+  const statuses = useRead(statusesRead, null).value;
   const agents = useRead(agentsRead, null, {
     active:
       types.value?.ticket_types.some(({ agent_id }) => !!agent_id) ?? false,
@@ -91,6 +97,8 @@ export function TicketTypesPage({
   const workflows = (types.value?.workflows ?? []).filter(
     ({ project_id }) => project_id === null,
   );
+  const everyday = statuses ? visibleSteps(statuses) : [];
+  const untyped = everyday.reduce((total, step) => total + step.tickets, 0);
   const [failure, setFailure] = useState<FailureDescription | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -415,6 +423,11 @@ export function TicketTypesPage({
             <SettingsList role="list" aria-label="Ticket types">
               {types.value.ticket_types.map((type) => {
                 const agent = agents?.find(({ id }) => id === type.agent_id);
+                const followed = workflows.find(
+                  ({ id }) =>
+                    id === type.workflow_id && id !== EVERYDAY_WORKFLOW_ID,
+                );
+                const followedName = followed?.name ?? EVERYDAY;
                 return (
                   <SettingsRow
                     key={type.id}
@@ -435,24 +448,37 @@ export function TicketTypesPage({
                     title={type.name}
                     description={type.about}
                     detail={
-                      <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                        {agent && (
-                          <Tooltip content={agent.name}>
-                            <span
-                              role="img"
-                              aria-label={`Default Agent, ${agent.name}`}
-                            >
-                              <AgentFace agent={agent} size={20} />
-                            </span>
-                          </Tooltip>
-                        )}
-                        {counts.value && (
-                          <span className="text-muted-foreground">
-                            {countLabel(
-                              counts.value.ticket_types[type.id] ?? 0,
-                            )}
-                          </span>
-                        )}
+                      <span className="ticket-types-detail">
+                        <span className="ticket-types-flow">
+                          <small>{followedName}</small>
+                          <StepStrip
+                            name={followedName}
+                            steps={
+                              followed
+                                ? followed.steps.map((step) => ({
+                                    ...step,
+                                    tickets: 0,
+                                  }))
+                                : everyday
+                            }
+                          />
+                        </span>
+                        <span className="ticket-types-agent">
+                          {agent && (
+                            <Tooltip content={agent.name}>
+                              <span
+                                role="img"
+                                aria-label={`Default Agent, ${agent.name}`}
+                              >
+                                <AgentFace agent={agent} size={20} />
+                              </span>
+                            </Tooltip>
+                          )}
+                        </span>
+                        <span className="ticket-types-count">
+                          {counts.value &&
+                            countLabel(counts.value.ticket_types[type.id] ?? 0)}
+                        </span>
                       </span>
                     }
                     openLabel={`Open ${type.name}`}
@@ -472,6 +498,20 @@ export function TicketTypesPage({
           ))}
         <p className="mt-3 text-muted-foreground text-sm">
           A ticket has one type or none.
+          {!!untyped && onOpenWorkflow && (
+            <>
+              {` ${plural(untyped, "ticket")} without a type ${untyped === 1 ? "follows" : "follow"} `}
+              <Button
+                variant="link"
+                size="inline"
+                className="align-baseline"
+                onClick={() => onOpenWorkflow(EVERYDAY_WORKFLOW_ID)}
+              >
+                {EVERYDAY}
+              </Button>
+              .
+            </>
+          )}
         </p>
       </SettingsPage>
 

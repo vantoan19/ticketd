@@ -143,7 +143,7 @@ export const SETTINGS_SECTIONS = [
     label: "Ticket types",
     group: "Workspace",
     icon: Shapes,
-    job: "What each kind of ticket asks for.",
+    job: "What each kind of ticket asks for, and the workflow it follows.",
   },
   {
     id: "workflow",
