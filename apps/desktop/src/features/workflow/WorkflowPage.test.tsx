@@ -2522,3 +2522,74 @@ test("the graph and list edit the same outcome and Try follows the saved route w
     bridge.calls.filter(([command]) => command === "change_setup"),
   ).toHaveLength(2);
 });
+
+test("a step says what happens there, and a new description saves with the step", async () => {
+  const user = userEvent.setup();
+  const review = {
+    ...status("Review", "In review"),
+    id: "review",
+    start: true,
+    about: "Look at the evidence and decide.",
+  };
+  const setup = {
+    ticket_types: [],
+    workflows: [
+      {
+        id: "bugs",
+        name: "Bug Fixing",
+        about: "",
+        project_id: null,
+        copy_of: null,
+        steps: [review],
+      },
+    ],
+    routes: {},
+  };
+  bridge.answer = (command) => {
+    if (command === "workflow_setup") return setup;
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "change_setup")
+      return {
+        kind: "applied",
+        change: "edited",
+        setup,
+        affected_tickets: 0,
+      };
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Review, In review, 0 tickets" }),
+  );
+  expect(screen.getByText("Look at the evidence and decide.")).toBeTruthy();
+  await user.click(
+    screen.getByRole("button", { name: /Name, kind and color/ }),
+  );
+  const description = screen.getByRole("textbox", { name: "Description" });
+  await user.clear(description);
+  await user.type(description, "Decide it.{Enter}");
+  await waitFor(() =>
+    expect(
+      bridge.calls.find(([command]) => command === "change_setup")?.[1],
+    ).toMatchObject({
+      request: {
+        changes: [
+          {
+            kind: "save_step",
+            id: "review",
+            entries: { about: "Decide it." },
+          },
+        ],
+      },
+    }),
+  );
+});
