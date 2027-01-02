@@ -14,7 +14,7 @@ use ticketd_core::{
 use crate::support::sync_desks::Devices;
 use crate::support::worktree_git::git;
 
-const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
+pub(crate) const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
 const LATER: &str = "2999-01-01T00:00:00.000Z";
 const FIXED: &str = "00000000-0000-4000-9000-000000000001";
 const PASSED: &str = "00000000-0000-4000-9000-000000000002";
@@ -22,16 +22,16 @@ const CHANGES: &str = "00000000-0000-4000-9000-000000000003";
 
 /// The steps of one Workspace: Folio fixes, Iris checks, both by themselves.
 #[derive(Clone)]
-struct Steps {
-    folio: String,
-    iris: String,
-    backlog: String,
-    fix: String,
-    check: String,
-    done: String,
+pub(crate) struct Steps {
+    pub(crate) folio: String,
+    pub(crate) iris: String,
+    pub(crate) backlog: String,
+    pub(crate) fix: String,
+    pub(crate) check: String,
+    pub(crate) done: String,
 }
 
-fn steps(workspace: &mut Workspace, access: &str) -> Steps {
+pub(crate) fn steps(workspace: &mut Workspace, access: &str) -> Steps {
     let mut status = |name: &str, kind: Status| {
         workspace
             .add_workspace_status(name, kind, TicketTagColor::Teal, None)
@@ -95,7 +95,7 @@ fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
     workspace.change_setup(request, &request_body).unwrap();
 }
 
-fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
+pub(crate) fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
     workspace
         .change_ticket(
             ticket,

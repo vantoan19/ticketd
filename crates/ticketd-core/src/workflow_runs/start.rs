@@ -651,7 +651,10 @@ fn at_work_sql() -> String {
         EXISTS(SELECT 1 FROM chat_links l
                  JOIN chats c ON c.id = l.chat_id AND c.trashed = 0
                  JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
-                WHERE l.kind = 'ticket' AND l.target_id = r.ticket_id)
+                WHERE l.kind = 'ticket' AND l.target_id = r.ticket_id
+                  -- A step's Chat works on its own ticket, not on those it makes.
+                  AND NOT EXISTS(SELECT 1 FROM workflow_chat_work own
+                                  WHERE own.chat_id = c.id AND own.ticket_id <> r.ticket_id))
         OR EXISTS(SELECT 1 FROM ticket_work_attempts w
                     LEFT JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
                     LEFT JOIN chat_sub_agent_runs sub
