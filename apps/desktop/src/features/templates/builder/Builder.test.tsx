@@ -40,6 +40,8 @@ type Stored = {
   revision: number;
   file: string;
   missing: { at: string; what: string }[];
+  chat_id: string | null;
+  before: string | null;
 };
 
 let drafts: Stored[] = [];
@@ -104,7 +106,16 @@ const saved = () =>
     .map(([, args]) => JSON.parse(args.file as string));
 
 beforeEach(() => {
-  drafts = [{ id: "d1", revision: 1, file: small, missing: [] }];
+  drafts = [
+    {
+      id: "d1",
+      revision: 1,
+      file: small,
+      missing: [],
+      chat_id: null,
+      before: null,
+    },
+  ];
   bridge.calls = [];
   bridge.answer = (command, args) => {
     if (command === "template_drafts") return drafts;
@@ -117,6 +128,8 @@ beforeEach(() => {
         id: over?.id ?? "d2",
         revision: (over?.revision ?? 0) + 1,
         file: args.file as string,
+        chat_id: null,
+        before: args.before as string | null,
         // As core says of a draft with no ticket type yet.
         missing: JSON.parse(args.file as string).types
           ? []
@@ -236,31 +249,64 @@ test("each change can be undone and redone, and each is saved", async () => {
   expect([...new Set(changes())]).toEqual(["save_template_draft"]);
 });
 
-test("a save over a newer draft says so and shows the newer one", async () => {
-  const user = userEvent.setup();
-  const answer = bridge.answer;
+/** The draft as its Chat saved it: renamed, with a field added to Bug. */
+const chats = () => {
   const theirs = JSON.parse(small);
   theirs.name = "Theirs";
-  bridge.answer = (command, args) =>
-    command === "save_template_draft"
-      ? {
-          kind: "changed",
-          draft: {
-            id: "d1",
-            revision: 5,
-            file: JSON.stringify(theirs),
-            missing: [],
-          },
-        }
-      : answer(command, args);
+  theirs.types[0].fields = ["Severity", "Environment"];
+  theirs.fields.push({ name: "Environment", type: "text" });
+  return {
+    id: "d1",
+    revision: 5,
+    file: JSON.stringify(theirs),
+    missing: [],
+    chat_id: "chat-1",
+    before: small,
+  };
+};
+
+test("a save over a newer draft keeps both your change and its changes", async () => {
+  const user = userEvent.setup();
+  const answer = bridge.answer;
+  let refused = false;
+  bridge.answer = (command, args) => {
+    if (command !== "save_template_draft" || refused)
+      return answer(command, args);
+    refused = true;
+    return { kind: "changed", draft: chats() };
+  };
   show();
   await openDraft(user);
   await user.click(screen.getByRole("button", { name: "Add type" }));
   await user.click(await screen.findByRole("menuitem", { name: "New type" }));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "your last change was not saved",
-  );
+  await waitFor(() => expect(saved()).toHaveLength(2));
   expect(screen.getByRole("heading", { name: "Theirs" })).toBeTruthy();
+  const last = saved().at(-1);
+  expect(last.name).toBe("Theirs");
+  expect(last.types.map((one: { name: string }) => one.name)).toEqual([
+    "Bug",
+    "New type",
+  ]);
+  expect(last.types[0].fields).toEqual(["Severity", "Environment"]);
+});
+
+test("the Chat's changes are kept or taken back one by one, with Undo", async () => {
+  const user = userEvent.setup();
+  drafts = [chats()];
+  show();
+  await user.click(await screen.findByRole("button", { name: /^Theirs/ }));
+  expect(screen.getByText("3 changes in the draft")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Review changes" }));
+  await user.click(screen.getByRole("checkbox", { name: "Name" }));
+  await user.click(screen.getByRole("button", { name: "Keep 2 changes" }));
+  await waitFor(() => expect(saved().at(-1).name).toBe("Small fixes"));
+  expect(saved().at(-1).types[0].fields).toEqual(["Severity", "Environment"]);
+  expect(screen.queryByText(/in the draft$/)).toBeNull();
+
+  await user.click(screen.getByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(saved().at(-1).name).toBe("Theirs"));
+  expect(screen.getByText("3 changes in the draft")).toBeTruthy();
+  expect([...new Set(changes())]).toEqual(["save_template_draft"]);
 });
 
 test("Build your own is the one name, and it starts with nothing", async () => {

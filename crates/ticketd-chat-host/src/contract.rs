@@ -375,6 +375,10 @@ pub struct OpenRequest {
     /// the Design commands without a question for each (ADR 0081). An adapter that has
     /// no way to give one leaves the Agent its shell, which asks.
     pub design_tool: bool,
+    /// The Chat that builds a template (ADR 0119): the session gets the ticketd command
+    /// line and nothing else, as [`draft_only_tools`] says, with the person there. An
+    /// adapter that cannot limit a session so must refuse to open it.
+    pub draft_only: bool,
 }
 
 /// How a harness runs when nobody is there to approve: it never asks, and anything
@@ -397,6 +401,27 @@ pub struct Unattended {
     pub turn_limit: u32,
     /// The Agent of a Workflow step: it gets only the tools its access names.
     pub for_step: bool,
+}
+
+/// What a template builder's Chat may use: nothing but the ticketd command line, which
+/// refuses that Chat everything except reading and saving its own draft.
+pub(crate) fn draft_only_tools() -> Unattended {
+    Unattended {
+        run_id: String::new(),
+        agent: None,
+        model: None,
+        tools: ticketd_core::AutomationAgentTools {
+            read_files: false,
+            edit_files: false,
+            use_web: false,
+            run_commands: false,
+            any_command: false,
+            allowed_commands: Vec::new(),
+        },
+        // A person's conversation has no end of its own.
+        turn_limit: 10_000,
+        for_step: true,
+    }
 }
 
 /// Settings a session opens with. `None` leaves the harness's own setting.

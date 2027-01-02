@@ -132,7 +132,7 @@ export function useBuilder(projects: readonly Project[]) {
     page: open ? (
       <BuilderPage
         key={open.id}
-        stored={open}
+        stored={list.find(({ id }) => id === open.id) ?? open}
         projects={projects}
         onBack={() => {
           setOpen(null);

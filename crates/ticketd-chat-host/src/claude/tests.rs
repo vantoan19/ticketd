@@ -58,6 +58,7 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -919,6 +920,7 @@ async fn a_native_claude_process_blocks_removal_after_the_bridge_is_lost() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
 
     async fn open_marker(peer: &mut Peer) -> std::path::PathBuf {
@@ -1018,6 +1020,7 @@ async fn a_new_session_opens_with_new_chats_picks() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: None,
         settings: StartSettings {
             model: Some("sonnet".to_owned()),
@@ -1066,6 +1069,7 @@ async fn a_persons_chat_opens_with_the_design_tool() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: true,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1116,6 +1120,7 @@ async fn a_chat_taken_over_from_a_run_resumes_with_new_chats_defaults() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1143,6 +1148,7 @@ async fn a_chat_taken_over_before_its_session_exists_opens_with_new_chats_defaul
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1169,6 +1175,7 @@ async fn a_taken_over_chat_handed_over_to_claude_code_asks_first() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: None,
         // What a handover writes for its destination.
         settings: StartSettings {
@@ -1212,6 +1219,7 @@ async fn a_resumed_chat_opens_with_the_settings_it_last_ran_with() {
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1243,6 +1251,7 @@ async fn an_agent_without_a_model_does_not_resume_on_anothers() {
         isolate_memory: false,
         scratchpad: None,
         design_tool: false,
+        draft_only: false,
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings {
             forget_recorded_model: true,
@@ -1280,6 +1289,7 @@ async fn a_resumed_chat_in_full_access_stays_in_it() {
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1313,6 +1323,7 @@ async fn a_resumed_chat_opens_with_the_effort_it_last_ran_with() {
         recorded_settings: Some(recorded.to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1392,6 +1403,7 @@ async fn a_record_from_an_earlier_ticketd_reopens_asking_before_edits() {
         recorded_settings: Some(earlier.to_string()),
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -1975,6 +1987,7 @@ async fn an_unattended_session_opens_with_the_agents_settings_and_reports_limit_
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
     let (opened, ()) = tokio::join!(opening, peer.play());
@@ -3874,6 +3887,7 @@ async fn claude_code_s_version_is_asked_once_until_the_executable_changes() {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let session = |fixture: String| {
         let options = options.clone();
@@ -4678,6 +4692,7 @@ async fn branching_opens_claude_bridge_with_branch_fields_and_tracks_main_chain_
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     };
     let (opened, ()) = tokio::join!(
         open_over(io, &request, Path::new(CLAUDE), Options::default()),
@@ -4902,4 +4917,60 @@ fn rate_limit_event_emits_live_update_and_keeps_rejected_reset() {
         }
         other => panic!("expected RateLimitsUpdated, got {other:?}"),
     }
+}
+
+/// A template builder's Chat opens with "don't ask" and no tool but the ticketd command.
+#[tokio::test(start_paused = true)]
+async fn a_template_builders_session_may_only_run_the_ticketd_command() {
+    let (mut peer, io) = pipes();
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: false,
+        isolate_memory: false,
+        scratchpad: None,
+        recorded_settings: Some(r#"{"permission":"bypassPermissions"}"#.to_owned()),
+        settings: StartSettings::default(),
+        design_tool: false,
+        draft_only: true,
+    };
+    let opening = open_over(io, &request, Path::new(CLAUDE), Options::default());
+    let (opened, open) = tokio::join!(opening, async {
+        assert_eq!(peer.written().await["cmd"], "hello");
+        peer.send("{\"v\":1,\"event\":\"hello\",\"id\":\"c1\",\"protocol\":1,\"managed_process_markers\":2}\n").await;
+        assert_eq!(peer.written().await["cmd"], "inspect");
+        peer.send("{\"v\":1,\"event\":\"inspection\",\"id\":\"c2\",\"claude_version\":\"2.1.322\",\"sdk_claude_code_version\":\"2.1.322\"}\n").await;
+        let open = peer.written().await;
+        peer.exit(1);
+        open
+    });
+
+    assert!(opened.is_err());
+    let limits = &open["unattended"];
+    for rule in limits["allowed_tools"].as_array().unwrap() {
+        let rule = rule.as_str().unwrap();
+        assert!(
+            rule.contains("(ticketd *)") || rule.contains("(ticketd.exe *)"),
+            "{rule}"
+        );
+    }
+    let closed = limits["disallowed_tools"].as_array().unwrap();
+    for tool in [
+        "Read",
+        "Edit",
+        "Write",
+        "WebFetch",
+        "WebSearch",
+        "Agent",
+    ] {
+        assert!(closed.contains(&json!(tool)), "{tool}");
+    }
+    assert!(open.get("permission_mode").is_none());
+    assert!(open.get("design_tool").is_none());
 }

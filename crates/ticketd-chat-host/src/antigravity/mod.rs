@@ -323,6 +323,14 @@ impl HarnessAdapter for Antigravity {
                 options: None,
             };
         }
+        // Its own settings and rules decide what runs without a question, so a session
+        // cannot be limited to the builder's draft (ADR 0119).
+        if request.draft_only {
+            return Err(problem(
+                ProblemKind::PermissionUnavailable,
+                "Antigravity cannot build a template. Use Claude Code or Codex.",
+            ));
+        }
         let (executable, version) = match self.inspect_installation().await {
             Installation::Compatible {
                 executable,
@@ -413,6 +421,14 @@ impl HarnessAdapter for Antigravity {
     }
 
     async fn inspect(&self) -> Inspection {
+        // Its own settings and rules decide what runs without a question, so a session
+        // cannot be limited to the builder's draft (ADR 0119).
+        if request.draft_only {
+            return Err(problem(
+                ProblemKind::PermissionUnavailable,
+                "Antigravity cannot build a template. Use Claude Code or Codex.",
+            ));
+        }
         let (executable, version) = match self.inspect_installation().await {
             Installation::Compatible {
                 executable,
@@ -488,6 +504,14 @@ impl HarnessAdapter for Antigravity {
             return Err(problem(
                 ProblemKind::PermissionUnavailable,
                 "Antigravity is available only for Chats you drive.",
+            ));
+        }
+        // Its own settings and rules decide what runs without a question, so a session
+        // cannot be limited to the builder's draft (ADR 0119).
+        if request.draft_only {
+            return Err(problem(
+                ProblemKind::PermissionUnavailable,
+                "Antigravity cannot build a template. Use Claude Code or Codex.",
             ));
         }
         let (executable, version) = match self.inspect_installation().await {

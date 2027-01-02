@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import {
@@ -56,6 +56,8 @@ import {
   LookView,
   TagsView,
 } from "./Panels";
+import { BuilderChat } from "./BuilderChat";
+import { ReviewChanges } from "./ReviewChanges";
 import { StepView } from "./StepView";
 import { TypeView, type Shown } from "./TypeView";
 import { useDraft, type DraftEditing } from "./use-draft";
@@ -64,7 +66,21 @@ import "@/features/workflow/workflow.css";
 import "../templates.css";
 import "./builder.css";
 
-type Mode = "build" | "preview";
+type Mode = "chat" | "build" | "preview";
+
+/** Too narrow for the Chat beside the draft: it becomes a view of its own. */
+const NARROW = "(max-width: 1100px)";
+
+function useNarrow() {
+  return useSyncExternalStore(
+    (changed) => {
+      const media = window.matchMedia?.(NARROW);
+      media?.addEventListener("change", changed);
+      return () => media?.removeEventListener("change", changed);
+    },
+    () => !!window.matchMedia?.(NARROW).matches,
+  );
+}
 
 /**
  * A template being built. Every change goes into its draft, which saves itself;
@@ -81,7 +97,11 @@ export function BuilderPage({
 }) {
   const editing = useDraft(stored);
   const { draft, missing, edit, undo, redo } = editing;
-  const [mode, setMode] = useState<Mode>("build");
+  const [chosen, setMode] = useState<Mode>("build");
+  const narrow = useNarrow();
+  // Wide, the Chat is always beside the draft, so it is not a view.
+  const mode = chosen === "chat" && !narrow ? "build" : chosen;
+  const [reviewing, setReviewing] = useState(false);
   const [typeId, setTypeId] = useState(draft.types[0]?.id);
   const [shown, setShown] = useState<Shown>({ kind: "type" });
   const [using, setUsing] = useState(false);
@@ -236,6 +256,7 @@ export function BuilderPage({
           value={mode}
           onValueChange={setMode}
           options={[
+            ...(narrow ? [{ value: "chat" as const, label: "Chat" }] : []),
             { value: "build", label: "Build" },
             { value: "preview", label: "Preview" },
           ]}
@@ -245,135 +266,132 @@ export function BuilderPage({
       {editing.failure && (
         <FailureAlert failure={editing.failure} onRetry={editing.retry} />
       )}
-      {editing.changedElsewhere && (
-        <div className="tpl-notice" role="alert">
-          <p>
-            This draft was changed somewhere else, so your last change was not
-            saved. It now shows the newest version.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="compact"
-            onClick={editing.dismissChanged}
-          >
-            OK
-          </Button>
-        </div>
-      )}
-
-      {empty && mode === "build" ? (
-        <EmptyDraft editing={editing} onNew={newType} />
-      ) : (
-        <div className="tpl-builder-body">
-          <div className="tpl-builder-main">
-            <div className="tpl-window-bar">
-              {draft.types.length > 0 && type && (
-                <div className="tpl-types">
-                  <SegmentedControl
-                    aria-label="Ticket type"
-                    value={type.id}
-                    onValueChange={showType}
-                    options={draft.types.map((one) => ({
-                      value: one.id,
-                      label: one.name,
-                      icon: (
-                        <TagChoiceIcon
-                          color={one.color ?? "neutral"}
-                          icon={
-                            one.icon
-                              ? { kind: "builtin", glyph: one.icon }
-                              : null
-                          }
-                          size="small"
-                        />
-                      ),
-                    }))}
-                  />
-                </div>
-              )}
-              {mode === "build" && (
-                <AddType editing={editing} onNew={newType} />
+      <div className="tpl-builder-body">
+        <BuilderChat
+          draftId={stored.id}
+          chatId={stored.chat_id}
+          changes={editing.changes.length}
+          onReview={() => setReviewing(true)}
+        />
+        {empty && mode !== "preview" ? (
+          <EmptyDraft editing={editing} onNew={newType} />
+        ) : (
+          <>
+            <div className="tpl-builder-main">
+              <div className="tpl-window-bar">
+                {draft.types.length > 0 && type && (
+                  <div className="tpl-types">
+                    <SegmentedControl
+                      aria-label="Ticket type"
+                      value={type.id}
+                      onValueChange={showType}
+                      options={draft.types.map((one) => ({
+                        value: one.id,
+                        label: one.name,
+                        icon: (
+                          <TagChoiceIcon
+                            color={one.color ?? "neutral"}
+                            icon={
+                              one.icon
+                                ? { kind: "builtin", glyph: one.icon }
+                                : null
+                            }
+                            size="small"
+                          />
+                        ),
+                      }))}
+                    />
+                  </div>
+                )}
+                {mode !== "preview" && (
+                  <AddType editing={editing} onNew={newType} />
+                )}
+              </div>
+              {mode === "preview" ? (
+                <TemplateStage
+                  template={readTemplate(file)}
+                  type={type?.name}
+                />
+              ) : workflow ? (
+                <Canvas
+                  editing={editing}
+                  workflowId={workflow.id}
+                  shown={shown}
+                  onShow={setShown}
+                />
+              ) : (
+                <p className="tpl-hint">
+                  Choose the workflow {type?.name} tickets follow.
+                </p>
               )}
             </div>
-            {mode === "preview" ? (
-              <TemplateStage template={readTemplate(file)} type={type?.name} />
-            ) : workflow ? (
-              <Canvas
-                editing={editing}
-                workflowId={workflow.id}
-                shown={shown}
-                onShow={setShown}
-              />
-            ) : (
-              <p className="tpl-hint">
-                Choose the workflow {type?.name} tickets follow.
-              </p>
-            )}
-          </div>
-          {mode === "build" &&
-            (shown.kind === "step" && workflow ? (
-              <StepView
-                key={shown.id}
-                editing={editing}
-                workflow={workflow}
-                stepId={shown.id}
-                focusOutcome={shown.outcome}
-                rename={!!shown.rename}
-                onClose={close}
-              />
-            ) : shown.kind === "field" ? (
-              <FieldView
-                key={shown.id}
-                editing={editing}
-                fieldId={shown.id}
-                onClose={close}
-              />
-            ) : shown.kind === "instruction" ? (
-              <InstructionView
-                key={shown.id}
-                editing={editing}
-                instructionId={shown.id}
-                onClose={close}
-              />
-            ) : shown.kind === "agent" ? (
-              <AgentView
-                key={shown.id}
-                editing={editing}
-                agentId={shown.id}
-                onClose={close}
-                onStep={(workflowId, id) => {
-                  const follows = draft.workflows.find(
-                    (one) => one.id === workflowId,
-                  );
-                  const owner = draft.types.find(
-                    (one) =>
-                      one.workflow &&
-                      follows &&
-                      same(one.workflow, follows.name),
-                  );
-                  if (owner) setTypeId(owner.id);
-                  setShown({ kind: "step", id });
-                }}
-              />
-            ) : shown.kind === "tags" ? (
-              <TagsView editing={editing} onClose={close} />
-            ) : shown.kind === "look" && type ? (
-              <LookView
-                editing={editing}
-                typeId={type.id}
-                onClose={close}
-                onRemoved={close}
-              />
-            ) : type ? (
-              <TypeView
-                editing={editing}
-                type={type}
-                workflow={workflow}
-                onShow={setShown}
-              />
-            ) : null)}
-        </div>
+            {mode !== "preview" &&
+              (shown.kind === "step" && workflow ? (
+                <StepView
+                  key={shown.id}
+                  editing={editing}
+                  workflow={workflow}
+                  stepId={shown.id}
+                  focusOutcome={shown.outcome}
+                  rename={!!shown.rename}
+                  onClose={close}
+                />
+              ) : shown.kind === "field" ? (
+                <FieldView
+                  key={shown.id}
+                  editing={editing}
+                  fieldId={shown.id}
+                  onClose={close}
+                />
+              ) : shown.kind === "instruction" ? (
+                <InstructionView
+                  key={shown.id}
+                  editing={editing}
+                  instructionId={shown.id}
+                  onClose={close}
+                />
+              ) : shown.kind === "agent" ? (
+                <AgentView
+                  key={shown.id}
+                  editing={editing}
+                  agentId={shown.id}
+                  onClose={close}
+                  onStep={(workflowId, id) => {
+                    const follows = draft.workflows.find(
+                      (one) => one.id === workflowId,
+                    );
+                    const owner = draft.types.find(
+                      (one) =>
+                        one.workflow &&
+                        follows &&
+                        same(one.workflow, follows.name),
+                    );
+                    if (owner) setTypeId(owner.id);
+                    setShown({ kind: "step", id });
+                  }}
+                />
+              ) : shown.kind === "tags" ? (
+                <TagsView editing={editing} onClose={close} />
+              ) : shown.kind === "look" && type ? (
+                <LookView
+                  editing={editing}
+                  typeId={type.id}
+                  onClose={close}
+                  onRemoved={close}
+                />
+              ) : type ? (
+                <TypeView
+                  editing={editing}
+                  type={type}
+                  workflow={workflow}
+                  onShow={setShown}
+                />
+              ) : null)}
+          </>
+        )}
+      </div>
+      {reviewing && (
+        <ReviewChanges editing={editing} onClose={() => setReviewing(false)} />
       )}
       {using && (
         <UseDialog

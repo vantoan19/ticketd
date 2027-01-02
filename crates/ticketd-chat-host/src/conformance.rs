@@ -104,6 +104,7 @@ pub(crate) fn open_request() -> OpenRequest {
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     }
 }
 
@@ -1076,6 +1077,7 @@ mod target_seam {
             isolate_memory: false,
             scratchpad: None,
             design_tool: false,
+            draft_only: false,
         }
     }
 

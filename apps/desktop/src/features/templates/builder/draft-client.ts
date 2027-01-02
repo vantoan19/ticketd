@@ -11,6 +11,10 @@ const draftSchema = g.object({
   revision: g.number().int(),
   file: g.string(),
   missing: g.array(g.object({ at: g.string(), what: g.string() })),
+  /** The Chat that builds this draft. */
+  chat_id: g.string().nullable(),
+  /** The draft before the changes its Chat made and nobody decided on. */
+  before: g.string().nullable(),
 });
 export type StoredDraft = Infer<typeof draftSchema>;
 
@@ -30,9 +34,10 @@ export const draftsClient = {
   async save(
     draft: { id: string; revision: number } | null,
     file: string,
+    before: string | null = null,
   ): Promise<Infer<typeof savedSchema>> {
     return savedSchema.parse(
-      await invoke("save_template_draft", { draft, file }),
+      await invoke("save_template_draft", { draft, file, before }),
     );
   },
   async remove(id: string): Promise<void> {

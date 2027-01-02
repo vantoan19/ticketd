@@ -2,7 +2,9 @@
 //! core reads it and says what is still missing.
 
 use serde::{Deserialize, Serialize};
-use ticketd_core::{SavedTemplate, Template, TemplateFrom, TemplateMissing, TemplateSource};
+use ticketd_core::{
+    SavedTemplate, Template, TemplateFrom, TemplateMissing, TemplateSource, Workspace,
+};
 
 use crate::{BridgeFailure, open_workspace};
 
@@ -13,12 +15,32 @@ pub(crate) struct TemplateDraft {
     revision: i64,
     file: String,
     missing: Vec<TemplateMissing>,
+    /// The Chat that builds this draft.
+    chat_id: Option<String>,
+    /// The draft before the changes its Chat made and nobody decided on.
+    before: Option<String>,
 }
 
 impl TemplateDraft {
-    fn new(saved: SavedTemplate) -> Result<Self, BridgeFailure> {
+    fn new(workspace: &Workspace, saved: SavedTemplate) -> Result<Self, BridgeFailure> {
+        // Only a builder's Chat is shown beside a draft: another Chat that made one is
+        // not limited to it. A deleted Chat leaves room for a new one.
+        let mut chat_id = saved.chat_id;
+        if let Some(chat) = &chat_id
+            && (workspace.chat(chat).is_err()
+                || !workspace
+                    .is_template_builder_chat(chat)
+                    .map_err(BridgeFailure::from)?)
+        {
+            chat_id = None;
+        }
         Ok(Self {
             file: saved.template.write().map_err(refused)?,
+            before: saved
+                .before
+                .map(|before| before.write().map_err(refused))
+                .transpose()?,
+            chat_id,
             id: saved.id,
             revision: saved.revision,
             missing: saved.missing,
@@ -58,12 +80,13 @@ fn refused(error: impl std::fmt::Display) -> BridgeFailure {
 
 #[tauri::command]
 fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
-    open_workspace()
-        .and_then(|workspace| workspace.saved_templates())
+    let workspace = open_workspace().map_err(BridgeFailure::from)?;
+    workspace
+        .saved_templates()
         .map_err(BridgeFailure::from)?
         .into_iter()
         .filter(|saved| saved.draft)
-        .map(TemplateDraft::new)
+        .map(|saved| TemplateDraft::new(&workspace, saved))
         .collect()
 }
 
@@ -71,15 +94,24 @@ fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
 fn save_template_draft(
     draft: Option<DraftRevision>,
     file: String,
+    before: Option<String>,
 ) -> Result<TemplateDraftSave, BridgeFailure> {
     let template = Template::read_draft(file.as_bytes()).map_err(refused)?;
+    let before = before
+        .map(|before| Template::read_draft(before.as_bytes()).map_err(refused))
+        .transpose()?;
     let mut workspace = open_workspace().map_err(BridgeFailure::from)?;
-    let over = draft
-        .as_ref()
-        .map(|draft| (draft.id.as_str(), draft.revision));
-    match workspace.save_template_draft(over, None, &template) {
+    let saved = match &draft {
+        Some(draft) => workspace.review_template_draft(
+            (&draft.id, draft.revision),
+            &template,
+            before.as_ref(),
+        ),
+        None => workspace.save_template_draft(None, None, &template),
+    };
+    match saved {
         Ok(saved) => Ok(TemplateDraftSave::Saved {
-            draft: TemplateDraft::new(saved)?,
+            draft: TemplateDraft::new(&workspace, saved)?,
         }),
         Err(error) => {
             // Refused for its revision: the draft is there, and somebody saved it since.
@@ -89,7 +121,7 @@ fn save_template_draft(
             });
             match newer {
                 Some(current) => Ok(TemplateDraftSave::Changed {
-                    draft: TemplateDraft::new(current)?,
+                    draft: TemplateDraft::new(&workspace, current)?,
                 }),
                 None => Err(BridgeFailure::from(error)),
             }
