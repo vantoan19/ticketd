@@ -99,7 +99,13 @@ export function ChatPictureGallery({
       focusThumbnail.current = false;
       selected?.focus({ preventScroll: true });
     }
-    selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    const reveal = () =>
+      selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    reveal();
+    if (!strip.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip.current);
+    return () => observer.disconnect();
   }, [active, index]);
   const start = Math.floor(index / pageSize) * pageSize;
   const move = (offset: number) => {
