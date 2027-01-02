@@ -9,7 +9,7 @@ pub(crate) const STORAGE: Storage = Storage::baseline(&[Table::omitted(
     Unchanged,
 )]);
 
-use rusqlite::{Connection, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -118,6 +118,22 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<(), Error> {
 
 fn changed_fields(changed: &str) -> Vec<String> {
     changed.split_whitespace().map(str::to_owned).collect()
+}
+
+pub(crate) fn latest_document_trash_was_synced(
+    connection: &Connection,
+    id: &str,
+) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT trashed = 0 AND device IS NOT NULL FROM record_versions
+             WHERE kind = 'document' AND record_id = ?1
+               AND instr(' ' || changed || ' ', ' trashed ') > 0
+             ORDER BY id DESC LIMIT 1",
+        )?
+        .query_row([id], |row| row.get(0))
+        .optional()?
+        .unwrap_or(false))
 }
 
 const VERSION_COLUMNS: &str =

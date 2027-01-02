@@ -132,6 +132,11 @@ const ALL_PARTS: &str = r#"{
     "agents":[{"name":"Folio","role":"Fixes bugs","runs_with":"claude-code","instructions":"Always ask first."}]
 }"#;
 
+const GUIDE_ONLY: &str = r#"{
+    "ticketd":"template","format":1,"name":"QA work","version":1,"author":"A",
+    "instructions":[{"name":"How to review","read_for":"every ticket","body":"Check the result."}]
+}"#;
+
 #[allow(clippy::unwrap_used)]
 fn apply(
     workspace: &mut Workspace,
@@ -495,6 +500,7 @@ fn an_existing_type_takes_a_workflow_only_after_a_reviewed_choice() {
 #[test]
 fn a_synced_template_is_ordinary_setup_on_the_receiving_workspace() {
     use crate::support::sync_desks::Devices;
+    use ticketd_core::DocumentPatch;
 
     let mut devices = Devices::new(&["Author", "Receiver"]);
     let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
@@ -521,15 +527,17 @@ fn a_synced_template_is_ordinary_setup_on_the_receiving_workspace() {
             .iter()
             .any(|group| group.name == "Team")
     );
-    assert_eq!(
-        receiver
-            .active_workflow_guide()
-            .unwrap()
-            .unwrap()
-            .title
-            .as_deref(),
-        Some("How to review")
-    );
+    let guide = receiver.active_workflow_guide().unwrap().unwrap();
+    assert_eq!(guide.title.as_deref(), Some("How to review"));
+    receiver
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                body: Some("Check the evidence independently.".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     assert!(receiver.undo_template("remote-undo", &id).is_err());
     devices.workspaces[0]
         .undo_template("author-undo", &id)
@@ -564,11 +572,100 @@ fn a_synced_template_is_ordinary_setup_on_the_receiving_workspace() {
             .all(|field| field.name != "Severity")
     );
     assert!(receiver.active_workflow_guide().unwrap().is_none());
+    let conflicts = receiver.sync_conflicts().unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    let document = receiver.show_document(&guide.id).unwrap();
+    assert!(document.trashed);
+    assert_eq!(document.body, "Check the evidence independently.");
 
     let receiver = &mut devices.workspaces[1];
     let ticket = receiver.create_ticket("Local use after sync").unwrap();
     let tagged = receiver.add_tag(&ticket.reference, "quality").unwrap();
     assert_eq!(tagged.tags, ["quality"]);
+}
+
+#[test]
+fn undoing_a_synced_template_clears_its_workspace_guide_choice_without_review() {
+    use crate::support::sync_desks::Devices;
+
+    let mut devices = Devices::new(&["Author", "Receiver"]);
+    let id = apply_and_sync_template_guide(&mut devices);
+    let guide = devices.workspaces[1]
+        .active_workflow_guide()
+        .unwrap()
+        .unwrap();
+
+    devices.workspaces[0].undo_template("undo", &id).unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let receiver = &devices.workspaces[1];
+    let conflicts = receiver.sync_conflicts().unwrap();
+    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert!(receiver.show_document(&guide.id).unwrap().trashed);
+    let instructions = receiver.instructions().unwrap();
+    assert!(instructions.active_guide_id.is_none());
+    assert!(instructions.trashed_guide.is_none());
+}
+
+#[test]
+fn undoing_a_synced_template_still_reviews_a_local_guide_trash_or_relink() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::{SyncKind, SyncValue, WriteRequest, WriteResult};
+
+    for relink in [false, true] {
+        let mut devices = Devices::new(&["Author", "Receiver"]);
+        let id = apply_and_sync_template_guide(&mut devices);
+        let receiver = &mut devices.workspaces[1];
+        let guide = receiver.active_workflow_guide().unwrap().unwrap();
+        let selected = if relink {
+            let WriteResult::Document(alternate) = receiver
+                .write(None, WriteRequest::CreateWorkflowGuide)
+                .unwrap()
+            else {
+                unreachable!("creating a guide returns a Document");
+            };
+            receiver
+                .write(
+                    None,
+                    WriteRequest::ChooseWorkflowGuide {
+                        id: Some(alternate.id.clone()),
+                    },
+                )
+                .unwrap();
+            alternate.id
+        } else {
+            receiver.set_document_trashed(&guide.id, true).unwrap();
+            format!("trashed {}", guide.id)
+        };
+        devices.workspaces[0].undo_template("undo", &id).unwrap();
+        devices.sync(0);
+        devices.sync(1);
+
+        let conflicts = devices.workspaces[1].sync_conflicts().unwrap();
+        assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+        let conflict = &conflicts[0];
+        assert_eq!(conflict.kind, SyncKind::WorkspaceInstructions);
+        assert_eq!(conflict.fields.len(), 1, "{conflict:?}");
+        let field = &conflict.fields[0];
+        assert_eq!(field.field, "guide");
+        assert_eq!(field.base, Some(SyncValue::Text(guide.id)));
+        assert_eq!(field.local, Some(SyncValue::Text(selected)));
+        assert_eq!(field.remote, None);
+    }
+}
+
+fn apply_and_sync_template_guide(devices: &mut crate::support::sync_desks::Devices) -> String {
+    let template = Template::read(GUIDE_ONLY.as_bytes()).unwrap();
+    let id = apply(
+        &mut devices.workspaces[0],
+        &template,
+        &TemplateChoice::default(),
+        "apply",
+    );
+    devices.sync(0);
+    devices.sync(1);
+    id
 }
 
 #[test]
@@ -1203,6 +1300,15 @@ const TAG_ONLY: &str = r#"{
 
 #[test]
 fn an_offline_assignment_brings_back_a_synced_template_tags_appearance_after_undo() {
+    assert_offline_assignment_survives_synced_undo(TAG_ONLY);
+}
+
+#[test]
+fn undoing_a_synced_template_with_offline_tag_use_rejoins_without_review() {
+    assert_offline_assignment_survives_synced_undo(ALL_PARTS);
+}
+
+fn assert_offline_assignment_survives_synced_undo(template: &str) {
     use crate::support::sync_desks::Devices;
     use ticketd_core::{TicketTagColor, sync::remote::RemoteKind};
 
@@ -1214,7 +1320,7 @@ fn an_offline_assignment_brings_back_a_synced_template_tags_appearance_after_und
     devices.sync(0);
     devices.sync(1);
 
-    let template = Template::read(TAG_ONLY.as_bytes()).unwrap();
+    let template = Template::read(template.as_bytes()).unwrap();
     let id = apply(
         &mut devices.workspaces[0],
         &template,

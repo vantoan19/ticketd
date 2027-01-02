@@ -2373,6 +2373,30 @@ fn clear_stale_guide_choice(
     Ok(false)
 }
 
+/// A Document can arrive in Trash before the setting that cleared its guide
+/// choice. That setting supersedes the Restore marker derived from the Document.
+fn align_guide_choice_after_synced_trash(
+    connection: &Connection,
+    base: Option<&SyncRecord>,
+    local: &mut SyncRecord,
+    remote: &SyncRecord,
+) -> Result<(), Error> {
+    fn choice(record: &SyncRecord) -> Option<GuideSelection<'_>> {
+        crate::sync_files::text(&record.fields, GUIDE_FIELD).and_then(GuideSelection::parse)
+    }
+    if !remote.fields.contains_key(GUIDE_FIELD)
+        && let Some(GuideSelection::Active(guide)) = base.and_then(choice)
+        && let Some(GuideSelection::Trashed(trashed)) = choice(local)
+        && guide == trashed
+        && crate::versions::latest_document_trash_was_synced(connection, guide)?
+    {
+        local
+            .fields
+            .insert(GUIDE_FIELD.to_owned(), SyncValue::Text(guide.to_owned()));
+    }
+    Ok(())
+}
+
 /// Preserve fields the Workspace cannot yet store when the merged record
 /// differs from the remote head, including removal of an existing field.
 fn pending_record(
@@ -4460,7 +4484,7 @@ impl Workspace {
                 None
             };
             let (mut merged, mut conflicts) = match local {
-                Some(local) => {
+                Some(mut local) => {
                     if legacy_github_id
                         .as_deref()
                         .is_some_and(|number| !legacy_github_site_matches(&local, &remote, number))
@@ -4488,6 +4512,11 @@ impl Workspace {
                     let neutral = SyncValue::Text(TicketTagColor::Neutral.as_str().into());
                     let assume_neutral =
                         synced_before || local.fields.get("color") == Some(&neutral);
+                    if kind == SyncKind::WorkspaceInstructions {
+                        align_guide_choice_after_synced_trash(
+                            &workspace.connection, base, &mut local, incoming,
+                        )?;
+                    }
                     merge_records(
                         Some(&workspace.connection),
                         compatible_base.as_ref().or(base).or(first.as_ref()),
