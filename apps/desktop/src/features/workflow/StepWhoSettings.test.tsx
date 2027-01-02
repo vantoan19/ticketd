@@ -17,9 +17,17 @@ import { createMockChatClient } from "@/features/chats/mock-client";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import { StepWhoSettings } from "./StepWhoSettings";
 
+const bridge = vi.hoisted(() => ({
+  steps: [] as unknown[],
+  switched: [] as unknown[],
+}));
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke: async (command: string) => {
+  invoke: async (command: string, args?: unknown) => {
     if (command === "workspace_change_token") return 1;
+    if (command === "step_automations") return bridge.steps;
+    if (command === "switch_steps") return void bridge.switched.push(args);
+    if (command === "workflow_setup")
+      return { ticket_types: [], workflows: [] };
     if (command !== "agent_list") return undefined;
     return [
       ["folio", "owl"],
@@ -115,4 +123,69 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
 
   const choice = screen.getByRole("combobox", { name: "Who" });
   expect(within(choice).queryByText("Folio")).not.toBeNull();
+});
+
+const automatic = {
+  id: "s-1",
+  kind: "In progress" as const,
+  who: {
+    kind: "agent" as const,
+    agent: "folio",
+    starts: "by_hand" as const,
+    access: "read" as const,
+    asks_for: "edit" as const,
+  },
+};
+const show = (
+  step: Parameters<typeof StepWhoSettings>[0]["step"],
+  save = vi.fn(),
+) => {
+  render(
+    <TestReads>
+      <ChatClientContext value={createMockChatClient()}>
+        <StepWhoSettings step={step} busy={false} save={save} />
+      </ChatClientContext>
+    </TestReads>,
+  );
+  return save;
+};
+
+test("choosing Automatic asks first for the access the step's work needs", async () => {
+  const user = userEvent.setup();
+  const save = show(automatic);
+  await user.click(screen.getByRole("radio", { name: "Automatic" }));
+  expect(save).not.toHaveBeenCalled();
+  await user.click(
+    await screen.findByRole("button", { name: "Allow and switch on" }),
+  );
+  expect(save).toHaveBeenCalledWith(
+    { who: { ...automatic.who, starts: "by_itself", access: "edit" } },
+    expect.any(Function),
+  );
+});
+
+test("an Automatic step that is off on this computer says so and switches on", async () => {
+  bridge.steps = [
+    {
+      step_id: "s-1",
+      step: "Check",
+      workflow_id: "w-1",
+      workflow: "Bug Fixing",
+      agent: "folio",
+      access: "read",
+      on: false,
+      others: [],
+    },
+  ];
+  show({
+    ...automatic,
+    who: { ...automatic.who, starts: "by_itself", asks_for: undefined },
+  });
+  expect(
+    await screen.findByText(/is switched off for this step on this computer/),
+  ).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Switch on" }));
+  await waitFor(() =>
+    expect(bridge.switched).toEqual([{ steps: ["s-1"], on: true }]),
+  );
 });
