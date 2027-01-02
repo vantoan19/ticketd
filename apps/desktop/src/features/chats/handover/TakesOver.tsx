@@ -145,7 +145,7 @@ export function TakesOverQueue({
     <Button
       type="button"
       variant={stuck ? "secondary" : "ghost"}
-      size="compact"
+      size="compact-wrap"
       aria-description={tooltip}
       disabled={
         act === "stop_work" &&
@@ -170,15 +170,17 @@ export function TakesOverQueue({
       }
     >
       <div className="chat-queue-head">
-        {busy ? (
-          <Spinner size={14} aria-hidden />
-        ) : (
-          <DesktopIcon
-            name={warns ? "TriangleAlert" : "ArrowRightLeft"}
-            size={14}
-          />
-        )}
-        <span role="status">{words.sentence}</span>
+        <div className="takes-over-wait">
+          {busy ? (
+            <Spinner size={14} aria-hidden />
+          ) : (
+            <DesktopIcon
+              name={warns ? "TriangleAlert" : "ArrowRightLeft"}
+              size={14}
+            />
+          )}
+          <span role="status">{words.sentence}</span>
+        </div>
         <span className="takes-over-act">
           {fix ??
             (tooltip && press ? (

@@ -347,14 +347,6 @@
   font-weight: 500;
 }
 
-@container (max-width: 560px) {
-  .handover-excerpt-line {
-    grid-template-columns: minmax(0, 1fr) auto 14px;
-  }
-  .handover-excerpt-line > .handover-excerpt-text {
-    display: none;
-  }
-}
 @media (pointer: coarse) {
   .handover-excerpt-line,
   .handover-left-out > button,
@@ -366,12 +358,12 @@
 /* A part, a line or a row that wants a look. */
 .handover-excerpt-label > svg,
 .takes-over[data-stuck] > svg,
-.takes-over-queue[data-warns] .chat-queue-head > svg {
+.takes-over-queue[data-warns] .takes-over-wait > svg {
   color: var(--icon-caution);
 }
 
 /* The arrow of a waiting row is as quiet as the queue's own. */
-.takes-over-queue .chat-queue-head > svg[data-glyph="ArrowRightLeft"] {
+.takes-over-wait > svg[data-glyph="ArrowRightLeft"] {
   color: var(--disabled-foreground);
 }
 
@@ -387,12 +379,18 @@
   line-height: var(--text-row-line);
 }
 .takes-over > svg,
-.takes-over-queue .chat-queue-head > svg {
+.takes-over-wait > svg {
   flex: none;
 }
 .takes-over > [role="status"] {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Leave room for the status when the preview shares its line. */
+.takes-over > [data-handover-preview] {
+  min-inline-size: 0;
+  max-inline-size: 42%;
 }
 .takes-over[data-stuck] {
   color: var(--foreground);
@@ -429,18 +427,29 @@
     justify-self: start;
     margin-inline-start: -8px;
   }
+  .takes-over > [data-handover-preview] {
+    max-inline-size: 100%;
+  }
 }
 /* The same two lines as in the box: what happens in grey, the words in ink. */
 .takes-over-queue[data-stuck] .chat-queue-head {
   color: var(--foreground);
 }
-.takes-over-queue .chat-queue-head > [role="status"] {
-  flex: 1;
-  min-width: 0;
+.takes-over-queue .chat-queue-head {
+  flex-wrap: wrap;
+}
+.takes-over-wait {
+  display: flex;
+  align-items: center;
+  flex: 1 1 12em;
+  gap: 8px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 .takes-over-act {
   flex: none;
-  margin: -2px -8px -2px 0;
+  max-inline-size: 100%;
+  margin: -2px -8px -2px auto;
 }
 /* Taking it back is always in sight, so the text ends before the buttons. */
 .chat-queue.takes-over-queue:not([data-single])
@@ -451,6 +460,7 @@
   visibility: visible;
 }
 .takes-over-gets {
+  container: handover-preview / inline-size;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -459,13 +469,18 @@
   overflow-y: auto;
 }
 
-/* Too narrow for a part's words beside its name: opening the part shows them. */
-@media (max-width: 420px) {
-  .takes-over-gets .handover-excerpt-line {
-    grid-template-columns: minmax(0, 1fr) auto 14px;
+/* When space is scarce relative to the type, let the label and source
+   use the whole line. Opening the excerpt still shows its text. */
+@container handover-preview (max-width: 27em) {
+  .handover-excerpt-line {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 14px;
   }
-  .takes-over-gets .handover-excerpt-text {
+  .handover-excerpt-text {
     display: none;
+  }
+  .handover-excerpt-source {
+    text-align: end;
+    white-space: normal;
   }
 }
 /* A held message keeps its words: its buttons go below when there is no room. */

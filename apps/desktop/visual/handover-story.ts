@@ -60,7 +60,7 @@ export const AGENTS = [
   agent("builder", "Builder", "fox", "Writes and tests code", "codex"),
   agent(
     "reviewer",
-    "Reviewer",
+    new URLSearchParams(location.search).get("reviewer") ?? "Reviewer",
     "owl",
     "Reads changes and reports problems",
     "codex",

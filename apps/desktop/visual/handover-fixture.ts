@@ -523,8 +523,16 @@ const main: MockChat = {
         to,
         running,
         outstanding: running ? [turn] : [],
-        message: story.DRAFT,
-        files: [],
+        message: query.has("fileOnly") ? "" : story.DRAFT,
+        files: query.has("fileOnly")
+          ? [
+              {
+                id: "file",
+                name: "payment_settlement_verification_export.json",
+                media_type: "application/json",
+              },
+            ]
+          : [],
         behind: [],
         would_stop: {
           turn: true,

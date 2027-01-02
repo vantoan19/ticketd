@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { log } from "node:console";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
+import { URLSearchParams } from "node:url";
 import { parseArgs } from "node:util";
 import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
+import { reflow, checkReflow } from "./handover-reflow.mjs";
 import { acts, screens, viewport } from "./handover-scenes.mjs";
 
 // Handing a Chat on: every situation of the approved design on the real desktop
@@ -19,6 +21,7 @@ const { values } = parseArgs({
     browser: { type: "string", default: "webkit" },
     output: { type: "string" },
     only: { type: "string" },
+    reflow: { type: "boolean" },
   },
 });
 const browserType = { chromium, webkit }[values.browser];
@@ -68,17 +71,29 @@ try {
   });
   const origin = "http://127.0.0.1:" + server.httpServer.address().port;
   browser = await browserType.launch();
-  for (const [id, scene, act, width, { dark, open } = {}] of screens) {
+  for (const [
+    id,
+    scene,
+    act,
+    width,
+    { dark, open, height, reviewer, textScale, fileOnly } = {},
+  ] of values.reflow ? reflow : screens) {
     if (only && !only.includes(id)) continue;
     const context = await browser.newContext({
       // The narrow window has no Chats button to press: it is narrowed after.
-      viewport: viewport(width === 480 ? undefined : width),
+      viewport:
+        width <= 480
+          ? viewport()
+          : height
+            ? { width, height }
+            : viewport(width),
       reducedMotion: "reduce",
       timezoneId: "UTC",
       locale: "en-GB",
       serviceWorkers: "block",
     });
     const page = await context.newPage();
+    if (values.reflow) page.setDefaultTimeout(7000);
     const errors = [];
     page.on("pageerror", (error) => {
       // WebKit raises this layout notice as a window error.
@@ -100,7 +115,11 @@ try {
         },
         dark ? "dark" : "light",
       );
-      await page.goto(`${origin}/?scene=${scene}${open ? "&away" : ""}`, {
+      const query = new URLSearchParams({ scene });
+      if (open) query.set("away", "");
+      if (reviewer) query.set("reviewer", reviewer);
+      if (fileOnly) query.set("fileOnly", "");
+      await page.goto(`${origin}/?${query}`, {
         waitUntil: "load",
       });
       await page.getByRole("main").waitFor();
@@ -115,12 +134,16 @@ try {
         .first()
         .click();
       await page.locator(".chat-composer").waitFor();
-      if (width === 480) {
-        await page.setViewportSize(viewport(width));
+      if (width <= 480) {
+        await page.setViewportSize(
+          height ? { width, height } : viewport(width),
+        );
         // The list stands aside once the window is narrow.
         await page
           .getByRole("list", { name: "Chats" })
           .waitFor({ state: "hidden" });
+      } else if (height) {
+        await page.setViewportSize({ width, height });
       }
       await page.evaluate(() => document.fonts.ready);
       // A person's pick leaves the cursor in the box.
@@ -128,6 +151,13 @@ try {
         await page.locator(".chat-composer textarea").last().focus();
       if (act) await acts[act](page);
       else await page.mouse.move(0, 0);
+      if (values.reflow)
+        await checkReflow(page, { scene, reviewer, textScale }, (suffix) =>
+          page.screenshot({
+            path: path.join(output, id + suffix + ".png"),
+            animations: "disabled",
+          }),
+        );
       await page.screenshot({
         path: path.join(output, id + ".png"),
         animations: "disabled",

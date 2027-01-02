@@ -483,16 +483,19 @@ export function Gets({
       <PopoverTrigger asChild>
         <Button
           type="button"
+          data-handover-preview=""
           variant={review || over ? "secondary" : "ghost"}
           size={review || over ? "compact" : "quiet"}
         >
-          {review
-            ? "Review account"
-            : over
-              ? "Shorten"
-              : out > 0
-                ? `${out} left out`
-                : `What ${name} gets`}
+          <span className="min-w-0 wrap-anywhere whitespace-normal text-start">
+            {review
+              ? "Review account"
+              : over
+                ? "Shorten"
+                : out > 0
+                  ? `${out} left out`
+                  : `What ${name} gets`}
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent
