@@ -744,7 +744,8 @@ pub(super) fn at_work_here(connection: &Connection) -> Result<Vec<String>, Error
     Ok(connection
         .prepare_cached(
             "SELECT COALESCE(owner_name, 'Agent') FROM automation_runs
-              WHERE status = 'running' ORDER BY started_at, rowid",
+              WHERE status IN ('queued', 'running') AND status = 'running'
+              ORDER BY started_at, rowid",
         )?
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<String>, _>>()?)
@@ -794,7 +795,7 @@ pub(crate) fn note_stopped(connection: &Connection, runs: &[&str]) -> Result<(),
     let stopped = connection
         .prepare_cached(
             "SELECT r.ticket_id, COALESCE(r.owner_name, 'Agent') FROM automation_runs r
-               JOIN tickets t ON t.id = r.ticket_id AND t.trashed = 0
+               CROSS JOIN tickets t ON t.id = r.ticket_id AND t.trashed = 0
               WHERE r.step_id IS NOT NULL AND r.status = 'needs_attention'
                 AND r.outcome IS NULL AND r.started_at IS NOT NULL
                 AND r.id IN (SELECT value FROM json_each(?1))",
