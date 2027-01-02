@@ -623,14 +623,6 @@ body[data-building] aside.settings-nav {
 .tpl-builder-main .tpl-types [data-slot="segmented-control"] > button {
   height: 22px;
 }
-.tpl-builder .wf-graph[data-drawn] .wf-graph-zoom {
-  inset-block-end: 15px;
-  gap: 4px;
-  padding: 4px;
-}
-.tpl-builder .wf-graph[data-drawn] .wf-graph-outcome[data-centered] {
-  max-inline-size: 158px;
-}
 .tpl-builder > .ui-pane-header [aria-label="Back to Templates"] {
   color: var(--muted-foreground);
 }

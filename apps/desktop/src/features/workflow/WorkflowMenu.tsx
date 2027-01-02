@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -15,11 +16,14 @@ export function WorkflowMenu({
   name,
   everyday = false,
   canAdd = true,
+  project,
   onAction,
 }: {
   name: string;
   everyday?: boolean;
   canAdd?: boolean;
+  /** One Project's page: says whose tickets are counted, and only adds steps. */
+  project?: string;
   onAction: (action: WorkflowAction, button: HTMLButtonElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,36 +46,45 @@ export function WorkflowMenu({
           handingOff.current = false;
         }}
       >
+        {project && (
+          <DropdownMenuLabel>
+            Counts show tickets in {project}.
+          </DropdownMenuLabel>
+        )}
         {canAdd && (
           <DropdownMenuItem onSelect={() => choose("add")}>
             <DesktopIcon name="Plus" />
             Add a step
           </DropdownMenuItem>
         )}
-        {!everyday && (
+        {!project && !everyday && (
           <DropdownMenuItem onSelect={() => choose("rename")}>
             <DesktopIcon name="Pencil" />
             Rename…
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem onSelect={() => choose("copy")}>
-          <DesktopIcon name="Copy" />
-          New workflow from this one…
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => choose("usage")}>
-          <DesktopIcon name="Shapes" />
-          Who uses this workflow?
-        </DropdownMenuItem>
-        {!everyday && (
+        {!project && (
           <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => choose("delete")}
-            >
-              <DesktopIcon name="Trash2" />
-              Delete…
+            <DropdownMenuItem onSelect={() => choose("copy")}>
+              <DesktopIcon name="Copy" />
+              New workflow from this one…
             </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => choose("usage")}>
+              <DesktopIcon name="Shapes" />
+              Who uses this workflow?
+            </DropdownMenuItem>
+            {!everyday && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onSelect={() => choose("delete")}
+                >
+                  <DesktopIcon name="Trash2" />
+                  Delete…
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         )}
       </DropdownMenuContent>

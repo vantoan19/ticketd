@@ -150,6 +150,16 @@ export function WorkflowUsage({ workflow, projects, types, total }: Usage) {
           size="sm"
           aria-label={`Who uses ${workflow.name}?`}
         >
+          {!everyday &&
+            users.map((type) => (
+              <span
+                key={type.id}
+                className="inline-flex align-middle"
+                aria-hidden="true"
+              >
+                <TicketTypeMark type={type} iconOnly />
+              </span>
+            ))}
           {everyday
             ? "Tickets without a type"
             : users.length

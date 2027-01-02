@@ -64,22 +64,27 @@ export function WorkflowDirectory({
         (status_source === undefined && !statuses?.length),
     )
     .map(({ id }) => id);
+  /** The Agents of the steps, then those an Automation starts there. */
   function started(
-    steps: readonly (Pick<Workflow["steps"][number], "kind"> & {
+    steps: readonly (Pick<Workflow["steps"][number], "kind" | "who"> & {
       id: string | null;
     })[],
   ) {
     const ids = new Set(
-      steps.flatMap(({ id, kind }) =>
-        enabledAgentsAt(automations, {
+      steps.flatMap(({ id, kind, who }) => [
+        ...(who?.kind === "agent" ? [who.agent] : []),
+        ...enabledAgentsAt(automations, {
           projectId: null,
           sharingProjectIds,
           id,
           kind,
         }),
-      ),
+      ]),
     );
-    return agents.filter(({ id }) => ids.has(id));
+    // In the order of the steps they work at.
+    return [...ids].flatMap(
+      (id) => agents.find((agent) => agent.id === id) ?? [],
+    );
   }
   const everyday = workflows.find(({ id }) => id === EVERYDAY_WORKFLOW_ID);
   const everydaySteps = value ? visibleSteps(value) : [];
@@ -193,46 +198,11 @@ export function WorkflowRow({
       trailing={trailing}
       detail={
         <div className="wf-directory-summary">
-          <ol className="wf-step-strip" aria-label={`Steps of ${name}`}>
-            {steps.map((step, index) => (
-              <Fragment key={step.id ?? step.kind}>
-                {index > 0 && (
-                  <li className="wf-step-strip-line" aria-hidden="true" />
-                )}
-                <li className="wf-step-strip-cell">
-                  <Tooltip content={step.name}>
-                    <span>
-                      <ColorIcon item={step} />
-                    </span>
-                  </Tooltip>
-                  <span className="sr-only">
-                    {step.name}, {plural(step.tickets, "ticket")}
-                  </span>
-                  <span aria-hidden="true">{step.tickets || "·"}</span>
-                </li>
-              </Fragment>
-            ))}
-          </ol>
-          {!!agents?.length && (
-            <Tooltip
-              content={new Intl.ListFormat().format(
-                agents.map(({ name }) => name),
-              )}
-            >
-              <span
-                className="wf-directory-agents"
-                role="img"
-                aria-label={`Agents: ${new Intl.ListFormat().format(agents.map(({ name }) => name))}`}
-              >
-                {agents.slice(0, 3).map((agent) => (
-                  <AgentFace key={agent.id} agent={agent} size={18} />
-                ))}
-                {agents.length > 3 && (
-                  <span aria-hidden="true">+{agents.length - 3}</span>
-                )}
-              </span>
-            </Tooltip>
-          )}
+          <StepStrip name={name} steps={steps} counted />
+          {/* Kept without Agents too, so every row's strip ends at one place. */}
+          <span className="wf-directory-agents">
+            {!!agents?.length && <AgentFaces agents={agents} />}
+          </span>
           <span className="wf-directory-total">
             {plural(tickets, "ticket")}
           </span>
@@ -242,5 +212,60 @@ export function WorkflowRow({
       {...(opener && { openButtonRef: opener })}
       openLabel={`Open ${name}`}
     />
+  );
+}
+
+/** A Workflow's steps in a row, with how many tickets stand at each when counted. */
+export function StepStrip({
+  name,
+  steps,
+  counted = false,
+}: {
+  name: string;
+  steps: ReturnType<typeof visibleSteps>;
+  counted?: boolean;
+}) {
+  return (
+    <ol className="wf-step-strip" aria-label={`Steps of ${name}`}>
+      {steps.map((step, index) => (
+        <Fragment key={step.id ?? step.kind}>
+          {index > 0 && (
+            <li className="wf-step-strip-line" aria-hidden="true" />
+          )}
+          <li className="wf-step-strip-cell">
+            <Tooltip content={step.name}>
+              <span>
+                <ColorIcon item={step} />
+              </span>
+            </Tooltip>
+            <span className="sr-only">
+              {step.name}
+              {counted && `, ${plural(step.tickets, "ticket")}`}
+            </span>
+            {counted && <span aria-hidden="true">{step.tickets || "·"}</span>}
+          </li>
+        </Fragment>
+      ))}
+    </ol>
+  );
+}
+
+function AgentFaces({ agents }: { agents: readonly Agent[] }) {
+  const names = new Intl.ListFormat().format(agents.map(({ name }) => name));
+  return (
+    <Tooltip content={names}>
+      <span
+        className="wf-directory-faces"
+        role="img"
+        aria-label={`Agents: ${names}`}
+      >
+        {agents.slice(0, 3).map((agent) => (
+          <AgentFace key={agent.id} agent={agent} size={20} />
+        ))}
+        {agents.length > 3 && (
+          <span aria-hidden="true">+{agents.length - 3}</span>
+        )}
+      </span>
+    </Tooltip>
   );
 }

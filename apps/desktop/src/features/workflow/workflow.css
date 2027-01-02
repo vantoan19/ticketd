@@ -839,8 +839,10 @@
   display: flex;
 }
 .wf-directory-total {
+  min-inline-size: 64px;
   margin-inline-start: auto;
   color: var(--muted-foreground);
+  text-align: end;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1085,12 +1087,15 @@
 }
 
 .wf-directory-agents {
-  display: inline-flex;
   flex: none;
+  inline-size: 50px;
+}
+.wf-directory-faces {
+  display: inline-flex;
   align-items: center;
 }
-.wf-directory-agents > .agent-face + .agent-face {
-  margin-inline-start: -4px;
+.wf-directory-faces > .agent-face + .agent-face {
+  margin-inline-start: -5px;
 }
 
 .wf-outcomes {
@@ -1184,11 +1189,12 @@
 }
 .wf-graph-scroll {
   position: absolute;
-  inset: 0 0 52px;
+  inset: 0 0 56px;
+  display: flex;
   overflow: auto;
 }
 .wf-graph-room {
-  margin-inline: auto;
+  margin: auto;
 }
 .wf-named-editor {
   --wf-editor-height: calc(100dvh - 100px);
@@ -1278,14 +1284,24 @@
   inset: 0;
   pointer-events: none;
   fill: none;
-  stroke: var(--muted-foreground);
+  overflow: visible;
+  stroke: var(--control-boundary);
+  stroke-linecap: round;
+  stroke-linejoin: round;
   stroke-width: 1.5;
 }
 .wf-graph-lines [data-way="pause"] {
   stroke-dasharray: 4 4;
 }
-.wf-graph-guide {
-  stroke: var(--border);
+.wf-graph marker path {
+  fill: none;
+  stroke: var(--control-boundary);
+}
+.wf-graph :is(.wf-graph-lines, marker) [data-strong] {
+  stroke: var(--foreground);
+}
+.wf-graph-lines [data-quiet] {
+  opacity: 0.4;
 }
 .wf-graph-steps {
   margin: 0;
@@ -1294,10 +1310,36 @@
 }
 .wf-graph-step .wf-card {
   cursor: grab;
-  inline-size: 100%;
-  min-block-size: 64px;
   flex: none;
+  justify-content: center;
   gap: 4px;
+  inline-size: 100%;
+  block-size: 64px;
+  min-block-size: 64px;
+  padding: 0 10px;
+}
+.wf-graph :is(.wf-card-kind, .wf-graph-detail) {
+  gap: 8px;
+  block-size: calc(18px * var(--flow-label-scale));
+  white-space: nowrap;
+}
+.wf-graph .wf-card-kind > :first-child {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 1px;
+}
+.wf-graph .wf-card-name {
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  display: block;
+  font-size: var(--text-drawn);
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+  text-overflow: ellipsis;
+}
+.wf-graph
+  :is(.wf-graph-detail, .wf-graph-start, .wf-graph-starts, .wf-graph-outcome) {
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
+  line-height: calc(var(--text-caption-line) * var(--flow-label-scale));
 }
 .wf-graph-title {
   color: var(--foreground);
@@ -1309,12 +1351,14 @@
 .wf-graph-detail {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
+}
+.wf-graph-detail > svg {
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: 1px;
 }
 .wf-graph-start {
-  padding-inline: 4px;
+  padding-inline: 6px;
   border-radius: var(--radius-sm);
   background: var(--muted);
   color: var(--muted-foreground);
@@ -1329,7 +1373,7 @@
 }
 .wf-graph-step .wf-graph-insert {
   position: absolute;
-  top: calc(100% + 4px);
+  top: calc(100% + 12px);
   left: 50%;
   display: grid;
   place-items: center;
@@ -1337,8 +1381,8 @@
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   background: var(--popover);
-  inline-size: calc(28px / var(--wf-graph-zoom));
-  block-size: calc(28px / var(--wf-graph-zoom));
+  inline-size: 24px;
+  block-size: 24px;
   transform: translateX(-50%);
   z-index: 1;
   opacity: 0;
@@ -1355,32 +1399,48 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  font-size: var(--text-caption);
-  line-height: var(--text-caption-line);
-  white-space: nowrap;
-  block-size: calc(28px / var(--wf-graph-zoom));
-  min-inline-size: calc(28px / var(--wf-graph-zoom));
-  max-inline-size: 154px;
+  block-size: 22px;
+  max-inline-size: 228px;
   padding-inline: 6px;
   border-radius: var(--radius-sm);
   color: var(--muted-foreground);
   background: var(--background);
+  white-space: nowrap;
   transform: translateY(-50%);
   overflow: hidden;
   text-overflow: ellipsis;
   z-index: 1;
 }
+/* A way beside the cards is named on the middle of its line. */
+.wf-graph-outcome[data-side] {
+  justify-content: center;
+  max-inline-size: 158px;
+  transform: translate(-50%, -50%);
+}
+.wf-graph .wf-graph-outcome {
+  line-height: 22px;
+}
+.wf-graph-outcome[data-strong] {
+  color: var(--foreground);
+}
 .wf-graph-terminal {
   inline-size: 168px;
-  min-block-size: 56px;
-  padding: 8px 12px;
+  block-size: 56px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  gap: 6px;
+  border-radius: var(--radius-card);
+  background: var(--background);
+  box-shadow: 0 0 0 1px var(--input);
   color: var(--foreground);
+}
+.wf-graph-terminal strong {
+  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
+  font-size: var(--text-drawn);
+  font-weight: 500;
+  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
+  white-space: nowrap;
 }
 .wf-graph-terminal small,
 .wf-trace-intro p,
@@ -1390,27 +1450,61 @@
   color: var(--muted-foreground);
   margin: 0;
 }
+/* The second line steps aside once the graph has shrunk. */
 .wf-graph-terminal small {
+  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
   display: block;
+  overflow: hidden;
+  max-block-size: calc((1.15 - var(--flow-label-scale)) * 999px);
+  font-size: var(--text-drawn);
+  white-space: nowrap;
+}
+.wf-graph
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-card-name, strong) {
+  color: var(--muted-foreground);
+}
+.wf-graph
+  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
+  :is(.wf-tone, .agent-face, .wf-graph-detail > svg, .wf-graph-starts > svg) {
+  opacity: 0.45;
 }
 .wf-graph-zoom {
   position: absolute;
   inset-inline-start: 50%;
-  inset-block-end: 12px;
+  inset-block-end: 16px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  gap: 2px;
+  block-size: 36px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
   background: var(--popover);
-  box-shadow: var(--shadow-card-lift);
+  box-shadow: var(--shadow-menu);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
 }
+.wf-graph-zoom > button {
+  inline-size: 28px;
+  block-size: 28px;
+}
 .wf-graph-zoom > span {
-  min-inline-size: 32px;
+  inline-size: 44px;
+  color: var(--foreground);
   text-align: center;
+}
+.wf-graph-zoom > :last-child {
+  position: relative;
+  margin-inline-start: 8px;
+}
+.wf-graph-zoom > :last-child::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -6px;
+  inline-size: 1px;
+  background: var(--border);
 }
 .wf-graph-outcome:hover {
   background: var(--muted);
@@ -1612,126 +1706,8 @@
   color: var(--muted-foreground);
 }
 
-/* The drawn graph of design version 9. Text keeps its size as the graph
-   shrinks; what the chosen step does not touch steps back. */
-.wf-graph[data-drawn] .wf-graph-scroll {
-  display: flex;
-  inset-block-end: 56px;
-}
-.wf-graph[data-drawn] .wf-graph-room {
-  flex: none;
-  margin: auto;
-}
-.wf-graph[data-drawn] .wf-graph-lines {
-  overflow: visible;
-  stroke: var(--control-boundary);
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.6;
-}
-.wf-graph[data-drawn] marker path {
-  fill: none;
-  stroke: var(--control-boundary);
-}
-.wf-graph[data-drawn] :is(.wf-graph-lines, marker) [data-strong] {
-  stroke: var(--foreground);
-}
-.wf-graph[data-drawn] .wf-graph-lines [data-quiet] {
-  opacity: 0.4;
-}
-.wf-graph[data-drawn] .wf-graph-step .wf-card {
-  justify-content: center;
-  gap: 4px;
-  block-size: 64px;
-  padding: 0 10px;
-}
-.wf-graph[data-drawn] :is(.wf-card-kind, .wf-graph-detail) {
-  block-size: calc(18px * var(--flow-label-scale));
-  gap: 8px;
-  white-space: nowrap;
-}
-.wf-graph[data-drawn] .wf-card-kind > :first-child {
-  inline-size: 16px;
-  block-size: 16px;
-}
-.wf-graph[data-drawn] .wf-card-name {
-  display: block;
-  text-overflow: ellipsis;
-  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
-  font-size: var(--text-drawn);
-  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
-}
-.wf-graph[data-drawn]
-  :is(.wf-graph-detail, .wf-graph-start, .wf-graph-starts, .wf-graph-outcome) {
-  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
-  font-size: var(--text-drawn);
-  line-height: calc(var(--text-caption-line) * var(--flow-label-scale));
-}
-.wf-graph[data-drawn] .wf-graph-start {
-  padding-inline: 6px;
-}
-.wf-graph[data-drawn] .wf-graph-detail > svg {
-  inline-size: 16px;
-  block-size: 16px;
-  margin-inline: 1px;
-}
-.wf-graph[data-drawn] .wf-graph-starts {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  margin-inline-start: auto;
-}
-.wf-graph[data-drawn] .wf-graph-outcome {
-  block-size: 22px;
-  min-inline-size: 0;
-  max-inline-size: 228px;
-  line-height: 22px;
-}
-.wf-graph[data-drawn] .wf-graph-outcome[data-centered] {
-  max-inline-size: 150px;
-  justify-content: center;
-  transform: translate(-50%, -50%);
-}
-.wf-graph[data-drawn] .wf-graph-outcome[data-strong] {
-  color: var(--foreground);
-}
-.wf-graph[data-drawn] .wf-graph-terminal {
-  min-block-size: 56px;
-  block-size: 56px;
-  padding: 0 10px;
-  gap: 6px;
-  border: 0;
-  border-radius: var(--radius-card);
-  box-shadow: 0 0 0 1px var(--input);
-  background: var(--background);
-}
-.wf-graph[data-drawn] .wf-graph-terminal strong {
-  --text-drawn: calc(var(--text-ui) * var(--flow-label-scale));
-  font-size: var(--text-drawn);
-  font-weight: 500;
-  line-height: calc(var(--text-ui-line) * var(--flow-label-scale));
-  white-space: nowrap;
-}
-/* The second line steps aside once the graph has shrunk. */
-.wf-graph[data-drawn] .wf-graph-terminal small {
-  overflow: hidden;
-  max-block-size: calc((1.15 - var(--flow-label-scale)) * 999px);
-  --text-drawn: calc(var(--text-caption) * var(--flow-label-scale));
-  font-size: var(--text-drawn);
-  white-space: nowrap;
-}
-.wf-graph[data-drawn] .wf-graph-step .wf-graph-insert {
-  top: calc(100% + 12px);
-  inline-size: 24px;
-  block-size: 24px;
-}
-.wf-graph[data-drawn]
-  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
-  :is(.wf-card-name, strong) {
-  color: var(--muted-foreground);
-}
-.wf-graph[data-drawn]
-  :is(.wf-graph-step, .wf-graph-terminal)[data-quiet]:not(:hover, :focus-within)
-  :is(.wf-tone, .agent-face, .wf-graph-detail > svg, .wf-graph-starts > svg) {
-  opacity: 0.45;
+.wf-directory-note,
+.wf-directory-total {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }

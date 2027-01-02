@@ -564,14 +564,18 @@ function chatDoing(snapshot: ReturnType<typeof useAgentChat>) {
 export function ChatDoing({
   chatId,
   fallback,
+  since,
 }: {
   chatId: string;
   fallback?: string;
+  /** When the work began, for a Chat that has reported no time of its own. */
+  since?: string;
 }) {
-  const { detail, started } = chatDoing(useAgentChat(chatId));
+  const doing = chatDoing(useAgentChat(chatId));
+  const started = doing.started ?? since;
   return (
     <>
-      {detail ?? fallback}
+      {doing.detail ?? fallback}
       {started && <Elapsed started={started} />}
     </>
   );

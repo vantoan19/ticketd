@@ -25,6 +25,7 @@ import { ariaKeyShortcuts, shortcutLabel } from "@/lib/shortcuts";
 import { useRead, useWrote } from "@/lib/workspace-reads";
 import { ChatDoing } from "./TicketAgentCard";
 import { useOpenTicketAgentChat } from "./ticket-agent-state";
+import { Elapsed } from "./TicketAgentsLabel";
 import { projectsRead } from "./ticket-workspace-reads";
 import type { Ticket } from "@/lib/api/client";
 import { stepWords, type StepAction } from "./step-words";
@@ -296,8 +297,11 @@ export function StepCard({
               data-wrap={working ? undefined : ""}
             >
               {who && <span aria-hidden="true">· </span>}
-              {working && step.chat_id ? (
-                <ChatDoing chatId={step.chat_id} fallback={words.line} />
+              {working ? (
+                <Doing step={step} fallback={who ? "Working" : words.line} />
+              ) : step.standing.kind === "waits" &&
+                step.standing.reason.kind === "too_often" ? (
+                `Not started. ${words.line}`
               ) : step.standing.kind === "waits" &&
                 step.standing.reason.kind === "you_start" &&
                 words.line.endsWith("when you start it.") ? (
@@ -350,5 +354,25 @@ export function StepCard({
         </div>
       )}
     </div>
+  );
+}
+
+/** What the Agent is at and for how long, from its Chat when there is one. */
+function Doing({ step, fallback }: { step: StepState; fallback: string }) {
+  const since =
+    step.standing.kind === "working" ? step.standing.since : undefined;
+  if (step.chat_id)
+    return (
+      <ChatDoing
+        chatId={step.chat_id}
+        fallback={fallback}
+        {...(since && { since })}
+      />
+    );
+  return (
+    <>
+      {fallback}
+      {since && <Elapsed started={since} />}
+    </>
   );
 }

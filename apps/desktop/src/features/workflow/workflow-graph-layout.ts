@@ -4,14 +4,19 @@ import type { Step } from "./steps";
 export const STEP_WIDTH = 236;
 export const STEP_HEIGHT = 64;
 const SIDE_WIDTH = 168;
-const LANE_GAP = 28;
-const LABEL_ROOM = 164;
+const LANE_GAP = 26;
+/** How far the first side lane runs from the step cards. */
+const LANE_ROOM = 150;
+/** The gap between the step cards and the card a question or a duplicate goes to. */
+const LEFT_GAP = 158;
+const RIGHT_GAP = 170;
 const GAP = 48;
-const PAD = 24;
+/** Where the lines that come from one side enter the card they end on. */
+const PAUSE_ENTRY = [14, -14, 0];
 export const MIN_GRAPH_ZOOM = 0.75;
 
 /** Put each side arc in the first lane that is free for the length of its path. */
-export function laneFor(
+function laneFor(
   lanes: Array<Array<[number, number]>>,
   from: number,
   to: number,
@@ -62,29 +67,52 @@ export function workflowGraphLayout(
           : link.route?.to.kind === "Duplicate"
             ? duplicateRow
             : from;
-      const lane = laneFor(
-        side === "left" ? back : forward,
-        from,
-        to ?? special,
-      );
+      // The way from the Duplicate card's own row is straight: it takes no lane.
+      const lane =
+        link.route?.to.kind === "Duplicate" &&
+        from === duplicateRow &&
+        onSide.left === 0
+          ? 0
+          : laneFor(side === "left" ? back : forward, from, to ?? special);
       return { ...link, to, side, lane, labelRow: onSide[side]++ };
     });
   });
-  const room = (lanes: number, terminal: boolean) =>
-    lanes ? LABEL_ROOM + LANE_GAP * lanes + (terminal ? SIDE_WIDTH : 0) : 0;
-  const left = PAD + room(back.length, duplicateRow >= 0);
-  const width = left + STEP_WIDTH + PAD + room(forward.length, pauseRow >= 0);
-  let nextTop = PAD;
+  const lanesEnd = (lanes: number) =>
+    lanes ? LANE_ROOM + LANE_GAP * (lanes - 1) : 0;
+  const leftRoom = Math.max(
+    lanesEnd(back.length),
+    duplicateRow >= 0 ? LEFT_GAP + SIDE_WIDTH : 0,
+  );
+  // A line that skips ahead runs between the steps and the question card.
+  const skips = rows
+    .flat()
+    .filter(
+      ({ side, route }) => side === "right" && route && route.way !== "pause",
+    );
+  const pauseGap = Math.max(
+    RIGHT_GAP,
+    ...skips.map(({ lane }) => lanesEnd(lane + 1) + LANE_GAP),
+  );
+  const rightRoom = Math.max(
+    lanesEnd(forward.length),
+    pauseRow >= 0 ? pauseGap + SIDE_WIDTH : 0,
+  );
+  const left = leftRoom;
+  const width = left + STEP_WIDTH + rightRoom;
+  let nextTop = 0;
   const tops = rows.map((row) => {
     const top = nextTop;
     const lastLabel = Math.max(0, ...row.map(({ labelRow }) => labelRow));
     nextTop += STEP_HEIGHT + GAP + Math.max(0, lastLabel * 40 - 38);
     return top;
   });
-  const height = Math.max(STEP_HEIGHT + PAD * 2, nextTop - GAP + PAD + 16);
-  const stepTop = (index: number) => tops[index] ?? PAD;
+  const height = Math.max(STEP_HEIGHT, nextTop - GAP);
+  const stepTop = (index: number) => tops[index] ?? 0;
   const terminal = (index: number, side: "left" | "right") => ({
-    x: side === "left" ? PAD : width - PAD - SIDE_WIDTH,
+    x:
+      side === "left"
+        ? left - LEFT_GAP - SIDE_WIDTH
+        : left + STEP_WIDTH + pauseGap,
     y: stepTop(index) + 4,
   });
   const duplicate = duplicateRow < 0 ? null : terminal(duplicateRow, "left");
@@ -98,8 +126,9 @@ export function workflowGraphLayout(
         return {
           ...link,
           from,
+          side,
           line: `M ${center} ${start} V ${end}`,
-          x: center + 18,
+          x: center + 16,
           y: (end + start) / 2,
         };
       }
@@ -109,7 +138,7 @@ export function workflowGraphLayout(
       const fromY = stepTop(from) + 32;
       const y = fromY + labelRow * 40;
       const rise = y === fromY ? "" : ` H ${edge + dir * 8} V ${y}`;
-      const bend = edge + dir * (LABEL_ROOM + LANE_GAP * lane);
+      const bend = edge + dir * (LANE_ROOM + LANE_GAP * lane);
       const special =
         link.route?.way === "pause"
           ? pause
@@ -121,21 +150,64 @@ export function workflowGraphLayout(
         ? special.y + 28
         : to === undefined
           ? y
-          : stepTop(to) + 32 + ((lane % 3) - 1) * 7;
+          : stepTop(to) + 32 + ([8, -8, 0][lane % 3] ?? 0);
+      const entry = pause
+        ? pause.x + SIDE_WIDTH / 2 + (PAUSE_ENTRY[lane % 3] ?? 0)
+        : 0;
+      const straightToDuplicate =
+        special !== null && special === duplicate && y === special.y + 28;
       const line =
         link.route?.way === "pause" && pause
-          ? `M ${edge} ${fromY}${rise} H ${pause.x + Math.min(SIDE_WIDTH - 12, 28 + lane * LANE_GAP)} V ${y < endY ? pause.y : pause.y + 56}`
+          ? y < endY
+            ? `M ${edge} ${fromY}${rise} H ${entry} V ${pause.y}`
+            : `M ${edge} ${fromY}${rise} H ${pause.x + SIDE_WIDTH / 2} V ${pause.y + 56}`
           : link.route
-            ? `M ${edge} ${fromY}${rise} H ${bend} V ${endY} H ${endX}`
+            ? straightToDuplicate
+              ? `M ${edge} ${fromY} H ${endX}`
+              : `M ${edge} ${fromY}${rise} H ${bend} V ${endY} H ${endX}`
             : undefined;
       return {
         ...link,
         from,
-        line,
-        x: right ? edge + 12 : edge - LABEL_ROOM + 10,
+        side,
+        line: line && rounded(line),
+        x: edge + dir * ((special ? (right ? 158 : LEFT_GAP) : LANE_ROOM) / 2),
         y,
       };
     }),
   );
   return { width, height, left, center, stepTop, outcomes, duplicate, pause };
+}
+
+const CORNER = 10;
+
+/** The same path of straight runs (`M x y`, `H x`, `V y`) with its corners rounded. */
+function rounded(path: string) {
+  const points: [number, number][] = [];
+  for (const [, command, first, second] of path.matchAll(
+    /([MHV]) (-?[\d.]+)(?: (-?[\d.]+))?/g,
+  )) {
+    const [x, y] = points.at(-1) ?? [0, 0];
+    points.push(
+      command === "M"
+        ? [Number(first), Number(second)]
+        : command === "H"
+          ? [Number(first), y]
+          : [x, Number(first)],
+    );
+  }
+  return points
+    .map(([x, y], index) => {
+      const before = points[index - 1];
+      const after = points[index + 1];
+      if (!before) return `M ${x} ${y}`;
+      if (!after) return `L ${x} ${y}`;
+      const to = ([a, b]: [number, number]) => {
+        const length = Math.hypot(a - x, b - y);
+        const share = length ? Math.min(CORNER, length / 2) / length : 0;
+        return `${x + (a - x) * share} ${y + (b - y) * share}`;
+      };
+      return `L ${to(before)} Q ${x} ${y} ${to(after)}`;
+    })
+    .join(" ");
 }

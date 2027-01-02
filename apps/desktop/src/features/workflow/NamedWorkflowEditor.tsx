@@ -70,7 +70,7 @@ export function NamedWorkflowEditor({
   workflow,
   projects,
   counts,
-  countScope,
+  addOpener,
   countProject = workflow.project_id,
   scopePending = false,
   view,
@@ -88,7 +88,8 @@ export function NamedWorkflowEditor({
   workflow: Workflow;
   projects: readonly Project[];
   counts?: Readonly<Record<string, number>> | undefined;
-  countScope?: string | undefined;
+  /** The "…" that asked for a step, to hand the focus back to. */
+  addOpener: React.RefObject<HTMLButtonElement | null>;
   countProject?: string | null;
   scopePending?: boolean;
   view: WorkflowEditorView;
@@ -154,7 +155,6 @@ export function NamedWorkflowEditor({
   const focusName = useRef(false);
   const nameInput = useRef<HTMLInputElement>(null);
   const cards = useRef(new Map<string, HTMLButtonElement>());
-  const addButton = useRef<HTMLButtonElement>(null);
   const { automations, agents } = useStarts();
   const actions = useStartActions({ projectId: workflow.project_id });
   const sharing = projects
@@ -230,7 +230,7 @@ export function NamedWorkflowEditor({
     setOutcome(undefined);
     outcomeOpener.current = null;
     if (view !== "focus") setSelected(null);
-    (route?.isConnected ? route : (opener ?? addButton.current))?.focus({
+    (route?.isConnected ? route : (opener ?? addOpener.current))?.focus({
       preventScroll: true,
     });
   }
@@ -275,7 +275,7 @@ export function NamedWorkflowEditor({
         setSelected(null);
         (
           (neighbor && cards.current.get(neighbor.key)) ||
-          addButton.current
+          addOpener.current
         )?.focus({ preventScroll: true });
       },
     });
@@ -335,6 +335,7 @@ export function NamedWorkflowEditor({
   function closeAdding() {
     setNewName("");
     setInsertAt(undefined);
+    insertButton.current = null;
     setNewKind(workflow.steps.length ? "In progress" : "Todo");
     onAdding(false);
   }
@@ -478,19 +479,6 @@ export function NamedWorkflowEditor({
       ref={measureEditor}
       className="auto-editor wf-settings-status-flow wf-named-editor"
     >
-      <div className="wf-named-overview">
-        {workflow.about && <p>{workflow.about}</p>}
-        {countScope && <p>Counts show tickets in {countScope}.</p>}
-        <Button
-          ref={addButton}
-          size="sm"
-          variant="outline"
-          disabled={operation.busy}
-          onClick={(event) => insert(steps.length, event.currentTarget)}
-        >
-          <DesktopIcon name="Plus" size={14} /> Add step
-        </Button>
-      </div>
       {waits && (
         <div className="wf-agents-wait">
           <LetAgentsStartRow workflows={[workflow.id]} />
@@ -738,7 +726,7 @@ export function NamedWorkflowEditor({
             if (!open) closeAdding();
           }}
           title="Add step"
-          returnFocus={insertButton}
+          returnFocus={insertAt === undefined ? addOpener : insertButton}
           primaryLabel="Add step"
           blockedReason={newName.trim() ? null : "Enter a step name."}
           busy={operation.busy}
