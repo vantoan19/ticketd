@@ -1141,6 +1141,8 @@ named_pending_records! {
         "SELECT NULL, 'To-do tick' FROM today_ticks WHERE id = ?1",
     ReviewDecision("review_decision", "d.id IN (SELECT id FROM synced_review_decisions)") =>
         "SELECT NULL, 'Review decision' FROM synced_review_decisions WHERE id = ?1",
+    PlanReview("plan_review", "d.id IN (SELECT id FROM plan_review_facts)") =>
+        "SELECT NULL, 'Plan review' FROM plan_review_facts WHERE id = ?1",
     WorkspaceInstructions("workspace_instructions", "d.id IN (SELECT id FROM workspace_instructions)") =>
         "SELECT NULL, 'Workflow guide' FROM workspace_instructions WHERE id = ?1",
     TicketTagLayout("ticket_tag_layout") =>

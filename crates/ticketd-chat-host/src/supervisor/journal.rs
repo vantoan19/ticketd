@@ -583,7 +583,13 @@ impl Supervisor {
                 input_checkout_timeout(),
                 WorkspaceAccess::Read,
                 None,
-                move |core| Ok(core.chat(&chat_id)?.continue_at.is_some()),
+                move |core| {
+                    // A pending handover keeps the restart while it holds the Chat.
+                    Ok(core.chat(&chat_id)?.continue_at.is_some()
+                        || core
+                            .open_chat_handover(&chat_id)?
+                            .is_some_and(|handover| handover.continue_at.is_some()))
+                },
             )
             .await,
             Ok(Ok(true))
@@ -716,7 +722,16 @@ impl Supervisor {
                             let result = if self.shutting_down {
                                 Err(HostError::Quitting)
                             } else {
+                                self.note_stop_for_handover();
                                 Box::pin(self.stop_requested(true)).await
+                            };
+                            let _ = reply.send(result);
+                        }
+                        Command::StopForHandover(reply) => {
+                            let result = if self.shutting_down {
+                                Err(HostError::Quitting)
+                            } else {
+                                Box::pin(self.stop_for_handover()).await
                             };
                             let _ = reply.send(result);
                         }
@@ -726,6 +741,7 @@ impl Supervisor {
                             } else if self.unattended.is_some() {
                                 Ok(false)
                             } else {
+                                self.note_stop_for_handover();
                                 Box::pin(self.stop_requested(true)).await.map(|()| true)
                             };
                             let _ = reply.send(result);

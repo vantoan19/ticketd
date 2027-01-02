@@ -121,6 +121,17 @@ pub struct Agent {
     pub advisers: Vec<String>,
 }
 
+impl Agent {
+    /// The profile's model on this Harness. A model name means nothing to another one,
+    /// which then gets its own default.
+    pub fn model_on(&self, harness: &str) -> Option<String> {
+        self.runs_with
+            .model
+            .clone()
+            .filter(|_| self.runs_with.harness.as_str() == harness)
+    }
+}
+
 /// What to set on an Agent. An absent field is left as it is.
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -715,6 +726,17 @@ fn set_runs_with(
         }
         Err(error) => Err(error),
     }
+}
+
+/// A restore replaces the whole Workspace, who works at each step included, so an
+/// Agent does not run one.
+pub fn restore_access(chat_id: Option<&str>, automation_run_id: Option<&str>) -> Result<(), Error> {
+    if chat_id.is_some() || automation_run_id.is_some() {
+        return Err(Error::AutomationRun(
+            "an Agent can't restore a backup. Ask the person to restore it".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// A profile says what an Agent is told, unattended Automations included, so only the

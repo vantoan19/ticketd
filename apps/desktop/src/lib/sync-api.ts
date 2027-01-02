@@ -19,6 +19,7 @@ const SYNC_RECORD_KINDS = [
   "note",
   "workspace_instructions",
   "plan",
+  "plan_review",
   "project",
   "project_status",
   "workflow",

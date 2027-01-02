@@ -32,6 +32,7 @@ pub enum RecordKind {
     Note,
     WorkspaceInstructions,
     Plan,
+    PlanReview,
     Project,
     ProjectStatus,
     Workflow,
@@ -79,6 +80,7 @@ impl RecordKind {
             Self::TodayTodo => "today_todo",
             Self::TodayTick => "today_tick",
             Self::ReviewDecision => "review_decision",
+            Self::PlanReview => "plan_review",
         }
     }
 }
@@ -112,6 +114,7 @@ impl FromSql for RecordKind {
             "today_todo" => Ok(Self::TodayTodo),
             "today_tick" => Ok(Self::TodayTick),
             "review_decision" => Ok(Self::ReviewDecision),
+            "plan_review" => Ok(Self::PlanReview),
             _ => Err(rusqlite::types::FromSqlError::InvalidType),
         }
     }
@@ -384,6 +387,13 @@ pub(crate) fn capture_ticket_types(connection: &Connection) -> Result<(), Error>
     }
     connection.execute_batch(&sql)?;
     Ok(())
+}
+
+pub(crate) fn migrate_plan_review_capture(connection: &Connection) -> Result<(), Error> {
+    capture_tables(
+        connection,
+        &[("plan_review_facts", RecordKind::PlanReview, "id")],
+    )
 }
 
 /// Workflows travel separately; start choices belong to their status files.

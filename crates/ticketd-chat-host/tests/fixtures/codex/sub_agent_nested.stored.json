@@ -14,6 +14,7 @@
     "active_turn": {
       "id": "00000000-0000-4000-8000-000000000002:turn_1",
       "position": 3,
+      "harness": "codex",
       "native_turn_id": "turn_1",
       "state": "active",
       "detail": null,
@@ -69,7 +70,8 @@
         "position": 2,
         "native_session_id": "thr_1",
         "origin": "new",
-        "started_at": "2026-11-27T10:00:00.000Z"
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "harness": "codex"
       }
     },
     {
@@ -77,6 +79,7 @@
       "value": {
         "id": "00000000-0000-4000-8000-000000000002:turn_1",
         "position": 3,
+        "harness": "codex",
         "native_turn_id": "turn_1",
         "state": "active",
         "detail": null,
@@ -192,6 +195,13 @@
           "ended_at": null
         }
       ]
+    }
+  ],
+  "turn_harnesses": [
+    {
+      "turn_id": "00000000-0000-4000-8000-000000000002:turn_1",
+      "position": 3,
+      "harness": "codex"
     }
   ]
 }

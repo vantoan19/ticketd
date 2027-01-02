@@ -5,8 +5,15 @@ import { HarnessMark } from "@/features/chats/HarnessMark";
 import { QuestionDrafts } from "@/features/chats/question-drafts";
 import type { PendingRequest } from "@/features/chats/model";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Inbox } from "@/features/tickets/Inbox";
+import { TestReads } from "@/lib/workspace-reads/testing";
 import { InboxAttentionContext } from "@/features/tickets/use-inbox-attention";
 import {
   ChatClientContext,
@@ -84,6 +91,12 @@ const approvalTopic: Topic = {
 };
 const at = "2026-12-14T12:00:00Z";
 
+/** Unmounts after the reads above it have stopped listening to the bridge. */
+function ClearMocksLast() {
+  useEffect(() => () => clearMocks(), []);
+  return null;
+}
+
 export function InboxChat({
   start,
   example = "question",
@@ -129,7 +142,6 @@ export function InboxChat({
         ? []
         : undefined,
     );
-    return () => clearMocks();
   }, []);
   const waiting = topics
     .filter((topic) => !replies[topic.id])
@@ -155,79 +167,84 @@ export function InboxChat({
       }),
     );
   return (
-    <ChatClientContext
-      value={{
-        ...client,
-        markRead: (id) => mark(id, false),
-        markUnread: (id) => mark(id, true),
-      }}
-    >
-      <ChatFeatureContext
+    <>
+      <ChatClientContext
         value={{
-          overview: { ...NO_CHAT_OVERVIEW, needs_you: waiting.length },
-          revision: 0,
-          openRequest: null,
-          chatRequest: null,
-          requestChat: (request) => {
-            if (request.kind !== "open") return;
-
-            setActive(
-              topics.find((topic) => topic.id === request.chatId) ?? null,
-            );
-          },
+          ...client,
+          markRead: (id) => mark(id, false),
+          markUnread: (id) => mark(id, true),
         }}
       >
-        <InboxAttentionContext
+        <ChatFeatureContext
           value={{
-            entries: [],
-            waitingChats: waiting,
-            chats: waiting,
-            needsCount: waiting.length,
-            loading: false,
-            error: null,
-            reload: () => {},
-            statuses: new Map(),
-            reminders: new Map(),
-            latestStatusChanges: new Map(),
+            overview: { ...NO_CHAT_OVERVIEW, needs_you: waiting.length },
+            revision: 0,
+            openRequest: null,
+            chatRequest: null,
+            requestChat: (request) => {
+              if (request.kind !== "open") return;
+
+              setActive(
+                topics.find((topic) => topic.id === request.chatId) ?? null,
+              );
+            },
           }}
         >
-          <div className="relative h-128 catalog-viewport">
-            <div
-              ref={view}
-              tabIndex={-1}
-              role="region"
-              aria-label="Inbox"
-              className="absolute inset-0"
-              hidden={!!active}
-            >
-              <Inbox
-                active={!active}
-                revision={0}
-                select={() => {}}
-                onBrowse={() => {}}
-              />
+          <InboxAttentionContext
+            value={{
+              entries: [],
+              waitingChats: waiting,
+              chats: waiting,
+              needsCount: waiting.length,
+              loading: false,
+              error: null,
+              reload: () => {},
+              statuses: new Map(),
+              reminders: new Map(),
+              latestStatusChanges: new Map(),
+            }}
+          >
+            <div className="relative h-128 catalog-viewport">
+              <div
+                ref={view}
+                tabIndex={-1}
+                role="region"
+                aria-label="Inbox"
+                className="absolute inset-0"
+                hidden={!!active}
+              >
+                <TestReads>
+                  <Inbox
+                    active={!active}
+                    revision={0}
+                    select={() => {}}
+                    onBrowse={() => {}}
+                  />
+                </TestReads>
+              </div>
+              {active && (
+                <Conversation
+                  key={active.id}
+                  topic={active}
+                  example={active.id === topics[0]?.id ? example : "question"}
+                  answerMode={answerMode}
+                  drafts={drafts}
+                  back={() => {
+                    returning.current = active.title;
+                    setActive(null);
+                  }}
+                  reply={replies[active.id]}
+                  onReply={(text) =>
+                    setReplies((prev) => ({ ...prev, [active.id]: text }))
+                  }
+                />
+              )}
             </div>
-            {active && (
-              <Conversation
-                key={active.id}
-                topic={active}
-                example={active.id === topics[0]?.id ? example : "question"}
-                answerMode={answerMode}
-                drafts={drafts}
-                back={() => {
-                  returning.current = active.title;
-                  setActive(null);
-                }}
-                reply={replies[active.id]}
-                onReply={(text) =>
-                  setReplies((prev) => ({ ...prev, [active.id]: text }))
-                }
-              />
-            )}
-          </div>
-        </InboxAttentionContext>
-      </ChatFeatureContext>
-    </ChatClientContext>
+          </InboxAttentionContext>
+        </ChatFeatureContext>
+      </ChatClientContext>
+      <ClearMocksLast />
+    </>
   );
 }
 
@@ -333,7 +350,6 @@ function Conversation({
             <strong>Codex</strong>
             <ChatStatus
               spinner
-              activity={reply ? "working" : "waiting"}
               status={
                 reply
                   ? { rank: "working", unseen: false, word: "Working" }

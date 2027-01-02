@@ -131,7 +131,10 @@ pub fn planning_claim(
     let active = workspace.working_planning_turn(chat)?;
     if let Some(active) = active
         && (run == Some(active.as_str())
-            || (run.is_none() && workspace.chat(chat)?.harness == "antigravity"))
+            // The two Turns a person asks for run in an ordinary program.
+            || (run.is_none()
+                && (workspace.chat(chat)?.harness == "antigravity"
+                    || workspace.handover_planning_turn(chat)?.as_deref() == Some(active.as_str()))))
     {
         return Ok(Some(active));
     }

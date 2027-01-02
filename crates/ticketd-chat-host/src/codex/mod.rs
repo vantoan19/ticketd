@@ -41,8 +41,9 @@ use serde_json::{Value, json};
 use crate::cli::{HarnessBinary, Locator};
 use crate::stdio::{Serving, opening_worktree_use, spawn_configured};
 use crate::{
-    Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage, Inspection, OpenRequest,
-    OpenedRuntime, Problem, ProblemKind, ProviderDetail, Refusal, Setting, Unattended, UsageState,
+    HandoverAccountProbe, Harness, HarnessAdapter, HarnessOptions, HarnessSkill, HarnessUsage,
+    Inspection, LoginState, OpenRequest, OpenedRuntime, Problem, ProblemKind, ProviderDetail,
+    Refusal, Setting, Unattended, UsageState,
 };
 use ticketd_core::{AutomationAgentTools, ChatAttachmentContent};
 
@@ -874,6 +875,19 @@ impl CodexAdapter {
     }
 }
 
+/// A step's Agent that may write runs tests and builds, which write temporary files.
+/// Its sandbox closes the system's temporary folders, so it gets one of its own.
+pub(super) fn step_temporary(request: &OpenRequest) -> Option<PathBuf> {
+    let writes = request
+        .unattended
+        .as_ref()
+        .is_some_and(|run| run.for_step && run.tools.edit_files);
+    // Removed with the scratchpad, so there is none without one.
+    (writes && request.scratchpad.is_some())
+        .then(|| crate::scratchpad::temporary(&request.chat_id))
+        .flatten()
+}
+
 fn configure_home(command: &mut tokio::process::Command, home: Option<&Path>) {
     if let Some(home) = home {
         command
@@ -909,8 +923,8 @@ pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = discovery::MINIMUM_VERSION;
 /// policy "never" Codex reports a patch it rejects as nothing at all, 4B1), and the
 /// sandbox the switches ask for, never full access. "Edit files" off is a read-only
 /// sandbox; on, the agent may write in the step's folder (`working_directory`) and
-/// in the Chat's `scratchpad`, and nowhere else, not even the other temporary folders
-/// Codex would add by itself. The Workspace data folder is not writable: the agent records its result through
+/// in the Chat's `scratchpad` and its own `temporary` folder, and nowhere else, not
+/// even the other temporary folders Codex would add by itself. The Workspace data folder is not writable: the agent records its result through
 /// ticketd's own tool, which does not go through the sandbox. "Use the web" opens the
 /// network, which is closed otherwise. "Run commands" and "Read files" are not sandbox
 /// settings: see `switch_overrides`.
@@ -918,6 +932,7 @@ pub(super) fn unattended_params(
     unattended: &Unattended,
     working_directory: &Path,
     scratchpad: Option<&Path>,
+    temporary: Option<&Path>,
 ) -> (Value, Value) {
     let tools = &unattended.tools;
     let mut thread = json!({
@@ -933,6 +948,7 @@ pub(super) fn unattended_params(
             "networkAccess": tools.use_web,
             "writableRoots": std::iter::once(working_directory)
                 .chain(scratchpad)
+                .chain(temporary)
                 .map(|folder| folder.to_string_lossy())
                 .collect::<Vec<_>>(),
             "excludeTmpdirEnvVar": true,
@@ -1095,6 +1111,41 @@ impl HarnessAdapter for CodexAdapter {
             }
             None => self.probe_system_target().await,
         }
+    }
+
+    async fn probe_handover_account(&self, nonce: uuid::Uuid) -> HandoverAccountProbe {
+        // A warm app-server may still hold its previous login. Use a fresh process,
+        // in the same app-server mode as the destination thread.
+        let Some(executable) = self.executable().await else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let Ok(io) = self.account_server(&executable) else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let Some(reply) = runtime::probe_account(io, Options::default(), true, None)
+            .await
+            .ok()
+            .flatten()
+        else {
+            return HandoverAccountProbe::without_binding(LoginState::Unknown, None);
+        };
+        let login = match runtime::login_state(&reply) {
+            LoginState::Unknown if reply["requiresOpenaiAuth"].as_bool() == Some(false) => {
+                LoginState::NonSubscription
+            }
+            login => login,
+        };
+        let identity = (login == LoginState::SignedIn)
+            .then(|| usage::handover_identity(&reply))
+            .flatten();
+        let user = reply["userId"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty());
+        let email = reply["account"]["email"]
+            .as_str()
+            .filter(|value| !value.trim().is_empty());
+        let account = [user.or(email), runtime::account_workspace(&reply)];
+        HandoverAccountProbe::with_binding(login, identity, nonce, &account)
     }
 
     async fn inspect_target(&self, target: crate::HarnessTarget) -> Inspection {
@@ -1433,6 +1484,7 @@ impl HarnessAdapter for CodexAdapter {
         if let Some(problem) = too_old(&reported) {
             return Err(problem);
         }
+        let temporary = step_temporary(&request);
         let io = spawn_configured(
             &executable,
             ARGUMENTS,
@@ -1441,6 +1493,12 @@ impl HarnessAdapter for CodexAdapter {
             Some(&request.working_directory),
             |command| {
                 configure_home(command, home);
+                if let Some(temporary) = &temporary {
+                    // Unix programs read the first, Windows programs the others.
+                    for variable in ["TMPDIR", "TMP", "TEMP"] {
+                        command.env(variable, temporary);
+                    }
+                }
                 if let Some(package) = package {
                     command
                         .env("CODEX_MANAGED_PACKAGE_ROOT", package)

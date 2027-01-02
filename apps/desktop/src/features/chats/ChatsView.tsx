@@ -375,18 +375,16 @@ const ChatRow = memo(function ChatRow({
               <RowTitle
                 title={chat.title}
                 query={query}
-                identityName={identity?.name ?? chat.harness_name}
+                identityName={
+                  chat.started_agent_name ?? identity?.name ?? chat.harness_name
+                }
               />
               <span className="chat-row-time">
                 {chat.muted && <BellOff size={14} aria-hidden="true" />}
                 {timeText}
               </span>
               <span className="chat-row-sub">
-                <ChatStatus
-                  status={displayStatus}
-                  activity={chat.activity}
-                  spinner
-                />
+                <ChatStatus status={displayStatus} spinner />
                 <QuietTasks chat={chat} />
                 <RowContext chat={chat} />
               </span>
@@ -810,9 +808,14 @@ export function ChatsView({
       clearedRequest.current.open !== seenOpen ||
       clearedRequest.current.chat !== nextChat;
     if (requested) {
+      const asked =
+        clearedRequest.current.chat !== nextChat && chatRequest?.request;
       clearedRequest.current = { open: seenOpen, chat: nextChat };
       besideFor.current = openKey;
-      setBeside(null, "close");
+      // A step's Chat is opened from its ticket to be read beside it.
+      if (asked && asked.kind === "open" && asked.beside && asked.from)
+        setBeside(asked.from);
+      else setBeside(null, "close");
       return;
     }
     if (besideFor.current !== openKey) {

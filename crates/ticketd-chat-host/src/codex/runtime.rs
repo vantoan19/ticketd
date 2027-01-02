@@ -3,7 +3,7 @@
 //! The shared runtime coordinates the active turn and live requests. Codex handles
 //! the app-server handshake, thread settings, and command and observation mapping.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -25,6 +25,7 @@ use crate::{
 
 use crate::attachment_input::AttachmentFiles;
 use crate::connection::MAX_FRAME_BYTES;
+use crate::handover::account::{ACCOUNT_CHANGED, OPENING_ACCOUNT, OpeningAccount};
 use crate::json_rpc::{self, CallOutcome, Connection, Incoming, Peer, Reply, Response, RpcError};
 use crate::stdio::Io;
 
@@ -219,6 +220,11 @@ impl ListError {
     }
 }
 
+enum SystemAccountCheck {
+    Opening,
+    BeforePrompt,
+}
+
 impl AppServer {
     pub(super) fn is_alive(&self) -> bool {
         !self.rpc.state().is_closed()
@@ -362,12 +368,66 @@ impl AppServer {
             .is_some_and(|reply| profile_login(&reply, &profile.expected) == LoginState::SignedIn)
     }
 
-    async fn open_thread(&self, request: &OpenRequest) -> Result<Capabilities, Problem> {
+    async fn system_account_matches(&self, expected: &str) -> bool {
+        self.read_account().await.is_some_and(|reply| {
+            login_state(&reply) == LoginState::SignedIn
+                && super::usage::handover_identity(&reply).as_deref() == Some(expected)
+        })
+    }
+
+    async fn verify_system_account(
+        &self,
+        expected: &str,
+        check: SystemAccountCheck,
+    ) -> Option<u64> {
+        timeout(crate::CHECK_TIMEOUT, async {
+            let before = self.rpc.state().peer.account_updates;
+            if !self.system_account_matches(expected).await {
+                return None;
+            }
+            let after = self.rpc.state().peer.account_updates;
+            if before == after {
+                return Some(after);
+            }
+            // Codex 0.177.4 can announce its existing login during startup. A
+            // single update can be checked again on this process, only after a
+            // matching answer and within the original deadline.
+            if !matches!(check, SystemAccountCheck::Opening)
+                || after.checked_sub(before) != Some(1)
+                || !self.system_account_matches(expected).await
+            {
+                return None;
+            }
+            (self.rpc.state().peer.account_updates == after).then_some(after)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn open_thread(
+        &self,
+        request: &OpenRequest,
+        expected_account: Option<&str>,
+    ) -> Result<Capabilities, Problem> {
         let init = self.initialize(true).await?;
         if let Some(account) = &request.codex_account
             && !self.profile_verified().await
         {
             return Err(super::account_unavailable(&account.name));
+        }
+        if let Some(expected) = expected_account
+            && self
+                .verify_system_account(expected, SystemAccountCheck::Opening)
+                .await
+                .is_none()
+        {
+            return Err(Problem {
+                kind: ProblemKind::Other,
+                message: ACCOUNT_CHANGED.to_owned(),
+                detail: None,
+                resets_at: None,
+            });
         }
         if request.unattended.is_some()
             && init.platform.as_deref() == Some("windows")
@@ -403,6 +463,7 @@ impl AppServer {
                 unattended,
                 &request.working_directory,
                 request.scratchpad.as_deref(),
+                super::step_temporary(request).as_deref(),
             );
             merge(&mut params, thread);
             let config = self.effective_config(&cwd).await;
@@ -669,7 +730,14 @@ pub(super) async fn open_over(
             }
         }
     }
-    match connection.open_thread(request).await {
+    let expected_account = match OPENING_ACCOUNT.try_with(Clone::clone) {
+        Ok(Some(OpeningAccount::SystemCodex(identity))) => Some(identity),
+        _ => None,
+    };
+    match connection
+        .open_thread(request, expected_account.as_deref())
+        .await
+    {
         Ok(capabilities) => {
             if connection.options.list_settings {
                 // The lists may take Codex a network round trip: the session opens
@@ -690,6 +758,7 @@ pub(super) async fn open_over(
                 runtime: Arc::new(CodexRuntime {
                     steering: capabilities.steering.behavior().is_some(),
                     connection,
+                    expected_account: Mutex::new(expected_account),
                 }),
                 events,
                 capabilities,
@@ -1028,6 +1097,8 @@ pub(super) fn login_state(account: &Value) -> LoginState {
 
 struct CodexRuntime {
     connection: Arc<AppServer>,
+    /// The approved system login applies to the handoff's first prompt only.
+    expected_account: Mutex<Option<String>>,
     /// Whether the effective capabilities include steering.
     steering: bool,
 }
@@ -1294,7 +1365,27 @@ impl HarnessRuntime for CodexRuntime {
             Ok(profile) => profile,
             Err(reason) => return DispatchOutcome::NotSent(reason),
         };
+        let expected_account = self
+            .expected_account
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let account_updates = if let Some(expected) = &expected_account {
+            let Some(updates) = self
+                .connection
+                .verify_system_account(expected, SystemAccountCheck::BeforePrompt)
+                .await
+            else {
+                return DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged);
+            };
+            Some(updates)
+        } else {
+            None
+        };
         let prepare = move |peer: &mut CodexPeer| {
+            if account_updates.is_some_and(|updates| updates != peer.account_updates) {
+                return Err(Refusal::SystemCodexAccountChanged);
+            }
             let session = &mut peer.session;
             let thread = session.thread().ok_or(Refusal::RuntimeClosed)?.to_owned();
             session.runtime.check_submission(&kind, self.steering)?;
@@ -1347,7 +1438,8 @@ impl HarnessRuntime for CodexRuntime {
             }
             Ok(prepared)
         };
-        self.connection
+        let outcome = self
+            .connection
             .rpc
             .submit(
                 generation,
@@ -1357,7 +1449,14 @@ impl HarnessRuntime for CodexRuntime {
                 rejection_reason,
                 admission,
             )
-            .await
+            .await;
+        if expected_account.is_some() && !matches!(outcome, DispatchOutcome::NotSent(_)) {
+            self.expected_account
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        }
+        outcome
     }
 
     async fn refresh_sub_agent_direct_input(&self, sub_agent: NativeSubAgentId) {
@@ -1615,6 +1714,7 @@ mod tests {
             };
             let runtime = CodexRuntime {
                 connection,
+                expected_account: Mutex::default(),
                 steering: false,
             };
             if explicit_close {

@@ -780,7 +780,9 @@ describe("following an Agent on the canvas", () => {
       expect(await screen.findByText("Couldn’t finish Payment")).toBeDefined();
       expect(
         isInaccessible(
-          screen.getByText(`Codex stopped with an error. ${explanation}`),
+          await screen.findByText(
+            `Codex stopped with an error. ${explanation}`,
+          ),
         ),
       ).toBe(false);
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));

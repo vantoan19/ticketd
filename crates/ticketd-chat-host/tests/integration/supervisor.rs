@@ -29,6 +29,7 @@ use ticketd_chat_host::{
     PlanStep, PlanStepStatus, Setting, SettingChange, SettingChangeState, SettingKey,
     SettingOption, SettingOutcome, StartSettings,
 };
+use ticketd_core::today::PlanningHelper;
 use ticketd_core::{
     AgentChanges, ArtifactAttemptTarget, ArtifactType, AutomationAgentSettings,
     AutomationAgentTools, AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat,
@@ -148,6 +149,7 @@ impl Fixture {
                 model: None,
                 tools,
                 turn_limit: 2,
+                for_step: false,
             },
         )
     }
@@ -2863,7 +2865,16 @@ async fn an_approval_and_a_stop_from_before_a_replacement_runtime_cannot_reach_i
     f.host.stop(&f.chat.id).await.unwrap();
     settle(&f.host).await;
 
-    assert_eq!(f.fake.written().len(), 1, "only the first submission");
+    // Beside the first submission, only the lost program was closed.
+    let lost = f.fake.opens()[0].generation;
+    assert!(
+        matches!(
+            f.fake.written().as_slice(),
+            [Written::Submit(_), Written::Close(closed)] if *closed == lost
+        ),
+        "{:?}",
+        f.fake.written()
+    );
     assert!(f.items().iter().any(|item| matches!(
         item,
         ChatItem::Interaction(stored) if stored.state == ChatInteractionState::Expired
@@ -3227,6 +3238,32 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
         }
     });
     settle(&fixture.host).await;
+    let request = crate::settle::sent_with(
+        ticketd_core::BeginHandover {
+            request_id: "automation-handoff".to_owned(),
+            chat_id: chat_id.clone(),
+            to: ticketd_core::HandoverTo {
+                harness: Some("claude-code".to_owned()),
+                ..Default::default()
+            },
+            timing: ticketd_core::HandoverTiming::AfterTurn,
+            cancel_restart: None,
+        },
+        "Continue this task.",
+    );
+    let refused = fixture.host.send_handover(request).await.unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("An Automation is running this Chat")
+    );
+    assert!(
+        fixture
+            .core()
+            .open_chat_handover(&chat_id)
+            .unwrap()
+            .is_none()
+    );
     let proof = fixture.fake.opens()[0].secret;
     let caller = fixture.host.admit_caller(proof, &claims).unwrap();
     assert_eq!(caller.identity().chat_id, chat_id);
@@ -3247,6 +3284,68 @@ async fn an_automation_command_identifies_the_saved_agent_and_run() {
         .await;
     assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
     assert_eq!(caller.check(), Err(CallerError::Inactive));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_planning_turn_reaches_its_agent_with_no_run_behind_it() {
+    for adapter in [FakeAdapter::claude(), FakeAdapter::codex()] {
+        let fixture = Fixture::new(adapter);
+        let harness = fixture.fake.harness().key.as_str().to_owned();
+        let mut core = fixture.core();
+        let chat = core
+            .planning_chat(
+                "2026-12-29".parse().unwrap(),
+                &PlanningHelper::App {
+                    id: harness.clone(),
+                },
+                NewChat {
+                    title: None,
+                    harness,
+                    execution_folder: fixture._dir.path().to_string_lossy().into_owned(),
+                    folder_managed: false,
+                    links: Vec::new(),
+                },
+            )
+            .unwrap()
+            .id;
+        let claim = core.begin_planning_turn(&chat).unwrap();
+        let mut run = tokio::spawn({
+            let host = fixture.host.clone();
+            async move {
+                let planning = Unattended {
+                    run_id: claim,
+                    agent: None,
+                    model: None,
+                    tools: AutomationAgentTools {
+                        read_files: false,
+                        edit_files: false,
+                        run_commands: false,
+                        any_command: false,
+                        allowed_commands: Vec::new(),
+                        use_web: false,
+                    },
+                    turn_limit: 12,
+                    for_step: false,
+                };
+                host.run_unattended(
+                    &chat,
+                    "Suggest three things",
+                    planning,
+                    Duration::from_secs(180),
+                )
+                .await
+            }
+        });
+        let sent = tokio::select! {
+            sent = fixture.wait_for_submissions(1) => sent,
+            ended = &mut run => panic!("it ended before reaching its Agent: {ended:?}"),
+        };
+        assert!(sent[0].text.ends_with("Suggest three things"));
+        fixture
+            .emit(turn_ended(turn_1(), TurnOutcome::Completed))
+            .await;
+        assert!(matches!(run.await.unwrap(), Ok(TurnEnd::Finished)));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -7415,7 +7514,7 @@ async fn reasoning_plan_and_files_are_kept_with_their_turn_each_replacing_the_la
     assert_eq!(kept["files"][0]["confirmed"], true);
 }
 
-fn settings(permission: &str) -> HarnessSettings {
+pub(crate) fn settings(permission: &str) -> HarnessSettings {
     let option = |id: &str, kind| SettingOption {
         resolved: None,
         id: id.to_owned(),
@@ -7726,7 +7825,7 @@ async fn an_idle_chat_shows_its_next_permission_and_a_pick_goes_to_the_resumed_s
     );
 }
 
-fn recorded(permission: &str) -> EventKind {
+pub(crate) fn recorded(permission: &str) -> EventKind {
     EventKind::Notice {
         turn: None,
         kind: NoticeKind::EffectiveSettings,
@@ -10700,6 +10799,7 @@ mod background {
             last_response: None,
             stopped_sub_agents: None,
             background_tasks: &view.snapshot.background_tasks,
+            handover: None,
         })
     }
 

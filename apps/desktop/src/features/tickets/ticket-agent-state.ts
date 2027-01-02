@@ -63,7 +63,7 @@ export function openAgentChat(
   { chatId, retention, subAgent, requestId }: ChatTarget,
   reference: string,
   view = false,
-): ChatRequest {
+): Extract<ChatRequest, { kind: "open" }> {
   return {
     kind: "open",
     chatId,
@@ -127,12 +127,16 @@ export function useOpenTicketAgentChat(
   state: TicketAgentState | null,
   reference: string,
   active = true,
+  /** The Chat of a ticket's step, which opens with the ticket beside it. */
+  step?: ChatTarget,
 ) {
   const origin = useRef<HTMLElement>(null);
   const { requestChat } = useChatRequests();
-  const target = state && chatTarget(state);
+  const target = step ?? (state && chatTarget(state));
   const openChat = () => {
-    if (target)
+    if (step)
+      requestChat({ ...openAgentChat(step, reference, true), beside: true });
+    else if (target)
       requestChat(
         openAgentChat(
           target,

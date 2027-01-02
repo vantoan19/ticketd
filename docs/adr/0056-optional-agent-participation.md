@@ -25,6 +25,9 @@ with another one is answered in a second Chat of the same Discussion, which is
 given the visible thread. There is at most one current Chat for each Harness.
 Expanding and returning share a draft, read position and attention state.
 
+Amended 2027-01-01: a Chat no longer keeps one Harness for its whole life. See
+[ADR 0090](0090-a-chat-can-change-who-does-its-work.md).
+
 The first recipient can use a new discussion Chat's session. A guest invited
 into an existing Chat or a different recipient in the same discussion
 gets a separate local session on demand through the same Chat host. Keep it
@@ -63,3 +66,19 @@ before retrying. A completed Turn alone cannot prove a linked write.
 - Stopping revokes publication authority before requesting cancellation.
   A late answer cannot publish. A previously committed outcome remains visible.
   Unconfirmed cancellation and uncertainty about delivery remain observable.
+
+## Amendment, 1 January 2027: a private reply after a handover
+
+A [handover](0090-a-chat-can-change-who-does-its-work.md) doesn't widen who may
+read a private answer. When the Agent that asked was responsible for the Chat,
+the answer goes to whoever is responsible now, once, and only if that Agent may
+ask the same adviser itself and, for a question asked in a discussion, was
+invited there. Otherwise, or when that can't be told, ticketd withholds it: the
+person is told one is waiting and only they can read it. A reply they read is
+never sent. A guest keeps the answers to their own questions and never gets
+anyone else's.
+
+An answer that arrives while the asking Turn still runs is the asker's to read
+then. If that Turn ends without having read it and a handover touches the
+question, it is treated like an answer that arrived after the reply. ticketd
+knows it was read when the Turn reads it with the command line.

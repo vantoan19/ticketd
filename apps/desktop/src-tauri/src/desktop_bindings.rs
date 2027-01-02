@@ -151,6 +151,15 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::PlanActivity,
         core::PlanFlow,
         core::PlanRecord,
+        core::PlanReview,
+        core::PlanReviewChange,
+        core::WaitingPlanReport,
+        core::OpenPlanTicket,
+        core::OnceFor,
+        core::PlanReport,
+        core::PlanAcceptance,
+        core::PlanChangedSince,
+        core::SeenTicket,
         core::PlanFeedEntry,
         core::PlanUpdate,
         core::PlanTicketMove,
@@ -306,6 +315,24 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         sync_commands::SettingsChange,
     );
 
+    export!(
+        crate::handover_access::HandoverAccessView,
+        crate::chats::HandoverSentView
+    );
+    export!(core::BriefEdit, core::HandoverSent);
+    export!(
+        crate::chats::HandoverChoices,
+        crate::chats::SendHandoverInput,
+        crate::chats::PreviewHandoverInput,
+        crate::chats::HandoverPreviewView,
+        crate::chats::HandoverTakenBack,
+        crate::chats::HandoverCheck,
+        crate::chats::HandoverSetAside,
+        crate::chats::HeldMessage,
+        crate::chats::SendHeldInput,
+        crate::chats::WaitingReplyView,
+    );
+
     // Chat snapshots, list, transcript items, and the typed Chat inputs.
     export!(
         chats::ChatFailure,
@@ -394,6 +421,12 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
 
     // Automation definitions, settings, and run summaries/details.
     export!(
+        core::StepState,
+        core::Standing,
+        core::Behind,
+        core::Reason,
+        core::StartStep,
+        core::StepStarted,
         core::Automation,
         core::AutomationAgent,
         core::AutomationAgentSettings,

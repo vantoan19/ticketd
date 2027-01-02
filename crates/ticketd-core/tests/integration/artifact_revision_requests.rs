@@ -135,6 +135,8 @@ fn deliver(workspace: &mut Workspace, request: &AgentRequest) {
                     turn_id: "turn-1".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt".into(),

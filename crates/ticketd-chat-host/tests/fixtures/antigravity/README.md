@@ -39,3 +39,6 @@ when the agent speaks, then keeps reporting after the Prompt's reply. agy was no
 fixture for the whole-host tests (`host_script/antigravity_background.rs`): the handshake
 of `sub_agent_stop.jsonl` followed by scripted `execute` updates. They are not live
 recordings of agy.
+
+`no_asking_mode.jsonl` is not a recording: the handshake of `host_prompt.jsonl` from an agy
+that offers no `default` mode, for a switch that cannot open in the mode that asks first.

@@ -213,7 +213,28 @@ fn the_command_previews_what_core_gives_the_app_and_sends_taken_tickets_where_it
     for part in ["added", "existing", "unavailable", "conflicts"] {
         assert_eq!(command[part], app[part], "{part}");
     }
-    assert_eq!(command["setup"]["mappings"], app["setup"]["mappings"]);
+    // Each preview picks the new Workflow's ids; everything else is the same.
+    let without_ids = |preview: &Value| {
+        let mut mappings = preview["setup"]["mappings"].clone();
+        for mapping in mappings.as_array_mut().into_iter().flatten() {
+            if let Some(mapping) = mapping.as_object_mut() {
+                for entry in ["key", "workflow_id", "suggested", "choices"] {
+                    mapping.remove(entry);
+                }
+            }
+        }
+        mappings
+    };
+    assert_eq!(without_ids(&command), without_ids(&app));
+    let offered = |preview: &Value| {
+        preview["setup"]["mappings"][0]["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|choice| choice["name"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offered(&command), offered(&app));
 
     let mapping = &command["setup"]["mappings"][0];
     let fixing = mapping["choices"]
@@ -253,4 +274,101 @@ fn the_command_previews_what_core_gives_the_app_and_sends_taken_tickets_where_it
     );
     let place = workspace.show_ticket(&ticket).unwrap().place.unwrap();
     assert_eq!(place.step.name, "Fixing");
+}
+
+#[test]
+fn a_person_saves_a_file_and_an_agent_only_saves_a_draft() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace_path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&workspace_path).unwrap();
+    guide(&mut workspace, "Ask mia@mori.invalid first.");
+    let file = directory.path().join("mine.ticketd.json");
+    let path = file.to_str().unwrap();
+
+    let refused = cli(&workspace_path)
+        .env(CHAT_ID_VARIABLE, "synthetic-chat")
+        .args(["template", "save", path])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Save it as a draft"));
+    assert!(!file.exists());
+
+    let saved = success(
+        cli(&workspace_path)
+            .args(["template", "save", path])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(saved["left_out"][0]["text"], "mia@mori.invalid");
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("mia@"));
+    // An existing file is kept as it is.
+    let again = cli(&workspace_path)
+        .args(["template", "save", path, "--keep", "mia@mori.invalid"])
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1));
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("mia@"));
+
+    let in_chat = |args: &[&str]| {
+        cli(&workspace_path)
+            .env(CHAT_ID_VARIABLE, "synthetic-chat")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let export = workspace.export().unwrap();
+    let draft = success(in_chat(&["template", "draft", "save", "--file", path]));
+    assert_eq!(draft["draft"], true);
+    assert_eq!(draft["revision"], 1);
+    assert_eq!(
+        success(in_chat(&["template", "draft", "show"]))["id"],
+        draft["id"]
+    );
+    let blind = in_chat(&["template", "draft", "save", "--file", path]);
+    assert!(String::from_utf8_lossy(&blind.stderr).contains("--revision"));
+    let next = success(in_chat(&[
+        "template",
+        "draft",
+        "save",
+        "--file",
+        path,
+        "--revision",
+        "1",
+    ]));
+    assert_eq!(next["id"], draft["id"]);
+    assert_eq!(next["revision"], 2);
+    assert_eq!(workspace.export().unwrap(), export);
+}
+
+/// Makes the Workspace's Agent guide with these words and uses it.
+#[allow(clippy::unwrap_used)]
+fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a guide returns a Document")
+    };
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some("How we work".to_owned())),
+                body: Some(body.to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .write(
+            None,
+            WriteRequest::ChooseWorkflowGuide {
+                id: Some(guide.id.clone()),
+            },
+        )
+        .unwrap();
+    workspace.show_document(&guide.id).unwrap()
 }

@@ -13,15 +13,19 @@ pub const MAX_TEMPLATE_BYTES: u64 = 1_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TemplateError {
-    #[error("The template file is too large. The limit is {MAX_TEMPLATE_BYTES} bytes.")]
+    #[error("The template file is too large. A template is at most {MAX_TEMPLATE_BYTES} bytes.")]
     TooLarge,
-    #[error("The template file is damaged: {0}")]
+    #[error(
+        "The template file is damaged, so a part of it may be missing. Ask for it again. ({0})"
+    )]
     Damaged(String),
     #[error("This file does not identify itself as a ticketd template.")]
     WrongKind,
-    #[error("This build does not read template format {0}. Update ticketd if the file is newer.")]
+    #[error(
+        "This file needs a newer ticketd: it is in template format {0}. Update ticketd, then open it again."
+    )]
     Format(u64),
-    #[error("The template has an unknown entry at {0}.")]
+    #[error("This file has an entry ticketd doesn't know: {0}. Nothing was added.")]
     Unknown(String),
     #[error("{path}: {message}")]
     Invalid { path: String, message: String },
@@ -39,19 +43,19 @@ fn invalid(path: impl Into<String>, message: impl Into<String>) -> TemplateError
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Template {
-    ticketd: String,
-    format: u64,
+    pub(super) ticketd: String,
+    pub(super) format: u64,
     pub(super) name: String,
-    version: u64,
-    author: String,
+    pub(super) version: u64,
+    pub(super) author: String,
     #[serde(default, rename = "for", skip_serializing_if = "Option::is_none")]
-    audience: Option<String>,
+    pub(super) audience: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    category: Option<String>,
+    pub(super) category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    color: Option<TicketTagColor>,
+    pub(super) color: Option<TicketTagColor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    search: Vec<String>,
+    pub(super) search: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) types: Vec<TemplateType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -73,59 +77,59 @@ pub struct Template {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateType {
-    pub name: String,
+    pub(super) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
+    pub(super) about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
+    pub(super) icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<TicketTagColor>,
+    pub(super) color: Option<TicketTagColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workflow: Option<String>,
+    pub(super) workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<String>,
+    pub(super) agent: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fields: Vec<String>,
+    pub(super) fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub starting_description: Option<String>,
+    pub(super) starting_description: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateWorkflow {
-    pub name: String,
+    pub(super) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
-    pub steps: Vec<TemplateStep>,
+    pub(super) about: Option<String>,
+    pub(super) steps: Vec<TemplateStep>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateStep {
-    pub name: String,
-    pub kind: Status,
+    pub(super) name: String,
+    pub(super) kind: Status,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub start: bool,
+    pub(super) start: bool,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub default: bool,
+    pub(super) default: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<TicketTagColor>,
+    pub(super) color: Option<TicketTagColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub about: Option<String>,
+    pub(super) about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub who: Option<TemplateWho>,
+    pub(super) who: Option<TemplateWho>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub always_asks: Option<bool>,
+    pub(super) always_asks: Option<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub only_outcomes: bool,
+    pub(super) only_outcomes: bool,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    on: NamedValues<String>,
+    pub(super) on: NamedValues<String>,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    back: NamedValues<String>,
+    pub(super) back: NamedValues<String>,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    pause: NamedValues<String>,
+    pub(super) pause: NamedValues<String>,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    end: NamedValues<String>,
+    pub(super) end: NamedValues<String>,
 }
 
 impl TemplateStep {
@@ -183,25 +187,25 @@ pub(super) enum TemplatePerson {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateStepAgent {
-    pub agent: String,
+    pub(super) agent: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    starts: Option<TemplateStart>,
+    pub(super) starts: Option<TemplateStart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    access: Option<TemplateAccess>,
+    pub(super) access: Option<TemplateAccess>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    says: Option<String>,
+    pub(super) says: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum TemplateStart {
+pub(super) enum TemplateStart {
     Manual,
     Automatic,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum TemplateAccess {
+pub(super) enum TemplateAccess {
     Read,
     Check,
     Edit,
@@ -210,55 +214,55 @@ enum TemplateAccess {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateField {
-    pub name: String,
+    pub(super) name: String,
     #[serde(rename = "type")]
-    pub kind: FieldType,
+    pub(super) kind: FieldType,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    pub options: NamedValues<TicketTagColor>,
+    pub(super) options: NamedValues<TicketTagColor>,
     #[serde(default, skip_serializing_if = "is_false")]
-    pub on_cards: bool,
+    pub(super) on_cards: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateTag {
-    pub name: String,
+    pub(super) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<TicketTagColor>,
+    pub(super) color: Option<TicketTagColor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub one_of: Option<String>,
+    pub(super) one_of: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateInstruction {
-    pub name: String,
+    pub(super) name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_for: Option<String>,
-    pub body: String,
+    pub(super) read_for: Option<String>,
+    pub(super) body: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateAgent {
-    pub name: String,
-    role: String,
+    pub(super) name: String,
+    pub(super) role: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    picture: Option<String>,
-    runs_with: String,
-    instructions: String,
+    pub(super) picture: Option<String>,
+    pub(super) runs_with: String,
+    pub(super) instructions: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TemplateExample {
     #[serde(rename = "type")]
-    ticket_type: Option<String>,
-    pub title: String,
+    pub(super) ticket_type: Option<String>,
+    pub(super) title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    ask: Option<String>,
+    pub(super) ask: Option<String>,
     #[serde(default, skip_serializing_if = "NamedValues::is_empty")]
-    fields: NamedValues<ExampleValue>,
+    pub(super) fields: NamedValues<ExampleValue>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tags: Vec<String>,
     /// One note for each step of the walkthrough; an empty one says nothing.
@@ -291,7 +295,7 @@ struct TemplatePicture {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
-enum ExampleValue {
+pub(super) enum ExampleValue {
     Text(String),
     Bool(bool),
     Number(serde_json::Number),

@@ -12,9 +12,9 @@ use crate::{
     Error,
     git::{Hooks, command},
     managed_worktrees::{
-        AdminIdentity, Creation, FileIdentity, ManagedWorktreeRemovalClaim, StoredWorktree,
-        admin_target, checkout_admin, current_ref, error, linked_admin, output, path_text, pending,
-        removal, resolve_commit,
+        AdminIdentity, Creation, FileIdentity, ManagedWorktreeRemovalClaim, MarkedGit,
+        StoredWorktree, admin_target, checkout_admin, current_ref, error, linked_admin, output,
+        path_text, pending, removal, resolve_commit,
     },
 };
 

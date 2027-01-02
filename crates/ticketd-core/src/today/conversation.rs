@@ -216,6 +216,7 @@ impl Workspace {
             return Err(invalid("write a planning message under 16,000 bytes"));
         }
         self.in_immediate_write(|workspace| {
+            crate::chats::handover::require_unheld(&workspace.connection, chat)?;
             let claim = begin_planning_turn_in(&workspace.connection, chat)?;
             workspace.connection.execute(
                 "INSERT INTO today_planning_messages(turn_id, message, direct, before_position)

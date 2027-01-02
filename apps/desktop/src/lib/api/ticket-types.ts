@@ -75,6 +75,7 @@ const setupSchema = lazySchema(() =>
       .record(g.string(), g.array(resolvedWorkflowOutcomeSchema))
       .optional(),
     follows: g.array(workflowFollowSchema).default(() => []),
+    plans_review_once: g.boolean().optional(),
   }),
 );
 export type WorkflowSetup = ValidatedWire<

@@ -29,6 +29,7 @@ import { useWaitingDelay } from "@/lib/waiting";
 import { useVisible, Visibility } from "@/lib/workspace-reads";
 import { PlanRing } from "./PlanProgress";
 import { PlanOverviewWrapUp } from "./PlanOverviewWrapUp";
+import { PlanReviewCard } from "./review/PlanReviewCard";
 import { PlanTicketsRail } from "./PlanTicketsRail";
 import type { ReportPlanActivity } from "./plan-last-look";
 import type { PlanOverviewWork } from "./plan-overview-work";
@@ -185,9 +186,13 @@ export const PlanOverview = memo(function PlanOverview({
       <PlanPurpose key={plan.id} plan={current} state={state} />
     </header>
   );
+  // The report and your answer lead; archiving follows them.
   const wrapUp =
     view && view.members.length > 0 ? (
-      <PlanOverviewWrapUp view={view} plans={plans} state={state} />
+      <>
+        <PlanReviewCard planId={view.plan.id} />
+        <PlanOverviewWrapUp view={view} plans={plans} state={state} />
+      </>
     ) : null;
   // Design v4: the switch scrolls with the page, so each pane carries one.
   const switchRow = (

@@ -42,7 +42,7 @@ import {
 
 /** The brief the main agent or parent sub-agent gave this sub-agent. */
 function Brief({ view }: { view: SubAgentViewData }) {
-  const { brief, chat } = view;
+  const { brief, harness } = view;
   const text = useRef<HTMLQuoteElement>(null);
   const [open, setOpen] = useState(false);
   // Four lines, then Show more; only a brief that is cut has the control.
@@ -66,9 +66,9 @@ function Brief({ view }: { view: SubAgentViewData }) {
             <Bot size={14} aria-hidden />
           ) : (
             <HarnessMark
-              harness={chat.harness.id}
-              {...(chat.harness.mark_id && { markId: chat.harness.mark_id })}
-              name={chat.harness.name}
+              harness={harness.id}
+              {...(harness.mark_id && { markId: harness.mark_id })}
+              name={harness.name}
               decorative
             />
           )}
@@ -143,7 +143,7 @@ export function SubAgentView({
   const showSteps = stepsOpen || hasSearchMatch;
   const ending =
     !endedSummary && view.ending
-      ? endingWords(view.ending, chat.harness.name)
+      ? endingWords(view.ending, view.harness.name)
       : null;
   const trail =
     endedSummary?.kind === "result" ? (
@@ -251,7 +251,7 @@ export function SubAgentView({
                           <p className="chat-line chat-note chat-subagent-note">
                             <Info size={16} aria-hidden />
                             <span>
-                              {`${chat.harness.name} doesn't report a sub-agent's messages or when it finishes, and can't stop one alone. ticketd shows its steps and counts it as ended when the turn ends.`}
+                              {`${view.harness.name} doesn't report a sub-agent's messages or when it finishes, and can't stop one alone. ticketd shows its steps and counts it as ended when the turn ends.`}
                             </span>
                           </p>
                         </div>

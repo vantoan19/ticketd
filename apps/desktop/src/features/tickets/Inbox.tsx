@@ -128,6 +128,8 @@ import {
 import { useTicket, useTicketChanged } from "./open-ticket";
 import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
+import { waitingPlanReportsRead } from "@/features/plans/review/reads";
+import { useRead } from "@/lib/workspace-reads";
 import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
 
@@ -1078,6 +1080,8 @@ function InboxContent({
   const [previewFile, setPreviewFile] = useState<string | null>(null);
   const openDocument = useContext(DocumentNavigation);
   const openPlan = useContext(PlanNavigation);
+  // One row for each Plan's report that waits for your answer.
+  const reports = useRead(waitingPlanReportsRead, null, { active }).value ?? [];
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -1498,7 +1502,9 @@ function InboxContent({
     ([group, items]) =>
       items.length ||
       (group === "Needs you" &&
-        (projection.waitingChats.length || projection.needsInfo?.length)),
+        (projection.waitingChats.length ||
+          projection.needsInfo?.length ||
+          reports.length)),
   );
   const planReviews = reviewsByPlan(urgent);
   const olderPlanReviews = reviewsByPlan(older);
@@ -1945,13 +1951,7 @@ function InboxContent({
             <span className="sr-only">, {chat.harness_name},</span>
           </>
         }
-        summary={
-          answer ? (
-            "Answered"
-          ) : (
-            <ChatStatus status={chat.status} activity={chat.activity} />
-          )
-        }
+        summary={answer ? "Answered" : <ChatStatus status={chat.status} />}
         icon={
           <HarnessMark
             harness={chat.harness_id ?? ""}
@@ -2100,6 +2100,7 @@ function InboxContent({
           !error &&
           projection.needsCount === 0 &&
           !unreadConflicts &&
+          !reports.length &&
           (groups.length ? (
             <EmptyState
               icon={<CheckCheck />}
@@ -2173,7 +2174,9 @@ function InboxContent({
                       projection.waitingChats,
                       projection,
                       new Date(now),
-                    ) + items.filter((item) => "summary" in item).length
+                    ) +
+                    items.filter((item) => "summary" in item).length +
+                    reports.length
                   : items.reduce(
                       (total, item) =>
                         total +
@@ -2214,6 +2217,31 @@ function InboxContent({
               id={group === OLDER_REVIEWS ? "older-review-rows" : undefined}
               hidden={group === OLDER_REVIEWS && !olderOpen}
             >
+              {group === "Needs you" &&
+                reports.map((report) => (
+                  <li
+                    className="inbox-entry flex items-center gap-3 px-3 py-2"
+                    key={report.report}
+                  >
+                    <StatusDot tone="attention" size={6} />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium">
+                        {report.plan_name}
+                      </p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        The result waits for your review
+                      </p>
+                    </div>
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      aria-label={`Review ${report.plan_name}`}
+                      onClick={() => openPlan?.(report.plan_id)}
+                    >
+                      Review
+                    </Button>
+                  </li>
+                ))}
               {group === "Needs you" &&
                 projection.needsInfo?.map((question) => (
                   <li

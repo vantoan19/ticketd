@@ -358,6 +358,8 @@ fn a_tracked_attempt_keeps_the_origin_of_its_first_activity() {
                     turn_id: "first-turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "first-send".into(),
