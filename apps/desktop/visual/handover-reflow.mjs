@@ -83,6 +83,27 @@ async function assertFits(locator, within, label) {
   assert(!outside, `${label} fits horizontally`);
 }
 
+async function assertFocusOutlineFits(button, label) {
+  const fits = await button.evaluate((element) => {
+    const outline = getComputedStyle(element);
+    const reach = Math.max(
+      0,
+      parseFloat(outline.outlineWidth) + parseFloat(outline.outlineOffset),
+    );
+    const control = element.getBoundingClientRect();
+    const scrollArea = element.closest(".takes-over").getBoundingClientRect();
+    return (
+      element.matches(":focus-visible") &&
+      outline.outlineStyle !== "none" &&
+      control.top - reach >= scrollArea.top - 1 &&
+      control.bottom + reach <= scrollArea.bottom + 1 &&
+      control.left - reach >= scrollArea.left - 1 &&
+      control.right + reach <= scrollArea.right + 1
+    );
+  });
+  assert(fits, `${label} focus outline fits inside the scrolling notice`);
+}
+
 export async function scaleReflowText(page, textScale) {
   if (!textScale) return;
   await page.evaluate((scale) => {
@@ -214,10 +235,14 @@ export async function checkReflow(
       await trigger.evaluate((element) => element === document.activeElement),
       "Escape returns focus to the preview button",
     );
+    await assertFocusOutlineFits(trigger, "Preview button");
     await trigger.click();
     await preview.waitFor();
     await page.keyboard.press("Escape");
     await preview.waitFor({ state: "hidden" });
+    await cancel.focus();
+    await assertFocusOutlineFits(cancel, "Cancel button");
+    await trigger.focus();
     await cancel.click({ trial: true });
     return;
   }

@@ -390,6 +390,10 @@
 .chat-dock .chat-composer > .takes-over-queue > * {
   flex-shrink: 0;
 }
+/* The preview button can sit against the edge of the scroll area. */
+.chat-dock .chat-composer > .takes-over .ui-button:focus-visible {
+  outline-offset: var(--focus-outline-inset);
+}
 .chat-dock
   .chat-composer:has(> :is(.takes-over, .takes-over-queue))
   > .chat-composer-row {
