@@ -494,7 +494,7 @@ test("Drive access refresh updates displayed metadata while preserving the autho
       return { reference: metadata(), failure: null };
     }
     if (command === "attachment_file_view")
-      return { kind: "text", text: "Drive file contents" };
+      return { view: { kind: "text", text: "Drive file contents" } };
     if (command === "open_attachment") return;
     throw new Error(`Unexpected command ${command}`);
   });
@@ -3602,7 +3602,6 @@ test.each([
 );
 
 test.each([
-  ["unsupported", null, "ticketd can't show what's inside a ZIP archive."],
   [
     "invalid_archive",
     "This ZIP archive is damaged or uses an unsupported format.",
@@ -3648,6 +3647,47 @@ test.each([
     ).toHaveLength(1);
   },
 );
+
+test("a ZIP without web pages lists its files and opens a checked member", async () => {
+  const revision = "1".repeat(64);
+  const calls = vi.mocked(invoke);
+  calls.mockImplementation(async (command, args) => {
+    if (command === "attachment_workspace_id") return "workspace";
+    if (command === "attachment_preview")
+      return { ...bundlePreview, html_bundle_pending: true };
+    if (command === "open_html_preview")
+      return { archive_status: "unsupported", message: null };
+    if (command === "attachment_file_view") {
+      if (args && "entry" in args) {
+        expect(args).toEqual({
+          workspace: "workspace",
+          id: bundleFile.id,
+          drive: false,
+          entry: "files/notes.txt",
+          revision,
+        });
+        return {
+          view: { kind: "text", text: "Read from the checked archive" },
+        };
+      }
+      return {
+        view: {
+          kind: "archive",
+          entries: [{ path: "files/notes.txt", size: 29 }],
+        },
+        archive_revision: revision,
+      };
+    }
+    return null;
+  });
+  render(
+    <AttachmentPreview target={{ id: bundleFile.id }} onClose={() => {}} />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: /files\/notes.txt/ }),
+  );
+  expect(await screen.findByText("Read from the checked archive")).toBeTruthy();
+});
 
 test("a deferred ZIP can retry a failed live preview open", async () => {
   const open = vi

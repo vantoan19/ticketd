@@ -927,6 +927,7 @@ pub(crate) fn local_preview_limit(path: &Path) -> u64 {
         "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
         "csv" | "tsv" => DIFF_FILE_BYTES,
         "xlsx" | "xlsm" | "pptx" | "pptm" | "docx" => office::FILE_BYTES,
+        "zip" => attachment_previews::MAX_PREVIEW_BYTES,
         _ => LOCAL_IMAGE_BYTES,
     }
 }

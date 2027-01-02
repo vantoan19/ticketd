@@ -7,6 +7,7 @@ use std::{
 };
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -22,6 +23,56 @@ pub(crate) mod zip_bundle;
 pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
+
+#[derive(Debug, Serialize)]
+pub struct AttachmentFileView {
+    pub view: crate::ChatLocalFilePreview,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    archive_revision: Option<String>,
+}
+
+impl AttachmentFileView {
+    pub(crate) fn unavailable(reason: &str) -> Self {
+        Self {
+            view: crate::ChatLocalFilePreview::Unreadable {
+                reason: reason.into(),
+            },
+            archive_revision: None,
+        }
+    }
+
+    pub(crate) fn from_bytes(
+        name: &Path,
+        bytes: Vec<u8>,
+        entry: Option<(&str, &str)>,
+    ) -> Result<Self, Error> {
+        let archive = name.to_str().is_some_and(is_zip_name);
+        if let Some((path, expected_revision)) = entry {
+            if !archive || format!("{:x}", Sha256::digest(&bytes)) != expected_revision {
+                return Err(Error::Attachment(
+                    "The ZIP archive changed. Open it again.".into(),
+                ));
+            }
+            return Ok(Self {
+                view: crate::read_zip_entry(&bytes, path),
+                archive_revision: None,
+            });
+        }
+        if archive {
+            return Ok(match crate::read_zip_listing(&bytes) {
+                Ok(entries) => Self {
+                    view: crate::ChatLocalFilePreview::Archive { entries },
+                    archive_revision: Some(format!("{:x}", Sha256::digest(&bytes))),
+                },
+                Err(reason) => Self::unavailable(&reason),
+            });
+        }
+        Ok(Self {
+            view: crate::chats::preview_local_bytes(name, bytes),
+            archive_revision: None,
+        })
+    }
+}
 
 /// Independent of a configurable upload limit: WebViews buffer protocol responses.
 pub const MAX_PREVIEW_BYTES: u64 = 100 * 1024 * 1024;
@@ -766,25 +817,26 @@ impl Workspace {
         &self,
         workspace: &str,
         id: &str,
-    ) -> Result<crate::ChatLocalFilePreview, Error> {
+        entry: Option<(&str, &str)>,
+    ) -> Result<AttachmentFileView, Error> {
         let attachment = self.preview_attachment(workspace, id)?;
         let (_, file) = open_snapshot(&self.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         let name = Path::new(&attachment.original_filename);
         let limit = crate::chats::local_preview_limit(name);
         if file.metadata()?.len() > limit {
-            return Ok(crate::ChatLocalFilePreview::Unreadable {
-                reason: "This file is too large to preview.".into(),
-            });
+            return Ok(AttachmentFileView::unavailable(
+                "This file is too large to preview.",
+            ));
         }
         let mut bytes = Vec::new();
         file.take(limit + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
-            return Ok(crate::ChatLocalFilePreview::Unreadable {
-                reason: "This file is too large to preview.".into(),
-            });
+            return Ok(AttachmentFileView::unavailable(
+                "This file is too large to preview.",
+            ));
         }
-        Ok(crate::chats::preview_local_bytes(name, bytes))
+        AttachmentFileView::from_bytes(name, bytes, entry)
     }
 
     /// The bytes of a stored PDF, for the viewer to render page by page. It reads through

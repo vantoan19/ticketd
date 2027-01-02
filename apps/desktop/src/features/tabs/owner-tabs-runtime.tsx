@@ -548,7 +548,13 @@ export function useOwnerTabsRuntime({
               void invoke("chat_close_recording", {
                 recordingId: view.recording_id,
               }).catch(() => {})
-          : undefined;
+          : view.archive_id
+            ? () =>
+                void invoke("chat_close_file_preview", {
+                  chatId: "",
+                  refreshId: view.archive_id,
+                }).catch(() => {})
+            : undefined;
       if (activePicker.current !== request) {
         release?.();
         return;

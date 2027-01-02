@@ -45,11 +45,18 @@ test("per-file authorization uses recovery Picker and refreshes without replacin
     throw new Error(`Unexpected command ${command}`);
   });
   const refreshed = vi.fn();
-  render(<DriveAccessRecovery id="attachment" onRefresh={refreshed} />);
+  render(
+    <DriveAccessRecovery
+      id="attachment"
+      onRefresh={refreshed}
+      renderContent={(name) => <p>Preview of {name}</p>}
+    />,
+  );
+  expect(screen.queryByText("Preview of Last-known plan")).toBeNull();
   fireEvent.click(
     await screen.findByRole("button", { name: "Choose in Google Drive…" }),
   );
-  await screen.findByText("Current source in Google Drive");
+  await screen.findByText("Preview of Last-known plan");
   expect(invoke).toHaveBeenCalledWith("recover_drive_reference", {
     id: "attachment",
     operationId: expect.any(String),

@@ -3,6 +3,7 @@ import {
   useSaveChatFile,
 } from "@/features/artifacts/save-as-artifact";
 import { invoke } from "@tauri-apps/api/core";
+import { z } from "zod";
 import { sheetsOf } from "@/features/artifacts/sheet/sheet-model";
 import type { ChatArtifactFile } from "@/lib/api/artifacts";
 import { Sheets } from "@/features/artifacts/sheet/Sheets";
@@ -709,6 +710,15 @@ function SentStage({
       ) : (
         <SharedFilePreview
           title={tab.file.name || tab.title}
+          readEntry={async (path) =>
+            localFilePreviewSchema.parse(
+              await invoke("chat_attachment_zip_entry", {
+                chatId,
+                attachmentId: tab.file.id,
+                path,
+              }),
+            )
+          }
           preview={
             result.value.kind === "view" ? result.value.view : result.value
           }
@@ -1485,6 +1495,30 @@ function WorkingArchiveStage({
   title: string;
   archive: Extract<LocalFilePreview, { kind: "archive" }>;
 }) {
+  const client = useChatClient();
+  const { archive_id: id } = archive;
+  return (
+    <ArchiveStage
+      title={title}
+      archive={archive}
+      readEntry={
+        id ? (path) => client.previewArchiveEntry(chatId, id, path) : undefined
+      }
+    />
+  );
+}
+
+type ArchiveEntryReader = (path: string) => Promise<LocalFilePreview>;
+
+function ArchiveStage({
+  title,
+  archive,
+  readEntry,
+}: {
+  title: string;
+  archive: Extract<LocalFilePreview, { kind: "archive" }>;
+  readEntry?: ArchiveEntryReader | undefined;
+}) {
   const [entry, setEntry] = useState<string>();
   const select = useRef<string>(undefined);
   const back = useRef<HTMLButtonElement>(null);
@@ -1498,7 +1532,7 @@ function WorkingArchiveStage({
         ?.focus();
     }
   }, [entry]);
-  if (entry && archive.archive_id) {
+  if (entry && readEntry) {
     return (
       <>
         <div className="file-stage-toolbar">
@@ -1513,11 +1547,7 @@ function WorkingArchiveStage({
           </Button>
           <FilePathLabel path={entry} />
         </div>
-        <ArchiveEntryStage
-          chatId={chatId}
-          archiveId={archive.archive_id}
-          path={entry}
-        />
+        <ArchiveEntryStage readEntry={readEntry} path={entry} />
       </>
     );
   }
@@ -1539,7 +1569,7 @@ function WorkingArchiveStage({
               size="compact"
               value={path}
               className="w-full justify-between"
-              disabled={!archive.archive_id}
+              disabled={!readEntry}
               onClick={() => {
                 select.current = path;
                 setEntry(path);
@@ -1562,66 +1592,37 @@ function WorkingArchiveStage({
 }
 
 function ArchiveEntryStage({
-  chatId,
-  archiveId,
+  readEntry,
   path,
 }: {
-  chatId: string;
-  archiveId: string;
+  readEntry: ArchiveEntryReader;
   path: string;
 }) {
-  const client = useChatClient();
-  const read = useCallback(
-    () => client.previewArchiveEntry(chatId, archiveId, path),
-    [client, chatId, archiveId, path],
-  );
+  const read = useCallback(() => readEntry(path), [readEntry, path]);
   const { result, retry, attempt } = useStageRead(read, "show the ZIP entry");
   if (!result) return <PreviewLoading />;
   if ("failure" in result)
     return <FailureState failure={result.failure} onRetry={retry} />;
-  const file = result.value;
-  switch (file.kind) {
-    case "word":
-      return <WordPage title={path} page={file.page} />;
-    case "spreadsheet":
-      return file.content.kind === "workbook" &&
-        file.content.sheets.length > 0 ? (
-        <Sheets name={path} sheets={file.content.sheets} />
-      ) : (
-        <FileUnavailable>
-          {file.content.kind === "unreadable"
-            ? file.content.reason
-            : "This workbook has no visible sheets."}
-        </FileUnavailable>
-      );
-    case "presentation":
-      return file.content.kind === "deck" ? (
-        <Slides name={path} deck={file.content.deck} />
-      ) : (
-        <FileUnavailable>{file.content.reason}</FileUnavailable>
-      );
-    case "unreadable":
-      return <FileUnavailable>{file.reason}</FileUnavailable>;
-    case "archive":
-    case "recording":
-    case "unsupported":
-      return (
-        <FileUnavailable>
-          This file cannot be previewed inside the ZIP archive.
-        </FileUnavailable>
-      );
-    default:
-      return (
-        <SnapshotStage
-          title={path}
-          preview={file}
-          attempt={attempt}
-          retry={retry}
-          language={languageOf(path)}
-          workingFile
-        />
-      );
+  const preview = result.value;
+  if (
+    preview.kind === "archive" ||
+    preview.kind === "recording" ||
+    preview.kind === "unsupported"
+  ) {
+    return (
+      <FileUnavailable>
+        This file cannot be previewed inside the ZIP archive.
+      </FileUnavailable>
+    );
   }
+  return (
+    <SharedFilePreview
+      title={path}
+      preview={preview}
+      attempt={attempt}
+      retry={retry}
+    />
+  );
 }
 
 function WorkingRecordingStage({
@@ -2042,6 +2043,7 @@ export function PickedFileStage({
   const [failed, setFailed] = useState(false);
   if (!picked) return null;
   const { view, recording_url: url } = picked;
+  const archiveId = view.archive_id;
   return (
     <InsetStage path={tab.path}>
       {view.kind === "recording" ? (
@@ -2061,6 +2063,18 @@ export function PickedFileStage({
         <SharedFilePreview
           title={tab.title}
           preview={view}
+          readEntry={
+            archiveId
+              ? async (path) =>
+                  localFilePreviewSchema.parse(
+                    await invoke("chat_preview_archive_entry", {
+                      chatId: "",
+                      archiveId,
+                      path,
+                    }),
+                  )
+              : undefined
+          }
           attempt={0}
           retry={() => {}}
         />
@@ -2072,9 +2086,11 @@ export function PickedFileStage({
 function SharedFilePreview({
   preview,
   title,
+  readEntry,
   ...props
 }: Omit<Parameters<typeof SnapshotStage>[0], "preview"> & {
   preview: Exclude<ChatAttachmentPreview, { kind: "view" }> | LocalFilePreview;
+  readEntry?: ArchiveEntryReader | undefined;
 }) {
   const [source, setSource] = useState(false);
   const markdown = preview.kind === "text" && /\.(?:md|markdown)$/i.test(title);
@@ -2101,6 +2117,11 @@ function SharedFilePreview({
   );
   if (preview.kind === "recording") {
     return <FileUnavailable>Open this recording in its app.</FileUnavailable>;
+  }
+  if (preview.kind === "archive") {
+    return (
+      <ArchiveStage title={title} archive={preview} readEntry={readEntry} />
+    );
   }
   if (markdown && !source) {
     return (
@@ -2150,6 +2171,14 @@ function SharedFilePreview({
   );
 }
 
+const managedFileViewSchema = z.object({
+  view: localFilePreviewSchema,
+  archive_revision: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+
 export function ManagedFileView({
   workspace,
   id,
@@ -2163,7 +2192,7 @@ export function ManagedFileView({
 }) {
   const read = useCallback(
     async () =>
-      localFilePreviewSchema.parse(
+      managedFileViewSchema.parse(
         await invoke("attachment_file_view", { workspace, id, drive }),
       ),
     [workspace, id, drive],
@@ -2172,11 +2201,26 @@ export function ManagedFileView({
   if (!result) return <PreviewLoading />;
   if ("failure" in result)
     return <FailureState failure={result.failure} onRetry={retry} />;
+  const { view, archive_revision: revision } = result.value;
   return (
     <SharedFilePreview
       key={attempt}
       title={title}
-      preview={result.value}
+      preview={view}
+      readEntry={
+        revision
+          ? async (entry) =>
+              managedFileViewSchema.parse(
+                await invoke("attachment_file_view", {
+                  workspace,
+                  id,
+                  drive,
+                  entry,
+                  revision,
+                }),
+              ).view
+          : undefined
+      }
       attempt={attempt}
       retry={retry}
     />

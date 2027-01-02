@@ -6592,6 +6592,17 @@ impl Chats {
         Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
     }
 
+    pub fn attachment_zip_entry(
+        &self,
+        chat_id: &str,
+        id: &str,
+        path: &str,
+    ) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+        Ok(self
+            .workspace()?
+            .chat_attachment_zip_entry(chat_id, id, path)?)
+    }
+
     pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
         Ok(self.workspace()?.chat_attachment_pdf(chat_id, id)?)
     }

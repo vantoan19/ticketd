@@ -304,7 +304,14 @@ pub fn attachment_file_view(
     workspace: String,
     id: String,
     drive: bool,
-) -> Result<ticketd_core::ChatLocalFilePreview, BridgeFailure> {
+    entry: Option<String>,
+    revision: Option<String>,
+) -> Result<ticketd_core::AttachmentFileView, BridgeFailure> {
+    let entry = match (entry.as_deref(), revision.as_deref()) {
+        (Some(entry), Some(revision)) => Some((entry, revision)),
+        (None, None) => None,
+        _ => return Err("Open the ZIP archive before opening its entries.".into()),
+    };
     let work = open_workspace()?;
     if drive {
         let provider = ticketd_core::drive::GoogleDriveCopies::new(
@@ -312,10 +319,10 @@ pub fn attachment_file_view(
             crate::sync_commands::shared_google_transport(),
         );
         return work
-            .drive_file_view(&workspace, &id, &provider)
+            .drive_file_view(&workspace, &id, &provider, entry)
             .map_err(BridgeFailure::from);
     }
-    work.attachment_file_view(&workspace, &id)
+    work.attachment_file_view(&workspace, &id, entry)
         .map_err(BridgeFailure::from)
 }
 

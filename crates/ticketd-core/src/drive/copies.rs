@@ -1,5 +1,5 @@
 use super::{DriveError, DriveErrorKind, DriveMetadata, DriveReference, DriveUploadOperation};
-use crate::{Error, Workspace};
+use crate::{AttachmentFileView, Error, Workspace};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
@@ -48,7 +48,8 @@ impl Workspace {
         workspace: &str,
         id: &str,
         provider: &dyn DriveCopyProvider,
-    ) -> Result<crate::ChatLocalFilePreview, Error> {
+        entry: Option<(&str, &str)>,
+    ) -> Result<AttachmentFileView, Error> {
         if workspace != self.attachment_workspace_id()? {
             return Err(Error::Attachment(
                 "That File belongs to another Workspace.".into(),
@@ -66,15 +67,15 @@ impl Workspace {
             || current.metadata.mime_type.starts_with("audio/")
             || current.metadata.mime_type.starts_with("video/")
         {
-            return Ok(crate::ChatLocalFilePreview::Unreadable {
-                reason: "This file opens in Google Drive.".into(),
-            });
+            return Ok(AttachmentFileView::unavailable(
+                "This file opens in Google Drive.",
+            ));
         }
         let limit = crate::chats::local_preview_limit(name);
         let Some(size) = current.metadata.size_bytes.filter(|size| *size <= limit) else {
-            return Ok(crate::ChatLocalFilePreview::Unreadable {
-                reason: "Drive cannot supply this file within the preview size limit.".into(),
-            });
+            return Ok(AttachmentFileView::unavailable(
+                "Drive cannot supply this file within the preview size limit.",
+            ));
         };
         let version = current
             .version
@@ -105,10 +106,7 @@ impl Workspace {
                 "The file changed in Drive. Retry to open its current contents.".into(),
             ));
         }
-        Ok(crate::chats::preview_local_bytes(
-            std::path::Path::new(&source.metadata.name),
-            bytes,
-        ))
+        AttachmentFileView::from_bytes(std::path::Path::new(&source.metadata.name), bytes, entry)
     }
 
     /// Explicit byte export only; staging is deleted on failed comparison and never cached.
