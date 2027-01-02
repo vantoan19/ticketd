@@ -198,7 +198,7 @@ export function WorkflowGraph({
                     <button
                       type="button"
                       className="wf-graph-insert"
-                      data-last={index >= steps.length - 2 || undefined}
+                      data-last={index === steps.length - 2 || undefined}
                       aria-label={`Add step after ${step.name}`}
                       disabled={busy}
                       onClick={(event) =>
@@ -211,11 +211,12 @@ export function WorkflowGraph({
                 </li>
               ))}
             </ol>
-            {layout.outcomes.map(({ id, from, x, y, name, route }) => (
+            {layout.outcomes.map(({ id, from, x, y, side, name, route }) => (
               <button
                 key={`${steps[from]!.key}-${id}`}
                 type="button"
                 className="wf-graph-outcome"
+                data-side={side === "center" ? undefined : side}
                 style={{ left: x, top: y }}
                 aria-label={outcomeLabel(name, route?.to.name)}
                 onClick={(event) =>

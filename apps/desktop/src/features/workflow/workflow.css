@@ -1302,10 +1302,19 @@
   inline-size: 100%;
   min-block-size: 64px;
   flex: none;
+  justify-content: center;
   gap: 4px;
+  padding-block: 8px;
+}
+.wf-graph-title.wf-card-kind {
+  gap: 8px;
+}
+.wf-graph-title .wf-card-name {
+  line-height: var(--text-ui-line);
 }
 .wf-graph-title {
   color: var(--foreground);
+  line-height: var(--text-ui-line);
 }
 .wf-graph-title .wf-count,
 .wf-graph-detail {
@@ -1314,12 +1323,12 @@
 .wf-graph-detail {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   font-size: var(--text-caption);
   line-height: var(--text-caption-line);
 }
 .wf-graph-start {
-  padding-inline: 4px;
+  padding-inline: 6px;
   border-radius: var(--radius-sm);
   background: var(--muted);
   color: var(--muted-foreground);
@@ -1382,10 +1391,15 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
+  border-radius: var(--radius-card);
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
   color: var(--foreground);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.wf-graph-outcome[data-side] {
+  transform: translate(-50%, -50%);
 }
 .wf-graph-terminal small,
 .wf-trace-intro p,
@@ -1401,21 +1415,39 @@
 .wf-graph-zoom {
   position: absolute;
   inset-inline-start: 50%;
-  inset-block-end: 12px;
+  inset-block-end: 16px;
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
+  gap: 2px;
+  block-size: 36px;
+  padding: 4px;
+  border-radius: var(--radius-panel);
   background: var(--popover);
-  box-shadow: var(--shadow-card-lift);
+  box-shadow: var(--shadow-menu);
+  color: var(--icon-foreground);
+  font-size: var(--text-ui);
   font-variant-numeric: tabular-nums;
 }
+.wf-graph-zoom > button {
+  inline-size: 28px;
+  block-size: 28px;
+}
 .wf-graph-zoom > span {
-  min-inline-size: 32px;
+  inline-size: 44px;
+  color: var(--foreground);
   text-align: center;
+}
+.wf-graph-zoom > :last-child {
+  position: relative;
+  margin-inline-start: 8px;
+}
+.wf-graph-zoom > :last-child::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px -6px;
+  inline-size: 1px;
+  background: var(--border);
 }
 .wf-graph-outcome:hover {
   background: var(--muted);

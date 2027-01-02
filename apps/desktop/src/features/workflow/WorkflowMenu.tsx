@@ -5,6 +5,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -15,11 +16,14 @@ export function WorkflowMenu({
   name,
   everyday = false,
   canAdd = true,
+  project,
   onAction,
 }: {
   name: string;
   everyday?: boolean;
   canAdd?: boolean;
+  /** One Project's page: says whose tickets are counted, and only adds steps. */
+  project?: string;
   onAction: (action: WorkflowAction, button: HTMLButtonElement | null) => void;
 }) {
   const trigger = useRef<HTMLButtonElement>(null);
@@ -42,18 +46,25 @@ export function WorkflowMenu({
           handingOff.current = false;
         }}
       >
+        {project && (
+          <DropdownMenuLabel>
+            Counts show tickets in {project}.
+          </DropdownMenuLabel>
+        )}
         {canAdd && (
           <DropdownMenuItem onSelect={() => choose("add")}>
             <DesktopIcon name="Plus" />
             Add a step
           </DropdownMenuItem>
         )}
-        {!everyday && (
+        {!project && !everyday && (
           <DropdownMenuItem onSelect={() => choose("rename")}>
             <DesktopIcon name="Pencil" />
             Rename…
           </DropdownMenuItem>
         )}
+        {!project && (
+          <>
         <DropdownMenuItem onSelect={() => choose("copy")}>
           <DesktopIcon name="Copy" />
           New workflow from this one…
@@ -72,6 +83,8 @@ export function WorkflowMenu({
               <DesktopIcon name="Trash2" />
               Delete…
             </DropdownMenuItem>
+          </>
+        )}
           </>
         )}
       </DropdownMenuContent>
