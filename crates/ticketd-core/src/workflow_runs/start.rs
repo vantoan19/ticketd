@@ -173,6 +173,19 @@ pub(crate) fn on_here(connection: &Connection, step: &str) -> Result<bool, Error
     })
 }
 
+/// Whether the runner has still to read how the ticket reached a step that is on here.
+/// Until it has, nothing can be said about who starts.
+pub(super) fn arriving(connection: &Connection, ticket: &str, step: &str) -> Result<bool, Error> {
+    let unread: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workspace_events
+              WHERE id > (SELECT cursor FROM step_arrivals) AND ticket_id = ?1
+                AND type IN ('ticket.created', 'ticket.status_changed'))",
+        )?
+        .query_row([ticket], |row| row.get(0))?;
+    Ok(unread && on_here(connection, step)?)
+}
+
 /// Switches the step on for the Agent and access it has now. A step that does not
 /// start by itself is switched off.
 pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), Error> {

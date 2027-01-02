@@ -894,6 +894,9 @@ impl Workspace {
                 Some(_) if outdated => Standing::Waits {
                     reason: Reason::Outdated,
                 },
+                Some(_) if start::arriving(&self.connection, &ticket.id, &place.step.id)? => {
+                    Standing::Open
+                }
                 Some(agent) => Standing::Waits {
                     reason: self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
                 },

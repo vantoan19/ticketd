@@ -419,6 +419,16 @@ fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
 }
 
 #[test]
+fn nothing_is_said_about_a_ticket_before_the_runner_has_read_its_move() {
+    let mut f = Fixture::new();
+    let ticket = f.ticket();
+    move_to(&mut f.workspace, &ticket, &f.at.fix.clone());
+    assert_eq!(f.standing(&ticket), Standing::Open);
+    f.queue();
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
 fn a_move_made_while_ticketd_was_closed_counts_while_the_ticket_is_still_there() {
     let mut f = Fixture::new();
     let (stays, left) = (f.ticket(), f.ticket());
