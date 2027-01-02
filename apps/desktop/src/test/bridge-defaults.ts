@@ -243,6 +243,7 @@ export function bridgeDefault(
     case "workflow_setup":
       return { ticket_types: [] };
     case "template_library":
+    case "template_drafts":
     case "saved_templates":
       return [];
     case "send_back_destination":

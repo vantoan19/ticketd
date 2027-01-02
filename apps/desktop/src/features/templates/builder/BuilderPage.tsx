@@ -1,0 +1,646 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { IconButton } from "@/components/ui/icon-button";
+import { Input } from "@/components/ui/input";
+import { PaneHeader } from "@/components/ui/list-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { TagChoiceIcon } from "@/features/tickets/TagChoiceIcon";
+import { ColorIcon } from "@/features/workflow/StepPanels";
+import { WorkflowGraph } from "@/features/workflow/WorkflowGraph";
+import { WorkflowStepOwner } from "@/features/workflow/WorkflowStepOwner";
+import { moved } from "@/features/workflow/drag";
+import type { Step } from "@/features/workflow/steps";
+import { useGraphPane } from "@/features/workflow/use-graph-pane";
+import { workflowGraphLayout } from "@/features/workflow/workflow-graph-layout";
+import { incomingHolder } from "@/features/workflow/workflow-routes";
+import type { Project } from "@/lib/api/client";
+import {
+  describeFailure,
+  type FailureDescription,
+} from "@/lib/api/describe-failure";
+import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
+import { SaveTemplateDialog, type SavedDraft } from "../SaveTemplateDialog";
+import { readTemplate } from "../template-file";
+import { TemplateStage } from "../TemplateStage";
+import { UseDialog } from "../UseDialog";
+import {
+  draftsClient,
+  type DraftSource,
+  type StoredDraft,
+} from "./draft-client";
+import {
+  addParts,
+  addType,
+  editorAgents,
+  editorRoutes,
+  editorSteps,
+  readDraft,
+  same,
+  settleWays,
+  writeDraft,
+  type Draft,
+} from "./draft-model";
+import {
+  AgentView,
+  FieldView,
+  InstructionView,
+  LookView,
+  TagsView,
+} from "./Panels";
+import { StepView } from "./StepView";
+import { TypeView, type Shown } from "./TypeView";
+import { useDraft, type DraftEditing } from "./use-draft";
+import "@/features/automations/automations.css";
+import "@/features/workflow/workflow.css";
+import "../templates.css";
+import "./builder.css";
+
+type Mode = "build" | "preview";
+
+/**
+ * A template being built. Every change goes into its draft, which saves itself;
+ * nothing of it reaches the Workspace until the person uses the template.
+ */
+export function BuilderPage({
+  stored,
+  projects,
+  onBack,
+  onSaved,
+}: {
+  stored: StoredDraft;
+  projects: readonly Project[];
+  onBack: () => void;
+  /** The draft is one of your templates now. */
+  onSaved: (kept: {
+    id: string;
+    name: string;
+    file: string;
+    draftFile: string;
+  }) => void;
+}) {
+  const editing = useDraft(stored);
+  const { draft, missing, edit, undo, redo } = editing;
+  const [mode, setMode] = useState<Mode>("build");
+  const [typeId, setTypeId] = useState(draft.types[0]?.id);
+  const [shown, setShown] = useState<Shown>({ kind: "type" });
+  const [using, setUsing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const type = draft.types.find(({ id }) => id === typeId) ?? draft.types[0];
+  const workflow = draft.types.length
+    ? draft.workflows.find(
+        ({ name }) => type?.workflow && same(name, type.workflow),
+      )
+    : draft.workflows[0];
+  const empty = !draft.types.length && !draft.workflows.length;
+
+  useEffect(() => {
+    // The builder takes the window; `builder.css` puts Settings' sections away.
+    document.body.dataset.building = "";
+    return () => {
+      delete document.body.dataset.building;
+    };
+  }, []);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey))
+        return;
+      // A text box has its own undo.
+      const target = event.target as HTMLElement;
+      if (target.closest("input, textarea, [contenteditable=true]")) return;
+      event.preventDefault();
+      (event.shiftKey ? redo : undo)();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo]);
+
+  const close = () => setShown({ kind: "type" });
+  const file = writeDraft(draft);
+
+  function showType(id: string) {
+    setTypeId(id);
+    close();
+  }
+
+  function newType() {
+    const id = edit((next) => addType(next).id);
+    showType(id);
+  }
+
+  return (
+    <div className="tpl tpl-builder" data-mode={mode}>
+      <PaneHeader
+        variant="responsive"
+        title={draft.name}
+        titleEditor={
+          renaming ? (
+            <Input
+              variant="title"
+              autoFocus
+              aria-label="Template name"
+              defaultValue={draft.name}
+              onBlur={(event) => {
+                const name = event.target.value.trim();
+                if (name) edit((next) => (next.name = name));
+                setRenaming(false);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") event.currentTarget.blur();
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  event.currentTarget.value = draft.name;
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          ) : undefined
+        }
+        leading={
+          <>
+            <IconButton label="Back to Templates" size="sm" onClick={onBack}>
+              <DesktopIcon name="ChevronLeft" size={14} />
+            </IconButton>
+            <span className="tpl-crumbs">
+              <Button
+                type="button"
+                variant="ghost"
+                size="compact"
+                onClick={onBack}
+              >
+                Templates
+              </Button>
+              <span aria-hidden="true">/</span>
+            </span>
+          </>
+        }
+        actions={
+          <>
+            <span className="tpl-draft">Draft</span>
+            <IconButton
+              label="Undo"
+              size="sm"
+              disabled={!editing.canUndo}
+              onClick={undo}
+            >
+              <DesktopIcon name="Undo2" size={14} />
+            </IconButton>
+            <IconButton
+              label="Redo"
+              size="sm"
+              disabled={!editing.canRedo}
+              onClick={redo}
+            >
+              <DesktopIcon name="Undo2" size={14} className="-scale-x-100" />
+            </IconButton>
+            {missing.length > 0 && !empty && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button type="button" variant="ghost" size="compact">
+                    {missing.length} to finish
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="max-w-90">
+                  <DropdownMenuLabel>Before it can be used</DropdownMenuLabel>
+                  {missing.map(({ at, what }) => (
+                    <DropdownMenuItem key={`${at} ${what}`}>
+                      <span>
+                        <strong>{at}</strong> {what}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              disabled={missing.length > 0}
+              // The file is made from the stored draft, so it has to be there.
+              onClick={() =>
+                void editing.settled().then((done) => done && setSaving(true))
+              }
+            >
+              Save…
+            </Button>
+            <Button
+              type="button"
+              size="compact"
+              disabled={missing.length > 0}
+              onClick={() => setUsing(true)}
+            >
+              Use this template
+            </Button>
+          </>
+        }
+      >
+        <IconButton
+          label="Rename the template"
+          size="icon-compact"
+          onClick={() => setRenaming(true)}
+        >
+          <DesktopIcon name="Pencil" size={14} />
+        </IconButton>
+        <SegmentedControl
+          aria-label="View"
+          value={mode}
+          onValueChange={setMode}
+          options={[
+            { value: "build", label: "Build" },
+            { value: "preview", label: "Preview" },
+          ]}
+        />
+      </PaneHeader>
+
+      {editing.failure && (
+        <FailureAlert failure={editing.failure} onRetry={editing.retry} />
+      )}
+      {editing.changedElsewhere && (
+        <div className="tpl-notice" role="alert">
+          <p>
+            This draft was changed somewhere else, so your last change was not
+            saved. It now shows the newest version.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="compact"
+            onClick={editing.dismissChanged}
+          >
+            OK
+          </Button>
+        </div>
+      )}
+
+      {empty && mode === "build" ? (
+        <EmptyDraft editing={editing} onNew={newType} />
+      ) : (
+        <div className="tpl-builder-body">
+          <div className="tpl-builder-main">
+            <div className="tpl-window-bar">
+              {draft.types.length > 0 && type && (
+                <div className="tpl-types">
+                  <SegmentedControl
+                    aria-label="Ticket type"
+                    value={type.id}
+                    onValueChange={showType}
+                    options={draft.types.map((one) => ({
+                      value: one.id,
+                      label: one.name,
+                      icon: (
+                        <TagChoiceIcon
+                          color={one.color ?? "neutral"}
+                          icon={
+                            one.icon
+                              ? { kind: "builtin", glyph: one.icon }
+                              : null
+                          }
+                          size="small"
+                        />
+                      ),
+                    }))}
+                  />
+                </div>
+              )}
+              {mode === "build" && (
+                <AddType editing={editing} onNew={newType} />
+              )}
+            </div>
+            {mode === "preview" ? (
+              <TemplateStage template={readTemplate(file)} type={type?.name} />
+            ) : workflow ? (
+              <Canvas
+                editing={editing}
+                workflowId={workflow.id}
+                shown={shown}
+                onShow={setShown}
+              />
+            ) : (
+              <p className="tpl-hint">
+                Choose the workflow {type?.name} tickets follow.
+              </p>
+            )}
+          </div>
+          {mode === "build" &&
+            (shown.kind === "step" && workflow ? (
+              <StepView
+                key={shown.id}
+                editing={editing}
+                workflow={workflow}
+                stepId={shown.id}
+                focusOutcome={shown.outcome}
+                rename={!!shown.rename}
+                onClose={close}
+              />
+            ) : shown.kind === "field" ? (
+              <FieldView
+                key={shown.id}
+                editing={editing}
+                fieldId={shown.id}
+                onClose={close}
+              />
+            ) : shown.kind === "instruction" ? (
+              <InstructionView
+                key={shown.id}
+                editing={editing}
+                instructionId={shown.id}
+                onClose={close}
+              />
+            ) : shown.kind === "agent" ? (
+              <AgentView
+                key={shown.id}
+                editing={editing}
+                agentId={shown.id}
+                onClose={close}
+                onStep={(workflowId, id) => {
+                  const follows = draft.workflows.find(
+                    (one) => one.id === workflowId,
+                  );
+                  const owner = draft.types.find(
+                    (one) =>
+                      one.workflow &&
+                      follows &&
+                      same(one.workflow, follows.name),
+                  );
+                  if (owner) setTypeId(owner.id);
+                  setShown({ kind: "step", id });
+                }}
+              />
+            ) : shown.kind === "tags" ? (
+              <TagsView editing={editing} onClose={close} />
+            ) : shown.kind === "look" && type ? (
+              <LookView
+                editing={editing}
+                typeId={type.id}
+                onClose={close}
+                onRemoved={close}
+              />
+            ) : type ? (
+              <TypeView
+                editing={editing}
+                type={type}
+                workflow={workflow}
+                onShow={setShown}
+              />
+            ) : null)}
+        </div>
+      )}
+      {saving && (
+        <SaveTemplateDialog
+          projects={projects}
+          draft={savedDraft(editing.id, file)}
+          onClose={() => setSaving(false)}
+          onSaved={(kept) => {
+            setSaving(false);
+            onSaved({ ...kept, draftFile: file });
+          }}
+        />
+      )}
+      {using && (
+        <UseDialog
+          template={readTemplate(file)}
+          without={[]}
+          projects={projects}
+          onClose={() => setUsing(false)}
+          onAdded={() => setUsing(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function savedDraft(id: string, file: string): SavedDraft {
+  const { data } = readTemplate(file);
+  return {
+    id,
+    name: data.name,
+    audience: data.for,
+    author: data.author === "Not given" ? undefined : data.author,
+  };
+}
+
+/** The menu that adds a ticket type: a new one, or a copy of what you set up. */
+function AddType({
+  editing,
+  onNew,
+  label = "Add type",
+  lead = false,
+}: {
+  editing: DraftEditing;
+  onNew: () => void;
+  label?: string;
+  /** The one thing to do on the page, drawn as a button with its menu. */
+  lead?: boolean;
+}) {
+  const setup = useWorkflowSetup();
+  const [failure, setFailure] = useState<FailureDescription | null>(null);
+  const types = setup.value?.ticket_types ?? [];
+
+  async function copy(source: DraftSource) {
+    setFailure(null);
+    try {
+      const file = await draftsClient.source(source, editing.draft.name);
+      editing.edit((draft: Draft) => addParts(draft, readDraft(file)));
+    } catch (reason) {
+      setFailure(describeFailure(reason, "copy what you set up"));
+    }
+  }
+
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant={lead ? "outline" : "ghost"}
+            size="compact"
+          >
+            <DesktopIcon name="Plus" size={14} />
+            {label}
+            {lead && <DesktopIcon name="ChevronDown" size={14} />}
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem onSelect={onNew}>
+            <DesktopIcon name="Plus" size={14} />
+            New type
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>From your Workspace</DropdownMenuLabel>
+          {types.map((kind) => (
+            <DropdownMenuItem
+              key={kind.id}
+              onSelect={() => void copy({ kind: "type", name: kind.name })}
+            >
+              <TagChoiceIcon
+                color={kind.color}
+                icon={kind.icon ? { kind: "builtin", glyph: kind.icon } : null}
+                size="small"
+              />
+              {kind.name}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem onSelect={() => void copy({ kind: "everything" })}>
+            <DesktopIcon name="LayoutGrid" size={14} />
+            Everything you set up
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {failure && <FailureAlert failure={failure} size="compact" />}
+    </>
+  );
+}
+
+function EmptyDraft({
+  editing,
+  onNew,
+}: {
+  editing: DraftEditing;
+  onNew: () => void;
+}) {
+  return (
+    <div className="tpl-empty">
+      <div className="tpl-empty-art" aria-hidden="true">
+        <span>
+          <DesktopIcon name="UserRound" size={18} />
+        </span>
+        <i />
+        <i />
+        <b>
+          <DesktopIcon name="Sparkles" size={20} />
+        </b>
+      </div>
+      <h2>Nothing here yet</h2>
+      <p>Begin with one kind of ticket: a new one, or one you have.</p>
+      <AddType editing={editing} onNew={onNew} label="Add a ticket type" lead />
+    </div>
+  );
+}
+
+/** The type's Workflow as Settings draws it, over the draft. */
+function Canvas({
+  editing,
+  workflowId,
+  shown,
+  onShow,
+}: {
+  editing: DraftEditing;
+  workflowId: string;
+  shown: Shown;
+  onShow: (shown: Shown) => void;
+}) {
+  const { draft, edit } = editing;
+  const workflow = draft.workflows.find(({ id }) => id === workflowId)!;
+  const { canvas, paneWidth, paneHeight } = useGraphPane();
+  const cards = useRef(new Map<string, HTMLButtonElement>());
+  const steps = editorSteps(workflow, draft.agents);
+  const routes = editorRoutes(steps);
+  const layout = workflowGraphLayout(steps, routes);
+  const agents = editorAgents(draft.agents);
+  const active = shown.kind === "step" ? shown.id : undefined;
+  const selected = useRef(active);
+  useEffect(() => {
+    // Closing the panel gives focus back to the card it was for.
+    if (selected.current && !active)
+      cards.current.get(selected.current)?.focus({ preventScroll: true });
+    selected.current = active;
+  }, [active]);
+
+  const change = (act: (steps: Draft["workflows"][number]) => void): void => {
+    edit((next) => {
+      const found = next.workflows.find(({ id }) => id === workflowId);
+      if (found) act(found);
+    });
+  };
+
+  function insert(index: number) {
+    const id = crypto.randomUUID();
+    change((found) => {
+      let name = "New step";
+      for (let n = 2; found.steps.some((one) => same(one.name, name)); n += 1)
+        name = `New step ${n}`;
+      found.steps.splice(index, 0, {
+        id,
+        name,
+        kind: index === 0 ? "Todo" : "In progress",
+        who: "you",
+        outcomes: [],
+      });
+      settleWays(found);
+    });
+    onShow({ kind: "step", id, rename: true });
+  }
+
+  function card(step: Step) {
+    return (
+      <button
+        type="button"
+        className="wf-card"
+        ref={(button) => {
+          if (button) cards.current.set(step.key, button);
+          else cards.current.delete(step.key);
+        }}
+        aria-pressed={active === step.key}
+        aria-label={`${step.name}, ${step.kind}`}
+        onClick={() => onShow({ kind: "step", id: step.key })}
+      >
+        <span className="wf-card-kind wf-graph-title">
+          <ColorIcon item={step} />
+          <span className="wf-card-name">{step.name}</span>
+          {workflow.steps.some((one) => one.id === step.key && one.start) && (
+            <span className="wf-graph-start">Start</span>
+          )}
+        </span>
+        <WorkflowStepOwner
+          kind={step.kind}
+          who={step.who}
+          agents={agents}
+          holder={incomingHolder(step, steps, routes)}
+        />
+      </button>
+    );
+  }
+
+  return (
+    <div ref={canvas} className="wf-canvas q-scroll tpl-canvas">
+      <WorkflowGraph
+        name={workflow.name}
+        steps={steps}
+        layout={layout}
+        paneWidth={paneWidth}
+        paneHeight={paneHeight}
+        activeStep={active}
+        busy={false}
+        card={card}
+        onInsert={(index) => insert(index)}
+        onMove={(from, to) =>
+          change((found) => {
+            found.steps = moved(found.steps, from, to);
+            settleWays(found);
+          })
+        }
+        onOutcome={(step, id) =>
+          onShow({ kind: "step", id: step.key, outcome: { id } })
+        }
+      />
+      {!steps.length && (
+        <Button type="button" variant="outline" onClick={() => insert(0)}>
+          <DesktopIcon name="Plus" size={14} />
+          Add step
+        </Button>
+      )}
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 //! Preview and apply a template through the ordinary Workspace setup operations.
 mod apply;
+mod draft;
 mod file;
 mod library;
 mod plan;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, SetupPreview, Workspace, workflows::outcomes};
 
+pub use draft::TemplateMissing;
 pub use file::{MAX_TEMPLATE_BYTES, Template, TemplateError};
 pub(crate) use library::STORAGE;
 pub use library::SavedTemplate;
