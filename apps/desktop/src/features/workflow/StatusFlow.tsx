@@ -1445,6 +1445,7 @@ export function StatusFlow({
                       key={step.key}
                       step={withOutcomes(step)}
                       busy={outcomeChange.busy}
+                      project={project}
                       save={(entries, saved) =>
                         void outcomeChange.apply({
                           request: {
