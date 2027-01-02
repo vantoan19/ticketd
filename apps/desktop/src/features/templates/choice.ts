@@ -70,15 +70,28 @@ function limitNotes(preview: TemplatePreview, part: TemplatePart) {
   if (part === "types") return ["The new ones follow Everyday."];
   if (part === "fields") return ["Your types keep their own fields."];
   if (part === "instructions") {
-    const kept = names(preview.existing, "types");
+    const topics = keptTopics(preview);
+    const kept = [...names(preview.existing, "types"), ...topics];
     return kept.length
       ? [
-          `Your ${words.format(kept)} ${kept.length === 1 ? "keeps its" : "keep their"} own text.`,
+          `Your ${words.format(kept)} ${kept.length === 1 && !topics.length ? "keeps its" : "keep their"} own text.`,
         ]
       : ["Some aren’t attached to a type."];
   }
   return [];
 }
+
+/** The topics that already hold text here, as "instructions for evidence". */
+const keptTopics = (preview: TemplatePreview) => [
+  ...new Set(
+    preview.unavailable.flatMap(({ detail }) => {
+      const title = (detail as { title?: unknown } | null)?.title;
+      return typeof title === "string"
+        ? [title.charAt(0).toLowerCase() + title.slice(1)]
+        : [];
+    }),
+  ),
+];
 
 /** The one line for what stays empty; core's words are for the command line. */
 export function cannotWork(preview: TemplatePreview) {

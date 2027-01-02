@@ -19,7 +19,7 @@ use super::{
         TemplateExample, TemplateField, TemplateInstruction, TemplatePerson, TemplateTag,
         TemplateWho,
     },
-    refusal,
+    refusal, topics,
 };
 
 pub(super) struct Plan {
@@ -30,6 +30,7 @@ pub(super) struct Plan {
     pub placements: Vec<Placement>,
     pub tags: Vec<Tag>,
     pub instructions: Vec<Instruction>,
+    pub topics: Vec<topics::Fill>,
     pub new_types: Vec<String>,
     pub new_workflows: Vec<String>,
 }
@@ -80,6 +81,7 @@ struct Planner<'a> {
     new_types: Vec<String>,
     new_workflows: Vec<String>,
     placements: Vec<Placement>,
+    topics: Vec<topics::Fill>,
 }
 
 fn note(list: &mut Vec<TemplateEntry>, part: TemplatePart, name: &str, detail: impl Into<Value>) {
@@ -602,6 +604,7 @@ impl Planner<'_> {
             && !matches!(guide.source, EffectiveGuideSource::ProjectNone { .. });
         let mut selected = false;
         let mut instructions = Vec::new();
+        let mut of_topics = Vec::new();
         for named in &self.template.instructions {
             if let Some(target) = &named.read_for
                 && !matches!(name_key(target).as_str(), "every ticket" | "all")
@@ -627,6 +630,10 @@ impl Planner<'_> {
                 }
                 continue;
             }
+            if let Some(topic) = topics::named(&named.name) {
+                of_topics.push((topic, named));
+                continue;
+            }
             if titles.contains(&name_key(&named.name)) {
                 note(
                     &mut self.existing,
@@ -649,6 +656,17 @@ impl Planner<'_> {
                 serde_json::to_value(&instruction)?,
             );
             instructions.push(instruction);
+        }
+        let topics::Planned { fills, lines } =
+            topics::plan(self.workspace, self.scope, &of_topics)?;
+        self.topics = fills;
+        for (name, line) in lines {
+            let (list, detail) = match line {
+                topics::Line::Added(detail) => (&mut self.added, detail),
+                topics::Line::Existing(reason) => (&mut self.existing, reason.into()),
+                topics::Line::Kept(detail) => (&mut self.unavailable, detail),
+            };
+            note(list, TemplatePart::Instructions, &name, detail);
         }
         Ok(instructions)
     }
@@ -742,6 +760,7 @@ pub(super) fn build(
         new_types: Vec::new(),
         new_workflows: Vec::new(),
         placements: Vec::new(),
+        topics: Vec::new(),
     };
     let configuration = workspace.workflow_setup()?;
     let workflow_ids = planner.workflows(&configuration)?;
@@ -809,6 +828,7 @@ pub(super) fn build(
         placements: planner.placements,
         tags,
         instructions,
+        topics: planner.topics,
         new_types: planner.new_types,
         new_workflows: planner.new_workflows,
     })

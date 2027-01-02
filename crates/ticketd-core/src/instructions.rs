@@ -655,7 +655,7 @@ fn topic_document_id(
     scoped_topic_document_id(connection, None, topic)
 }
 
-fn scoped_topic_document_id(
+pub(crate) fn scoped_topic_document_id(
     connection: &Connection,
     project_id: Option<&str>,
     topic: InstructionTopic,

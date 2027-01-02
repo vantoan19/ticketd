@@ -36,6 +36,7 @@ mod step_agent;
 mod step_question;
 mod step_waiting;
 mod template_command;
+mod template_topics;
 
 mod terminal_command;
 mod today;

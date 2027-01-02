@@ -6,6 +6,7 @@ mod library;
 mod plan;
 mod private;
 mod save;
+mod topics;
 
 use std::collections::{BTreeMap, BTreeSet};
 

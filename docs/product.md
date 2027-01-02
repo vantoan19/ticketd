@@ -50,6 +50,8 @@ preview templates. Undo is available until an added part is used or changed.
 The app shows templates in Settings and offers them to an empty Workspace first.
 Before adding one it says what is new, what you already have and what can’t work
 yet. A ticket type of yours keeps its workflow unless you choose the new one.
+A template's instructions about evidence, tickets or another topic become that
+topic's instructions; words already written there stay.
 
 A Project can acquire its own Workflow from a template. A new ticket type
 follows that Workflow there and Everyday elsewhere, and only that Project's

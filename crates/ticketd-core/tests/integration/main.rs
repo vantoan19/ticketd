@@ -173,6 +173,7 @@ mod sync_setup_reads;
 mod sync_uploads_folder;
 mod template_drafts;
 mod template_saving;
+mod template_topics;
 mod templates;
 mod ticket_change;
 mod ticket_creation;

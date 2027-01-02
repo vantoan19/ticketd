@@ -10,7 +10,9 @@ use crate::{
     workflows, write_scope,
 };
 
-use super::{Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal};
+use super::{
+    Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal, topics,
+};
 
 const APPLY: &str = "use_template";
 const UNDO: &str = "undo_template";
@@ -29,6 +31,8 @@ struct Undo {
     groups: Vec<TicketTagGroup>,
     documents: Vec<Document>,
     guide: Option<String>,
+    #[serde(default)]
+    topics: Vec<topics::Filled>,
 }
 
 /// The types this template added to the places of a field that was already here.
@@ -192,6 +196,9 @@ fn apply_plan(
         }
         undo.documents.push(document);
     }
+    for fill in plan.topics {
+        undo.topics.push(topics::fill(workspace, project, fill)?);
+    }
     undo.history_head = workspace.connection.query_row(
         "SELECT COALESCE(MAX(number), 0) FROM ticket_history",
         [],
@@ -344,14 +351,16 @@ pub(super) fn undo_template(
         let TemplateApply::Applied(applied) = receipt.result else {
             return Err(refusal("No applied template has that ID"));
         };
-        let undo = receipt
+        let mut undo = receipt
             .undo
             .ok_or_else(|| refusal("This template added no parts"))?;
         verify_undo(workspace, &undo)?;
+        let mut notices = applied.preview.notices;
+        notices.extend(topics::empty(workspace, std::mem::take(&mut undo.topics))?);
         remove_parts(workspace, undo)?;
         let result = TemplateUndone {
             undone: used.into(),
-            notices: applied.preview.notices,
+            notices,
         };
         write_scope::save_outcome(&workspace.connection, request_id, &request, &result)?;
         Ok(result)
