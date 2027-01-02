@@ -887,7 +887,7 @@ pub struct WorkflowResultOrigin {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_visit: Option<String>,
-    /// Set for a result given at a check step.
+    // Set for a result given at a check step.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<crate::CheckRecord>,

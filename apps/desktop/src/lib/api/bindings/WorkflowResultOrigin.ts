@@ -2,8 +2,4 @@
 import type { CheckRecord } from "./CheckRecord";
 import type { DecisionKind } from "./DecisionKind";
 
-export type WorkflowResultOrigin = { id: string, name: string, kind?: DecisionKind, visit?: string, activity_id?: string, source_visit?: string, 
-/**
- * Set for a result given at a check step.
- */
-check?: CheckRecord, };
+export type WorkflowResultOrigin = { id: string, name: string, kind?: DecisionKind, visit?: string, activity_id?: string, source_visit?: string, check?: CheckRecord, };

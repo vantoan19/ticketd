@@ -8,29 +8,29 @@ use crate::workflows::{OutcomeWay, WorkflowResultOrigin, WorkflowWay, name_key, 
 use crate::{DecisionKind, Error, GithubPullRequest, Status, StepWho, Ticket, read_ticket};
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-/// What a result given at a check step carries, on its update and on its move.
+// What a result given at a check step carries, on its update and on its move.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRecord {
-    /// The check step.
+    // The check step.
     pub step: String,
-    /// The outcome leads on, not back.
+    // The outcome leads on, not back.
     pub passed: bool,
-    /// The check passed and nothing newer was linked while it ran.
+    // The check passed and nothing newer was linked while it ran.
     pub counts: bool,
-    /// What was linked on the ticket when the Agent looked.
+    // What was linked on the ticket when the Agent looked.
     pub looked_at: Vec<String>,
-    /// The commit a person reads.
+    // The commit a person reads.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
-/// The check that brought a ticket to where it is, or that it still waits on.
+// The check that brought a ticket to where it is, or that it still waits on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceCheck {
     pub step: String,
-    /// The name of the outcome, such as "Passed".
+    // The name of the outcome, such as "Passed".
     pub outcome: String,
     pub passed: bool,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
@@ -42,17 +42,17 @@ pub struct PlaceCheck {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
-    /// The update with the result.
+    // The update with the result.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_id: Option<String>,
-    /// A newer version was linked since the Agent looked.
+    // A newer version was linked since the Agent looked.
     pub outdated: bool,
-    /// The newest commit it didn't look at.
+    // The newest commit it didn't look at.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newer_revision: Option<String>,
-    /// The Agent that linked that commit, where one did.
+    // The Agent that linked that commit, where one did.
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newer_by: Option<String>,
