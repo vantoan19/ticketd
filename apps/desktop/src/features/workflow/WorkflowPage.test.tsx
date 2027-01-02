@@ -2269,6 +2269,27 @@ test("the graph and list edit the same outcome and Try follows the saved route w
   await user.click(
     await screen.findByRole("button", { name: "Open Bug Fixing" }),
   );
+  await user.click(screen.getByRole("radio", { name: "Graph" }));
+  const step = screen.getByRole("button", {
+    name: "Review, In review, 0 tickets",
+  });
+  step.focus();
+  await user.keyboard("{Enter}");
+  const details = screen.getByRole("button", { name: /Name, kind and color/ });
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.queryByRole("textbox", { name: /^Name$/ })).toBeNull();
+  expect(screen.getByRole("textbox", { name: "Outcome 1 name" })).toBeTruthy();
+
+  step.focus();
+  await user.keyboard("{F2}");
+  expect(details.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(
+    screen.getByRole("textbox", { name: /^Name$/ }),
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("button", { name: "Close panel" })).toBeNull();
+  expect(document.activeElement).toBe(step);
+
   for (const view of ["Graph", "List"]) {
     await user.click(screen.getByRole("radio", { name: view }));
     await user.click(
