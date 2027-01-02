@@ -1921,14 +1921,7 @@ impl Tracker {
     /// The run of `native_id` that a record at `position` of the Chat's history belongs
     /// to: the latest run followed live that began before it, or the first.
     fn run_at(&self, native_id: &str, position: i64) -> Option<&ChatSubAgentRun> {
-        let mut runs = self
-            .sub_agent(native_id)?
-            .runs
-            .iter()
-            .filter(|run| !run.terminal_only);
-        runs.clone()
-            .rfind(|run| run.position <= position)
-            .or_else(|| runs.next())
+        self.sub_agent(native_id)?.run_at(position)
     }
 
     /// Whether `tool` is the call that started a sub-agent, whose row tells it. A launch

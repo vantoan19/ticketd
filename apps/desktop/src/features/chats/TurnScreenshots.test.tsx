@@ -7,16 +7,10 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import {
-  ChatClientContext,
-  type Step,
-  type StepPicture,
-  type TranscriptItem,
-} from "./client";
+import { ChatClientContext, type StepPicture } from "./client";
 import { ChatFilesContext } from "./files";
 import { createMockChatClient } from "./mock-client";
 import { TurnScreenshots } from "./TurnScreenshots";
-import { turnScreenshots } from "./turn-screenshots";
 
 afterEach(cleanup);
 
@@ -35,70 +29,6 @@ const shot = (
   height: 360,
   capture,
 });
-const observation = (picture: StepPicture): Step => ({
-  kind: "other",
-  target: "Screenshot",
-  state: "done",
-  pictures: [picture],
-});
-const edit = (text: string): Step => ({
-  kind: "edit",
-  target: text,
-  targets: [{ text }],
-  state: "done",
-});
-const evidenceOf = (...steps: Step[]) =>
-  turnScreenshots(
-    steps.map((step, index): TranscriptItem => ({
-      kind: "steps",
-      id: `${index}`,
-      at: "2027-01-02T12:00:00Z",
-      steps: [step],
-    })),
-  );
-
-test("pairs only the last look with the same page before any edit", () => {
-  const before = observation(shot("before"));
-  const after = observation(shot("after"));
-  const firstEdit = edit("tests/first.test.ts");
-  const unprovenLook = observation(shot("unknown", { theme: "light" }));
-  const otherTheme = observation(
-    shot("dark", { ...shot("dark").capture, theme: "dark" }),
-  );
-  const failed = { ...observation(shot("failed")), state: "failed" as const };
-  const evidence = evidenceOf(
-    before,
-    firstEdit,
-    after,
-    edit("src/app.ts"),
-    edit("tests/app.test.ts"),
-    edit("src/app.ts"),
-    failed,
-  );
-  expect(evidence).toMatchObject({
-    before: { id: "before" },
-    after: { id: "after" },
-    changedSince: 1,
-  });
-  expect(evidenceOf(before, firstEdit, after, unprovenLook)).toMatchObject({
-    before: undefined,
-    after: { id: "unknown" },
-  });
-  expect(evidenceOf(before, firstEdit, after, otherTheme)).toMatchObject({
-    before: undefined,
-    after: { id: "dark" },
-  });
-  const unverified = observation({
-    ...shot("unverified"),
-    width: null,
-    height: null,
-  });
-  expect(
-    evidenceOf(before, firstEdit, after, unverified)?.before,
-  ).toBeUndefined();
-  expect(evidenceOf(before, after)?.before).toBeUndefined();
-});
-
 test.each(["before", "after"])(
   "loss of %s removes a pair and its sameness claim",
   async (lost) => {
@@ -111,18 +41,22 @@ test.each(["before", "after"])(
       same: true,
       region: null,
     }));
-    const evidence = evidenceOf(
-      observation(shot("before")),
-      edit("app.css"),
-      observation(shot("another")),
-      observation(shot("after")),
-      edit("another.css"),
-    )!;
+    const before = shot("before");
+    const after = shot("after");
+    client.turnScreenshots = vi.fn(async () => ({
+      pictures: [before, shot("another"), after],
+      before,
+      after,
+      changed_since: 1,
+    }));
     const preview = vi.fn();
     render(
       <ChatClientContext value={client}>
         <ChatFilesContext value={{ folder: "demo", preview }}>
-          <TurnScreenshots chatId="chat-1" evidence={evidence} />
+          <TurnScreenshots
+            chatId="chat-1"
+            source={{ stepId: "screenshot-step", history: [] }}
+          />
         </ChatFilesContext>
       </ChatClientContext>,
     );
@@ -146,8 +80,13 @@ test.each(["before", "after"])(
       },
       { timeout: 2500 },
     );
+    expect(client.turnScreenshots).toHaveBeenCalledExactlyOnceWith(
+      "chat-1",
+      "screenshot-step",
+    );
     expect(client.compareStepPictures).toHaveBeenCalledExactlyOnceWith(
       "chat-1",
+      "screenshot-step",
       "before",
       "after",
     );

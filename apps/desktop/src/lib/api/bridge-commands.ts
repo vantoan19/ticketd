@@ -178,6 +178,7 @@ export type BridgeCommand =
   | "chat_close"
   | "chat_close_file_preview"
   | "chat_close_recording"
+  | "chat_turn_screenshots"
   | "chat_compare_step_pictures"
   | "chat_confirm_queue_edit"
   | "chat_context_preview"
