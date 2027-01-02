@@ -1,7 +1,8 @@
-import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import { useContext, useId, useRef, useState } from "react";
 import { open as chooseFolder } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -28,32 +29,21 @@ import { describeFailure } from "@/lib/api/describe-failure";
 import type {
   OutcomeStepEntries,
   StepOwnerEntries,
-  StepWho,
 } from "@/lib/api/workflow-contract";
+import { AutomationNavigation } from "@/features/automations/navigation";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 import type { TicketStatus } from "@/lib/statuses";
 import { useRead, useWrote } from "@/lib/workspace-reads";
-
-type AgentWho = Extract<StepWho, { kind: "agent" }>;
-type Access = AgentWho["access"];
-
-const ACCESS: { value: Access; label: string; does: string }[] = [
-  {
-    value: "read",
-    label: "Read only",
-    does: "Changes no files. It can write on its ticket.",
-  },
-  {
-    value: "check",
-    label: "Read changes and run checks",
-    does: "Reads the change and runs tests, without editing it.",
-  },
-  {
-    value: "edit",
-    label: "Edit files and run commands",
-    does: "Works in the ticket’s own folder, on its own branch.",
-  },
-];
+import {
+  ACCESS,
+  commandReach,
+  raisedAccess,
+  useStepAutomations,
+  type Access,
+  type AgentWho,
+} from "./step-starts";
+import { SwitchOnQuestion } from "./SwitchOnQuestion";
+import { useStepSwitch } from "./use-step-switch";
 
 /** The one place that says what happens to a command an app refuses. */
 const REFUSED = "An Agent stops at a command its app refuses.";
@@ -69,15 +59,12 @@ export function StepWhoSettings({
    * Set when the step belongs to a template being built: its own Agents, and
    * nothing about this computer.
    */
-  draft?:
-    | {
-        agents: readonly Agent[];
-        note: string | undefined;
-        /** When its Agent starts, shown with the access it asks for. */
-        starting?: ReactNode;
-      }
-    | undefined;
-  step: StepOwnerEntries & OutcomeStepEntries & { kind?: TicketStatus };
+  draft?: { agents: readonly Agent[]; note: string | undefined } | undefined;
+  step: StepOwnerEntries &
+    OutcomeStepEntries & {
+      id?: string | null | undefined;
+      kind?: TicketStatus;
+    };
   busy: boolean;
   /** The Project whose steps are shown; none for the Workspace's. */
   project?: Project | undefined;
@@ -97,6 +84,10 @@ export function StepWhoSettings({
   const accessHeading = useId();
   const picker = useRef<HTMLButtonElement>(null);
   const returnToPicker = useRef(false);
+  const startHeading = useId();
+  const openAutomation = useContext(AutomationNavigation);
+  const switching = useStepSwitch();
+  const [asking, setAsking] = useState<Access>();
   const [draft, setDraft] = useState<string>();
   const owner = step.who;
   const agentId = owner?.kind === "agent" ? owner.agent : undefined;
@@ -112,6 +103,23 @@ export function StepWhoSettings({
     chosen &&
     !harnessStanding(statusOf(chosen.runs_with.harness)).usable;
   const noFolder = chosen && project && !project.path;
+  const automations = useStepAutomations(
+    !template && owner?.kind === "agent",
+  ).value;
+  const automatic = owner?.kind === "agent" && owner.starts === "by_itself";
+  const here = automations?.find(({ step_id }) => step_id === step.id);
+  // Chosen, but not switched on for this computer with this Agent and access.
+  const offHere = automatic && here !== undefined && !here.on;
+  const driveOnly = app?.unattended === null;
+  const name = chosen?.name ?? "The Agent";
+
+  function chooseStart(starts: AgentWho["starts"]) {
+    if (owner?.kind !== "agent") return;
+    // A template switches nothing on, so there is nothing to ask about.
+    const raise = template ? undefined : raisedAccess(owner);
+    if (starts === "by_itself" && raise) return setAsking(raise);
+    save({ who: { ...owner, starts } }, () => {});
+  }
 
   function changeOwner(value: string) {
     if (value === label && owner) return;
@@ -165,20 +173,27 @@ export function StepWhoSettings({
     }
   }
 
+  const checks =
+    owner?.kind === "agent" &&
+    owner.access === "check" &&
+    (step.outcomes ?? []).filter(({ to }) => to.kind === "step").length > 1;
+
   const note = owner?.kind === "agent" && [
     template?.note,
-    ACCESS.find(({ value }) => value === owner.access)?.does,
-    app &&
-      app.unattended !== null &&
-      owner.access !== "read" &&
-      (app.unattended.edits_in_step_folder_only
-        ? `${app.name} can only write in the ticket’s folder.`
-        : `${app.name} can run any command on this computer.`),
-    app &&
+    // What the access reaches is said when it is allowed, not in a template.
+    !template && ACCESS.find(({ value }) => value === owner.access)?.does,
+    !template && commandReach(app, owner.access),
+    !template &&
+      app &&
       chosen &&
       (app.unattended === null
         ? `${app.name} works only in Chats you drive, so you start ${chosen.name} from the ticket.`
         : owner.access !== "read" && REFUSED),
+    automatic &&
+      !offHere &&
+      (template
+        ? "This start stays off until you turn it on."
+        : `${name} starts once for each ticket that arrives. Tickets already there stay as they are.`),
   ];
 
   return (
@@ -333,6 +348,57 @@ export function StepWhoSettings({
       )}
       {owner?.kind === "agent" && (
         <>
+          {checks && (
+            <p className="flow-panel-note">
+              Whoever did the work can’t be the one who checks it.
+            </p>
+          )}
+          <div className="wf-who-row">
+            <span id={startHeading} className="text-muted-foreground">
+              Start
+            </span>
+            <SegmentedControl
+              aria-labelledby={startHeading}
+              className="w-full"
+              value={owner.starts}
+              onValueChange={(starts) => chooseStart(starts)}
+              options={[
+                { value: "by_hand", label: "Manual", disabled: busy },
+                {
+                  value: "by_itself",
+                  label: "Automatic",
+                  icon: <DesktopIcon name="Zap" size={14} />,
+                  disabled: busy || driveOnly,
+                },
+              ]}
+            />
+          </div>
+          {offHere && (
+            <p className="flow-panel-note wf-who-stuck">
+              <StatusDot tone="attention" size={6} />
+              <span>
+                {name} is switched off for this step on this computer.{" "}
+                <Button
+                  variant="link"
+                  size="inline"
+                  busy={switching.busy}
+                  onClick={() =>
+                    switching.set(
+                      [
+                        {
+                          step_id: here.step_id,
+                          workflow_id: here.workflow_id,
+                        },
+                      ],
+                      true,
+                    )
+                  }
+                >
+                  Switch on
+                </Button>
+              </span>
+            </p>
+          )}
           <div className="wf-who-row">
             <span id={accessHeading} className="text-muted-foreground">
               Access
@@ -368,7 +434,16 @@ export function StepWhoSettings({
           <p className="flow-panel-note">
             {note && note.filter(Boolean).join(" ")}
           </p>
-          {template?.starting}
+          {automatic && here && openAutomation && (
+            <Button
+              variant="link"
+              size="inline"
+              className="self-start"
+              onClick={() => openAutomation(`step:${here.step_id}`)}
+            >
+              Open in Automations
+            </Button>
+          )}
         </>
       )}
       {(owner?.kind === "agent" || owner?.kind === "holder") && (
@@ -400,6 +475,31 @@ export function StepWhoSettings({
           )}
         </>
       )}
+      <SwitchOnQuestion
+        raises={
+          asking && step.id
+            ? [
+                {
+                  step: "this step",
+                  agent: name,
+                  access: asking,
+                  reach: commandReach(app, asking),
+                },
+              ]
+            : null
+        }
+        busy={busy}
+        onCancel={() => setAsking(undefined)}
+        onAllow={() => {
+          if (owner?.kind !== "agent" || !asking) return;
+          save(
+            { who: { ...owner, starts: "by_itself", access: asking } },
+            () => {},
+          );
+          setAsking(undefined);
+        }}
+      />
+      {switching.question}
     </section>
   );
 }

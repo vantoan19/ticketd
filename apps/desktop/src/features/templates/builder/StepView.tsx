@@ -1,5 +1,4 @@
 import { useRef, useState } from "react";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { StepPanel } from "@/features/automations/StepPanel";
 import { StepOutcomes } from "@/features/workflow/StepOutcomes";
@@ -165,34 +164,6 @@ export function StepView({
                 note: agent
                   ? `When you use the template, ${agent.name} can only read here at first.`
                   : undefined,
-                starting: who?.kind === "agent" && (
-                  <>
-                    <div className="wf-who-row">
-                      <span className="text-muted-foreground">Start</span>
-                      <SegmentedControl
-                        aria-label="Start"
-                        value={who.starts}
-                        onValueChange={(starts) =>
-                          saveStep({
-                            who: {
-                              ...who,
-                              starts: starts as typeof who.starts,
-                            },
-                          })
-                        }
-                        options={[
-                          { value: "by_hand", label: "Manual" },
-                          { value: "by_itself", label: "Automatic" },
-                        ]}
-                      />
-                    </div>
-                    {who.starts === "by_itself" && (
-                      <p className="flow-panel-note">
-                        This start stays off until you turn it on.
-                      </p>
-                    )}
-                  </>
-                ),
               }}
               save={(entries, saved) => {
                 saveStep(entries);
