@@ -1,4 +1,5 @@
 import { readWorkspaceId } from "@/lib/api/workspace-id";
+import { waitingPlanReportsRead } from "@/features/plans/review/reads";
 import {
   readReviewRestorations,
   hasReviewRestorations,
@@ -34,7 +35,7 @@ import {
   useChatFeature,
 } from "@/features/chats/chat-contexts";
 import { useWorkspaceChange } from "@/lib/workspace-change";
-import { keepUnchanged, useVisible } from "@/lib/workspace-reads";
+import { keepUnchanged, useRead, useVisible } from "@/lib/workspace-reads";
 import { useNowSelector } from "@/lib/use-now";
 import {
   describeFailure,
@@ -469,7 +470,9 @@ export function InboxAttentionProvider({
     () => projectInboxAttention(state, now),
     [state, now],
   );
-  const { needsCount } = projection;
+  // A Plan's report waits for you too.
+  const reports = useRead(waitingPlanReportsRead, null).value?.length ?? 0;
+  const needsCount = projection.needsCount + reports;
   const reload = useSteady(() => setAttempt((value) => value + 1));
   const readLatest = useSteady(async (isCurrentVisit: () => boolean) => {
     const [ticket, chat] = await Promise.all([

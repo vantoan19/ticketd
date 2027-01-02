@@ -1,16 +1,29 @@
 import { invoke } from "@/lib/api/bridge-failure";
 import { g } from "@/lib/wire-guard";
+import type { PlanChangeRoute as WirePlanChangeRoute } from "./bindings/PlanChangeRoute";
+import type { PlanChangeTarget } from "./bindings/PlanChangeTarget";
 import type { PlanReview as WirePlanReview } from "./bindings/PlanReview";
 import type { PlanReviewChange } from "./bindings/PlanReviewChange";
 import type { WaitingPlanReport as WireWaitingPlanReport } from "./bindings/WaitingPlanReport";
 import type { ValidatedWire } from "./validated-wire";
 
-export type { PlanReviewChange };
+export type { PlanChangeTarget, PlanReviewChange };
+export type PlanChangeRoute = ValidatedWire<
+  typeof routeSchema,
+  WirePlanChangeRoute
+>;
 
 const openTicketSchema = g.object({
   reference: g.string(),
   title: g.string(),
   once: g.enum(["closes", "waits", "always_asks", "unchecked"]),
+});
+
+const requestSchema = g.object({
+  id: g.string(),
+  words: g.string(),
+  reference: g.string(),
+  asked_at: g.string(),
 });
 
 const reportSchema = g.object({
@@ -29,6 +42,16 @@ const reportSchema = g.object({
   ),
   version: g.array(g.string()),
   current: g.boolean(),
+  points: g.array(
+    g.object({
+      met: g.enum(["met", "failed", "not_tried"]),
+      asked: g.string(),
+      proof: g.string(),
+      ticket: g.string().optional(),
+    }),
+  ),
+  not_tried: g.array(g.string()),
+  asked: requestSchema.nullable(),
 });
 
 const reviewSchema = g.object({
@@ -50,6 +73,20 @@ const reviewSchema = g.object({
   changed: g
     .object({ opened: g.array(g.string()), newer_work: g.boolean() })
     .nullable(),
+  request: requestSchema.nullable(),
+  writing: g
+    .object({
+      run: g.string(),
+      chat_id: g.string().optional(),
+      stopped: g.string().optional(),
+    })
+    .nullable(),
+});
+
+const routeSchema = g.object({
+  step: g.string().nullable(),
+  agent: g.string().nullable(),
+  starts_by_itself: g.boolean(),
 });
 
 const waitingSchema = g.array(
@@ -73,6 +110,22 @@ export type WaitingPlanReport = ValidatedWire<
 export const planReviewsClient = {
   async show(planId: string): Promise<PlanReview> {
     return reviewSchema.parse(await invoke("plan_review", { planId }));
+  },
+  /** Where a request goes, before it is sent. */
+  async route(
+    planId: string,
+    target: PlanChangeTarget,
+  ): Promise<PlanChangeRoute> {
+    return routeSchema.parse(
+      await invoke("plan_change_route", { planId, target }),
+    );
+  },
+  /** Start the Agent that writes the report. */
+  async startReport(
+    planId: string,
+    requestId: string = crypto.randomUUID(),
+  ): Promise<void> {
+    await invoke("start_plan_report", { requestId, planId });
   },
   async change(
     planId: string,

@@ -190,7 +190,12 @@ export const PlanOverview = memo(function PlanOverview({
   const wrapUp =
     view && view.members.length > 0 ? (
       <>
-        <PlanReviewCard planId={view.plan.id} />
+        <PlanReviewCard
+          planId={view.plan.id}
+          members={view.members}
+          spec={spec}
+          onOpen={onOpen}
+        />
         <PlanOverviewWrapUp view={view} plans={plans} state={state} />
       </>
     ) : null;

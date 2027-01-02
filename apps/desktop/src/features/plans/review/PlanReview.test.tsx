@@ -31,6 +31,9 @@ const report = {
   ],
   version: ["723be4a"],
   current: true,
+  points: [],
+  not_tried: [],
+  asked: null,
 };
 
 const review = {
@@ -43,6 +46,8 @@ const review = {
   report,
   accepted: null,
   changed: null,
+  request: null,
+  writing: null,
 };
 
 /** The core: accepting and undoing change what the next read answers. */
@@ -53,20 +58,33 @@ function core(first: object) {
     if (command === "change_plan_review") {
       const { change } = args as { change: { kind: string } };
       current =
-        change.kind === "accept"
+        change.kind === "ask"
           ? {
               ...review,
-              accepted: {
-                id: "fact-1",
-                report: "report-1",
-                accepted_at: "2026-12-29T10:00:00Z",
-                version: ["723be4a"],
+              request: {
+                id: "ask-1",
+                words: "Use the region's separator",
+                reference: "T-2",
+                asked_at: "2026-12-29T10:00:00Z",
               },
             }
-          : first;
+          : change.kind === "accept"
+            ? {
+                ...review,
+                accepted: {
+                  id: "fact-1",
+                  report: "report-1",
+                  accepted_at: "2026-12-29T10:00:00Z",
+                  version: ["723be4a"],
+                },
+              }
+            : first;
       return current;
     }
     if (command === "list_agents") return [];
+    if (command === "plan_change_route")
+      return { step: "Triage", agent: "Tess", starts_by_itself: true };
+    if (command === "workflow_setup") return { ticket_types: [] };
     return null;
   });
 }
@@ -80,7 +98,12 @@ const changes = () =>
 const card = () =>
   renderWithReads(
     <StatusLineRegion>
-      <PlanReviewCard planId="plan-1" />
+      <PlanReviewCard
+        planId="plan-1"
+        members={[{ reference: "T-1", title: "Reminders", status: "Done" }]}
+        spec={null}
+        onOpen={() => {}}
+      />
     </StatusLineRegion>,
   );
 
@@ -133,6 +156,38 @@ test("a Plan reviewed ticket by ticket shows no card", async () => {
   card();
   await waitFor(() => expect(invoke).toHaveBeenCalled());
   expect(screen.queryByRole("region")).toBeNull();
+});
+
+test("your words become work, you see who gets it, and one Undo takes it back", async () => {
+  core(review);
+  const user = userEvent.setup();
+  card();
+
+  await user.click(
+    await screen.findByRole("button", { name: /Ask for a change/ }),
+  );
+  await user.type(
+    screen.getByRole("textbox", { name: "What should change" }),
+    "Use the region's separator",
+  );
+  expect(
+    await screen.findByText("Goes to Triage, where Tess starts by itself"),
+  ).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /Ask for a change/ }));
+
+  expect(
+    await screen.findByRole("region", { name: "Change requested" }),
+  ).toBeTruthy();
+  await user.click(await screen.findByRole("button", { name: "Undo" }));
+  expect(changes()).toEqual([
+    {
+      kind: "ask",
+      report: "report-1",
+      words: "Use the region's separator",
+      target: { kind: "new", ticket_type: null },
+    },
+    { kind: "undo", fact: "ask-1" },
+  ]);
 });
 
 test("once at the end cannot be picked while a report cannot start", async () => {

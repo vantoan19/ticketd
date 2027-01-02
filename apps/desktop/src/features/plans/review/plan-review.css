@@ -88,3 +88,66 @@
   padding-inline-start: 18px;
   color: var(--muted-foreground);
 }
+
+.plan-review-byline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-review-lead {
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.plan-review-points li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+  border-block-end: 1px solid var(--group-hairline);
+}
+
+.plan-review-points li[data-met="met"] > svg {
+  color: var(--icon-positive);
+}
+
+.plan-review-points li[data-met="failed"] > svg {
+  color: var(--error-foreground);
+}
+
+.plan-review-point {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.plan-review-untried {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+}
+
+.plan-review-open,
+.plan-review-route,
+.plan-review-writing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-review-writing {
+  justify-content: space-between;
+}
+
+.plan-review-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-review-reference {
+  flex: none;
+  color: var(--muted-foreground);
+}
