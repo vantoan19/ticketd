@@ -430,6 +430,7 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::StepAutomation,
         core::StepOtherAutomation,
         core::CheckRecord,
+        core::WaitedFor,
         core::PlaceCheck,
         core::Standing,
         core::Behind,

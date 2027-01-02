@@ -205,6 +205,7 @@ mod workflow_setup;
 mod workflow_starts;
 mod workflow_story;
 mod workflow_sync;
+mod workflow_waiting;
 mod workspace;
 mod workspace_events;
 mod workspace_health;
