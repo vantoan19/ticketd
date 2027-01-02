@@ -563,10 +563,8 @@ fn asking_for_a_change_makes_a_ticket_in_the_plan_and_the_next_report_answers_it
     };
     let route = desk.workspace.plan_change_route(&desk.plan, &new).unwrap();
     assert_eq!(route.step.as_deref(), Some("Triage"));
-    assert_eq!(
-        desk.workspace.show_plan(&desk.plan).unwrap().tickets.len(),
-        1
-    );
+    let unchanged = desk.workspace.plan_review(&desk.plan).unwrap();
+    assert_eq!((unchanged.done, unchanged.open.len()), (1, 0));
 
     let review = desk
         .workspace
@@ -669,10 +667,8 @@ fn only_a_person_asks_for_a_change_and_starts_a_report() {
         matches!(started, Err(Error::ProjectStatus(_))),
         "{started:?}"
     );
-    assert_eq!(
-        desk.workspace.show_plan(&desk.plan).unwrap().tickets.len(),
-        1
-    );
+    let unchanged = desk.workspace.plan_review(&desk.plan).unwrap();
+    assert_eq!((unchanged.done, unchanged.open.len()), (1, 0));
 }
 
 #[test]
