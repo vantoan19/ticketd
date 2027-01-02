@@ -1812,3 +1812,43 @@
 .run-again-receipt-row[data-unconfirmed] > svg {
   opacity: 0.55;
 }
+
+/* The starts that come from workflow steps, under their own heading. */
+.auto-step-starts {
+  padding-inline: 8px;
+}
+.auto-step-flow {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  overflow: auto;
+}
+.auto-step-flow .flow-card {
+  flex: none;
+  width: min(277px, 100%);
+  height: auto;
+  min-height: 78px;
+}
+.auto-step-flow .flow-card-main {
+  min-height: 78px;
+  padding-right: 12px;
+}
+.auto-step-line {
+  flex: none;
+  width: 1px;
+  height: 54px;
+  background: var(--control-boundary);
+}
+.auto-step-flow > button {
+  margin-block-start: 24px;
+}
+.auto-step-others {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-block-start: 16px;
+}
