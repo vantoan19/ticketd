@@ -193,6 +193,24 @@ pub(crate) fn load(
     Ok(rows)
 }
 
+/// When the newest closure, or reopening, of a conversation just read happened.
+pub(super) fn latest_event_time(conversation: &Conversation, reopened: bool) -> Option<String> {
+    conversation
+        .events
+        .iter()
+        .filter(|event| match event.kind {
+            ExternalEventKind::Closed(_) => !reopened,
+            ExternalEventKind::Reopened => reopened,
+            _ => false,
+        })
+        .filter_map(|event| {
+            let at = chrono::DateTime::parse_from_rfc3339(&event.created_at).ok()?;
+            Some((at, &event.created_at))
+        })
+        .max_by_key(|(at, _)| *at)
+        .map(|(_, at)| at.clone())
+}
+
 /// A closure time is evidence from the latest lifecycle event, never a sync time.
 /// A retained conversation may be stale after an issue changes or a read fails.
 pub(super) fn latest_lifecycle(
