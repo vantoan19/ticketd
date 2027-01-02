@@ -23,6 +23,8 @@ const reasonSchema = lazySchema(() =>
       tickets: g.array(g.string()),
     }),
     g.object({ kind: g.literal("agent_gone") }),
+    g.object({ kind: g.literal("own_work") }),
+    g.object({ kind: g.literal("outdated") }),
     g.object({ kind: g.literal("app_missing"), app: g.string() }),
   ]),
 );
@@ -54,6 +56,8 @@ const stepStateSchema = lazySchema(() =>
     chat_id: g.string().nullable(),
     unchecked: g.boolean().optional(),
     standing: standingSchema,
+    check: g.boolean(),
+    own_work: g.array(g.string()),
   }),
 );
 export type StepState = ValidatedWire<typeof stepStateSchema, WireStepState>;
@@ -88,6 +92,12 @@ export const stepsClient = {
   async start(requestId: string, start: StartStep): Promise<StepStarted> {
     return stepStartedSchema.parse(
       await invoke("start_step", { requestId, start }),
+    );
+  },
+  /** The ticket goes back to its check, which starts again. */
+  async checkAgain(requestId: string, start: StartStep): Promise<StepStarted> {
+    return stepStartedSchema.parse(
+      await invoke("check_again", { requestId, start }),
     );
   },
 };

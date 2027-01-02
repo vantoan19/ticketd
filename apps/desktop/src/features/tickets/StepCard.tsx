@@ -111,6 +111,9 @@ export function StepCard({
   const automations = async () =>
     (await import("@/features/automations/client")).automationsClient;
 
+  const canTakeOver = ({ id }: Agent) =>
+    id !== step.agent && !step.own_work.includes(id);
+
   function button(action: StepAction) {
     const ghost = compact ? ("ghost" as const) : ("outline" as const);
     switch (action.kind) {
@@ -124,7 +127,11 @@ export function StepCard({
             onClick={() => start()}
           >
             <DesktopIcon
-              name={action.label === "Start again" ? "RotateCw" : "Play"}
+              name={
+                action.label === "Start again" || action.label === "Check again"
+                  ? "RotateCw"
+                  : "Play"
+              }
               size={14}
               data-icon="inline-start"
             />
@@ -227,7 +234,7 @@ export function StepCard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              {(agents ?? []).map((other: Agent) => (
+              {(agents ?? []).filter(canTakeOver).map((other: Agent) => (
                 <DropdownMenuItem
                   key={other.id}
                   onSelect={() => start(other.id)}
@@ -270,7 +277,8 @@ export function StepCard({
               {working && step.chat_id ? (
                 <ChatDoing chatId={step.chat_id} fallback={words.line} />
               ) : step.standing.kind === "waits" &&
-                step.standing.reason.kind === "you_start" ? (
+                step.standing.reason.kind === "you_start" &&
+                !step.unchecked ? (
                 // The button beside it says the rest.
                 words.state
               ) : (

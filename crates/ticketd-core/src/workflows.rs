@@ -87,7 +87,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS],
+    }, project::MIGRATION, project::INSTRUCTIONS_MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS, crate::workflow_runs::CHECKS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -1789,6 +1789,9 @@ pub struct TicketPlace {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<WorkflowResultOrigin>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::PlaceCheck>,
 }
 
 /// The named results a step of this ticket's Workflow has.
@@ -1909,6 +1912,7 @@ pub(crate) fn ticket_place(
         None
     };
     let last_decision = outcomes::latest_decision(connection, &ticket.id, &visit)?;
+    let check = crate::workflow_runs::check_of_visit(connection, &ticket.id, &visit.id)?;
     Ok(Some(TicketPlace {
         workflow: WorkflowRef {
             id: id.into(),
@@ -1922,6 +1926,7 @@ pub(crate) fn ticket_place(
         returns_instead,
         decision_basis,
         last_decision,
+        check,
     }))
 }
 

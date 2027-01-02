@@ -888,6 +888,10 @@ pub struct WorkflowResultOrigin {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_visit: Option<String>,
+    // Set for a result given at a check step.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<crate::CheckRecord>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -955,6 +959,7 @@ pub(crate) fn choose(
                 visit: None,
                 activity_id: None,
                 source_visit: None,
+                check: None,
             }),
             Some(selected.basis.clone()),
         )
@@ -969,6 +974,7 @@ pub(crate) fn choose(
                     visit: None,
                     activity_id: None,
                     source_visit: None,
+                    check: None,
                 }),
                 Some(way.basis.clone()),
             )
@@ -1020,6 +1026,7 @@ fn special_result(name: &str, kind: DecisionKind) -> WorkflowResultOrigin {
         visit: None,
         activity_id: None,
         source_visit: None,
+        check: None,
     }
 }
 
