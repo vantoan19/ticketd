@@ -1463,7 +1463,7 @@ test("a step's start lists the runs of that step alone", async () => {
   fireEvent.click(
     screen.getByRole("button", { name: /Bug Fixing: Needs triage/ }),
   );
-  fireEvent.click(await screen.findByRole("tab", { name: "Runs" }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Runs" }));
 
   expect(await screen.findByText("No runs yet.")).toBeTruthy();
   expect(invoke).toHaveBeenCalledWith("automation_run_list_for_step", {
