@@ -145,11 +145,37 @@ type Segment = { key: string } | { entry: string };
 
 export type Change = {
   id: string;
-  /** Such as "Bug · Environment". */
+  /** Such as "Bug · Environment": the part, after what it belongs to. */
   label: string;
+  group?: string;
+  name: string;
+  kind: Kind;
   path: Segment[];
+  /** Further places the same change stands, kept or taken back with it. */
+  also?: Segment[][];
   /** Only the order of a list changed. */
   order?: boolean;
+};
+
+export type Kind =
+  | "type"
+  | "workflow"
+  | "step"
+  | "field"
+  | "tag"
+  | "instruction"
+  | "agent"
+  | "example"
+  | "other";
+
+const KINDS: Record<string, Kind> = {
+  types: "type",
+  workflows: "workflow",
+  fields: "field",
+  tags: "tag",
+  instructions: "instruction",
+  agents: "agent",
+  examples: "example",
 };
 
 const LISTS = new Set([
@@ -177,11 +203,20 @@ const words = (key: string) => {
 
 export function changesBetween(before: Json, after: Json): Change[] {
   const out: Change[] = [];
-  const add = (label: string, path: Segment[], order?: boolean) =>
+  const add = (
+    kind: Kind,
+    group: string | undefined,
+    name: string,
+    path: Segment[],
+    order?: boolean,
+  ) =>
     out.push({
       id: JSON.stringify([path, !!order]),
-      label,
+      label: group ? `${group} · ${name}` : name,
+      name,
+      kind,
       path,
+      ...(group && { group }),
       ...(order && { order }),
     });
   const was = before as Obj;
@@ -193,13 +228,14 @@ export function changesBetween(before: Json, after: Json): Change[] {
     b: Json | undefined,
     path: Segment[],
     title: string,
-    label: (entry: Json) => string,
+    kind: Kind,
+    group?: string,
     inside?: (a: Obj, b: Obj, path: Segment[], name: string) => void,
   ) {
     const from = named((a as Json[] | undefined) ?? []);
     const to = named((b as Json[] | undefined) ?? []);
     if (!from || !to) {
-      if (!equal(a, b)) add(title, path);
+      if (!equal(a, b)) add(kind, group, title, path);
       return;
     }
     for (const key of new Set([...to.keys(), ...from.keys()])) {
@@ -208,9 +244,9 @@ export function changesBetween(before: Json, after: Json): Change[] {
       const here = [...path, { entry: key }];
       const name = nameOf((y ?? x)!);
       if (inside && isObject(x) && isObject(y)) inside(x, y, here, name);
-      else add(label((y ?? x)!), here);
+      else add(kind, group, name, here);
     }
-    if (reordered(from, to)) add(`${title} · Order`, path, true);
+    if (reordered(from, to)) add(kind, group, `Order of ${title}`, path, true);
   }
 
   const properties = (a: Obj, b: Obj) =>
@@ -218,52 +254,103 @@ export function changesBetween(before: Json, after: Json): Change[] {
       (key) => !equal(a[key], b[key]),
     );
 
+  /** Each property of a part is a change of its own. */
+  const each =
+    (kind: Kind, inner?: Record<string, Kind>) =>
+    (a: Obj, b: Obj, here: Segment[], name: string) => {
+      for (const key of properties(a, b)) {
+        const at = [...here, { key }];
+        const entry = inner?.[key];
+        if (entry === "field" && kind === "example") {
+          const [x, y] = [(a[key] ?? {}) as Obj, (b[key] ?? {}) as Obj];
+          for (const field of properties(x, y))
+            add("example", name, field, [...at, { key: field }]);
+        } else if (entry)
+          list(a[key], b[key], at, words(key).toLowerCase(), entry, name);
+        else add(kind, name, words(key), at);
+      }
+    };
+
   for (const key of properties(was, now)) {
     const path = [{ key }];
     if (!LISTS.has(key)) {
-      add(words(key), path);
+      add("other", undefined, words(key), path);
       continue;
     }
+    const kind = KINDS[key]!;
     list(
       was[key],
       now[key],
       path,
-      words(key),
-      nameOf,
+      words(key).toLowerCase(),
+      kind,
+      undefined,
       key === "types"
-        ? (a, b, here, name) => {
-            for (const property of properties(a, b)) {
-              const at = [...here, { key: property }];
-              if (property === "fields")
-                list(
-                  a[property],
-                  b[property],
-                  at,
-                  `${name} · Fields`,
-                  (field) => `${name} · ${nameOf(field)}`,
-                );
-              else add(`${name} · ${words(property)}`, at);
-            }
-          }
+        ? each(kind, { fields: "field" })
         : key === "workflows"
-          ? (a, b, here, name) => {
-              for (const property of properties(a, b)) {
-                const at = [...here, { key: property }];
-                if (property === "steps")
-                  list(
-                    a[property],
-                    b[property],
-                    at,
-                    `${name} · Steps`,
-                    (step) => `${name} · ${nameOf(step)}`,
-                  );
-                else add(`${name} · ${words(property)}`, at);
-              }
-            }
-          : undefined,
+          ? each(kind, { steps: "step" })
+          : key === "examples"
+            ? each(kind, { fields: "field" })
+            : undefined,
     );
   }
-  return out;
+  return oneRowEach(out, before, after);
+}
+
+/** A segment's name, whether it is a key or an entry. */
+const at = (segment: Segment | undefined) =>
+  !segment ? "" : "key" in segment ? segment.key : segment.entry;
+
+/**
+ * A field added to the draft and its place on a type are one change to a person,
+ * and so is a new type with the Workflow it brings.
+ */
+function oneRowEach(changes: Change[], before: Json, after: Json): Change[] {
+  const gone = new Set<Change>();
+  const isNew = (change: Change) =>
+    (valueAt(before, change.path) === undefined) !==
+    (valueAt(after, change.path) === undefined);
+  const whole = (section: string) =>
+    changes.filter(
+      (one) => one.path.length === 2 && at(one.path[0]) === section,
+    );
+  const join = (into: Change, part: Change) => {
+    (into.also ??= []).push(part.path, ...(part.also ?? []));
+    gone.add(part);
+  };
+
+  for (const field of whole("fields").filter(isNew)) {
+    const name = at(field.path[1]);
+    const places = changes.filter(
+      (one) =>
+        !gone.has(one) &&
+        one.kind === "field" &&
+        one.path.length === 4 &&
+        at(one.path[0]) === "types" &&
+        at(one.path[3]).trim().toLowerCase() === name,
+    );
+    const first = places[0];
+    if (!first) continue;
+    first.group = places.map((one) => one.group).join(", ");
+    first.label = `${first.group} · ${first.name}`;
+    for (const part of places.slice(1)) join(first, part);
+    join(first, field);
+    for (const example of changes)
+      if (
+        example.kind === "example" &&
+        example.path.length === 4 &&
+        at(example.path[3]).toLowerCase() === name
+      )
+        join(first, example);
+  }
+  for (const type of whole("types").filter(isNew)) {
+    const entry = (valueAt(after, type.path) ??
+      valueAt(before, type.path)) as Obj;
+    const follows = String(entry.workflow ?? "").toLowerCase();
+    for (const workflow of whole("workflows").filter(isNew))
+      if (at(workflow.path[1]) === follows) join(type, workflow);
+  }
+  return changes.filter((one) => !gone.has(one));
 }
 
 export function valueAt(doc: Json, path: Segment[]): Json | undefined {
@@ -281,6 +368,13 @@ export function valueAt(doc: Json, path: Segment[]): Json | undefined {
 
 /** `target` with this one change made as `source` has it. */
 export function takeFrom(target: Json, source: Json, change: Change): Json {
+  return (change.also ?? []).reduce(
+    (into, path) => takeOne(into, source, { ...change, path, order: false }),
+    takeOne(target, source, change),
+  );
+}
+
+function takeOne(target: Json, source: Json, change: Change): Json {
   const out = structuredClone(target);
   const set = (into: Json, from: Json | undefined, at: number): Json => {
     const segment = change.path[at];

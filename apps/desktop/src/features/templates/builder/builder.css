@@ -294,76 +294,151 @@ body[data-building] aside.settings-nav {
 
 /* The draft is what the pane is about, so the Chat has no window of its own. */
 .tpl-chat [aria-label="Expand Chat"],
-.tpl-chat [aria-label="Close Chat"],
-.tpl-chat [aria-label="Close New Chat"] {
+.tpl-chat [aria-label="Close Chat"] {
   display: none;
 }
 
-.tpl-changes {
+/* Above the message box: what the Chat changed, then what to ask for. */
+.tpl-chat .chat-note {
+  color: var(--foreground);
+}
+.tpl-over {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.tpl-over:empty {
+  display: none;
+}
+.tpl-changed {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 0 12px 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  background: var(--recessed);
   font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
 }
-.tpl-changes p {
+.tpl-changed > span {
   display: flex;
   min-width: 0;
   flex-direction: column;
 }
-.tpl-changes span {
+.tpl-changed strong {
+  font-weight: 500;
+}
+.tpl-changed > span > span {
   color: var(--muted-foreground);
 }
-
-.tpl-review {
-  display: grid;
-  gap: 16px;
-}
-.tpl-review ul {
+.tpl-asks {
   display: flex;
-  max-height: 50dvh;
-  overflow: auto;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tpl-suggested {
+  margin-block-start: 28px;
+}
+.tpl-suggested p {
+  margin-block-end: 8px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.tpl-suggested button {
+  max-width: 100%;
+  margin-inline-start: -10px;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: start;
+}
+
+/* The review, one row for each change. */
+.tpl-review {
+  border-radius: 9px;
+  box-shadow: 0 0 0 1px var(--border);
+  font-size: var(--text-ui);
+}
+.tpl-review > li {
+  display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
+  padding: 12px 16px 16px;
+}
+.tpl-review > li + li {
+  border-block-start: 1px solid var(--group-hairline);
 }
 .tpl-review label {
   display: flex;
   align-items: center;
   gap: 8px;
+  font-weight: 500;
 }
-.tpl-review dl {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-block-start: 8px;
-  margin-inline-start: 22px;
+.tpl-review label small {
+  margin-inline-end: -4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  font-weight: 400;
 }
-.tpl-review dl > div {
+.tpl-review label span {
   min-width: 0;
-  padding: 8px 10px;
+  font-size: var(--text-row);
+  overflow-wrap: anywhere;
+}
+.tpl-said {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: 24px;
+}
+.tpl-said-title {
+  color: var(--muted-foreground);
+}
+.tpl-said dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.tpl-said dl > div {
+  align-self: stretch;
+  padding: 8px 12px;
   border-radius: var(--radius);
   background: var(--recessed);
 }
-.tpl-review dt {
-  font-size: var(--text-ui);
+.tpl-said dl > div[data-now] {
+  background: var(--positive-surface);
+}
+.tpl-said dl > svg {
   color: var(--muted-foreground);
 }
-.tpl-review dd {
+.tpl-said dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+.tpl-said dd {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.tpl-review [data-slot="dialog-footer"] {
-  flex-wrap: wrap;
-  align-items: center;
-}
-.tpl-review [data-slot="dialog-footer"] > span {
-  flex: 1;
-  font-size: var(--text-ui);
+.tpl-said dd i {
   color: var(--muted-foreground);
+  font-style: normal;
+}
+.tpl-said .agent-text-changes {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+.tpl-said .agent-text-changes p:last-child {
+  margin-bottom: 0;
+}
+.dialog-shell-note:has(> .tpl-review-note) {
+  text-align: end;
+}
+@media (max-width: 640px) {
+  .tpl-said dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tpl-said dl > svg {
+    display: none;
+  }
 }
 
 /* Narrow, the Chat is a view of its own; the header chooses it. */

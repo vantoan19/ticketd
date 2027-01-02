@@ -292,6 +292,8 @@ export function BuilderPage({
         <BuilderChat
           draftId={stored.id}
           chatId={stored.chat_id}
+          draft={draft}
+          type={type?.name}
           changes={editing.changes.length}
           onReview={() => setReviewing(true)}
         />
