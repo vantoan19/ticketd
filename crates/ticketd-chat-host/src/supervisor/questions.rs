@@ -133,6 +133,7 @@ impl Supervisor {
                     InteractionKind::NativeApproval {
                         description: approval.action.clone(),
                         reason: None,
+                        proposed_edits: None,
                         options: [
                             (
                                 "allow",
