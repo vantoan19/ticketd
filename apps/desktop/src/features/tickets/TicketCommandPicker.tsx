@@ -395,6 +395,7 @@ export function TicketPropertyChoices({
       {...(notice !== undefined && { notice })}
       {...(empty !== undefined && { empty })}
       searchPlaceholder={`Search ${scope.toLowerCase()}…`}
+      wrapLabels={scope === "Status"}
       selected={selected}
       {...(query !== undefined && { query })}
       {...(onQueryChange && { onQueryChange })}
