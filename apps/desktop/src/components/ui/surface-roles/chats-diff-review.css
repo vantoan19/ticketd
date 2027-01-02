@@ -13,7 +13,7 @@
 }
 
 .chat-file-stage .attachment-text-line[data-chat-edit]::before {
-  box-shadow: inset 3px 0 var(--tag-green-mark);
+  box-shadow: inset -3px 0 var(--tag-green-mark);
 }
 
 .attachment-preview-stage.diff-review-scroller[data-variant="chat"] {
