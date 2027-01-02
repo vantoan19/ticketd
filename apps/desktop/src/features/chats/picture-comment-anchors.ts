@@ -1,7 +1,6 @@
 import { g, type Infer } from "@/lib/wire-guard";
 import type { Region } from "@/features/discussions/region";
 import { svgImageSource } from "@/features/attachments/svg-image-source";
-import { attachments } from "@/lib/api/attachments";
 import { invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
 import {
@@ -82,15 +81,15 @@ export async function readManagedPicture({
   id,
   locator,
 }: Extract<PictureCommentSource, { kind: "managed" }>) {
-  const current = async () => {
-    const facts = await attachments.preview(workspace, id, true);
-    return facts.status === "available" && facts.attachment.locator === locator;
-  };
-  if (!(await current())) return undefined;
   const { view } = managedPicture.parse(
-    await invoke("attachment_file_view", { workspace, id, drive: false }),
+    await invoke("attachment_file_view", {
+      workspace,
+      id,
+      drive: false,
+      expectedLocator: locator,
+    }),
   );
-  return (await current()) ? picturePreviewUrl(view) : undefined;
+  return picturePreviewUrl(view);
 }
 
 export async function pictureDigest(url: string) {
