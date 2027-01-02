@@ -674,6 +674,17 @@ fn save_type(
             target.clone_from(text);
         }
     }
+    if entries.description.is_some() {
+        let previous = current.map_or("", |stored| stored.ticket_type.description.as_str());
+        let destinations = crate::embedded_attachments::destinations(&ticket_type.description);
+        if !destinations.is_empty()
+            && !destinations.is_subset(&crate::embedded_attachments::destinations(previous))
+        {
+            return Err(validation(
+                "Remove new attachment links from the starting description. Add attachments after creating the ticket.",
+            ));
+        }
+    }
     if let Some(agent_id) = &entries.agent_id {
         if let Some(id) = agent_id
             && !crate::agents::exists(connection, id)?
