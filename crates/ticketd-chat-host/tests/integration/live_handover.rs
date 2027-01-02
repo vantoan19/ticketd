@@ -14,6 +14,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::print_stdout)] // test setup and assertions
 
 use std::{
+    cell::Cell,
     fs,
     path::Path,
     process::{Command, Stdio},
@@ -205,8 +206,20 @@ impl Live {
     async fn carry_over(&self, id: &str, text: &str) -> String {
         let before = self.turn_count().await;
         self.send_review(id, text).await;
+        let saw_starting = Cell::new(false);
         self.handover_until(id, "the destination to accept", ANSWER, |row| {
-            assert!(row.refusal.is_none(), "the destination refused");
+            if row.phase == HandoverPhase::Starting {
+                saw_starting.set(true);
+            }
+            if let Some(reason) = row.refusal.as_deref() {
+                let category = refusal_category(reason);
+                panic!(
+                    "the destination refused: phase={:?} wait={:?} observed_starting={} category={category}",
+                    row.phase,
+                    row.waits,
+                    saw_starting.get()
+                );
+            }
             row.phase == HandoverPhase::Accepted
         })
         .await;
@@ -217,6 +230,35 @@ impl Live {
         let id = self.begin(to, HandoverTiming::Now).await;
         self.reviewing(&id).await;
         self.carry_over(&id, text).await
+    }
+}
+
+// Never include provider text, account data, message text, or paths in this diagnostic.
+fn refusal_category(reason: &str) -> &'static str {
+    if reason.starts_with("The system Codex login changed or could not be verified.") {
+        return "system-codex-account-verification";
+    }
+    if reason.starts_with("Ticketd could not confirm the approved system Codex login.") {
+        return "system-codex-account-review-required";
+    }
+    let Some((_, startup)) = reason.split_once(" couldn't start: ") else {
+        return "other-hold-or-delivery-refusal";
+    };
+    match startup {
+        message if message.starts_with("Codex refused initialize:") => "initialize-rejected",
+        message if message.starts_with("Codex refused thread/start:") => "thread-start-rejected",
+        message if message.starts_with("Codex app-server did not answer initialize ") => {
+            "initialize-timeout"
+        }
+        message if message.starts_with("Codex app-server did not answer thread/start ") => {
+            "thread-start-timeout"
+        }
+        "Codex app-server stopped during initialize" => "initialize-lost",
+        "Codex app-server stopped during thread/start" => "thread-start-lost",
+        "Codex answered thread/start without the expected thread" => "thread-start-missing-id",
+        "ticketd could not send the message." => "host-dispatch-not-started",
+        message if message.starts_with("Could not start ") => "codex-spawn-failed",
+        _ => "other-startup-refusal",
     }
 }
 

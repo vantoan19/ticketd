@@ -220,6 +220,11 @@ impl ListError {
     }
 }
 
+enum SystemAccountCheck {
+    Opening,
+    BeforePrompt,
+}
+
 impl AppServer {
     pub(super) fn is_alive(&self) -> bool {
         !self.rpc.state().is_closed()
@@ -363,16 +368,41 @@ impl AppServer {
             .is_some_and(|reply| profile_login(&reply, &profile.expected) == LoginState::SignedIn)
     }
 
-    async fn verify_system_account(&self, expected: &str) -> Option<u64> {
-        let updates = self.rpc.state().peer.account_updates;
-        let reply = timeout(crate::CHECK_TIMEOUT, self.read_account())
-            .await
-            .ok()
-            .flatten()?;
-        (login_state(&reply) == LoginState::SignedIn
-            && super::usage::handover_identity(&reply).as_deref() == Some(expected)
-            && self.rpc.state().peer.account_updates == updates)
-            .then_some(updates)
+    async fn system_account_matches(&self, expected: &str) -> bool {
+        self.read_account().await.is_some_and(|reply| {
+            login_state(&reply) == LoginState::SignedIn
+                && super::usage::handover_identity(&reply).as_deref() == Some(expected)
+        })
+    }
+
+    async fn verify_system_account(
+        &self,
+        expected: &str,
+        check: SystemAccountCheck,
+    ) -> Option<u64> {
+        timeout(crate::CHECK_TIMEOUT, async {
+            let before = self.rpc.state().peer.account_updates;
+            if !self.system_account_matches(expected).await {
+                return None;
+            }
+            let after = self.rpc.state().peer.account_updates;
+            if before == after {
+                return Some(after);
+            }
+            // Codex 0.177.4 can announce its existing login during startup. A
+            // single update can be checked again on this process, only after a
+            // matching answer and within the original deadline.
+            if !matches!(check, SystemAccountCheck::Opening)
+                || after.checked_sub(before) != Some(1)
+                || !self.system_account_matches(expected).await
+            {
+                return None;
+            }
+            (self.rpc.state().peer.account_updates == after).then_some(after)
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     async fn open_thread(
@@ -387,7 +417,10 @@ impl AppServer {
             return Err(super::account_unavailable(&account.name));
         }
         if let Some(expected) = expected_account
-            && self.verify_system_account(expected).await.is_none()
+            && self
+                .verify_system_account(expected, SystemAccountCheck::Opening)
+                .await
+                .is_none()
         {
             return Err(Problem {
                 kind: ProblemKind::Other,
@@ -1337,7 +1370,11 @@ impl HarnessRuntime for CodexRuntime {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let account_updates = if let Some(expected) = &expected_account {
-            let Some(updates) = self.connection.verify_system_account(expected).await else {
+            let Some(updates) = self
+                .connection
+                .verify_system_account(expected, SystemAccountCheck::BeforePrompt)
+                .await
+            else {
                 return DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged);
             };
             Some(updates)
