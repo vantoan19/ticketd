@@ -30,6 +30,8 @@ fn at_a_step(
     git(&source, &["config", "user.name", "Fixture"]);
     git(&source, &["config", "user.email", "fixture@example.test"]);
     git(&source, &["config", "commit.gpgSign", "false"]);
+    // Windows would check the file out with other line endings than the tests write.
+    git(&source, &["config", "core.autocrlf", "false"]);
     std::fs::write(source.join("cache.txt"), "stale\n").unwrap();
     git(&source, &["add", "--all"]);
     git(&source, &["commit", "-m", "Project base"]);
@@ -324,13 +326,7 @@ fn an_agent_cannot_change_what_it_is_allowed_to_do() {
     std::fs::write(&request, handed_back.to_string()).unwrap();
     let backup = f.temp.path().join("copy.ticketd-backup");
     for arguments in [
-        vec![
-            "write",
-            "--file",
-            request.to_str().unwrap(),
-            "--request-id",
-            "hand",
-        ],
+        vec!["write", request.to_str().unwrap(), "--request-id", "hand"],
         vec!["template", "apply", "any.json", "--basis", "any"],
         vec!["template", "undo", "any"],
         vec!["agent", "edit", "Folio", "--instructions", "Edit anything."],
@@ -339,15 +335,10 @@ fn an_agent_cannot_change_what_it_is_allowed_to_do() {
         let output = f.agent(&arguments);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
     }
-    let refused = f.agent(&[
-        "write",
-        "--file",
-        request.to_str().unwrap(),
-        "--request-id",
-        "hand",
-    ]);
+    let refused = f.agent(&["write", request.to_str().unwrap(), "--request-id", "hand"]);
     let refused = String::from_utf8_lossy(&refused.stderr).into_owned();
-    assert!(refused.contains("Only a person"), "{refused}");
+    // `write` changes no setup for anybody; the core guards who the step names.
+    assert!(refused.contains("in the app"), "{refused}");
     let error = f.agent(&["restore-workspace", backup.to_str().unwrap()]);
     let error = String::from_utf8_lossy(&error.stderr).into_owned();
     assert!(error.contains("an Agent can't restore"), "{error}");
