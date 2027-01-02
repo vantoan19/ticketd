@@ -563,21 +563,48 @@ test("a turn ticketd just started shows why before any of its work", async () =>
   ).toBeTruthy();
 });
 
-test("a turn ticketd continued after a usage limit reset says so instead of looking like user words", async () => {
+/** The fixture's woken turn as a Continue, after a turn that ended with `marker`. */
+function continuedAfter(marker: {
+  reason: "failed" | "stopped";
+  usage_limit?: true;
+}) {
   const base = fixtures().wakeStarting;
-  const continued = {
+  const items = base.items ?? [];
+  const woken = items.findIndex((item) => item.kind === "turn" && item.origin);
+  return {
     ...base,
-    items: (base.items ?? []).map((item) =>
-      item.kind === "turn" && item.origin
-        ? { ...item, origin: { by: "ticketd_continue" as const } }
-        : item,
-    ),
+    items: [
+      ...items.slice(0, woken),
+      {
+        id: "ending",
+        at: items[woken]!.at,
+        kind: "marker" as const,
+        ...marker,
+        turn_id: "t1",
+      },
+      ...items
+        .slice(woken)
+        .map((item) =>
+          item.kind === "turn" && item.origin
+            ? { ...item, origin: { by: "ticketd_continue" as const } }
+            : item,
+        ),
+    ],
   };
-  await open(continued);
+}
+
+test("a turn ticketd continued after a usage limit reset says so instead of looking like user words", async () => {
+  await open(continuedAfter({ reason: "failed", usage_limit: true }));
   expect(
     screen.getByText("Continued by ticketd after your usage limit reset"),
   ).toBeTruthy();
   expect(screen.queryByText(/Started by ticketd/)).toBeNull();
+});
+
+test("a Continue after Stop says nothing about a usage limit", async () => {
+  await open(continuedAfter({ reason: "stopped" }));
+  expect(screen.getByText("Continued by ticketd")).toBeTruthy();
+  expect(screen.queryByText(/usage limit/)).toBeNull();
 });
 
 test("a turn the person started has no such line", async () => {

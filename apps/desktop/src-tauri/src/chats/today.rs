@@ -853,6 +853,7 @@ impl Chats {
                     message: launch.message.clone(),
                     attachments: Vec::new(),
                     notes: Vec::new(),
+                    new_design: false,
                     board: None,
                     model: picks.model,
                     effort: picks.effort,

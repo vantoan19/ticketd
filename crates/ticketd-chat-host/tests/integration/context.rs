@@ -31,7 +31,8 @@ fn a_chat_started_beside_a_board_is_told_which_board_it_is() {
     let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let board = workspace.create_board("Spring collection").unwrap();
     let chat = workspace.create_chat(None, new_chat(Vec::new())).unwrap();
-    let told = |workspace: &Workspace| context::for_chat(workspace, &chat.id, &cli()).unwrap();
+    let told =
+        |workspace: &Workspace| context::for_chat(workspace, &chat.id, &cli(), None).unwrap();
     assert!(!told(&workspace).contains(&board.id));
 
     workspace.set_chat_board(&chat.id, &board.id).unwrap();
@@ -82,7 +83,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         )
         .unwrap();
 
-    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     for expected in [
         "the `ticketd` command (version 0.1.0), first on this Chat's PATH",
         "Run it by that name, never by a path",
@@ -137,7 +138,7 @@ fn the_reference_names_current_records_and_how_to_fetch_them_without_their_conte
         )
         .unwrap();
     workspace.set_document_trashed(&document.id, true).unwrap();
-    let block = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let block = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     assert!(!block.contains("First title"), "{block}");
     // A title cannot break out of its quotes or its line.
     assert!(
@@ -185,7 +186,7 @@ fn linked_project_topic_commands_refresh_with_the_scope() {
         .create_chat(None, new_chat(vec![project_link]))
         .unwrap();
 
-    let scoped = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let scoped = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     for topic in ["<topic>", "documents", "plans"] {
         assert!(
             scoped.contains(&format!(
@@ -209,7 +210,7 @@ fn linked_project_topic_commands_refresh_with_the_scope() {
         .unwrap();
 
     let workspace_command = "`ticketd instructions documents --workspace`";
-    let ambiguous = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let ambiguous = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     assert!(ambiguous.contains(workspace_command), "{ambiguous}");
     assert!(
         !ambiguous.contains("`ticketd instructions plans"),
@@ -217,14 +218,14 @@ fn linked_project_topic_commands_refresh_with_the_scope() {
     );
 
     workspace.set_project_archived(&other.id, true).unwrap();
-    let scoped = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let scoped = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     assert!(scoped.contains(&format!(
         "`ticketd instructions plans --project {}`",
         project.id
     )));
 
     workspace.set_project_archived(&project.id, true).unwrap();
-    let archived = context::for_chat(&workspace, &chat.id, &cli()).unwrap();
+    let archived = context::for_chat(&workspace, &chat.id, &cli(), None).unwrap();
     assert!(archived.contains(workspace_command), "{archived}");
     assert!(
         !archived.contains("`ticketd instructions plans"),

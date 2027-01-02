@@ -1225,13 +1225,20 @@ fn tool_title(kind: &str, item: &Value) -> Option<String> {
         }
         "mcpToolCall" => format!("{}.{}", field("server"), field("tool")),
         // ticketd's own tool is shown as the command the agent asked for.
-        "dynamicToolCall" if field("tool") == super::ticket_tool::NAME => {
+        "dynamicToolCall"
+            if [super::ticket_tool::NAME, ticketd_core::DESIGN_TOOL].contains(&field("tool")) =>
+        {
+            let command = if field("tool") == ticketd_core::DESIGN_TOOL {
+                "ticketd design"
+            } else {
+                "ticketd"
+            };
             let arguments = item["arguments"]["arguments"]
                 .as_array()
                 .into_iter()
                 .flatten();
             let words: Vec<&str> = arguments.filter_map(Value::as_str).collect();
-            format!("{} {}", super::ticket_tool::NAME, words.join(" "))
+            format!("{command} {}", words.join(" "))
                 .trim_end()
                 .to_owned()
         }

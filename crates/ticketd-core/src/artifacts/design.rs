@@ -1,9 +1,32 @@
 //! The named screens, states and flows of a Design version (ADR 0066).
 //!
 //! A version declares them in one member, `ticketd-design.json`. Nothing is guessed from
-//! the HTML, and a list that does not check out is not used at all.
+//! the HTML, and an entry that does not check out is left out and named (ADR 0066).
 
-use std::{collections::HashSet, io::Read};
+mod changes;
+pub(crate) mod claude;
+pub(crate) mod combine;
+mod controls;
+pub(crate) mod draft;
+mod hand_carry;
+mod hand_files;
+mod hand_words;
+pub(crate) mod list;
+mod read;
+pub(crate) mod words;
+
+pub use changes::{DesignGoneScreen, DesignVersionChanges};
+pub use combine::{CombineChoice, CombineSide};
+pub use controls::{DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue};
+pub use draft::{DesignEdit, DesignHand, DesignHandSave, DesignThing};
+pub use hand_words::DesignWords;
+pub use words::WordsRefused;
+
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    sync::{Arc, Mutex},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,15 +36,9 @@ use crate::{Error, Workspace};
 /// The member name that declares a Design's destinations.
 pub const ARTIFACT_DESIGN_MEMBER: &str = "ticketd-design.json";
 
+/// The role of a Design's list of screens.
+pub(super) const DESIGN_ROLE: &str = "design";
 pub(super) const MANIFEST_BYTES: u64 = 256 * 1024;
-const MAX_SCREENS: usize = 200;
-const MAX_STATES: usize = 200;
-const MAX_FLOWS: usize = 50;
-const MAX_STEPS: usize = 100;
-const ID_LIMIT: usize = 64;
-const TITLE_LIMIT: usize = 120;
-const LOCATION_LIMIT: usize = 512;
-const SIZES: std::ops::RangeInclusive<u32> = 100..=4000;
 
 /// Where a preview goes to show a screen or a state. `file` is a page of the version,
 /// `query` and `hash` are written without their leading `?` and `#`.
@@ -41,6 +58,19 @@ pub struct DesignScreen {
     pub width: u32,
     pub height: u32,
     pub destination: DesignDestination,
+    /// The page it stands on; empty when the Design has no pages.
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub position: Option<DesignPosition>,
+}
+
+/// The top left corner of something on its page, in CSS pixels at 100 %.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignPosition {
+    pub x: i32,
+    pub y: i32,
 }
 
 /// One condition of a screen, such as a declined card. It has its screen's size.
@@ -51,6 +81,10 @@ pub struct DesignState {
     pub title: String,
     pub screen: String,
     pub destination: DesignDestination,
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub position: Option<DesignPosition>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -64,10 +98,101 @@ pub struct DesignFlow {
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignPage {
+    pub id: String,
+    pub title: String,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignSection {
+    pub id: String,
+    pub title: String,
+    /// Screen and state IDs in reading order.
+    pub screens: Vec<String>,
+    pub page: String,
+    pub position: Option<DesignPosition>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignNote {
+    pub id: String,
+    /// Plain text with line breaks, never HTML or Markdown.
+    pub text: String,
+    pub width: Option<u32>,
+    pub page: String,
+    pub section: Option<String>,
+    pub position: Option<DesignPosition>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DesignList {
+    Screens,
+    States,
+    Flows,
+    Pages,
+    Sections,
+    Notes,
+    Controls,
+}
+
+/// What of the list is not used, and how to fix it.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignOmission {
+    pub list: DesignList,
+    /// The entry's ID, or else its place, such as "Screen 7".
+    pub entry: String,
+    /// Counted from 1; 0 when it is the list itself.
+    pub place: u32,
+    /// What a person calls the entry: its title, or else `entry`.
+    pub name: String,
+    /// The line of the list it starts on.
+    pub line: u32,
+    /// One sentence on what is wrong.
+    pub problem: String,
+    /// One sentence on what to do; empty when nothing in the list can fix it.
+    pub fix: String,
+    /// False when the entry is used and only one of its fields is not.
+    pub left_out: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDesign {
     pub screens: Vec<DesignScreen>,
     pub states: Vec<DesignState>,
     pub flows: Vec<DesignFlow>,
+    #[serde(default)]
+    pub pages: Vec<DesignPage>,
+    #[serde(default)]
+    pub sections: Vec<DesignSection>,
+    #[serde(default)]
+    pub notes: Vec<DesignNote>,
+    #[serde(default)]
+    pub controls: Vec<DesignControl>,
+    #[serde(default)]
+    pub omitted: Vec<DesignOmission>,
+    /// Set for an imported canvas: what its screens ask for and do not get. Never
+    /// read from or written into the list itself.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<DesignMissing>>,
+}
+
+/// What one screen of an imported canvas asks for and does not get.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignMissing {
+    /// The screen's ID.
+    pub screen: String,
+    /// As the screen names them.
+    pub files: Vec<String>,
+    /// Components of a design system that cannot be drawn.
+    pub components: Vec<String>,
 }
 
 /// Whether a version has a usable list of destinations.
@@ -86,45 +211,6 @@ pub enum ArtifactDesignStatus {
     },
 }
 
-#[derive(Deserialize)]
-struct Manifest {
-    screens: Vec<ManifestScreen>,
-    #[serde(default)]
-    states: Vec<ManifestState>,
-    #[serde(default)]
-    flows: Vec<DesignFlow>,
-}
-
-#[derive(Deserialize)]
-struct ManifestScreen {
-    id: String,
-    title: String,
-    size: ManifestSize,
-    file: String,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    hash: String,
-}
-
-#[derive(Deserialize)]
-struct ManifestSize {
-    width: u32,
-    height: u32,
-}
-
-#[derive(Deserialize)]
-struct ManifestState {
-    id: String,
-    title: String,
-    screen: String,
-    file: Option<String>,
-    #[serde(default)]
-    query: String,
-    #[serde(default)]
-    hash: String,
-}
-
 impl Workspace {
     /// The destinations a version declares, checked against the pages it holds.
     pub fn artifact_design(
@@ -136,16 +222,13 @@ impl Workspace {
         Ok(self.version_design(&artifact.version))
     }
 
-    /// The problem with a Design's list of destinations, for the Agent that just saved
-    /// it. Other types and versions without a list have none.
-    pub fn artifact_design_problem(&self, artifact: &Artifact) -> Option<String> {
+    /// What the Agent that just saved a Design should hear about its list of
+    /// destinations. Other types have nothing to say.
+    pub fn artifact_design_check(&self, artifact: &Artifact) -> ArtifactDesignStatus {
         if artifact.artifact_type != super::ArtifactType::Design {
-            return None;
+            return ArtifactDesignStatus::None;
         }
-        match self.version_design(&artifact.version) {
-            ArtifactDesignStatus::Invalid { problem } => Some(problem),
-            ArtifactDesignStatus::None | ArtifactDesignStatus::Ready { .. } => None,
-        }
+        self.version_design(&artifact.version)
     }
 
     fn version_design(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
@@ -154,7 +237,7 @@ impl Workspace {
             .iter()
             .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
         else {
-            return ArtifactDesignStatus::None;
+            return self.canvas_design(version);
         };
         let checked = || -> Result<ArtifactDesign, Error> {
             if member.size_bytes > MANIFEST_BYTES {
@@ -164,7 +247,15 @@ impl Workspace {
             self.open_member(member)?
                 .take(MANIFEST_BYTES)
                 .read_to_end(&mut bytes)?;
-            parse(&bytes, Some(&self.version_pages(version)?))
+            let removed: HashSet<&str> = version
+                .members
+                .iter()
+                .filter(|member| self.file_removed(&member.file_id))
+                .map(|member| member.name.as_str())
+                .collect();
+            let mut design = parse(&bytes, Some(&self.version_pages(version)?), &removed)?;
+            design.missing = self.converted_lacks(&version.members, &design);
+            Ok(design)
         };
         match checked() {
             Ok(design) => ArtifactDesignStatus::Ready { design },
@@ -178,142 +269,243 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The list of a Claude Design ZIP, read from its `canvas.json`. Opening it writes
+    /// nothing. A ZIP that is no canvas declares no list.
+    fn canvas_design(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
+        let Ok(Some(zip)) = self.claude_zip(version) else {
+            return ArtifactDesignStatus::None;
+        };
+        let Some(canvas) = zip.canvas() else {
+            return ArtifactDesignStatus::None;
+        };
+        let list = canvas.list(|board| Some(board.to_owned()));
+        let pages: Vec<String> = canvas.boards().to_vec();
+        match parse(&list, Some(&pages), &HashSet::new()) {
+            Ok(mut design) => {
+                design.missing =
+                    missing(Some(canvas), &design, &|path| zip.has(path), &mut |path| {
+                        zip.read(path)
+                    });
+                ArtifactDesignStatus::Ready { design }
+            }
+            Err(error) => ArtifactDesignStatus::Invalid {
+                problem: error.to_string(),
+            },
+        }
+    }
+
+    /// Turn a Claude Design ZIP into the files of an ordinary Design: one page for each
+    /// screen, what they use, ticketd's script and the list. None for any other version.
+    /// Every first change goes through here; the ZIP stays in the version it came in.
+    pub(crate) fn converted_canvas(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<Arc<claude::Converted>>, Error> {
+        if version
+            .members
+            .iter()
+            .any(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+        {
+            return Ok(None);
+        }
+        let Some(of_zip) = self.claude_zip_digest(version)? else {
+            return Ok(None);
+        };
+        let limit = self.attachment_upload_limit()?;
+        let key = (of_zip, limit);
+        if let Ok(kept) = CONVERTED.lock()
+            && let Some((_, converted)) = kept.iter().find(|(other, _)| *other == key)
+        {
+            return Ok(Some(converted.clone()));
+        }
+        let Some(zip) = self.claude_zip(version)? else {
+            return Ok(None);
+        };
+        let converted = zip.canvas().map(|canvas| {
+            Arc::new(claude::convert(
+                canvas,
+                &zip.names(),
+                limit,
+                &mut |path| zip.read(path),
+                ARTIFACT_DESIGN_MEMBER,
+            ))
+        });
+        if let (Some(converted), Ok(mut kept)) = (&converted, CONVERTED.lock()) {
+            kept.insert(0, (key, converted.clone()));
+            kept.truncate(CONVERSIONS_KEPT);
+        }
+        Ok(converted)
+    }
+}
+
+impl Workspace {
+    /// What the screens of a converted canvas lack, from the Files that hold it. Only a
+    /// converted canvas carries ticketd's script. A screen whose page is not among the
+    /// Files is still to be written and lacks nothing yet.
+    pub(super) fn converted_lacks(
+        &self,
+        members: &[super::ArtifactMember],
+        design: &ArtifactDesign,
+    ) -> Option<Vec<DesignMissing>> {
+        let member = |path: &str| members.iter().find(|member| member.name == path);
+        member(claude::RUNTIME_NAME)?;
+        let mut written = design.clone();
+        written
+            .screens
+            .retain(|screen| member(&screen.destination.file).is_some());
+        missing(
+            None,
+            &written,
+            &|path| member(path).is_some(),
+            &mut |path| {
+                let mut bytes = Vec::new();
+                self.open_attempt_member(member(path)?)
+                    .ok()?
+                    .read_to_end(&mut bytes)
+                    .ok()?;
+                Some(bytes)
+            },
+        )
+    }
+}
+
+/// Where a version's list of screens comes from. A Design of one page needs none of
+/// its own: it is the one screen the canvas shows it as, and its first change writes
+/// that down, as an imported canvas is converted by its first change (ADR 0066).
+pub(crate) enum VersionList {
+    Own(String),
+    Canvas(Arc<claude::Converted>),
+    Page(String),
+}
+
+impl VersionList {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Own(text) | Self::Page(text) => text.as_bytes(),
+            Self::Canvas(canvas) => &canvas.list,
+        }
+    }
+}
+
+/// The ID of the one screen of a page without a list: the window's comments carry it.
+const PAGE_SCREEN: &str = "page";
+
+impl Workspace {
+    /// The list of screens of a Design's version; none where it has several pages, or
+    /// none at all, and no list. Every reader of a version's list asks here.
+    pub(crate) fn version_list(
+        &self,
+        version: &ArtifactVersion,
+    ) -> Result<Option<VersionList>, Error> {
+        if let Some(member) = version
+            .members
+            .iter()
+            .find(|member| member.name == ARTIFACT_DESIGN_MEMBER)
+        {
+            if member.size_bytes > MANIFEST_BYTES {
+                return Err(problem("is larger than 256 KiB"));
+            }
+            let mut bytes = Vec::new();
+            self.open_member(member)?
+                .take(MANIFEST_BYTES)
+                .read_to_end(&mut bytes)?;
+            let text = String::from_utf8(bytes).map_err(|_| problem("is not UTF-8 text"))?;
+            return Ok(Some(VersionList::Own(text)));
+        }
+        if let Some(canvas) = self.converted_canvas(version)? {
+            return Ok(Some(VersionList::Canvas(canvas)));
+        }
+        self.page_list(version)
+    }
+
+    fn page_list(&self, version: &ArtifactVersion) -> Result<Option<VersionList>, Error> {
+        let mut pages = version
+            .members
+            .iter()
+            .filter(|member| crate::attachment_previews::is_html_name(&member.name));
+        let (Some(page), None) = (pages.next(), pages.next()) else {
+            return Ok(None);
+        };
+        let title: String = self
+            .connection
+            .prepare_cached(
+                "SELECT a.title FROM artifacts a
+                 JOIN artifact_versions v ON v.artifact_id = a.id WHERE v.id = ?1",
+            )?
+            .query_row([&version.id], |row| row.get(0))?;
+        let list = serde_json::json!({ "screens": [{
+            "id": PAGE_SCREEN,
+            "title": title.chars().take(read::TITLE_LIMIT).collect::<String>().trim(),
+            "size": { "width": 1280, "height": 800 },
+            "file": page.name,
+        }] });
+        Ok(Some(VersionList::Page(serde_json::to_string_pretty(
+            &list,
+        )?)))
+    }
+
+    /// The design of a version as the canvas draws it, that of a single page too.
+    pub(crate) fn design_or_page(&self, version: &ArtifactVersion) -> ArtifactDesignStatus {
+        match self.version_design(version) {
+            ArtifactDesignStatus::None => match self.page_list(version) {
+                Ok(Some(list)) => parse(list.bytes(), None, &Default::default())
+                    .map_or(ArtifactDesignStatus::None, |design| {
+                        ArtifactDesignStatus::Ready { design }
+                    }),
+                _ => ArtifactDesignStatus::None,
+            },
+            status => status,
+        }
+    }
+}
+
+/// Converting reads a whole ZIP, and a draft of edits by hand is read at every step, so
+/// the last conversions are kept: by the ZIP's contents and the upload limit.
+static CONVERTED: Mutex<Vec<Conversion>> = Mutex::new(Vec::new());
+type Conversion = ((String, u64), Arc<claude::Converted>);
+const CONVERSIONS_KEPT: usize = 2;
+
+/// What each screen lacks, reading each file once.
+fn missing(
+    canvas: Option<&claude::Canvas>,
+    design: &ArtifactDesign,
+    has: &dyn Fn(&str) -> bool,
+    read: &mut claude::Reader<'_>,
+) -> Option<Vec<DesignMissing>> {
+    let mut known: HashMap<String, Option<Vec<u8>>> = HashMap::new();
+    let mut read_once = |path: &str| {
+        known
+            .entry(path.to_owned())
+            .or_insert_with(|| read(path))
+            .clone()
+    };
+    let found: Vec<DesignMissing> = design
+        .screens
+        .iter()
+        .filter_map(|screen| {
+            let lacks = claude::lacks(canvas, &screen.destination.file, has, &mut read_once);
+            (lacks != claude::Lacks::default()).then(|| DesignMissing {
+                screen: screen.id.clone(),
+                files: lacks.files,
+                components: lacks.components,
+            })
+        })
+        .collect();
+    (!found.is_empty()).then_some(found)
+}
+
 fn problem(what: impl std::fmt::Display) -> Error {
     Error::Artifact(format!("{ARTIFACT_DESIGN_MEMBER} {what}"))
 }
 
-/// Check the list and complete the parts it may leave out. A version that is still being
-/// written has no `pages` to check against.
-pub(super) fn parse(bytes: &[u8], pages: Option<&[String]>) -> Result<ArtifactDesign, Error> {
-    let manifest: Manifest = serde_json::from_slice(bytes)
-        .map_err(|error| problem(format_args!("is not a list of screens: {error}")))?;
-    if manifest.screens.is_empty() {
-        return Err(problem("names no screen"));
-    }
-    for (count, limit, what) in [
-        (manifest.screens.len(), MAX_SCREENS, "screens"),
-        (manifest.states.len(), MAX_STATES, "states"),
-        (manifest.flows.len(), MAX_FLOWS, "flows"),
-    ] {
-        if count > limit {
-            return Err(problem(format_args!("names more than {limit} {what}")));
-        }
-    }
-    let destination = |owner: &str, file: String, query: String, hash: String| {
-        if pages.is_some_and(|pages| !pages.contains(&file)) {
-            return Err(problem(format_args!(
-                "sends '{owner}' to '{file}', which is not a page of this version"
-            )));
-        }
-        let location = |value: String, lead: char| {
-            let value = value.strip_prefix(lead).unwrap_or(&value).to_owned();
-            if value.len() > LOCATION_LIMIT
-                || value.chars().any(|c| c.is_control() || c.is_whitespace())
-                || (lead == '?' && value.contains('#'))
-            {
-                return Err(problem(format_args!(
-                    "gives '{owner}' a query or hash that is not part of an address"
-                )));
-            }
-            Ok(value)
-        };
-        Ok(DesignDestination {
-            file,
-            query: location(query, '?')?,
-            hash: location(hash, '#')?,
-        })
-    };
-
-    let mut ids = HashSet::new();
-    let mut screens = Vec::with_capacity(manifest.screens.len());
-    for screen in manifest.screens {
-        let id = checked_id(screen.id, &mut ids)?;
-        let ManifestSize { width, height } = screen.size;
-        if !SIZES.contains(&width) || !SIZES.contains(&height) {
-            return Err(problem(format_args!(
-                "gives '{id}' a size outside 100 to 4000 pixels"
-            )));
-        }
-        screens.push(DesignScreen {
-            title: checked_title(screen.title, &id)?,
-            width,
-            height,
-            destination: destination(&id, screen.file, screen.query, screen.hash)?,
-            id,
-        });
-    }
-    let mut states = Vec::with_capacity(manifest.states.len());
-    for state in manifest.states {
-        let id = checked_id(state.id, &mut ids)?;
-        let Some(screen) = screens.iter().find(|screen| screen.id == state.screen) else {
-            return Err(problem(format_args!(
-                "puts state '{id}' on '{}', which is not a screen",
-                state.screen
-            )));
-        };
-        let file = state
-            .file
-            .unwrap_or_else(|| screen.destination.file.clone());
-        states.push(DesignState {
-            title: checked_title(state.title, &id)?,
-            screen: state.screen,
-            destination: destination(&id, file, state.query, state.hash)?,
-            id,
-        });
-    }
-    let mut flow_ids = HashSet::new();
-    let mut flows = Vec::with_capacity(manifest.flows.len());
-    for flow in manifest.flows {
-        let id = checked_id(flow.id, &mut flow_ids)?;
-        if flow.steps.is_empty() || flow.steps.len() > MAX_STEPS {
-            return Err(problem(format_args!(
-                "needs 1 to {MAX_STEPS} steps in flow '{id}'"
-            )));
-        }
-        if let Some(unknown) = flow.steps.iter().find(|step| !ids.contains(*step)) {
-            return Err(problem(format_args!(
-                "has a step '{unknown}' in flow '{id}' that is no screen or state"
-            )));
-        }
-        flows.push(DesignFlow {
-            title: checked_title(flow.title, &id)?,
-            steps: flow.steps,
-            id,
-        });
-    }
-    Ok(ArtifactDesign {
-        screens,
-        states,
-        flows,
-    })
-}
-
-fn checked_id(id: String, seen: &mut HashSet<String>) -> Result<String, Error> {
-    if id.is_empty()
-        || id.len() > ID_LIMIT
-        || !id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return Err(problem(format_args!(
-            "needs IDs of letters, digits, '-' and '_'; '{id}' is not one"
-        )));
-    }
-    if !seen.insert(id.clone()) {
-        return Err(problem(format_args!("uses the ID '{id}' twice")));
-    }
-    Ok(id)
-}
-
-fn checked_title(title: String, id: &str) -> Result<String, Error> {
-    let title = title.trim();
-    if title.is_empty()
-        || title.chars().count() > TITLE_LIMIT
-        || title.chars().any(char::is_control)
-    {
-        return Err(problem(format_args!(
-            "needs a one-line title of at most {TITLE_LIMIT} characters for '{id}'"
-        )));
-    }
-    Ok(title.to_owned())
+/// Read the list, leaving out what does not check out, and complete the parts it may
+/// leave out. A version that is still being written has no `pages` to check against.
+/// `removed` names the members whose File was removed.
+pub(super) fn parse(
+    bytes: &[u8],
+    pages: Option<&[String]>,
+    removed: &HashSet<&str>,
+) -> Result<ArtifactDesign, Error> {
+    read::read(bytes, pages, removed)
 }

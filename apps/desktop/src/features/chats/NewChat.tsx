@@ -109,6 +109,7 @@ import {
   chatStartRecord,
   type ChatStart,
 } from "@/features/chats/ticket-chat";
+import { NewDesignIntro } from "@/features/artifacts/new-design/NewDesignIntro";
 import { LinkPicker, RecordChip } from "@/features/chats/LinkPicker";
 import { BoardChatContext } from "@/features/chats/board-chat";
 import { BesideTicket } from "@/features/tickets/navigation";
@@ -229,16 +230,18 @@ export function NewChat({
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [linking, setLinking] = useState(false);
   const beside = useContext(BesideTicket) !== null;
+  const design = start && "design" in start ? start.design : null;
   // A Chat started beside a board is told which board that is.
   const boardId = useContext(BoardChatContext)?.boardId;
   // An Agent's unsent Home message is its own, apart from New Chat's.
   const draftKey =
-    compose?.draftKey ?? (home ? `agent:${home.agentId}` : draftId);
+    compose?.draftKey ??
+    (home ? `agent:${home.agentId}` : design ? "new-design" : draftId);
   const draft = draftOf(client, draftKey);
   // A prefill nobody edited is replaced; a draft someone typed is kept, with
   // the offered prompt one click away.
   const [prompt] = useState(() => {
-    if (!start || "project" in start) return null;
+    if (!start || "project" in start || "design" in start) return null;
     const next = chatStartPrompt(start);
     const kept = !draft.canPrefill();
     if (!kept) draft.setText(next.text, next.tokens, true);
@@ -266,13 +269,14 @@ export function NewChat({
     pendingCreate ? "" : (home?.harness ?? ""),
   );
   const [initialFolder] = useState(() => ({
-    path: start
-      ? start.folder
-      : pendingCreate
-        ? pendingCreate.request.folder
-        : inTab
-          ? null
-          : rememberedFolder(),
+    path:
+      start?.folder !== undefined
+        ? start.folder
+        : pendingCreate
+          ? pendingCreate.request.folder
+          : inTab
+            ? null
+            : rememberedFolder(),
     check: Boolean(start || !pendingCreate),
   }));
   const [worktreeDraft, setWorktreeDraft] = useState<{
@@ -328,7 +332,9 @@ export function NewChat({
     setFolderMissing(false);
   };
   const [links, setLinks] = useState<LinkedRecord[]>(() =>
-    start ? [chatStartRecord(start)] : (pendingCreate?.links ?? []),
+    start
+      ? [chatStartRecord(start)].filter((record) => record !== null)
+      : (pendingCreate?.links ?? []),
   );
   const [failure, setFailure] = useState<ChatFailureNotice | null>(null);
   // Suggestions show only while the box is empty. Choosing one refills the box
@@ -1056,7 +1062,7 @@ export function NewChat({
           {home?.heading}
           {!home && (
             <h2 id="chat-heading" className="chat-head-title" tabIndex={-1}>
-              New Chat
+              {design ? "New Design" : "New Chat"}
             </h2>
           )}
         </div>
@@ -1090,7 +1096,16 @@ export function NewChat({
           data-home={home ? "" : undefined}
         >
           <div>
-            {home ? (
+            {design ? (
+              <NewDesignIntro
+                record={design.record}
+                project={project?.title ?? null}
+                onSuggest={(text) => {
+                  if (draft.setText(text, [])) input.current?.focus();
+                }}
+                empty={typed.trim() === ""}
+              />
+            ) : home ? (
               <AgentHomeIntro home={home} />
             ) : (
               <h2>{compose?.heading ?? "What should we work on?"}</h2>
@@ -1275,6 +1290,7 @@ export function NewChat({
                         notes: draft.snapshot().notes,
                       }),
                       ...(boardId && { board: boardId }),
+                      ...(design && { new_design: true }),
                       ...(home && {
                         home: {
                           agent_id: home.agentId,
@@ -1667,17 +1683,21 @@ export function NewChat({
                   </IconButton>
                 </div>
               )}
-            {!inTab && typed.trim() === "" && !saving && !harnessProblem && (
-              <Suggestions
-                supplied={suggestions}
-                folder={folder}
-                linked={links.flatMap((record) =>
-                  record.kind === "ticket" ? [record.id] : [],
-                )}
-                onChoose={choose}
-                refresh={seenFocus}
-              />
-            )}
+            {!inTab &&
+              !design &&
+              typed.trim() === "" &&
+              !saving &&
+              !harnessProblem && (
+                <Suggestions
+                  supplied={suggestions}
+                  folder={folder}
+                  linked={links.flatMap((record) =>
+                    record.kind === "ticket" ? [record.id] : [],
+                  )}
+                  onChoose={choose}
+                  refresh={seenFocus}
+                />
+              )}
             {folderMissing && folder === null && (
               <p className="chat-fine">
                 {start ? "Project folder" : "Remembered folder"} isn’t on this

@@ -38,6 +38,17 @@ ticketd chat rename "Fix the cache after sign-in"
 Use the task or outcome as the title and keep it to one line. Rename it again if
 the focus changes substantially.
 
+## Designs
+
+Run `ticketd skills get design` before you make or change a Design.
+
+## Temporary files
+
+Put temporary files in your scratchpad, not in the project. The ticketd context
+of this Chat names the folder, and `TICKETD_SCRATCHPAD` holds its path. The
+computer may clear it at any time, so keep nothing there that is not saved
+elsewhere. An Automation that may not edit files has none.
+
 ## Link records to the Chat
 
 Qualifying writes inside a Chat automatically link the touched record to the

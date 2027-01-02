@@ -27,8 +27,10 @@ async fn open(fake: &FakeAdapter, generation: RuntimeGeneration) -> OpenedRuntim
         codex_account: None,
         taken_over: false,
         isolate_memory: false,
+        scratchpad: None,
         recorded_settings: None,
         settings: StartSettings::default(),
+        design_tool: false,
     })
     .await
     .unwrap()

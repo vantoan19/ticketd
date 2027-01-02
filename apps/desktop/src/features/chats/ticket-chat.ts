@@ -16,11 +16,22 @@ type ProjectStart = {
   project: Extract<LinkedRecord, { kind: "project" }>;
   folder: string | null;
 };
-export type ChatStart = TicketStart | PlanStart | ProjectStart;
+/**
+ * New Design: a New Chat beside an empty canvas. `record` is what it was started
+ * from; `folder` unset keeps New Chat's own choice.
+ */
+export type DesignStart = {
+  design: {
+    record: TicketRecord | ProjectStart["project"] | null;
+  };
+  folder?: string | null;
+};
+export type ChatStart = TicketStart | PlanStart | ProjectStart | DesignStart;
 /** A start that carries an unsent prompt (a ticket or Plan, not a bare Project). */
-export type PromptedChatStart = Exclude<ChatStart, ProjectStart>;
+export type PromptedChatStart = TicketStart | PlanStart;
 /** The record a start links the new Chat to. */
-export function chatStartRecord(start: ChatStart): LinkedRecord {
+export function chatStartRecord(start: ChatStart): LinkedRecord | null {
+  if ("design" in start) return start.design.record;
   if ("ticket" in start) return start.ticket;
   if ("plan" in start) return start.plan;
   return start.project;

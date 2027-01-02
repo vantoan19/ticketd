@@ -148,10 +148,12 @@ const MARK_DESCRIPTION = {
  */
 export function TabsPanel({
   open,
+  hidden = false,
   tabs,
   activeKey,
   width,
   canvasWidth,
+  minMainWidth,
   expanded,
   returnTo,
   keepExpand = false,
@@ -171,10 +173,12 @@ export function TabsPanel({
   children,
 }: {
   open: boolean;
+  hidden?: boolean | undefined;
   tabs: readonly TabsPanelItem[];
   activeKey: string | null;
   width: number;
   canvasWidth: number;
+  minMainWidth?: number | undefined;
   expanded: boolean;
   returnTo?: string | undefined;
   /** A ticket or Plan keeps the expand control beside its way back. */
@@ -220,8 +224,8 @@ export function TabsPanel({
     };
   }, [dragging]);
 
-  const clamped = clampTabsPanelWidth(width, canvasWidth);
-  const maxWidth = maxTabsPanelWidth(canvasWidth);
+  const clamped = clampTabsPanelWidth(width, canvasWidth, minMainWidth);
+  const maxWidth = maxTabsPanelWidth(canvasWidth, minMainWidth);
   const maxAria = Number.isFinite(maxWidth)
     ? maxWidth
     : Math.max(clamped, MIN_TABS_PANEL_WIDTH);
@@ -274,12 +278,12 @@ export function TabsPanel({
 
   const commitWidth = useCallback(
     (nextWidth: number) => {
-      const next = clampTabsPanelWidth(nextWidth, canvasWidth);
+      const next = clampTabsPanelWidth(nextWidth, canvasWidth, minMainWidth);
       onResizeWidth(next);
       writeTabsPanelWidth(next);
       onResizeCommit?.(next);
     },
-    [canvasWidth, onResizeWidth, onResizeCommit],
+    [canvasWidth, minMainWidth, onResizeWidth, onResizeCommit],
   );
 
   const handleResizerPointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -304,6 +308,7 @@ export function TabsPanel({
       latest = clampTabsPanelWidth(
         startWidth + (startX - moveEvent.clientX),
         canvasWidth,
+        minMainWidth,
       );
       onResizeWidth(latest);
     };
@@ -422,6 +427,8 @@ export function TabsPanel({
       ref={panelRef}
       className="tabs-panel"
       aria-label="Tabs"
+      hidden={hidden}
+      inert={hidden || undefined}
       data-tabs-panel=""
       data-presentation={presentation}
       data-expanded={expanded ? "" : undefined}

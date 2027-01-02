@@ -468,6 +468,98 @@ fn a_restored_workspace_keeps_the_screens_and_calls_the_attempt_unfinished() {
 }
 
 #[test]
+fn a_working_copy_is_kept_in_backups_without_the_right_to_save_and_left_out_of_exports() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let scratchpad = desk.dir.path().join("scratchpad");
+    let copy = workspace.fill_design_copy(&id, &scratchpad).unwrap();
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    fs::write(copy.folder.join("s1.html"), "<p>drawn in the copy</p>").unwrap();
+    assert!(workspace.design_copies_hold_unsaved_work(&scratchpad));
+
+    // As at the end of a turn.
+    workspace.take_over_design_copies(&scratchpad);
+    assert!(!workspace.design_copies_hold_unsaved_work(&scratchpad));
+    assert_eq!(read(&workspace, &id).done, 1);
+
+    // Sync and export hold no unfinished work.
+    let export = workspace.export().unwrap().to_string();
+    assert!(!export.contains(&id), "{export}");
+
+    let backup = desk.dir.path().join("backup.sqlite3");
+    workspace.backup(&backup).unwrap();
+    let target = desk.dir.path().join("copy/workspace.sqlite3");
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    Workspace::restore(&target, &backup).unwrap();
+    let mut restored = Workspace::open(target).unwrap();
+    let (_, session) = restored.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        session.read(&restored, "s1.html").unwrap().bytes,
+        b"<p>drawn in the copy</p>"
+    );
+    assert!(finish(&mut restored, &id).is_err());
+    assert_eq!(restored.artifact(&artifact.id, None).unwrap(), artifact);
+}
+
+#[test]
+fn an_open_difference_counts_as_unsaved_and_shows_the_newest_saved_work() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    let (first, second) = (
+        desk.dir.path().join("first"),
+        desk.dir.path().join("second"),
+    );
+    let one = workspace.fill_design_copy(&id, &first).unwrap().folder;
+    let two = workspace.fill_design_copy(&id, &second).unwrap().folder;
+    let mut draw = |folder: &Path, scratchpad: &Path, text: &str| {
+        fs::write(folder.join("s1.html"), text).unwrap();
+        workspace.take_over_design_copies(scratchpad);
+    };
+    draw(&one, &first, "first");
+    draw(&two, &second, "second");
+    draw(&one, &first, "first again");
+
+    // As at the end of a turn, twice, with nothing done in between.
+    workspace.take_over_design_copies(&second);
+    workspace.take_over_design_copies(&second);
+
+    assert_eq!(fs::read_to_string(two.join("s1.html")).unwrap(), "second");
+    assert_eq!(
+        fs::read_to_string(two.join("s1.html.saved")).unwrap(),
+        "first again"
+    );
+    assert!(workspace.design_copies_hold_unsaved_work(&second));
+    let (_, preview) = workspace.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&workspace, "s1.html").unwrap().bytes,
+        b"first again"
+    );
+}
+
+#[test]
+fn a_bad_screen_in_the_working_copys_list_drops_no_handed_over_screen() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    desk.add(&mut workspace, &id, 1).unwrap();
+    let scratchpad = desk.dir.path().join("scratch");
+    let folder = workspace.fill_design_copy(&id, &scratchpad).unwrap().folder;
+    let list = folder.join("ticketd-design.json");
+    let broken = fs::read_to_string(&list)
+        .unwrap()
+        .replace(r#""title":"Screen 1","#, "");
+    fs::write(&list, broken).unwrap();
+
+    let copy = workspace
+        .take_over_design_copy(&id, &scratchpad, &[])
+        .unwrap();
+
+    assert_eq!(copy.skipped.len(), 1, "{:?}", copy.skipped);
+    assert_eq!(copy.skipped[0].name, "ticketd-design.json");
+    let attempt = read(&workspace, &id);
+    assert_eq!((attempt.planned, attempt.done), (SCREENS as u32, 1));
+}
+
+#[test]
 fn the_library_lists_an_attempt_by_the_query_its_artifact_matches() {
     let (desk, mut workspace, artifact) = Desk::new();
     let id = desk.eight(&mut workspace, &artifact);
@@ -536,4 +628,212 @@ fn several_files_without_a_first_one_are_finished_by_naming_it() {
         )
         .unwrap();
     assert_eq!(saved.artifact.version.primary, "report.txt");
+}
+
+#[test]
+fn unfinished_work_and_a_newer_version_are_combined_and_saved_as_seen() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.start(&mut workspace, &artifact).id;
+    for screen in 1..=SCREENS {
+        desk.add(&mut workspace, &id, screen).unwrap();
+    }
+    let newer = desk.revise(&mut workspace, &artifact, "by the person");
+
+    // The work replaced the cover, and the newer version changed it: one choice.
+    let open = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+    assert_eq!(open.choices.len(), 1);
+    assert_eq!(
+        (open.current_number, open.starting_number),
+        (newer.version.number, 3)
+    );
+    let save = |candidate: &ticketd_core::ArtifactCombined, decisions| ArtifactAttemptFinish {
+        expected_version_id: Some(candidate.current_version_id.clone()),
+        combined: Some(ticketd_core::ArtifactCombinedSave {
+            candidate: candidate.candidate.clone(),
+            decisions,
+        }),
+        ..ArtifactAttemptFinish::default()
+    };
+    let refused = workspace.finish_artifact_attempt("early", &id, save(&open, Default::default()));
+    assert!(refused.unwrap_err().to_string().contains("choose one side"));
+
+    let decisions: std::collections::BTreeMap<_, _> = [(
+        open.choices[0].id.clone(),
+        ticketd_core::CombineSide::Theirs,
+    )]
+    .into();
+    let chosen = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+    // A second review can replace the shared files between choosing and opening.
+    let other = [(open.choices[0].id.clone(), ticketd_core::CombineSide::Yours)].into();
+    let changed = workspace.combine_artifact_attempt(&id, &other).unwrap();
+    assert_ne!(changed.candidate, chosen.candidate);
+    assert!(
+        workspace
+            .open_artifact_combined_html_preview(&id, &chosen.candidate)
+            .is_err()
+    );
+    let restored = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+    assert_eq!(restored.candidate, chosen.candidate);
+    let (_, preview) = workspace
+        .open_artifact_combined_html_preview(&id, &chosen.candidate)
+        .unwrap();
+    assert_eq!(
+        preview.read(&workspace, "cover.html").unwrap().bytes,
+        b"by the person"
+    );
+
+    // Current moves again: nothing is saved, and the decision still fits or reopens.
+    let newest = desk.revise(&mut workspace, &newer, "by the person again");
+    let stale = workspace
+        .finish_artifact_attempt("late", &id, save(&chosen, decisions))
+        .unwrap();
+    assert_eq!(stale.status, ArtifactSaveStatus::Conflict);
+    let reopened = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+    assert_eq!(reopened.current_version_id, newest.current_version_id);
+    assert_ne!(reopened.choices[0].id, open.choices[0].id);
+    let decisions: std::collections::BTreeMap<_, _> = [(
+        reopened.choices[0].id.clone(),
+        ticketd_core::CombineSide::Theirs,
+    )]
+    .into();
+    let seen = workspace.combine_artifact_attempt(&id, &decisions).unwrap();
+
+    let saved = workspace
+        .finish_artifact_attempt("save", &id, save(&seen, decisions.clone()))
+        .unwrap();
+    assert_eq!(saved.status, ArtifactSaveStatus::Saved);
+    assert_eq!(saved.artifact.version.members.len(), SCREENS + 2);
+    assert!(
+        saved
+            .artifact
+            .version
+            .members
+            .contains(&newest.version.members[0])
+    );
+    // A lost reply is answered again, without a second version.
+    let again = workspace
+        .finish_artifact_attempt("save", &id, save(&seen, decisions))
+        .unwrap();
+    assert_eq!(again, saved);
+    assert_eq!(workspace.artifact_history(&artifact.id).unwrap().len(), 6);
+    assert!(workspace.artifact_attempts(None).unwrap().is_empty());
+}
+
+#[test]
+fn a_combined_screen_that_one_side_has_as_it_is_is_named_with_that_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
+    let page = |name: &str, contents: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, contents).unwrap();
+        member(&path)
+    };
+    let list = r#"{"screens":[
+        {"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"},
+        {"id":"pay","title":"Pay","size":{"width":390,"height":844},"file":"pay.html"}]}"#;
+    let saved = workspace
+        .save_artifact(
+            "save",
+            NewArtifact {
+                title: "Checkout".into(),
+                summary: None,
+                artifact_type: ArtifactType::Design,
+                members: vec![
+                    page("ticketd-design.json", list),
+                    page("bag.html", "bag"),
+                    page("pay.html", "pay"),
+                ],
+                primary: Some("bag.html".into()),
+                agent: None,
+                alternative_of: None,
+                note: None,
+            },
+        )
+        .unwrap();
+    let id = workspace
+        .start_artifact_attempt(
+            "attempt",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::Artifact {
+                    artifact_id: saved.id.clone(),
+                    expected_version_id: None,
+                },
+                design: Some(dir.path().join("ticketd-design.json")),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap()
+        .id;
+    // The work holds both screens and changed one of them.
+    for (screen, contents) in [("bag", "bag of the Agent"), ("pay", "pay")] {
+        workspace
+            .add_artifact_attempt_part(
+                &id,
+                ArtifactAttemptAdd {
+                    screen: Some(screen.into()),
+                    members: vec![page(&format!("{screen}.html"), contents)],
+                    done: None,
+                },
+            )
+            .unwrap();
+    }
+    workspace
+        .revise_artifact(
+            "newer",
+            &saved.id,
+            ArtifactRevision {
+                expected_version_id: saved.version.id.clone(),
+                members: vec![
+                    page("ticketd-design.json", list),
+                    page("bag.html", "bag"),
+                    page("pay.html", "pay of the person"),
+                ],
+                primary: Some("bag.html".into()),
+                agent: None,
+                note: None,
+            },
+        )
+        .unwrap();
+
+    let combined = workspace
+        .combine_artifact_attempt(&id, &Default::default())
+        .unwrap();
+
+    assert_eq!(
+        combined.whole,
+        [
+            ("bag".to_owned(), ticketd_core::CombineSide::Yours),
+            ("pay".to_owned(), ticketd_core::CombineSide::Theirs),
+        ]
+        .into()
+    );
+}
+
+#[test]
+fn a_picture_of_unfinished_work_is_held_only_while_the_work_and_its_files_are_there() {
+    let (desk, mut workspace, artifact) = Desk::new();
+    let id = desk.eight(&mut workspace, &artifact);
+    let (_, session) = workspace.open_design_look_preview(&id).unwrap();
+    assert_eq!(
+        session.while_unchanged(&workspace, || "held").unwrap(),
+        Some("held")
+    );
+    assert!(!session.lost_a_file(&workspace));
+
+    let attempt = read(&workspace, &id);
+    assert_eq!(attempt.id, id);
+    workspace.discard_artifact_attempt(&id).unwrap();
+
+    assert_eq!(
+        session.while_unchanged(&workspace, || "held").unwrap(),
+        None
+    );
 }

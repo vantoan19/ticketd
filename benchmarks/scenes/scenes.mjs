@@ -14,6 +14,7 @@ import {
   sleep,
   startApp,
 } from "./app.mjs";
+import { runDesignScene } from "./design-scene.mjs";
 import { quantile } from "./goals.mjs";
 
 export const ALL_SCENES = [
@@ -28,6 +29,7 @@ export const ALL_SCENES = [
   "syncspin",
   "idle",
   "cli",
+  "design",
 ];
 
 const invoke = (page, cmd, args = {}) =>
@@ -1401,6 +1403,8 @@ export async function runSceneByName(scene, context) {
       return runIdleScene(context);
     case "cli":
       return runCliScene(context);
+    case "design":
+      return runDesignScene(context);
     default:
       throw new Error(
         `Unknown scene "${scene}". Valid scenes: ${ALL_SCENES.join(", ")}`,

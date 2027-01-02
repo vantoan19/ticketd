@@ -154,6 +154,18 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact attempt** is a version being handed over part by part on one desktop: a **Design** screen by screen. It is writing, unfinished or finished, and it is never an **Artifact version** until it is finished.
 
+**Design page**, **section** and **note** order a large **Design** on its canvas. A page holds part of the screens, a section is a titled group of screens in reading order, and a note is short plain text beside them. All three are part of an **Artifact version**.
+
+**New Design** is a person asking a Chat for a **Design** that does not exist yet. Until the first save it is an **Artifact attempt** without an Artifact, shown on the Chat's tab "New Design" once a screen was handed over.
+
+**Working copy** is the files of a **Design** attempt as ordinary files in one Chat's Agent scratchpad. ticketd saves what changes there into the attempt; the folder itself keeps nothing.
+
+**Edit by hand** is one small change a person makes to a **Design** on its canvas: moving a screen, writing a section title or a note, fixing a few words on a screen, or turning a **control**. The edits wait as one draft on this computer, on the **Artifact version** they started from, until the person saves them as a version. A newer version gets them put on top of it rather than losing them.
+
+**Control** is a value of a **Design** screen that an Agent offers for a person to turn, such as a height or a fill. It changes one style value of the screen's page, and the change is an **edit by hand**.
+
+**Design picture** is a still picture of one screen of one **Artifact version**, taken on this computer and kept there as a cache. It stands in wherever the screen is not running. An Agent can ask for pictures of screens into its scratchpad, with the faults ticketd found on them.
+
 **Version note** is one optional line saved with an **Artifact version**, saying what it changes. It never changes.
 
 **Archived Artifact**: An **Artifact** set aside from the library's ordinary views and from Agent lookup. It keeps its history, links and marks, and can be reactivated.
@@ -168,7 +180,9 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Artifact grouping** is one confirmed batch that made **Artifacts** from older **Files** after a person reviewed the proposals. It is what undo reverses.
 
-**Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open.
+**Design question** is an Agent's question about a screen or a part of a **Design**, with up to three ready answers: the first entry of a **Discussion**, open until you answer or close it. The turn that asks does not wait. An answer goes to the Agent's Chat as a new message and may lead to a version; it never approves a command.
+
+**Artifact revision request** is a person's explicit instruction in a discussion for one designated Agent to revise one **Artifact** from a particular **Artifact version**. An advice request leaves the decision to revise open. For a Design it needs no saved Agent: whoever answers the Chat that got it may save, and a **Send** carries several comments as one Chat message and one request. Words typed on the canvas with nothing waiting are an **Ask**: one comment that is sent at once and closes with the answer. Each comment gets its own reply, or shows the general answer. Only the live session of the Chat that got it can save the result, in the turn that got it or a turn that goes on with it.
 
 **File home** is the first live owner of a **File** in this order — direct link, ticket description, update or details, then Document, with the earliest reference breaking ties. Trash, drafts and Undo confer no home, so a File with only these references is unused.
 
@@ -268,6 +282,8 @@ A **tick** records completion of a to-do on a particular day.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
+**Agent's scratchpad** means the folder in the computer's temporary area where the Harness of one Chat may write without asking. It is not the project, holds nothing that lasts, and is not **Scratchpad**, the Whiteboard board.
+
 **Harness** means the installed program that owns sign-in, billing, settings and sessions. Some existing controls label the Harness “Agent”. Use Harness when distinguishing it from a saved profile.
 
 **Model** means the AI model the Harness reports. It can receive credit for ticket writes without identifying a saved Agent.
@@ -287,6 +303,8 @@ A **tick** records completion of a to-do on a particular day.
 **Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
 
 **Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
+
+**Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
 
 **Discussion** is a thread attached to a source record or a location in it. It can contain comments alone. After an invitation, one visible Chat can show replies from several Agents running in separate sessions.
 

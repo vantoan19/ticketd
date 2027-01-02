@@ -1,0 +1,100 @@
+/* Play covers the canvas, which stays as it was underneath. */
+.design-play-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  background: var(--track);
+  outline: none;
+  container-type: inline-size;
+}
+[data-theme="dark"] .design-play-stage {
+  background: var(--desk-lights-out);
+}
+.design-play-page {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  margin-bottom: 64px;
+  place-items: center;
+}
+.design-play-cover {
+  position: absolute;
+  inset: 0;
+  background: var(--background);
+  pointer-events: none;
+}
+.design-play-cover > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.design-play-stage .design-frame {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-tray);
+  background: var(--screen-paper);
+  box-shadow: var(--shadow-screen);
+}
+.design-play-stage .design-page {
+  pointer-events: auto;
+  transform-origin: 0 0;
+}
+/* Two classes, so that the floating bar's own look gives way. */
+.wb-float.design-play-bar {
+  right: 0;
+  bottom: 20px;
+  left: 0;
+  align-items: center;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  height: 44px;
+  margin-inline: auto;
+  padding: 8px;
+  border-radius: var(--radius-tray);
+}
+.design-play-at {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  min-width: 168px;
+  padding: 0 8px;
+  white-space: nowrap;
+}
+.design-play-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.design-play-at small {
+  color: var(--muted-foreground);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.wb-float.design-play-bar > hr {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  border: 0;
+  background: var(--border);
+}
+.design-play-bar kbd {
+  color: var(--muted-foreground);
+  font-family: inherit;
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+/* In a narrow window the three buttons stay and the title is cut. */
+@container (max-width: 420px) {
+  .design-play-at {
+    min-width: 0;
+  }
+  .design-play-bar kbd {
+    display: none;
+  }
+}

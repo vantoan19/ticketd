@@ -16,6 +16,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { OutOfSight } from "@/lib/back-layers";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { TooltipLayer } from "@/components/ui/tooltip";
 import {
@@ -43,6 +44,8 @@ import {
   useDiffReviewComments,
 } from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
+import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
+import { BesideChatContext } from "@/features/artifacts/design/comments/beside";
 import { DocumentTabStage } from "@/features/tabs/DocumentTabStage";
 import {
   TicketListName,
@@ -52,11 +55,21 @@ import {
 import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 import { TabsPanel, type TabsPanelItem } from "@/features/tabs/TabsPanel";
 import { LazyRecordTabStage as RecordTabStage } from "@/features/tabs/LazyRecordTabStage";
-import { ArtifactTabIcon } from "@/features/artifacts/chat/ArtifactTabIcon";
+import {
+  ArtifactTabIcon,
+  DesignTabIcon,
+} from "@/features/artifacts/chat/ArtifactTabIcon";
 import { pinned } from "@/features/artifacts/chat/pinned-tab";
 import { isEditablePanelTarget } from "@/features/tabs/tab-targets";
 import { useOptionalMainObjectTabs } from "@/features/tabs/main-object-tabs-context";
 import type { RecordTabTarget } from "@/features/tabs/record-tab-navigation";
+import { useStatusLine } from "@/components/ui/use-status-line";
+import { NewDesignRow } from "@/features/artifacts/new-design/NewDesignRow";
+import { NewDesignStage } from "@/features/artifacts/new-design/NewDesignStage";
+import {
+  NOTHING_MADE,
+  useNewDesignClosed,
+} from "@/features/artifacts/new-design/new-design-tab";
 import {
   retitled,
   type MainObjectOwner,
@@ -92,6 +105,8 @@ function tabIcon(
   switch (tab.kind) {
     case "diff":
       return <DesktopIcon name="FileDiff" size={15} />;
+    case "new-design":
+      return <DesignTabIcon />;
     case "image":
       return <DesktopIcon name="Image" size={15} />;
     case "output":
@@ -152,10 +167,13 @@ function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
  */
 export const ChatTabsPanel = memo(function ChatTabsPanel({
   open,
+  hidden = false,
   snapshot,
   store,
   width,
   canvasWidth,
+  minMainWidth,
+  onDesignSaved,
   expanded,
   returnTo,
   onWidthChange,
@@ -174,10 +192,13 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   emptyState,
 }: {
   open: boolean;
+  hidden?: boolean | undefined;
   snapshot: ChatSnapshot;
   store: OwnerTabs;
   width: number;
   canvasWidth: number;
+  minMainWidth?: number | undefined;
+  onDesignSaved?: (id: string) => void;
   expanded: boolean;
   returnTo?: string | undefined;
   onWidthChange: (width: number) => void;
@@ -200,13 +221,25 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
+  const besideChat = useMemo(
+    () => ({ chatId: chat.id, box: draftOf(client, chat.id) }),
+    [client, chat.id],
+  );
   const owner = useMemo<MainObjectOwner>(
     () => ({ kind: "chat", id: chat.id }),
     [chat.id],
   );
+  const statusLine = useStatusLine();
+  const hasReads = useContext(ReadsContext) !== null;
+  useNewDesignClosed(store, () => statusLine.show({ message: NOTHING_MADE }));
+  const newDesign =
+    hasReads && chat.has_composer && chat.retention !== "trashed" ? (
+      <NewDesignRow chatId={chat.id} store={store} />
+    ) : undefined;
   const runtime = useOwnerTabsRuntime({
     owner,
     store,
+    plusRows: newDesign,
     defaultFolder: chat.folder.path,
     options: { chooseTerminalFolder, createTerminalHandle, browserSupported },
   });
@@ -254,7 +287,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     return map;
   }, [chat.links]);
   const { tabItem, unsaved, setTabUnsaved } = runtime;
-  const hasReads = useContext(ReadsContext) !== null;
   const items = useMemo<TabsPanelItem[]>(() => {
     const list: TabsPanelItem[] = tabState.open.map((tab) => {
       const special = tabItem(tab);
@@ -401,14 +433,15 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
 
   const lastFocusedTab = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!open || !activeFileTab) {
+    if (!open || hidden || !activeFileTab) {
       lastFocusedTab.current = null;
       return;
     }
     if (
       activeFileTab.kind === "terminal" ||
       activeFileTab.kind === "browser" ||
-      activeFileTab.kind === "record"
+      activeFileTab.kind === "record" ||
+      activeFileTab.kind === "new-design"
     ) {
       return;
     }
@@ -433,7 +466,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
       return;
     }
     focusChatFilePreview(stageRef.current);
-  }, [open, activeFileTab, tabState.selectionVersion]);
+  }, [open, hidden, activeFileTab, tabState.selectionVersion]);
 
   const handleSendReview = () => {
     const formatted = formatDiffReviewMessage(reviewComments);
@@ -498,10 +531,12 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
         panelRef={setPanelEl}
         onKeyDown={handlePanelKeyDown}
         open={open}
+        hidden={hidden}
         tabs={items}
         activeKey={activeKey}
         width={width}
         canvasWidth={canvasWidth}
+        minMainWidth={minMainWidth}
         expanded={expanded}
         returnTo={returnTo}
         onToggleExpand={onToggleExpand}
@@ -584,67 +619,92 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                       "aria-label": tab.title,
                     })}
                 >
-                  {tab.kind === "terminal" || tab.kind === "browser" ? (
-                    runtime.renderStage(tab, isTabActive)
-                  ) : tab.kind === "document" ||
-                    (tab.kind === "record" && tab.recordKind === "document") ? (
-                    <DocumentTabStage
-                      documentId={tab.id}
-                      title={tab.title}
-                      active={isTabActive}
-                      preview={tab.preview}
-                      onKeepPreview={() => store.keep(tab.key)}
-                      onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
-                      onTitleChange={(nextTitle) =>
-                        store.update(tab.key, retitled(nextTitle))
-                      }
-                      onOpenDocument={(id, nextTitle) => {
-                        setTicketSelected(false);
-                        store.open({
-                          kind: "document",
-                          id,
-                          title: nextTitle?.trim() || "Document",
-                        });
-                      }}
-                      onClose={() => store.close(tab.key)}
-                    />
-                  ) : tab.kind === "record" ? (
-                    <Suspense fallback={null}>
-                      <RecordTabStage
-                        recordKind={tab.recordKind}
-                        id={tab.id}
-                        reference={tab.reference}
+                  <OutOfSight when={hidden || !isTabActive}>
+                    {tab.kind === "terminal" || tab.kind === "browser" ? (
+                      runtime.renderStage(tab, isTabActive)
+                    ) : tab.kind === "document" ||
+                      (tab.kind === "record" &&
+                        tab.recordKind === "document") ? (
+                      <DocumentTabStage
+                        documentId={tab.id}
                         title={tab.title}
                         active={isTabActive}
                         preview={tab.preview}
-                        projects={recordContext?.projects ?? []}
-                        plans={recordContext?.plans ?? []}
                         onKeepPreview={() => store.keep(tab.key)}
-                        onOpenRecordTab={(target, options) =>
-                          store.open(
-                            toChatRecordTarget(target),
-                            options?.keep ? { keep: true } : undefined,
-                          )
+                        onUnsavedChange={(next) => setTabUnsaved(tab.key, next)}
+                        onTitleChange={(nextTitle) =>
+                          store.update(tab.key, retitled(nextTitle))
                         }
-                        onPromoteRecord={recordContext?.onPromoteRecord}
-                        onUpdateTitle={(title) =>
+                        onOpenDocument={(id, nextTitle) => {
+                          setTicketSelected(false);
+                          store.open({
+                            kind: "document",
+                            id,
+                            title: nextTitle?.trim() || "Document",
+                          });
+                        }}
+                        onClose={() => store.close(tab.key)}
+                      />
+                    ) : tab.kind === "new-design" ? (
+                      <NewDesignStage
+                        chatId={tab.chatId}
+                        onTitle={(title) =>
                           store.update(tab.key, retitled(title))
                         }
-                        onCloseTab={() => store.close(tab.key)}
-                        version={tab.version}
-                        onVersion={(version) =>
-                          store.update(tab.key, pinned(version))
-                        }
+                        onSaved={(id, title) => {
+                          onDesignSaved?.(id);
+                          store.replace(tab.key, {
+                            kind: "record",
+                            recordKind: "artifact",
+                            id,
+                            title,
+                          });
+                        }}
+                        onDiscarded={() => store.close(tab.key)}
                       />
-                    </Suspense>
-                  ) : (
-                    <ChatFileStage
-                      chatId={chat.id}
-                      tab={tab}
-                      active={isTabActive}
-                      canReview={canReview}
-                    />
-                  )}
+                    ) : tab.kind === "record" ? (
+                      <BesideChatContext value={besideChat}>
+                        <Suspense fallback={null}>
+                          <RecordTabStage
+                            recordKind={tab.recordKind}
+                            id={tab.id}
+                            reference={tab.reference}
+                            title={tab.title}
+                            active={isTabActive}
+                            preview={tab.preview}
+                            projects={recordContext?.projects ?? []}
+                            plans={recordContext?.plans ?? []}
+                            onKeepPreview={() => store.keep(tab.key)}
+                            onOpenRecordTab={(target, options) =>
+                              store.open(
+                                toChatRecordTarget(target),
+                                options?.keep ? { keep: true } : undefined,
+                              )
+                            }
+                            onPromoteRecord={recordContext?.onPromoteRecord}
+                            onUpdateTitle={(title) =>
+                              store.update(tab.key, retitled(title))
+                            }
+                            onCloseTab={() => store.close(tab.key)}
+                            version={tab.version}
+                            onVersion={(version) =>
+                              store.update(tab.key, pinned(version))
+                            }
+                            onOpenArtifact={(request) =>
+                              openArtifactTab(store, request)
+                            }
+                          />
+                        </Suspense>
+                      </BesideChatContext>
+                    ) : (
+                      <ChatFileStage
+                        chatId={chat.id}
+                        tab={tab}
+                        active={isTabActive}
+                        canReview={canReview}
+                      />
+                    )}
+                  </OutOfSight>
                 </div>
               );
             })}

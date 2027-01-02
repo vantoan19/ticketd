@@ -17,9 +17,12 @@ function ReportPreferences({
   disabled,
   stacked,
   tiles,
+  filter,
 }: {
   disabled: boolean;
   stacked: boolean;
+  /** Fit the options to their labels, with the active filter emphasized. */
+  filter: boolean;
   tiles: "default" | "preview" | "rows";
 }) {
   const [grouping, setGrouping] = useState("status");
@@ -68,6 +71,7 @@ function ReportPreferences({
           <span>Density</span>
           <SegmentedControl
             aria-label="Density"
+            {...(filter && { variant: "filter" })}
             value={density}
             onValueChange={setDensity}
             options={[
@@ -101,7 +105,7 @@ const meta = {
       },
     },
   },
-  args: { disabled: false, stacked: true, tiles: "rows" },
+  args: { disabled: false, stacked: true, tiles: "rows", filter: false },
   argTypes: {
     tiles: { control: "radio", options: ["default", "preview", "rows"] },
   },

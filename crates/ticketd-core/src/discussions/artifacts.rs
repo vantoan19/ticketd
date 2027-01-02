@@ -184,7 +184,8 @@ pub(crate) fn pin(
         FileLocator::Whole => None,
         _ => snapshot(conn, &member)?,
     };
-    check_place(conn, locator, &member.filename, held)?;
+    let design_list = member.name == crate::ARTIFACT_DESIGN_MEMBER;
+    check_place(conn, locator, &member.filename, design_list, held)?;
     Ok(FileRevisionRef {
         revision_id: Some(member.revision_id),
         payload_id: Some(member.payload_id),
@@ -220,6 +221,58 @@ fn start(
     )?;
     insert_entry(conn, &id, None, body, agent)?;
     get(conn, &id)
+}
+
+/// An Agent's question about a place on a version: an ordinary first entry of the kind
+/// that says it is one. Answers with the Discussion's ID.
+pub(crate) fn ask_question(
+    conn: &Connection,
+    artifact_id: &str,
+    version_id: &str,
+    member: &str,
+    locator: &FileLocator,
+    body: &str,
+    agent: &str,
+) -> Result<String, Error> {
+    let discussion = start(
+        conn,
+        artifact_id,
+        version_id,
+        member,
+        locator,
+        body,
+        Some(agent),
+    )?;
+    conn.execute(
+        "UPDATE discussion_entries SET kind = ?2 WHERE discussion_id = ?1",
+        params![discussion.id, crate::design_questions::KIND],
+    )?;
+    Ok(discussion.id)
+}
+
+/// Share a comment that waited: a new Discussion under `id` at `pinned`, or, with no
+/// place, one more entry in the Discussion `id`.
+pub(crate) fn publish_comment(
+    conn: &Connection,
+    id: &str,
+    artifact_id: &str,
+    pinned: Option<&FileRevisionRef>,
+    body: &str,
+) -> Result<(), Error> {
+    if let Some(pinned) = pinned {
+        let source = DiscussionSource::artifact(artifact_id);
+        conn.execute(
+            "INSERT INTO discussions (id, source_kind, source_id) VALUES (?1, ?2, ?3)",
+            params![id, source.kind.as_str(), source.id],
+        )?;
+        conn.execute(
+            "INSERT INTO discussion_file_anchors (discussion_id, pinned, original)
+             VALUES (?1, ?2, ?2)",
+            params![id, serde_json::to_string(pinned)?],
+        )?;
+    }
+    insert_entry(conn, id, None, body, None)?;
+    touch(conn, id)
 }
 
 /// A comment on the Artifact with no place named: on the primary File as it is now.

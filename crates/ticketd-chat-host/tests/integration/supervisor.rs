@@ -30,11 +30,12 @@ use ticketd_chat_host::{
     SettingOption, SettingOutcome, StartSettings,
 };
 use ticketd_core::{
-    AgentChanges, AutomationAgentSettings, AutomationAgentTools, AutomationDefinition,
-    CHAT_TOOL_OUTPUT_LIMIT, Chat, ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision,
-    ChatInteractionState, ChatItem, ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord,
-    ChatRole, ChatSessionOrigin, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState,
-    Error, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
+    AgentChanges, ArtifactAttemptTarget, ArtifactType, AutomationAgentSettings,
+    AutomationAgentTools, AutomationDefinition, CHAT_TOOL_OUTPUT_LIMIT, Chat,
+    ChatAttachmentContent, ChatDelivery, ChatDeliveryDecision, ChatInteractionState, ChatItem,
+    ChatLink, ChatLinkKind, ChatMessage, ChatQueueEdit, ChatRecord, ChatRole, ChatSessionOrigin,
+    ChatStartPicks, ChatSubmissionIntent, ChatToolState, ChatTurn, ChatTurnState, Error,
+    NewArtifactAttempt, NewChat, RunAction, Step, StepAction, Trigger, Workspace, WorkspaceSession,
 };
 use ticketd_test_support::chat::{
     FakeAdapter, SubmitReply, Written, chat_host_before_journal_cleanup,
@@ -1769,6 +1770,57 @@ async fn new_chats_picks_open_the_first_session() {
     f.send("hello").await;
 
     assert_eq!(f.fake.opens()[0].settings, picks);
+}
+
+#[tokio::test(start_paused = true)]
+async fn picks_survive_a_failed_first_start_and_a_restart() {
+    let f = Fixture::new(FakeAdapter::codex());
+    let chat = f
+        .core()
+        .create_chat_for_first_message(
+            "picked:chat",
+            NewChat {
+                title: None,
+                harness: f.fake.harness().key.as_str().to_owned(),
+                execution_folder: f._dir.path().to_str().unwrap().to_owned(),
+                folder_managed: false,
+                links: Vec::new(),
+            },
+            ChatStartPicks {
+                model: Some("gpt-b"),
+                effort: Some("low"),
+                ..ChatStartPicks::default()
+            },
+            "make the button blue",
+            &[],
+        )
+        .unwrap();
+    let picks = StartSettings {
+        model: Some("gpt-b".to_owned()),
+        effort: Some("low".to_owned()),
+        ..StartSettings::default()
+    };
+    f.host.start_with(&chat.id, picks.clone()).await.unwrap();
+    f.fake.fail_next_open(Problem {
+        kind: ProblemKind::Other,
+        message: "the harness did not start".to_owned(),
+        detail: None,
+        resets_at: None,
+    });
+    let _ = f
+        .host
+        .send(&chat.id, None, "make the button blue", SendMode::Auto)
+        .await;
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    f.host.quit().await;
+
+    let after_restart = start_host(&f.path, &f.storage_up, &f.fake);
+    after_restart
+        .resume(&chat.id, ResumeMode::Native)
+        .await
+        .unwrap();
+
+    assert_eq!(f.fake.opens().last().unwrap().settings, picks);
 }
 
 #[tokio::test(start_paused = true)]
@@ -4129,6 +4181,169 @@ async fn chats_run_at_the_same_time_each_in_its_own_runtime() {
     }
 }
 
+/// A host that tells the Agent what ticketd really tells it.
+fn telling_host(path: &std::path::Path, fake: &FakeAdapter) -> ChatHost {
+    let workspace = warm_opener(path);
+    let told = workspace.clone();
+    ChatHost::with_context(
+        workspace,
+        vec![Arc::new(fake.clone()) as Arc<dyn HarnessAdapter>],
+        Some(Arc::new(move |chat_id, scratchpad| {
+            let workspace = told().map_err(|error| error.to_string())?;
+            ticketd_chat_host::context::for_chat(
+                &workspace,
+                chat_id,
+                &crate::support::ready_cli(),
+                scratchpad,
+            )
+            .map(Some)
+            .map_err(|error| error.to_string())
+        })),
+    )
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_chat_has_a_scratchpad_its_agent_is_told_and_that_outlasts_the_session() {
+    let mut f = Fixture::new(FakeAdapter::codex());
+    f.host = telling_host(&f.path, &f.fake);
+    f.send("first").await;
+    let told = f.wait_for_submissions(1).await.remove(0).text;
+
+    let folder = f.fake.opens()[0].scratchpad.clone().unwrap();
+    assert!(folder.is_dir());
+    assert!(told.contains(folder.to_str().unwrap()), "{told}");
+    let project = std::path::PathBuf::from(&f.chat.execution_folder)
+        .canonicalize()
+        .unwrap();
+    assert!(!folder.starts_with(project));
+    std::fs::write(folder.join("draft.html"), "work").unwrap();
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+
+    // Another Chat has its own.
+    let other = new_chat(&mut f.core(), "codex", f._dir.path());
+    f.host
+        .send(&other.id, None, "hello", SendMode::Auto)
+        .await
+        .unwrap();
+    settle(&f.host).await;
+    assert_ne!(f.fake.opens()[1].scratchpad.as_ref(), Some(&folder));
+
+    // The same folder after a restart, with what was in it.
+    assert!(f.host.quit().await.is_empty());
+    // The old host holds the Workspace's Chat journal until it is dropped.
+    let elsewhere = temp_workspace().unwrap();
+    Workspace::open(&elsewhere.1).unwrap();
+    let idle = start_durable_host(&elsewhere.1, &f.storage_up, &f.fake);
+    drop(std::mem::replace(&mut f.host, idle));
+    settle(&f.host).await;
+    f.host = telling_host(&f.path, &f.fake);
+    f.send("again").await;
+    assert_eq!(f.fake.opens()[2].scratchpad.as_ref(), Some(&folder));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("draft.html")).unwrap(),
+        "work"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cleared_scratchpad_is_made_again_and_goes_with_its_chat() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("first").await;
+    f.wait_for_submissions(1).await;
+    let folder = f.fake.opens()[0].scratchpad.clone().unwrap();
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Completed,
+        submissions: Vec::new(),
+    })
+    .await;
+
+    // The system clears its temporary files while the session is open.
+    std::fs::remove_dir_all(&folder).unwrap();
+    f.send("second").await;
+    f.wait_for_submissions(2).await;
+    assert!(folder.is_dir());
+
+    f.host.trash(&f.chat.id).await.unwrap();
+    assert!(!folder.exists());
+}
+
+/// A Design attempt of one screen whose working copy is in `folder`.
+fn design_copy_in(core: &mut Workspace, folder: &std::path::Path, dir: &std::path::Path) -> String {
+    let manifest = dir.join("ticketd-design.json");
+    std::fs::write(
+        &manifest,
+        r#"{"screens":[{"id":"bag","title":"Bag","size":{"width":390,"height":844},"file":"bag.html"}]}"#,
+    )
+    .unwrap();
+    let attempt = core
+        .start_artifact_attempt(
+            "attempt",
+            NewArtifactAttempt {
+                target: ArtifactAttemptTarget::New {
+                    title: "Checkout".into(),
+                    summary: None,
+                    artifact_type: ArtifactType::Design,
+                },
+                design: Some(manifest),
+                unit: None,
+                total: None,
+                primary: None,
+                note: None,
+                agent: None,
+            },
+        )
+        .unwrap();
+    core.fill_design_copy(&attempt.id, folder).unwrap();
+    attempt.id
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stopped_turn_and_a_trashed_chat_save_the_working_copy_first() {
+    let f = Fixture::new(FakeAdapter::codex());
+    f.send("draw it").await;
+    f.wait_for_submissions(1).await;
+    let folder = f.fake.opens()[0].scratchpad.clone().unwrap();
+    let id = design_copy_in(&mut f.core(), &folder, f._dir.path());
+    let copy = folder.join(format!("design-{id}"));
+    std::fs::write(copy.join("bag.html"), "<p>bag</p>").unwrap();
+
+    f.emit(EventKind::TurnEnded {
+        turn: NativeTurnId::new("turn-1"),
+        outcome: TurnOutcome::Interrupted,
+        submissions: Vec::new(),
+    })
+    .await;
+    // The folder is read off the async threads, which the paused clock does not wait for.
+    let mut done = 0;
+    for _ in 0..1_000 {
+        done = f.core().artifact_attempt(&id).unwrap().attempt.done;
+        if done == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(done, 1);
+
+    // What was written since is saved before the folder goes with its Chat.
+    std::fs::write(copy.join("bag.html"), "<p>bag, last words</p>").unwrap();
+    f.host.trash(&f.chat.id).await.unwrap();
+    assert!(!folder.exists());
+    let core = f.core();
+    let (_, preview) = core.open_artifact_attempt_html_preview(&id).unwrap();
+    assert_eq!(
+        preview.read(&core, "bag.html").unwrap().bytes,
+        b"<p>bag, last words</p>"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_new_session_gets_the_ticketd_context_once_and_it_is_kept_apart_from_the_input() {
     let mut f = Fixture::new(FakeAdapter::codex());
@@ -4136,7 +4351,7 @@ async fn a_new_session_gets_the_ticketd_context_once_and_it_is_kept_apart_from_t
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(|chat_id| {
+        Some(Arc::new(|chat_id, _| {
             Ok(Some(format!("context for {chat_id}")))
         })),
     )
@@ -4304,11 +4519,16 @@ async fn a_project_no_guide_stays_frozen_when_link_changes_refresh_context() {
     f.host = ChatHost::with_context(
         opener,
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, scratchpad| {
             let workspace = context_workspace().map_err(|error| error.to_string())?;
-            ticketd_chat_host::context::for_chat(&workspace, chat_id, &crate::support::ready_cli())
-                .map(Some)
-                .map_err(|error| error.to_string())
+            ticketd_chat_host::context::for_chat(
+                &workspace,
+                chat_id,
+                &crate::support::ready_cli(),
+                scratchpad,
+            )
+            .map(Some)
+            .map_err(|error| error.to_string())
         })),
     )
     .unwrap();
@@ -4652,7 +4872,7 @@ async fn a_context_that_cannot_be_read_is_said_and_the_session_starts_without_it
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(|_| {
+        Some(Arc::new(|_, _| {
             Err("the workspace could not be opened".to_owned())
         })),
     )
@@ -5052,7 +5272,7 @@ fn fixture_with_link_context(
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, _| {
             before_read()?;
             let chat = Workspace::open(&context_path)
                 .and_then(|core| core.chat(chat_id))
@@ -5802,7 +6022,7 @@ async fn a_linked_edit_during_open_holds_link_context_but_sends_the_first_turns_
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, _| {
             let chat = Workspace::open(&context_path)
                 .and_then(|core| core.chat(chat_id))
                 .map_err(|error| error.to_string())?;
@@ -5931,7 +6151,7 @@ async fn overlapping_linked_edits_dispatch_with_the_latest_context() {
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, _| {
             let chat = Workspace::open(&context_path)
                 .and_then(|core| core.chat(chat_id))
                 .map_err(|error| error.to_string())?;
@@ -6009,7 +6229,9 @@ async fn links_changed_after_the_session_started_reach_the_agent_with_the_next_m
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |_| Ok(Some(source.lock().unwrap().clone())))),
+        Some(Arc::new(move |_, _| {
+            Ok(Some(source.lock().unwrap().clone()))
+        })),
     )
     .unwrap();
     f.send("first").await;
@@ -8793,7 +9015,7 @@ async fn chat_off_keeps_a_delayed_context_completion_for_recovery() {
             }
         }),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |_| {
+        Some(Arc::new(move |_, _| {
             if source_holds.load(Ordering::SeqCst)
                 && let Some((started, permit)) = pending.lock().unwrap().take()
             {
@@ -9315,7 +9537,7 @@ async fn an_alias_retargeted_after_admission_does_not_change_the_runtime_folder(
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone())],
-        Some(Arc::new(move |_| {
+        Some(Arc::new(move |_, _| {
             std::fs::remove_file(&alias).unwrap();
             std::os::unix::fs::symlink(&retarget, &alias).unwrap();
             Ok(None)
@@ -9478,7 +9700,7 @@ fn fixture_with_detailed_link_context(
     f.host = ChatHost::with_context(
         warm_opener(&path),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, _| {
             let result = {
                 let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
                 let chat = core.chat(chat_id).map_err(|error| error.to_string())?;
@@ -9984,7 +10206,7 @@ async fn agent_cli_unlink_before_context_record_drains_still_reinjects_on_native
             warm()
         }),
         vec![Arc::new(f.fake.clone()) as Arc<dyn HarnessAdapter>],
-        Some(Arc::new(move |chat_id| {
+        Some(Arc::new(move |chat_id, _| {
             let result = {
                 let core = Workspace::open(&context_path).map_err(|error| error.to_string())?;
                 let chat = core.chat(chat_id).map_err(|error| error.to_string())?;

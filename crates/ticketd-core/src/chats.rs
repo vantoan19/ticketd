@@ -311,6 +311,9 @@ pub const CHAT_RESET_TIME_MAX: i64 = 253_402_300_799;
 /// that Chat (`Workspace::act_for_chat`). It carries only the ID, never a credential.
 pub const CHAT_ID_VARIABLE: &str = "TICKETD_CHAT_ID";
 
+/// Holds the path of a Chat's scratchpad for the commands its Agent runs (ADR 0079).
+pub const SCRATCHPAD_VARIABLE: &str = "TICKETD_SCRATCHPAD";
+
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const CHANGE_HEAD: &str =
     "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'chat_changes'), 0)";
@@ -728,6 +731,14 @@ pub struct ChatStartPicks<'a> {
     pub codex_account: Option<&'a CodexAccount>,
 }
 
+/// The settings a person picked for a Chat that no session has run with yet.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UnusedStartPicks {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub permission: Option<String>,
+}
+
 pub enum ChatCreationReplay {
     Exact(Chat),
     /// A saved request from before the requested settings were recorded.
@@ -1119,6 +1130,7 @@ impl ChatMessage {
     }
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatTurnState {
@@ -1764,7 +1776,7 @@ fn name<T: Serialize>(value: T) -> Result<String, Error> {
     })
 }
 
-fn named<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
+pub(crate) fn named<T: DeserializeOwned>(row: &Row<'_>, index: usize) -> rusqlite::Result<T> {
     serde_json::from_value(Value::String(row.get(index)?)).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(index, Type::Text, Box::new(error))
     })
@@ -2116,6 +2128,60 @@ fn read_chat_linked_records(
         }
     }
     Ok(records)
+}
+
+fn queued_message(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<Option<ChatMessage>, Error> {
+    let message = if owned(connection, "chat_messages", chat_id, message_id)? {
+        read_message(connection, message_id)?
+    } else {
+        None
+    };
+    Ok(message.filter(|message| message.queued))
+}
+
+/// Whether the message still waits in its Chat's queue.
+pub(crate) fn is_queued(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<bool, Error> {
+    Ok(queued_message(connection, chat_id, message_id)?.is_some())
+}
+
+/// Remove a queued message, in the caller's write. False where it is not in the queue.
+pub(crate) fn withdraw_queued(
+    connection: &Connection,
+    chat_id: &str,
+    message_id: &str,
+) -> Result<bool, Error> {
+    let Some(message) = queued_message(connection, chat_id, message_id)? else {
+        return Ok(false);
+    };
+    crate::design_messages::taken_back(connection, message_id)?;
+    delete_user_input(connection, message_id)?;
+    let position = log(connection, chat_id, "chat", chat_id)?;
+    if message.editing {
+        advance_change_floor(connection, chat_id, position)?;
+    }
+    trim(connection, chat_id)?;
+    Ok(true)
+}
+
+/// The text and files of a saved message, as they are.
+pub(crate) fn saved_message(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<(String, Vec<ChatAttachmentContent>)>, Error> {
+    let text: Option<String> = connection
+        .prepare_cached("SELECT text FROM chat_messages WHERE id = ?1")?
+        .query_row([message_id], |row| row.get(0))
+        .optional()?;
+    text.map(|text| Ok((text, attachments::contents(connection, message_id)?)))
+        .transpose()
 }
 
 fn read_message(connection: &Connection, id: &str) -> Result<Option<ChatMessage>, Error> {
@@ -3225,6 +3291,7 @@ fn observe_delivery(
     match delivery {
         ChatDelivery::Acknowledged => {
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+            crate::design_waiting::publish_confirmed(connection, Some(attempt_id))?;
         }
         ChatDelivery::NotDelivered | ChatDelivery::Rejected => {
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, false)?;
@@ -3410,6 +3477,7 @@ pub(crate) fn observe(
                 ))
             })?;
             crate::connector_calls::settle_later_notes(connection, chat_id, attempt_id, true)?;
+            crate::design_waiting::publish_confirmed(connection, Some(attempt_id))?;
             log(connection, chat_id, "message", &message_id)?;
             Ok(())
         }
@@ -4221,6 +4289,8 @@ pub(crate) fn delete_where(
         "chat_context_receipts",
         "chat_agent_requests",
         "chat_input_notes",
+        "design_message_comments",
+        "design_messages",
         "chat_boards",
         "note_chat_origins",
         "chat_participants",
@@ -4511,6 +4581,29 @@ impl Workspace {
                 .map(serde_json::from_value)
                 .transpose()?,
         ))
+    }
+
+    /// What the request that created this Chat picked, until a session used it: none
+    /// once a turn ran or a session reported its model.
+    pub fn chat_unused_start_picks(&self, chat_id: &str) -> Result<UnusedStartPicks, Error> {
+        let picks: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT json_extract(request, '$.start_picks') FROM request_outcomes, chats
+                 WHERE chats.id = ?1
+                   AND json_extract(request, '$.operation') = 'create_chat'
+                   AND json_extract(outcome, '$') = ?1
+                   AND json_extract(chats.effective_settings, '$.model') IS NULL
+                   AND NOT EXISTS(SELECT 1 FROM chat_turns WHERE chat_id = ?1)",
+                [chat_id],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        Ok(picks
+            .map(|picks| serde_json::from_str(&picks))
+            .transpose()?
+            .unwrap_or_default())
     }
 
     /// Finds the Chat created by this request without starting a new write.
@@ -5144,6 +5237,22 @@ impl Workspace {
             log(connection, id, "chat", id)?;
             trim(connection, id)?;
             read_chat(connection, id)
+        })
+    }
+
+    /// Gives a Chat the name of what it turned out to be about, unless the person named it.
+    pub(crate) fn name_chat_after(&mut self, id: &str, title: &str) -> Result<(), Error> {
+        self.chat_write(|connection| {
+            let renamed = connection.execute(
+                "UPDATE chats SET title = ?2
+                 WHERE id = ?1 AND title_is_custom = 0 AND title IS NOT ?2",
+                params![id, title.trim()],
+            )?;
+            if renamed > 0 {
+                log(connection, id, "chat", id)?;
+                trim(connection, id)?;
+            }
+            Ok(())
         })
     }
 
@@ -6126,6 +6235,20 @@ impl Workspace {
                 advance_change_floor(connection, chat_id, position)?;
             }
             trim(connection, chat_id)?;
+            crate::design_messages::input_saved(
+                connection,
+                &crate::design_messages::SavedInput {
+                    chat_id,
+                    request_id: command_id.unwrap_or(&id),
+                    message_id: &id,
+                    text,
+                    replaces,
+                    by_person: matches!(
+                        source,
+                        InputSource::Person | InputSource::AutomationReply
+                    ),
+                },
+            )?;
             if let Some((command_id, mut request)) = request {
                 request["input_source"] = json!(source.receipt_name());
                 if let InputSource::RunPrompt(run_id) = source {
@@ -6285,20 +6408,9 @@ impl Workspace {
     pub fn withdraw_chat_input(&mut self, chat_id: &str, message_id: &str) -> Result<Chat, Error> {
         self.chat_write(|connection| {
             read_chat(connection, chat_id)?;
-            let message = if owned(connection, "chat_messages", chat_id, message_id)? {
-                read_message(connection, message_id)?
-            } else {
-                None
-            };
-            let Some(message) = message.filter(|message| message.queued) else {
+            if !withdraw_queued(connection, chat_id, message_id)? {
                 return Err(invalid("this input is not in the queue"));
-            };
-            delete_user_input(connection, message_id)?;
-            let position = log(connection, chat_id, "chat", chat_id)?;
-            if message.editing {
-                advance_change_floor(connection, chat_id, position)?;
             }
-            trim(connection, chat_id)?;
             read_chat(connection, chat_id)
         })
     }
@@ -6318,11 +6430,10 @@ impl Workspace {
                 "message_id": message_id,
             });
             let outcome = once(connection, Some(transfer_id), request, || {
-                let queued = owned(connection, "chat_messages", chat_id, message_id)?
-                    && read_message(connection, message_id)?.is_some_and(|message| message.queued);
-                if !queued {
+                if !is_queued(connection, chat_id, message_id)? {
                     return Ok(String::new());
                 }
+                crate::design_messages::refuse_edit(connection, message_id)?;
                 connection.execute(
                     "UPDATE chat_messages SET editing = 1 WHERE id = ?1",
                     [message_id],

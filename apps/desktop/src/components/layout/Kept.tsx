@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { OutOfSight } from "@/lib/back-layers";
 import {
   KeptVisitContext,
   PageLeaveContext,
@@ -82,7 +83,9 @@ export function Kept({
   return (
     <PageLeaveContext value={subscribe}>
       <KeptVisitContext value={last.visit}>
-        <PageShown value={shown || settled}>{last.children}</PageShown>
+        <OutOfSight when={!shown}>
+          <PageShown value={shown || settled}>{last.children}</PageShown>
+        </OutOfSight>
       </KeptVisitContext>
     </PageLeaveContext>
   );

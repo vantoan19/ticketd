@@ -131,11 +131,8 @@ pub(crate) fn mark_file(
             && !revision.expired()
     });
     let mut to_expire = Vec::new();
-    let mut preview_expired = false;
     for (index, revision) in automatic.enumerate() {
         if age_expiry(&revision.entry, now).is_some() || index >= AUTOMATIC_LIMIT {
-            preview_expired |=
-                crate::attachment_previews::is_live_html_name(&revision.entry.filename);
             to_expire.push(revision.entry.id);
         }
     }
@@ -149,8 +146,12 @@ pub(crate) fn mark_file(
                    AND expired_at IS NULL",
             )?
             .execute(params![file.id, ids_json, expired_at])?;
-        if updated != 0 && preview_expired {
-            crate::attachment_previews::authorization::drain_delivery(connection)?;
+        if updated != 0 {
+            let expired: Vec<_> = to_expire
+                .into_iter()
+                .map(|revision| (file.id.clone(), revision))
+                .collect();
+            crate::attachment_previews::authorization::expire(connection, &expired)?;
         }
     }
     Ok(())
@@ -335,7 +336,6 @@ fn load_pinned_payloads(
 struct ExpiryPlan {
     expired_at: String,
     to_expire: Vec<(String, String)>,
-    preview_expired: bool,
     expired_snapshots: Vec<Attachment>,
 }
 
@@ -373,7 +373,6 @@ fn plan_expiry(tx: &Connection, ids: &[String], now: DateTime<Utc>) -> Result<Ex
         return Ok(ExpiryPlan {
             expired_at,
             to_expire: Vec::new(),
-            preview_expired: false,
             expired_snapshots: Vec::new(),
         });
     }
@@ -419,7 +418,6 @@ fn plan_expiry(tx: &Connection, ids: &[String], now: DateTime<Utc>) -> Result<Ex
     let pinned_by_file = load_pinned_payloads(tx, &eligible, &eligible_ids_json)?;
 
     let mut to_expire: Vec<(String, String)> = Vec::new();
-    let mut preview_expired = false;
     let mut expired_snapshots = Vec::new();
     for file in &eligible {
         let Some(mut revisions) = revisions_by_file.remove(&file.id) else {
@@ -441,8 +439,6 @@ fn plan_expiry(tx: &Connection, ids: &[String], now: DateTime<Utc>) -> Result<Ex
             {
                 if age_expiry(&revision.entry, now).is_some() || automatic_index >= AUTOMATIC_LIMIT
                 {
-                    preview_expired |=
-                        crate::attachment_previews::is_live_html_name(&revision.entry.filename);
                     to_expire.push((file.id.clone(), revision.entry.id.clone()));
                     revision.entry.expired_at = Some(expired_at.clone());
                 }
@@ -466,7 +462,6 @@ fn plan_expiry(tx: &Connection, ids: &[String], now: DateTime<Utc>) -> Result<Ex
     Ok(ExpiryPlan {
         expired_at,
         to_expire,
-        preview_expired,
         expired_snapshots,
     })
 }
@@ -527,8 +522,8 @@ impl Workspace {
                            )",
                     )?
                     .execute(params![plan.expired_at, pairs_json])?;
-                if updated != 0 && plan.preview_expired {
-                    crate::attachment_previews::authorization::drain_delivery(tx)?;
+                if updated != 0 {
+                    crate::attachment_previews::authorization::expire(tx, &plan.to_expire)?;
                 }
             }
             Ok(plan.expired_snapshots)

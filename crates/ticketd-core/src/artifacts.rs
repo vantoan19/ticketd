@@ -10,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod arrivals;
+pub use arrivals::DESIGN_ARRIVALS;
 pub(crate) mod attempts;
 pub(crate) mod grouping;
 pub(crate) mod older;
@@ -33,14 +35,24 @@ pub(crate) mod release;
 mod review;
 pub(crate) mod view;
 mod view_history;
+pub(crate) use attempts::DESIGN_TOOL_HINT;
+pub(crate) use attempts::replaced_zip;
 pub use attempts::{
     ArtifactAttempt, ArtifactAttemptAdd, ArtifactAttemptDetail, ArtifactAttemptFinish,
     ArtifactAttemptPart, ArtifactAttemptReason, ArtifactAttemptState, ArtifactAttemptTarget,
-    NewArtifactAttempt,
+    ArtifactCombined, ArtifactCombinedSave, DESIGN_TOOL, DesignAnswer, DesignAsked, DesignCommand,
+    DesignComment, DesignCopy, DesignCopySkip, DesignFault, DesignFaultKind, DesignLook,
+    DesignLookPages, DesignLookScreen, DesignLooked, DesignNew, DesignOpened, DesignOutcome,
+    DesignPartFound, DesignPartPage, DesignQuestionExchange, DesignReplied, DesignSaved,
+    DesignScreenFile, DesignSeen, DesignVersion, DrawnPage, NewArtifactAttempt, design_faults,
+    design_part, has_design_copy,
 };
 pub use design::{
-    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, DesignDestination, DesignFlow,
-    DesignScreen, DesignState,
+    ARTIFACT_DESIGN_MEMBER, ArtifactDesign, ArtifactDesignStatus, CombineChoice, CombineSide,
+    DesignControl, DesignControlChoice, DesignControlKind, DesignControlValue, DesignDestination,
+    DesignEdit, DesignFlow, DesignGoneScreen, DesignHand, DesignHandSave, DesignList,
+    DesignMissing, DesignNote, DesignOmission, DesignPage, DesignPosition, DesignScreen,
+    DesignSection, DesignState, DesignThing, DesignVersionChanges, DesignWords, WordsRefused,
 };
 pub use release::{
     ArtifactCleanup, ArtifactCleanupStatus, ArtifactKeptMember, ArtifactProtection,
@@ -148,6 +160,7 @@ pub(crate) const STORAGE: Storage = Storage {
         review::ACCEPTANCES,
         release::RELEASES,
         attempts::ATTEMPTS,
+        attempts::ATTEMPT_STOPS,
     ],
 };
 
@@ -310,6 +323,18 @@ pub struct ArtifactMember {
     pub filename: String,
     pub size_bytes: u64,
     pub sha256: String,
+}
+
+impl ArtifactMember {
+    /// What a person calls this member in an error. A ZIP keeps the name it was first
+    /// saved under after another File replaces it, so it goes by its File.
+    pub(crate) fn known_as(&self) -> &str {
+        if crate::attachment_previews::is_zip_name(&self.filename) {
+            &self.filename
+        } else {
+            &self.name
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -898,7 +923,28 @@ impl Workspace {
         &mut self,
         request_id: &str,
         artifact_id: &str,
+        revision: ArtifactRevision,
+    ) -> Result<ArtifactSave, Error> {
+        self.revise(request_id, artifact_id, revision, false)
+    }
+
+    /// As [`Self::revise_artifact`], but when the expected version is not current nothing
+    /// is kept: the answer is a conflict with the current version.
+    pub(crate) fn revise_artifact_if_current(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
+        revision: ArtifactRevision,
+    ) -> Result<ArtifactSave, Error> {
+        self.revise(request_id, artifact_id, revision, true)
+    }
+
+    fn revise(
+        &mut self,
+        request_id: &str,
+        artifact_id: &str,
         mut revision: ArtifactRevision,
+        only_current: bool,
     ) -> Result<ArtifactSave, Error> {
         if request_id.trim().is_empty() {
             return Err(Error::EmptyRequestId);
@@ -966,6 +1012,9 @@ impl Workspace {
             }
             // While saves compete nothing else can take current: choose first.
             let stale = unresolved || current.current_version_id != expected;
+            if stale && only_current {
+                return Ok(outcome(ArtifactSaveStatus::Conflict, current));
+            }
             if stale {
                 for id in submissions_from(tx, artifact_id, &expected)? {
                     let kept = read_artifact(tx, artifact_id, Some(&id))?;
@@ -1523,19 +1572,31 @@ impl Workspace {
 
     /// The exact stored bytes of a member, checked against its digest.
     pub(crate) fn open_member(&self, member: &ArtifactMember) -> Result<File, Error> {
-        let missing =
-            |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+        self.open_member_at(member).map(|(_, bytes)| bytes)
+    }
+
+    /// [`Self::open_member`], with where the checked bytes are.
+    pub(crate) fn open_member_at(
+        &self,
+        member: &ArtifactMember,
+    ) -> Result<(std::path::PathBuf, File), Error> {
+        let missing = |reason: String| {
+            invalid(format!(
+                "member '{}' is unavailable: {reason}",
+                member.known_as()
+            ))
+        };
         let mut file = attachments::read_attachment(&self.connection, &member.file_id)?;
         file.locator = locator(&member.file_id, &member.payload_id, &member.filename);
         file.original_filename.clone_from(&member.filename);
         file.size_bytes = Some(member.size_bytes);
-        let (_, mut bytes) = crate::attachment_previews::open_snapshot(&self.connection, &file)
+        let (path, mut bytes) = crate::attachment_previews::open_snapshot(&self.connection, &file)
             .map_err(|error| missing(error.message))?;
         if backup_archive::digest(&mut bytes)? != member.sha256 {
             return Err(missing("its stored bytes changed".into()));
         }
         bytes.rewind()?;
-        Ok(bytes)
+        Ok((path, bytes))
     }
 
     pub(super) fn verify_members(&self, members: &[ArtifactMember]) -> Vec<Result<(), Error>> {
@@ -1719,7 +1780,10 @@ impl Workspace {
             |member: &ArtifactMember, snapshot: Result<Attachment, Error>| -> Result<(), Error> {
                 let snapshot = snapshot?;
                 let missing = |reason: String| {
-                    invalid(format!("member '{}' is unavailable: {reason}", member.name))
+                    invalid(format!(
+                        "member '{}' is unavailable: {reason}",
+                        member.known_as()
+                    ))
                 };
                 let root = root_ref.map_err(|failure| missing(failure.message.clone()))?;
                 let (_, mut source) =
@@ -1781,7 +1845,7 @@ impl Workspace {
             if !missing.is_empty() {
                 let labels: Vec<_> = missing
                     .iter()
-                    .map(|member| format!("'{}' ({})", member.name, member.reason))
+                    .map(|missing| review::missing_label(&artifact.version.members, missing))
                     .collect();
                 return Err(invalid(format!(
                     "version {} is incomplete; unavailable: {}",
@@ -1973,8 +2037,12 @@ pub(super) fn member_snapshot_file(
     by_id: &HashMap<String, Attachment>,
     member: &ArtifactMember,
 ) -> Result<Attachment, Error> {
-    let missing =
-        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let missing = |reason: String| {
+        invalid(format!(
+            "member '{}' is unavailable: {reason}",
+            member.known_as()
+        ))
+    };
     let current = match by_id.get(&member.file_id) {
         Some(attachment) => attachment.clone(),
         None => attachments::read_attachment(tx, &member.file_id)?,
@@ -2003,8 +2071,12 @@ pub(super) fn verify_member_under(
     member: &ArtifactMember,
 ) -> Result<(), Error> {
     let snapshot = snapshot?;
-    let missing =
-        |reason: String| invalid(format!("member '{}' is unavailable: {reason}", member.name));
+    let missing = |reason: String| {
+        invalid(format!(
+            "member '{}' is unavailable: {reason}",
+            member.known_as()
+        ))
+    };
     let root = canonical_root.map_err(|failure| missing(failure.message.clone()))?;
     let (_, mut bytes) = crate::attachment_previews::open_retained_snapshot_under(root, &snapshot)
         .map_err(|failure| missing(failure.message))?;

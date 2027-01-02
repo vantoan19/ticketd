@@ -14,6 +14,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { OutOfSight } from "@/lib/back-layers";
 import { TooltipLayer } from "@/components/ui/tooltip";
 import { lazyView } from "@/app/lazy-view";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
@@ -410,15 +411,17 @@ export function MainObjectTabsPanel({
                   role="region"
                   aria-label={tab.title}
                 >
-                  {renderTabStage(
-                    owner,
-                    tab,
-                    isTabActive,
-                    store,
-                    extensions,
-                    runtime.renderStage,
-                    runtime.setTabUnsaved,
-                  )}
+                  <OutOfSight when={!isTabActive}>
+                    {renderTabStage(
+                      owner,
+                      tab,
+                      isTabActive,
+                      store,
+                      extensions,
+                      runtime.renderStage,
+                      runtime.setTabUnsaved,
+                    )}
+                  </OutOfSight>
                 </div>
               );
             })}

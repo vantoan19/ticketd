@@ -28,7 +28,7 @@ function Harness({
   variant,
 }: {
   onChange: (value: string) => void;
-  variant?: "section";
+  variant?: "section" | "filter";
 }) {
   const [value, setValue] = useState("list");
   return (
@@ -64,7 +64,7 @@ test("keeps the selection when the selected option is pressed again", () => {
   expect(option("List").getAttribute("aria-checked")).toBe("true");
 });
 
-test.each([{}, { variant: "section" }] as const)(
+test.each([{}, { variant: "section" }, { variant: "filter" }] as const)(
   "arrow keys move the selection and keep disabled options (%j)",
   async (props) => {
     render(<Harness onChange={vi.fn()} {...props} />);

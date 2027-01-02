@@ -1,0 +1,74 @@
+/* Arranging by hand. A name, a title and a note can be picked up. */
+.design-canvas[data-hand]
+  :is(.design-screen-name, .design-section-title, .design-note) {
+  cursor: grab;
+}
+.design-canvas .react-flow__node[data-dragging] * {
+  cursor: grabbing;
+}
+.design-section-title:focus {
+  outline: calc(1.5px * var(--k) / var(--title-scale)) solid var(--foreground);
+  outline-offset: calc(4px * var(--k) / var(--title-scale));
+}
+.design-canvas .design-editing {
+  display: block;
+  min-width: 2ch;
+  cursor: text;
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.design-section-title .design-editing {
+  white-space: pre;
+}
+.design-menu-at {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
+
+/* While words are written the page takes the pointer and the keys. */
+.design-screen-page[data-writing] > .design-screen-pick,
+.design-screen-page[data-writing] > .design-point {
+  display: none;
+}
+
+.design-screen-page[data-writing] > .design-page {
+  z-index: 3;
+  pointer-events: auto;
+}
+
+/* What you and a newer version say, side by side. */
+.design-diff {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--muted);
+}
+
+.design-diff dt {
+  color: var(--muted-foreground);
+  font-size: var(--text-meta);
+  line-height: var(--text-meta-line);
+}
+
+.design-diff dd {
+  margin: 0 0 4px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.design-choose {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.design-review-words {
+  margin: 0;
+  color: var(--muted-foreground);
+}

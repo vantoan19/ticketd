@@ -681,6 +681,7 @@ pub(crate) struct Supervisor {
     monitor: Arc<crate::HarnessMonitor>,
     context: Option<ContextSource>,
     addressing: Option<AddressSource>,
+    find_cli: crate::host::FindCli,
     chat_admission: Option<Arc<crate::advice::ChatPromptAdmission>>,
     /// The section versions the running turn was started with.
     turn_context: Vec<(String, String)>,
@@ -811,6 +812,7 @@ fn prompt_admission_refused(refusal: &Refusal) -> bool {
 pub(crate) struct Sources {
     pub(crate) context: Option<ContextSource>,
     pub(crate) addressing: Option<AddressSource>,
+    pub(crate) find_cli: crate::host::FindCli,
 }
 
 impl Supervisor {
@@ -837,6 +839,7 @@ impl Supervisor {
             lifecycle,
         );
         supervisor.addressing = sources.addressing;
+        supervisor.find_cli = sources.find_cli;
         let span = supervisor.span.clone();
         tokio::spawn(supervisor.run().instrument(span));
         sender
@@ -886,6 +889,7 @@ impl Supervisor {
             monitor,
             context,
             addressing: None,
+            find_cli: crate::cli::executable,
             chat_admission: None,
             turn_context: Vec::new(),
             unattended,
@@ -984,6 +988,10 @@ impl Supervisor {
                         } else {
                             self.stop_runtime(why).await
                         };
+                        // The app may be closing: wait, but not forever.
+                        if let Some(saving) = self.keep_design_copies(None) {
+                            let _ = timeout(CLOSE_TIMEOUT, saving).await;
+                        }
                         if self.saving() {
                             let _ = self.wait_for_save_bounded().await;
                         }
@@ -1621,10 +1629,43 @@ impl Supervisor {
         }
     }
 
+    /// Saves what this Chat's working copies of Designs hold into their unfinished
+    /// versions, off the async threads. With the turn the person stopped, what the Chat
+    /// was writing then ends as stopped. `None` when there is nothing to do.
+    fn keep_design_copies(&self, stopped: Option<String>) -> Option<tokio::task::JoinHandle<()>> {
+        let folder = crate::scratchpad::with_design_copy(&self.chat_id);
+        if folder.is_none() && stopped.is_none() {
+            return None;
+        }
+        let open = self.open_workspace.clone();
+        let chat_id = self.chat_id.clone();
+        Some(tokio::task::spawn_blocking(move || {
+            let kept = open().and_then(|mut core| {
+                if let Some(folder) = folder {
+                    core.take_over_design_copies(&folder);
+                }
+                stopped.map_or(Ok(()), |turn| core.stop_chat_attempts(&chat_id, &turn))
+            });
+            if let Err(error) = kept {
+                tracing::warn!(
+                    error_kind = error.kind().code(),
+                    "could not save the working copies"
+                );
+            }
+        }))
+    }
+
     /// Reads the ticketd context again for the live session. Without one there is nothing
     /// to tell: the next session reads the context when it opens.
     fn refresh_context(&mut self, scope: ContextRefreshScope) {
         self.read_context(scope, false);
+    }
+
+    /// An Automation has a scratchpad only when its Agent may edit files.
+    fn may_use_scratchpad(&self) -> bool {
+        self.unattended
+            .as_ref()
+            .is_none_or(|run| run.settings.tools.edit_files)
     }
 
     fn read_context(&mut self, scope: ContextRefreshScope, check_withdrawals: bool) {
@@ -1658,10 +1699,15 @@ impl Supervisor {
         } else {
             Vec::new()
         };
+        let may_use_scratchpad = self.may_use_scratchpad();
         tokio::spawn(async move {
             let (silent_link_seq, context, withdrawn) = tokio::task::spawn_blocking(move || {
+                let mut scratchpad = None;
                 let (silent_link_seq, withdrawn) = match open() {
                     Ok(core) => {
+                        if may_use_scratchpad {
+                            scratchpad = crate::scratchpad::ensure(&core, &chat_id);
+                        }
                         // Capture the causal sequence before asking the CLI for context.
                         let sequence = core.chat_silent_link_change_seq(&chat_id).ok();
                         let withdrawn = if !linked_inputs.is_empty()
@@ -1679,7 +1725,11 @@ impl Supervisor {
                     Err(_) => (None, Vec::new()),
                 };
                 drop(open);
-                (silent_link_seq, source(&chat_id), withdrawn)
+                (
+                    silent_link_seq,
+                    source(&chat_id, scratchpad.as_deref()),
+                    withdrawn,
+                )
             })
             .await
             .unwrap_or_else(|error| (None, Err(error.to_string()), Vec::new()));
@@ -1893,7 +1943,7 @@ impl Supervisor {
                 && has_images
                 && self.images_refused(false)
                 && !model_changing
-                && (mode != SendMode::Auto
+                && (mode == SendMode::Queue
                     || !self.can_steer_input(has_images)
                     || self.linked_input_waits_for_new_turn(input.clone()).await?)
             {
@@ -1923,7 +1973,7 @@ impl Supervisor {
         }
         let chat = self.chat_id.clone();
         let runtime = self.runtime.as_ref().map(|runtime| runtime.generation);
-        let auto = mode == SendMode::Auto;
+        let auto = mode != SendMode::Queue;
         let (receipt, linked, older) = self
             .write_user_input(move |core| {
                 let (receipt, linked) = if let Some(check) = admission {
@@ -1966,7 +2016,9 @@ impl Supervisor {
             self.discard_held_direct();
             // Use the turn that is live now. A loss during the write leaves
             // the input saved for explicit recovery.
-            let steers = self.can_steer_input(has_images) && !is_slash_command(&message.text);
+            let steers = mode == SendMode::Auto
+                && self.can_steer_input(has_images)
+                && !is_slash_command(&message.text);
             self.schedule_saved(message, self.active.is_none() || steers, older);
         }
         Ok(receipt)
@@ -2248,6 +2300,7 @@ impl Supervisor {
             self.continue_state.origin_pending = true;
             self.queue_start = Some(QueueStart::Person);
         } else {
+            self.forget_last_session_failure();
             self.continue_state.prompt_epoch = Some(epoch);
             self.continue_state.origin_pending = true;
         }
@@ -2276,24 +2329,47 @@ impl Supervisor {
             .read_workspace_command(move |core| {
                 let chat = core.chat(&chat_id)?;
                 let current = core.chat_latest_turn(&chat_id)?;
-                Ok(!chat.archived
-                    && !chat.trashed
-                    && current.is_some_and(|turn| {
-                        turn.id == turn_id
-                            && turn.position > chat.attention_dismissed_through
-                            && TurnEnding::of(&turn).is_some_and(|ending| ending.can_continue())
-                    }))
+                let Some(turn) = current.filter(|turn| {
+                    !chat.archived
+                        && !chat.trashed
+                        && turn.id == turn_id
+                        && turn.position > chat.attention_dismissed_through
+                }) else {
+                    return Ok(false);
+                };
+                Ok(match TurnEnding::of(&turn) {
+                    Some(ending) if ending.can_continue() => true,
+                    // A request from a Design is one the person can take up again.
+                    Some(TurnEnding::StoppedByPerson) => {
+                        core.chat_turn_serves_a_design(&chat_id, &turn.id)?
+                    }
+                    _ => false,
+                })
             })
             .await?;
         if !can_continue {
             return Err(Error::Chat("This turn no longer needs to continue.".into()).into());
         }
+        self.forget_last_session_failure();
         self.continue_state.prompt_epoch = Some(epoch);
         self.continue_state.origin_pending = true;
         self.direct_held_after_off = false;
         self.stop_pause_epoch = self.accepted_stop_epoch;
         self.views.invalidate_live();
         Ok(())
+    }
+
+    /// A Continue is a new try, so what ended the last session no longer counts.
+    fn forget_last_session_failure(&mut self) {
+        let session_gone = self.runtime.is_none();
+        if match &self.problem {
+            Some(ChatProblem::RuntimeLost { .. } | ChatProblem::OpenFailed { .. }) => session_gone,
+            Some(ChatProblem::DispatchRefused { .. }) => true,
+            Some(ChatProblem::StorageFailed { .. } | ChatProblem::CleanupUnconfirmed { .. })
+            | None => false,
+        } {
+            self.problem = None;
+        }
     }
 
     fn continue_prompt_if_due(&mut self, chat: &Chat) -> bool {
@@ -2829,6 +2905,10 @@ impl Supervisor {
         let ready = async {
             self.recover_storage().await?;
             self.confirm_permission_restart_cleanup().await?;
+            // A start that just failed may still be saving its pause.
+            if self.saving() {
+                self.wait_for_save_bounded().await?;
+            }
             self.chat_for_resume().await
         }
         .await;
@@ -3030,6 +3110,7 @@ impl Supervisor {
             return;
         };
         let source = self.context.clone();
+        let find_cli = self.find_cli;
         let generation = RuntimeGeneration(NEXT_RUNTIME_GENERATION.fetch_add(1, Ordering::Relaxed));
         let native_session = match &session {
             SessionStart::Resume(id) => Some(id.clone()),
@@ -3050,7 +3131,10 @@ impl Supervisor {
             ticketd_cli: None,
             taken_over: false,
             isolate_memory: false,
+            scratchpad: None,
+            design_tool: false,
         };
+        let may_use_scratchpad = self.may_use_scratchpad();
         let start_claimed = Arc::new(AtomicBool::new(false));
         let worker_start = start_claimed.clone();
         let (done, chat_id) = (self.done.clone(), chat.id.clone());
@@ -3064,7 +3148,7 @@ impl Supervisor {
             async move {
                 let ordinary_chat = request.unattended.is_none();
                 let admission_fut = tokio::task::spawn_blocking(move || {
-                    let workspace = open_workspace()?;
+                    let mut workspace = open_workspace()?;
                     let planning = workspace.is_today_planning_chat(&admission_chat.id)?;
                     if planning
                         && ordinary_chat
@@ -3090,6 +3174,9 @@ impl Supervisor {
                         && workspace
                             .chat_ran_an_automation_agent(&admission_chat.id)
                             .unwrap_or(true);
+                    // An adviser may look at a Design and never saves one.
+                    let design_tool =
+                        ordinary_chat && workspace.advice_lead_chat(&admission_chat.id)?.is_none();
                     let participant = workspace.chat_participant(&admission_chat.id)?;
                     let saved_agent =
                         workspace.chat_session_agent(&admission_chat.id, participant.as_deref())?;
@@ -3107,6 +3194,16 @@ impl Supervisor {
                     let task_runs = workspace
                         .chat_background_task_runs(&admission_chat.id)
                         .unwrap_or_default();
+                    // A first start that failed did not use what the person picked.
+                    let unused = workspace
+                        .chat_unused_start_picks(&admission_chat.id)
+                        .unwrap_or_default();
+                    // After a restart the folder may hold work nobody saved yet.
+                    crate::scratchpad::keep_work(&mut workspace, &admission_chat.id);
+                    crate::scratchpad::sweep(&workspace);
+                    let scratchpad = may_use_scratchpad
+                        .then(|| crate::scratchpad::ensure(&workspace, &admission_chat.id))
+                        .flatten();
                     Ok((
                         folder,
                         worktree_use,
@@ -3117,9 +3214,12 @@ impl Supervisor {
                         participant,
                         saved_agent,
                         task_runs,
+                        scratchpad,
+                        unused,
+                        design_tool,
                     ))
                 });
-                let cli_fut = tokio::task::spawn_blocking(crate::cli::executable);
+                let cli_fut = tokio::task::spawn_blocking(find_cli);
                 let (admission, ticketd_cli) = tokio::join!(admission_fut, cli_fut);
                 let admission = admission
                     .map_err(|error| error.to_string())
@@ -3134,6 +3234,9 @@ impl Supervisor {
                     participant,
                     saved_agent,
                     task_runs,
+                    scratchpad,
+                    unused,
+                    design_tool,
                 ) = match admission {
                     Ok(admission) => admission,
                     Err(message) => {
@@ -3160,10 +3263,25 @@ impl Supervisor {
                 };
                 // Reading the context runs the CLI and can take seconds: off the async threads,
                 // after admission locks in the execution folder and before claiming the harness start.
+                request.scratchpad = scratchpad.clone();
+                if ordinary_chat {
+                    let settings = &mut request.settings;
+                    if settings.model.is_none() && !settings.forget_recorded_model {
+                        settings.model = unused.model;
+                        settings.effort = settings.effort.take().or(unused.effort);
+                    }
+                    // A permission chosen since creation is in the Chat's record.
+                    if request.recorded_settings.is_none() {
+                        settings.permission = settings.permission.take().or(unused.permission);
+                    }
+                }
+                request.design_tool = design_tool;
                 let context = match source {
-                    Some(source) => tokio::task::spawn_blocking(move || source(&chat_id))
-                        .await
-                        .unwrap_or_else(|error| Err(error.to_string())),
+                    Some(source) => {
+                        tokio::task::spawn_blocking(move || source(&chat_id, scratchpad.as_deref()))
+                            .await
+                            .unwrap_or_else(|error| Err(error.to_string()))
+                    }
                     None => Ok(None),
                 };
                 request.working_directory = folder;
@@ -3571,6 +3689,7 @@ impl Supervisor {
                 && !self.setting_on_its_way());
         self.keep_unanswered_permission();
         self.record(Vec::new());
+        drop(self.keep_design_copies(None));
         let taken_runtime = self.runtime.take();
         if taken_runtime.is_some() {
             self.bump_all_live_revisions();
@@ -4298,11 +4417,16 @@ impl Supervisor {
             .is_some_and(|adapter| adapter.harness().sub_agents.resume);
         #[cfg(test)]
         let before_note_write = self.journal.before_note_write.take();
+        let keeps_scratchpad = starts_turn && self.may_use_scratchpad();
         let recorded = self
             .write_input_off_task(Duration::ZERO, move |core| {
                 let chat = &prepare_chat;
                 let message_id = prepare_id.as_str();
                 let attempt = prepare_attempt.as_str();
+                // The system may have cleared it since the session opened.
+                if keeps_scratchpad {
+                    crate::scratchpad::ensure(core, chat);
+                }
                 core.require_review_handoff_runtime(
                     message_id,
                     native_session.as_ref().map(|id| id.0.as_str()),
@@ -4313,6 +4437,11 @@ impl Supervisor {
                     attachments.extend(pictures);
                     text
                 });
+                // A message sent from a Design says which comments it carries.
+                let shared = [shared, core.design_message_context(chat, message_id)?]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|told, more| format!("{told}\n\n{more}"));
                 if !starts_turn
                     && !allows_images
                     && attachments.iter().any(ChatAttachmentContent::is_image)
@@ -5732,6 +5861,9 @@ impl Supervisor {
                 } else {
                     self.settle_turn_steers("the turn ended", &turn, true);
                 }
+                // Completed, stopped, failed or at a limit: the folder is saved.
+                let by_person = (ending == TurnEnding::StoppedByPerson).then(|| turn_id.clone());
+                drop(self.keep_design_copies(by_person));
                 if is_active {
                     // A sub-agent in the foreground ended with its turn. When the person
                     // stopped the turn, every sub-agent still running was stopped with it.
@@ -7354,6 +7486,67 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_start_asked_while_a_failed_one_is_still_saving_waits_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = AdmissionGate::default();
+        let stall = store.stall.clone();
+        let (mut supervisor, _) = supervisor_with_store(
+            dir.path().join("workspace.sqlite3"),
+            FakeAdapter::codex(),
+            Box::new(store),
+        );
+        let (entered, waiting) = oneshot::channel();
+        let (release, resume) = std::sync::mpsc::channel();
+        *stall.lock().unwrap() = Some((entered, resume));
+        supervisor.require_codex_reopen();
+        waiting.await.unwrap();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            release.send(()).unwrap();
+        });
+
+        let (reply, answer) = oneshot::channel();
+        supervisor
+            .prepare_first_send(StartSettings::default(), reply)
+            .await;
+        let opened = supervisor.finished_open.recv().await.unwrap();
+        supervisor.on_opened(opened).await;
+
+        answer.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn continue_after_a_lost_process_opens_a_new_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, chat) =
+            supervisor_with(dir.path().join("workspace.sqlite3"), FakeAdapter::codex());
+        let generation = open(&mut supervisor, &chat).await;
+        for kind in [
+            EventKind::TurnStarted {
+                turn: NativeTurnId::new("turn"),
+                origin: None,
+            },
+            EventKind::RuntimeLost {
+                exit_code: None,
+                diagnostics: "the process is gone".into(),
+            },
+        ] {
+            supervisor.on_event(Some(RuntimeEvent { generation, kind }));
+            supervisor.wait_for_save().await.unwrap();
+        }
+        let turn = supervisor
+            .core(|core| core.chat_latest_turn(&chat.id))
+            .unwrap()
+            .unwrap();
+
+        supervisor.continue_interrupted(turn.id).await.unwrap();
+        let chat = supervisor.core(|core| core.chat(&chat.id)).unwrap();
+
+        assert!(supervisor.continue_prompt_if_due(&chat));
+        assert!(supervisor.opening.is_some());
+    }
+
     fn observed_tool(id: &str, state: ChatToolState) -> ChatObservation {
         ChatObservation::Tool {
             tool_id: id.into(),
@@ -8182,7 +8375,7 @@ mod tests {
             (t1, t2)
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(Some("linked: T-1".to_owned()))));
+        supervisor.context = Some(Arc::new(|_, _| Ok(Some("linked: T-1".to_owned()))));
         supervisor
             .runtime
             .as_mut()
@@ -8275,7 +8468,7 @@ mod tests {
             t1
         };
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_, _| Ok(None)));
         supervisor
             .runtime
             .as_mut()
@@ -8338,7 +8531,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, chat) = supervisor(dir.path().join("workspace.sqlite3"));
         let generation = open(&mut supervisor, &chat).await;
-        supervisor.context = Some(Arc::new(|_| Ok(None)));
+        supervisor.context = Some(Arc::new(|_, _| Ok(None)));
         supervisor
             .runtime
             .as_mut()
@@ -8397,7 +8590,7 @@ mod tests {
         supervisor.adapter = Some(Arc::new(fake.clone()));
         let (entered, mut reading) = mpsc::unbounded_channel();
         let (released, mut finished) = mpsc::unbounded_channel();
-        supervisor.context = Some(Arc::new(move |_| {
+        supervisor.context = Some(Arc::new(move |_, _| {
             let (resume, held) = std::sync::mpsc::channel();
             if entered.send(resume).is_ok() {
                 let _ = held.recv();

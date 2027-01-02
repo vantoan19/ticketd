@@ -6,4 +6,8 @@ export type Queued = { id: string, text: string, editing: boolean, attachments?:
  * It was sent to steer the running turn and the harness did not take it: why, as
  * the host recorded it. The card says "Couldn't steer; queued".
  */
-refused_steer: string | null, };
+refused_steer: string | null,
+/**
+ * A Design sent it: it is taken back and changed there, not edited here.
+ */
+from_design: boolean, };

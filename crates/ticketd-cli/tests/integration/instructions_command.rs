@@ -399,6 +399,17 @@ fn an_unknown_topic_names_the_six_choices() {
     assert!(!workspace.exists());
 }
 
+#[test]
+fn asking_for_instructions_about_designs_names_the_guide() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = invoke(
+        &dir.path().join("workspace.sqlite3"),
+        &["instructions", "design"],
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("`ticketd skills get design`"));
+}
+
 #[allow(clippy::unwrap_used)]
 fn read_json(workspace: &Path, selector: &[&str]) -> Value {
     let mut args = vec!["instructions", "--json"];
