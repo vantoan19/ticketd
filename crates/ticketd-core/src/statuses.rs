@@ -712,6 +712,9 @@ pub struct RemovedProjectStatus {
     previous_order: Vec<String>,
     /// The Automations the deletion switched off on this computer.
     pub switched_off: Vec<String>,
+    /// What the statuses had whose outcomes led to the deleted one, by status id.
+    #[serde(default)]
+    outcomes_before: Vec<(String, Vec<crate::WorkflowOutcome>)>,
 }
 
 /// A ticket a removal moved.
@@ -1370,11 +1373,15 @@ fn first_rows(project_id: Option<&str>) -> Vec<Row> {
 }
 
 /// The Project's statuses, creating them first if this is its first change.
-fn own_rows(connection: &Connection, project_id: Option<&str>) -> Result<Vec<Row>, Error> {
+fn own_rows(
+    connection: &Connection,
+    project_id: Option<&str>,
+    agent: Option<&str>,
+) -> Result<Vec<Row>, Error> {
     if let Some(project_id) = project_id {
         projects::ensure_active_id(connection, project_id)?;
         if project_source(connection, project_id)? != ProjectStatusSource::Private {
-            source_choice::copy_for_edit(connection, project_id)?;
+            source_choice::copy_for_edit(connection, project_id, agent)?;
         }
     }
     let existing = rows(connection, project_id)?;
@@ -1890,7 +1897,7 @@ impl Workspace {
     ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
             valid_kind(kind)?;
-            let existing = own_rows(scope, project_id)?;
+            let existing = own_rows(scope, project_id, None)?;
             let id = Uuid::new_v4().to_string();
             let name = valid_name(&existing, &id, name, kind, project_id)?;
             let position = match place {
@@ -1960,9 +1967,12 @@ impl Workspace {
         edit: ProjectStatusEdit,
     ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
-            let existing = own_rows(scope, project_id)?;
+            let existing = own_rows(scope, project_id, None)?;
             let row = source_choice::required_after_copy(&existing, status, project_id)?;
             let (kind, name) = edit_values(&existing, row, &edit, project_id)?;
+            if kind != row.kind {
+                crate::workflows::outcomes::guard_review_steps(scope, None, &[&row.id])?;
+            }
             scope.execute(
                 "UPDATE project_statuses SET name = ?1, color = ?2 WHERE id = ?3",
                 params![name, edit.color.unwrap_or(row.color).as_str(), row.id],
@@ -2123,8 +2133,9 @@ impl Workspace {
         agent: Option<&str>,
     ) -> Result<RemovedProjectStatus, Error> {
         write_scope::run(&self.connection, |scope| {
-            let existing = own_rows(scope, project_id)?;
+            let existing = own_rows(scope, project_id, agent)?;
             let row = source_choice::required_after_copy(&existing, status, project_id)?;
+            crate::workflows::outcomes::guard_review_steps(scope, agent, &[&row.id])?;
             keep_one(scope, project_id, &existing, row)?;
             let others: Vec<_> = existing
                 .iter()
@@ -2159,6 +2170,13 @@ impl Workspace {
                 "UPDATE project_statuses SET trashed = 1 WHERE id = ?1",
                 [&row.id],
             )?;
+            let outcomes_before = match target {
+                Some(target) => {
+                    let steps: Vec<_> = others.iter().map(|other| other.id.as_str()).collect();
+                    crate::workflows::outcomes::retarget(scope, agent, &steps, &row.id, &target.id)?
+                }
+                None => Vec::new(),
+            };
             let to = match target {
                 Some(target) => (Some(target.id.as_str()), target.kind),
                 None => (None, row.kind),
@@ -2198,6 +2216,7 @@ impl Workspace {
                 tickets,
                 previous_order: existing.iter().map(|row| row.id.clone()).collect(),
                 switched_off,
+                outcomes_before,
             })
         })
     }
@@ -2238,6 +2257,14 @@ impl Workspace {
         }
         let id = removal.status.id.as_str();
         write_scope::run(&self.connection, |scope| {
+            if let Some(target) = &removal.target {
+                crate::workflows::outcomes::restore_targets(
+                    scope,
+                    &removal.outcomes_before,
+                    id,
+                    &target.id,
+                )?;
+            }
             if let Some(project_id) = project_id {
                 projects::ensure_active_id(scope, project_id)?;
             }
@@ -2408,7 +2435,7 @@ impl Workspace {
         place: StatusPlace<'_>,
     ) -> Result<ProjectStatuses, Error> {
         write_scope::run(&self.connection, |scope| {
-            let existing = own_rows(scope, project_id)?;
+            let existing = own_rows(scope, project_id, None)?;
             let id = source_choice::required_after_copy(&existing, status, project_id)?
                 .id
                 .clone();
