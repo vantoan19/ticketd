@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -39,6 +39,7 @@ export function WorkflowSetupReview({
   onClose,
   onSubmit,
   workflowName,
+  children,
 }: {
   review: WorkflowReview;
   busy: boolean;
@@ -46,6 +47,7 @@ export function WorkflowSetupReview({
   onClose: () => void;
   onSubmit: (moves: StatusMoves) => void;
   workflowName?: (id: string) => string | undefined;
+  children?: ReactNode;
 }) {
   const [moves, setMoves] = useState<StatusMoves>({});
   const { preview, label, title, destructive, changed } = review;
@@ -72,6 +74,7 @@ export function WorkflowSetupReview({
         </Alert>
       )}
       <WorkflowDeviceWarnings preview={preview} />
+      {children}
       {preview.affected_tickets > 0 && (
         <p>{plural(preview.affected_tickets, "ticket")} will be affected.</p>
       )}

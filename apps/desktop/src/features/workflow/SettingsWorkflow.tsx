@@ -272,14 +272,10 @@ export function SettingsWorkflow({
     });
   }
 
-  function restoreWorkspace({
-    name,
-    workflow,
-  }: {
-    name: string;
-    workflow?: string;
-  }) {
+  function restoreWorkspace(workflow?: string) {
     if (!project) return;
+    const name =
+      workflows.find(({ id }) => id === workflow)?.name ?? "workflows";
     void operation.apply({
       request: {
         changes: [
@@ -292,7 +288,9 @@ export function SettingsWorkflow({
             : { kind: "use_workspace_workflows", project: project.id },
         ],
       },
-      title: `Use the Workspace’s ${name}?`,
+      title: workflow
+        ? `Use the Workspace’s ${name} in ${project.name}?`
+        : `Use the Workspace’s ${name}?`,
       label: `Use the Workspace’s ${name}`,
       message: `${project.name} uses the Workspace’s ${name}`,
       onApplied: () => {
@@ -420,18 +418,11 @@ export function SettingsWorkflow({
                     size="sm"
                     variant="outline"
                     className="h-auto whitespace-normal text-start"
-                    onClick={() =>
-                      restoreWorkspace({
-                        name:
-                          workflows.find(({ id }) => id === named.copy_of)
-                            ?.name ?? named.name,
-                        workflow: named.copy_of ?? named.id,
-                      })
-                    }
+                    onClick={() => restoreWorkspace(named.copy_of ?? undefined)}
                   >
                     Use the Workspace’s{" "}
                     {workflows.find(({ id }) => id === named.copy_of)?.name ??
-                      named.name}
+                      "workflows"}
                   </Button>
                 ) : named.project_id === null &&
                   named.steps.length > 0 &&
@@ -570,15 +561,9 @@ export function SettingsWorkflow({
             onOpen={openEditor}
             onCopy={(workflow) => setScope({ workflow })}
             onRestore={(workflow) => {
-              if (workflow.copy_of)
-                restoreWorkspace({
-                  name:
-                    workflows.find(({ id }) => id === workflow.copy_of)?.name ??
-                    "workflows",
-                  workflow: workflow.copy_of,
-                });
+              if (workflow.copy_of) restoreWorkspace(workflow.copy_of);
             }}
-            onUseWorkspace={() => restoreWorkspace({ name: "workflows" })}
+            onUseWorkspace={() => restoreWorkspace()}
             onOpenKept={() => setKeptOpen(true)}
           />
         ) : named ? (
@@ -802,7 +787,44 @@ export function SettingsWorkflow({
           workflowName={(id) =>
             workflows.find((workflow) => workflow.id === id)?.name
           }
-        />
+        >
+          {operation.review.request.changes.map((change) => {
+            if (change.kind !== "restore_workspace_workflow") return null;
+            const local = workflows.find(
+              ({ project_id, copy_of }) =>
+                project_id === change.project && copy_of === change.workflow,
+            );
+            const original = workflows.find(({ id }) => id === change.workflow);
+            const project = active.find(({ id }) => id === change.project);
+            if (!local || !project) return null;
+            const localSteps = local.steps.filter(
+              ({ name, kind }) =>
+                !original?.steps.some(
+                  (step) => step.name === name && step.kind === kind,
+                ),
+            );
+            return (
+              <div key={local.id} className="grid gap-2">
+                <p>
+                  {project.name}’s copy and all of its step settings will be
+                  removed.
+                </p>
+                {localSteps.length > 0 && (
+                  <div>
+                    <p className="font-medium">Steps only in this copy</p>
+                    <p>
+                      {new Intl.ListFormat().format(
+                        localSteps.map(({ name }) => name),
+                      )}
+                    </p>
+                  </div>
+                )}
+                <p>Undo brings back {project.name}’s copy.</p>
+                <p>No Agent starts because of this change.</p>
+              </div>
+            );
+          })}
+        </WorkflowSetupReview>
       )}
     </div>
   );
