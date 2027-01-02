@@ -3,13 +3,6 @@ import { Button } from "@/components/ui/button";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Tooltip } from "@/components/ui/tooltip";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { agentsRead } from "@/features/agents/reads";
@@ -29,6 +22,7 @@ import { StatusMappingRows } from "@/features/workflow/StatusMappingRows";
 import { selectedStatusMoves } from "@/features/workflow/status-moves";
 import { statusesRead, visibleSteps } from "@/features/workflow/steps";
 import { EVERYDAY, StepStrip } from "@/features/workflow/WorkflowDirectory";
+import { TypeWorkflowChoices } from "./TypeWorkflowChoices";
 import "@/features/workflow/workflow.css";
 import "./ticket-types-page.css";
 import {
@@ -540,7 +534,7 @@ export function TicketTypesPage({
             if (!open) setReview(null);
           }}
           title={title}
-          size="sm"
+          size={removing ? "sm" : "md"}
           primaryLabel={
             removing
               ? failure && !hasPreview
@@ -594,6 +588,7 @@ export function TicketTypesPage({
                 <Input
                   ref={nameInput}
                   value={name}
+                  placeholder="Spike, Support request, Article…"
                   readOnly={busy}
                   onChange={(event) => {
                     setName(event.target.value);
@@ -602,35 +597,30 @@ export function TicketTypesPage({
                   }}
                 />
               </label>
-              <div className="grid gap-2 text-sm font-medium">
-                <span>Workflow</span>
-                <Select
-                  value={workflowChoice}
-                  onValueChange={(choice) => {
-                    setWorkflowChoice(choice);
-                    setReview({ kind: "create" });
-                    setFailure(null);
-                  }}
-                  disabled={busy}
-                >
-                  <SelectTrigger aria-label="Workflow">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={EVERYDAY_WORKFLOW_ID}>
-                      Everyday
-                    </SelectItem>
-                    {workflows
-                      .filter(({ id }) => id !== EVERYDAY_WORKFLOW_ID)
-                      .map(({ id, name }) => (
-                        <SelectItem key={id} value={id}>
-                          {name}
-                        </SelectItem>
-                      ))}
-                    <SelectItem value="new">New workflow…</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              <TypeWorkflowChoices
+                choices={[
+                  {
+                    id: EVERYDAY_WORKFLOW_ID,
+                    name: "Everyday",
+                    steps: everyday,
+                  },
+                  ...workflows
+                    .filter(({ id }) => id !== EVERYDAY_WORKFLOW_ID)
+                    .map(({ id, name, steps }) => ({
+                      id,
+                      name,
+                      steps: steps.map((step) => ({ ...step, tickets: 0 })),
+                    })),
+                  { id: "new", name: "New workflow…" },
+                ]}
+                value={workflowChoice}
+                disabled={busy}
+                onChange={(choice) => {
+                  setWorkflowChoice(choice);
+                  setReview({ kind: "create" });
+                  setFailure(null);
+                }}
+              />
               {workflowChoice === "new" && (
                 <label className="grid gap-2 text-sm font-medium">
                   Workflow name

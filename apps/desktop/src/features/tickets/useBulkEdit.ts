@@ -71,6 +71,15 @@ export type BulkFailure = {
   description: FailureDescription;
 };
 
+/** What the review of a bulk move asks, and its button. */
+function moveWords(change: Change, count: number) {
+  if (change.kind !== "type")
+    return { title: "Move the selected tickets?", label: "Move tickets" };
+  return change.ticketType
+    ? { title: `${change.summary}?`, label: "Set type" }
+    : { title: `Clear the type on ${count} tickets?`, label: "Clear type" };
+}
+
 /**
  * Bulk edit state for the ticket list: the selection, the last failure or
  * confirmation, and request submission. A retry of the same selection and
@@ -182,11 +191,7 @@ export function useBulkEdit(
               requestId,
               tickets: submittedSelection,
               to,
-              title:
-                to.kind === "type"
-                  ? "Change the selected ticket types?"
-                  : "Move the selected tickets?",
-              label: to.kind === "type" ? "Change type" : "Move tickets",
+              ...moveWords(change, submittedSelection.length),
             })
           : change.kind === "type"
             ? await ticketTypesClient.changeTickets(requestId, {

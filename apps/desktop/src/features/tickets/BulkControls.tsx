@@ -1,6 +1,6 @@
 import { tagVocabularyForCollection } from "@/lib/api/ticket-tag-groups";
 import "./bulk-controls.css";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   Check,
   CheckSquare,
@@ -387,18 +387,20 @@ export function BulkControls({
                       Set type for {tickets(count)}
                     </DropdownMenuLabel>
                     {ticketTypeChoices(types).map((choice) => (
-                      <DropdownMenuItem
-                        key={choice.value}
-                        onSelect={() =>
-                          void bulk.applyType(
-                            choice.value || null,
-                            bulkTicketTypeMessage(count, choice),
-                          )
-                        }
-                      >
-                        {choice.icon}
-                        {choice.label}
-                      </DropdownMenuItem>
+                      <Fragment key={choice.value}>
+                        {!choice.value && <DropdownMenuSeparator />}
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void bulk.applyType(
+                              choice.value || null,
+                              bulkTicketTypeMessage(count, choice),
+                            )
+                          }
+                        >
+                          {choice.icon}
+                          {choice.label}
+                        </DropdownMenuItem>
+                      </Fragment>
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>

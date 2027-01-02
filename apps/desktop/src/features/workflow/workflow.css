@@ -962,22 +962,33 @@
   }
 }
 .wf-mappings {
-  display: grid;
-  gap: 8px;
+  margin: 0;
   padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   list-style: none;
 }
 .wf-mapping-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 11.5rem);
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+}
+.wf-mapping-row + .wf-mapping-row {
+  border-block-start: 1px solid var(--border);
 }
 .wf-mapping-source {
   display: flex;
-  flex-wrap: wrap;
+  min-inline-size: 0;
   align-items: center;
-  gap: 4px 8px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.wf-mapping-count {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  text-align: end;
 }
 
 .wf-mapping-row > [data-slot="select-trigger"] {
@@ -1023,8 +1034,14 @@
 }
 @media (max-width: 479px) {
   .wf-mapping-row {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 4px;
+  }
+  .wf-mapping-row > svg {
+    display: none;
+  }
+  .wf-mapping-row > [data-slot="select-trigger"] {
+    grid-column: 1 / -1;
   }
   .wf-settings[data-directory] .settings-panel-bar {
     display: grid;
@@ -1202,7 +1219,7 @@
   min-block-size: min(66vh, 440px);
 }
 .wf-named-editor > .flow-body[data-step-inspector] {
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(0, 1fr) 372px;
 }
 .wf-named-editor [data-step-inspector] > .flow-panel {
   gap: 0;
@@ -1220,7 +1237,7 @@
 .wf-step-inspector-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-block-size: 0;
   padding: 12px 16px 24px;
   overflow-y: auto;
@@ -1230,7 +1247,17 @@
 }
 .wf-step-inspector-body > * + * {
   border-block-start: 1px solid var(--hairline);
-  padding-block-start: 16px;
+  padding-block-start: 12px;
+}
+.wf-step-inspector-body > .flow-panel-note:first-child {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+/* A step's description heads its first row, with no line between them. */
+.wf-step-inspector-body > .flow-panel-note:first-child + * {
+  margin-block-start: -8px;
+  border: 0;
+  padding: 0;
 }
 .wf-step-inspector-body > [data-slot="disclosure"] > .ui-disclosure-trigger,
 .wf-step-inspector-body
@@ -1252,6 +1279,54 @@
   display: grid;
   gap: 12px;
   padding: 8px 0 2px;
+}
+/* The panel beside the graph, as design version 9 draws it: outcomes are rows
+   without boxes, and a step's start and access have their labels beside them. */
+.wf-step-inspector-body .wf-outcome-rows {
+  gap: 2px;
+  margin-inline: -8px;
+}
+.wf-step-inspector-body .wf-outcome-row {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) 16px 184px;
+  padding: 2px;
+}
+.wf-step-inspector-body .wf-outcome-row > [data-slot="input"],
+.wf-step-inspector-body .wf-outcome-row > [data-slot="select-trigger"] {
+  block-size: 28px;
+  min-block-size: 28px;
+  background: none;
+}
+.wf-step-inspector-body .wf-outcome-row > [data-slot="input"] {
+  padding-inline: 6px;
+}
+/* A row's menu shows on its corner, for the pointer and the keyboard. */
+.wf-step-inspector-body .wf-outcome-row > [data-slot="dropdown-menu-trigger"] {
+  position: absolute;
+  inset-block-start: -8px;
+  inset-inline-end: -8px;
+  inline-size: 18px;
+  min-inline-size: 0;
+  block-size: 18px;
+  min-block-size: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--popover);
+  box-shadow: 0 0 0 1px var(--input);
+  opacity: 0;
+}
+.wf-step-inspector-body
+  .wf-outcome-row:is(:hover, :focus-within)
+  > [data-slot="dropdown-menu-trigger"],
+.wf-step-inspector-body
+  .wf-outcome-row
+  > [data-slot="dropdown-menu-trigger"][data-state="open"] {
+  opacity: 1;
+}
+.wf-step-inspector-body .wf-who-row {
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
 }
 @container cfg-column (width < 680px) {
   .wf-named-editor > .flow-body[data-step-inspector] {

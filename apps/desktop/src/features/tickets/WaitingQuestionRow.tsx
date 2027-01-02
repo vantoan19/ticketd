@@ -75,8 +75,8 @@ export function WaitingQuestionRow({
         )}
         <Button
           data-inbox-primary
-          variant="outline"
-          size="sm"
+          variant="secondary"
+          size="compact"
           aria-label={`Answer ${question.reference}`}
           onClick={onAnswer}
         >

@@ -307,6 +307,9 @@ export function StepOutcomes({
           {outcomes.map((outcome, index) => {
             const number = index + 1;
             const key = targetKey(outcome.to);
+            const here = steps.findIndex((step) => step.id === item.id);
+            const there = steps.findIndex((step) => `step:${step.id}` === key);
+            const back = there >= 0 && there < here;
             const missing =
               key.startsWith("step:") &&
               key !== "step:" &&
@@ -321,7 +324,10 @@ export function StepOutcomes({
                   {nameBox(outcome, number)}
                 </Tooltip>
                 <span className="wf-outcome-arrow text-muted-foreground">
-                  <DesktopIcon name="ArrowRight" size={14} />
+                  <DesktopIcon
+                    name={back ? "CornerUpLeft" : "ArrowRight"}
+                    size={14}
+                  />
                 </span>
                 {destinationSelect(outcome, number)}
                 {missing && (
