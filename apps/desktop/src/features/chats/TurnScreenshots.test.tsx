@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   ChatClientContext,
@@ -124,6 +130,11 @@ test.each(["before", "after"])(
       await screen.findByText("Before and after look the same"),
     ).toBeTruthy();
     expect(screen.getByText("1 file changed since")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "All 3 screenshots" }));
+    expect(preview).toHaveBeenCalledWith(
+      { kind: "pictures", pictureId: "after", title: "Screenshots" },
+      expect.any(HTMLElement),
+    );
     ids = ids.filter((id) => id !== lost);
     await waitFor(
       () => {

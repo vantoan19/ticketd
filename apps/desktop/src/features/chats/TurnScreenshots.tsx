@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from "react";
+import { ChevronRight, Image } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import {
@@ -116,6 +117,7 @@ function AvailableScreenshots({
   evidence,
 }: Parameters<typeof TurnScreenshots>[0]) {
   const client = useChatClient();
+  const { preview } = useContext(ChatFilesContext);
   const [available, setAvailable] = useState<ReadonlySet<string> | null>(null);
   const [failed, setFailed] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<"before" | "after">("after");
@@ -207,6 +209,28 @@ function AvailableScreenshots({
           />
         ))}
       </div>
+      {preview && evidence.pictures.length > 1 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="control"
+          className="mt-1 w-full justify-start"
+          onClick={(event) =>
+            preview(
+              {
+                kind: "pictures",
+                pictureId: evidence.after.id,
+                title: "Screenshots",
+              },
+              event.currentTarget,
+            )
+          }
+        >
+          <Image aria-hidden />
+          All {evidence.pictures.length} screenshots
+          <ChevronRight aria-hidden />
+        </Button>
+      )}
       {comparison?.same && (
         <p className="chat-fine">Before and after look the same</p>
       )}
