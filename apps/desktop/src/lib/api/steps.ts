@@ -1,0 +1,91 @@
+/** What goes on at the step of a ticket, and the person's Start of its Agent. */
+import { g } from "@/lib/wire-guard";
+import { invoke } from "./bridge-failure";
+import { lazySchema } from "./lazy-schema";
+import type { StartStep } from "./bindings/StartStep";
+import type { StepStarted as WireStepStarted } from "./bindings/StepStarted";
+import type { StepState as WireStepState } from "./bindings/StepState";
+import type { ValidatedWire } from "./validated-wire";
+
+export type { StartStep };
+
+const reasonSchema = lazySchema(() =>
+  g.discriminatedUnion("kind", [
+    g.object({ kind: g.literal("you_start") }),
+    g.object({ kind: g.literal("folder_missing") }),
+    g.object({
+      kind: g.literal("work_missing"),
+      ticket: g.string(),
+      computer: g.string().optional(),
+    }),
+    g.object({
+      kind: g.literal("work_clashes"),
+      tickets: g.array(g.string()),
+    }),
+    g.object({ kind: g.literal("agent_gone") }),
+  ]),
+);
+
+const standingSchema = lazySchema(() =>
+  g.discriminatedUnion("kind", [
+    g.object({ kind: g.literal("open") }),
+    g.object({
+      kind: g.literal("working"),
+      since: g.string(),
+      driven: g.boolean(),
+    }),
+    g.object({ kind: g.literal("in_line"), behind: g.literal("undo") }),
+    g.object({ kind: g.literal("waits"), reason: reasonSchema }),
+    g.object({
+      kind: g.literal("stopped"),
+      text: g.string(),
+      reason: reasonSchema.optional(),
+    }),
+  ]),
+);
+
+const stepStateSchema = lazySchema(() =>
+  g.object({
+    reference: g.string(),
+    visit: g.string(),
+    agent: g.string().nullable(),
+    run: g.string().nullable(),
+    chat_id: g.string().nullable(),
+    standing: standingSchema,
+  }),
+);
+export type StepState = ValidatedWire<typeof stepStateSchema, WireStepState>;
+export type Standing = StepState["standing"];
+
+const stepStartedSchema = lazySchema(() =>
+  g.discriminatedUnion("kind", [
+    g.object({
+      kind: g.literal("runs"),
+      run: g.string(),
+      chat_id: g.string().optional(),
+    }),
+    g.object({
+      kind: g.literal("yours_to_drive"),
+      agent: g.string(),
+      chat_id: g.string().optional(),
+    }),
+  ]),
+);
+export type StepStarted = ValidatedWire<
+  typeof stepStartedSchema,
+  WireStepStarted
+>;
+
+export const stepsClient = {
+  /** A ticket with no visit or place is left out. */
+  async states(references: string[]): Promise<StepState[]> {
+    return g
+      .array(stepStateSchema)
+      .parse(await invoke("step_states", { references }));
+  },
+  async start(requestId: string, start: StartStep): Promise<StepStarted> {
+    return stepStartedSchema.parse(
+      await invoke("start_step", { requestId, start }),
+    );
+  },
+};
