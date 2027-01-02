@@ -646,6 +646,7 @@ export function NamedWorkflowEditor({
                     key={item.key}
                     step={item}
                     busy={operation.busy}
+                    project={projects.find(({ id }) => id === countProject)}
                     save={(entries, saved) => patch(item, entries, saved)}
                   />
                 }
