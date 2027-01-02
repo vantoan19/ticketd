@@ -8023,9 +8023,28 @@ impl Chats {
         )
     }
 
+    pub fn turn_screenshots(
+        &self,
+        chat_id: &str,
+        step_id: &str,
+    ) -> Outcome<Option<ticketd_chat_host::TurnScreenshotView>> {
+        let workspace = self.workspace()?;
+        let chat = workspace.chat(chat_id)?;
+        let Some(ChatItem::Tool(source)) = workspace.chat_history_item(chat_id, step_id)? else {
+            return Ok(None);
+        };
+        let steps = workspace.chat_turn_screenshot_steps(chat_id, &source)?;
+        Ok(ticketd_chat_host::read_turn_screenshots(
+            &chat.harness,
+            &chat.execution_folder,
+            &steps,
+        ))
+    }
+
     pub fn compare_step_pictures(
         &self,
         chat_id: &str,
+        step_id: &str,
         before: &str,
         after: &str,
     ) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
@@ -8033,6 +8052,19 @@ impl Chats {
             return Ok(None);
         };
         let (host, generation) = host?;
+        if !self
+            .turn_screenshots(chat_id, step_id)?
+            .is_some_and(|report| {
+                report
+                    .before
+                    .as_ref()
+                    .is_some_and(|picture| picture.id == before)
+                    && report.after.id == after
+            })
+        {
+            return Ok(None);
+        }
+        self.check_restore_generation(generation)?;
         let comparison = host.compare_step_pictures(chat_id, before, after);
         self.check_restore_generation(generation)?;
         Ok(comparison)

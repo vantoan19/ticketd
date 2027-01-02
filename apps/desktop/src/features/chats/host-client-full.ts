@@ -16,6 +16,7 @@ import {
   chatFileDiffSchema,
   turnChangesSchema,
   pictureComparisonSchema,
+  turnScreenshotSchema,
   localFilePreviewSchema,
   chatGitCommitResultSchema,
   chatGitStatusSchema,
@@ -726,9 +727,18 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         await call("chat_read_step_picture", { chatId, id, original }),
         "Step picture",
       ),
-    compareStepPictures: async (chatId, before, after) =>
+    turnScreenshots: async (chatId, stepId) =>
+      turnScreenshotSchema.parse(
+        await call("chat_turn_screenshots", { chatId, stepId }),
+      ),
+    compareStepPictures: async (chatId, stepId, before, after) =>
       pictureComparisonSchema.parse(
-        await call("chat_compare_step_pictures", { chatId, before, after }),
+        await call("chat_compare_step_pictures", {
+          chatId,
+          stepId,
+          before,
+          after,
+        }),
       ),
     readLocalImage: async (id, path) =>
       chatImageSource.parse(

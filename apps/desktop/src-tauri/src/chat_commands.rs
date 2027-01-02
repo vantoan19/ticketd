@@ -1262,15 +1262,25 @@ pub fn chat_read_step_picture(
 }
 
 #[tauri::command]
+pub fn chat_turn_screenshots(
+    bridge: State<'_, ChatBridge>,
+    chat_id: String,
+    step_id: String,
+) -> Outcome<Option<ticketd_chat_host::TurnScreenshotView>> {
+    bridge.chats.turn_screenshots(&chat_id, &step_id)
+}
+
+#[tauri::command]
 pub fn chat_compare_step_pictures(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
+    step_id: String,
     before: String,
     after: String,
 ) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
     bridge
         .chats
-        .compare_step_pictures(&chat_id, &before, &after)
+        .compare_step_pictures(&chat_id, &step_id, &before, &after)
 }
 
 #[tauri::command]
@@ -2352,6 +2362,7 @@ command_family![
     chat_open_file: blocking,
     chat_read_local_image: blocking,
     chat_read_step_picture: blocking,
+    chat_turn_screenshots: blocking,
     chat_compare_step_pictures: blocking,
     chat_list_step_pictures: blocking,
     chat_has_local_file: blocking,

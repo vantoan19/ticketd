@@ -6,13 +6,14 @@ import {
   useChatClient,
   type PictureComparison,
   type StepPicture,
+  type TurnScreenshotReport,
 } from "./client";
 import { ChatFilesContext } from "./files";
 import {
   usePictureSource,
   watchStepPictures,
 } from "./step-picture-availability";
-import type { turnScreenshots } from "./turn-screenshots";
+import type { Turn } from "./model";
 import "./turn-screenshots.css";
 
 type Region = NonNullable<NonNullable<PictureComparison>["region"]>;
@@ -97,25 +98,61 @@ function Screenshot({
   );
 }
 
+type Source = NonNullable<Turn["screenshots"]>;
+
 export function TurnScreenshots({
   chatId,
-  evidence,
+  source,
 }: {
   chatId: string;
-  evidence: NonNullable<ReturnType<typeof turnScreenshots>>;
+  source: Source;
 }) {
   const [ref, near] = useNearViewport<HTMLDivElement>("screen");
+  const client = useChatClient();
+  const [loaded, setLoaded] = useState<{
+    chatId: string;
+    source: Source;
+    report: TurnScreenshotReport;
+  }>();
+  useEffect(() => {
+    if (!near) return;
+    let active = true;
+    void client.turnScreenshots(chatId, source.stepId).then(
+      (report) => {
+        if (active) setLoaded({ chatId, source, report });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, chatId, near, source]);
+  const evidence =
+    loaded?.chatId === chatId && loaded.source === source
+      ? loaded.report
+      : null;
   return (
     <div ref={ref} className="chat-turn-screenshots">
-      {near && <AvailableScreenshots chatId={chatId} evidence={evidence} />}
+      {near && evidence && (
+        <AvailableScreenshots
+          chatId={chatId}
+          stepId={source.stepId}
+          evidence={evidence}
+        />
+      )}
     </div>
   );
 }
 
 function AvailableScreenshots({
   chatId,
+  stepId,
   evidence,
-}: Parameters<typeof TurnScreenshots>[0]) {
+}: {
+  chatId: string;
+  stepId: string;
+  evidence: NonNullable<TurnScreenshotReport>;
+}) {
   const client = useChatClient();
   const { preview } = useContext(ChatFilesContext);
   const [available, setAvailable] = useState<ReadonlySet<string> | null>(null);
@@ -150,12 +187,12 @@ function AvailableScreenshots({
       if (current) setCompared({ key: pairKey, result });
     };
     void client
-      .compareStepPictures(chatId, before, after)
+      .compareStepPictures(chatId, stepId, before, after)
       .then(setResult, () => setResult(null));
     return () => {
       current = false;
     };
-  }, [client, chatId, pairKey, before, after]);
+  }, [client, chatId, stepId, pairKey, before, after]);
   const comparison =
     pairKey && compared?.key === pairKey ? compared.result : null;
   const pair = comparison && evidence.before;
@@ -165,7 +202,7 @@ function AvailableScreenshots({
       setFailed((ids) => (ids.has(id) ? ids : new Set([...ids, id]))),
     [],
   );
-  if (!recent.length && !evidence.changedSince) return null;
+  if (!recent.length && !evidence.changed_since) return null;
   return (
     <section aria-label="Turn screenshots">
       {pair && (
@@ -234,10 +271,10 @@ function AvailableScreenshots({
       {comparison?.same && (
         <p className="chat-fine">Before and after look the same</p>
       )}
-      {evidence.changedSince > 0 && (
+      {evidence.changed_since > 0 && (
         <p className="chat-fine">
-          {evidence.changedSince}{" "}
-          {evidence.changedSince === 1 ? "file" : "files"} changed since
+          {evidence.changed_since}{" "}
+          {evidence.changed_since === 1 ? "file" : "files"} changed since
         </p>
       )}
     </section>

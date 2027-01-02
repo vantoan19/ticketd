@@ -1774,6 +1774,7 @@ export function createMockChatClient(
       ),
     attachmentPreview: async () => ({ kind: "unsupported" }),
     readStepPicture: async () => new Uint8Array(),
+    turnScreenshots: async () => null,
     compareStepPictures: async () => null,
     listStepPictures: async (chatId) =>
       (chats.get(chatId)?.items ?? []).flatMap((item) =>

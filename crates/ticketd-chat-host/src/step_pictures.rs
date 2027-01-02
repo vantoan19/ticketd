@@ -1,6 +1,6 @@
 //! Owns temporary Step pictures for live Harness sessions.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,10 @@ use image::codecs::png::PngDecoder;
 use image::{DynamicImage, ImageDecoder, ImageFormat, Limits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use ticketd_core::{ChatFilePreviewReceipt, ChatFileRefreshError};
+use ticketd_core::chat_turn_screenshots::{TurnScreenshot, TurnScreenshotStep, turn_screenshots};
+use ticketd_core::{ChatFilePreviewReceipt, ChatFileRefreshError, ChatTool, ChatToolState};
+
+use crate::{FileTargets, StepAction, StepOutcomeOverride, ToolEvidence, read_tool_steps};
 use uuid::Uuid;
 
 const MAX_ENCODED_BYTES: usize = 4 * 1024 * 1024;
@@ -151,6 +154,128 @@ impl StepPicture {
             capture: None,
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TurnScreenshotView {
+    pub pictures: Vec<StepPicture>,
+    pub before: Option<StepPicture>,
+    pub after: StepPicture,
+    pub changed_since: usize,
+}
+
+/// Translate typed Harness evidence for the core policy. No file bytes are read here.
+pub fn read_turn_screenshots(
+    harness: &str,
+    folder: &str,
+    tools: &[ChatTool],
+) -> Option<TurnScreenshotView> {
+    let mut pictures = HashMap::new();
+    let mut steps = Vec::new();
+    for tool in tools {
+        let completed = tool.state == ChatToolState::Completed;
+        let mut step = TurnScreenshotStep::default();
+        if completed {
+            for picture in read_step_pictures(&tool.input)
+                .into_iter()
+                .filter(|picture| picture.kind == StepPictureKind::Screenshot)
+            {
+                let capture = picture.capture.as_ref();
+                step.screenshots.push(TurnScreenshot {
+                    id: picture.id.clone(),
+                    observed: picture.width.is_some() && picture.height.is_some(),
+                    page_id: capture.and_then(|capture| capture.page_id.clone()),
+                    viewport: capture.and_then(|capture| {
+                        let viewport = capture.viewport.as_ref()?;
+                        Some([viewport.width.get(), viewport.height.get()])
+                    }),
+                    theme: capture.and_then(|capture| match capture.theme.as_ref()? {
+                        StepPictureTheme::Light => Some("light".to_owned()),
+                        StepPictureTheme::Dark => Some("dark".to_owned()),
+                    }),
+                    captured_at_ms: capture
+                        .and_then(|capture| i64::try_from(capture.captured_at_ms?).ok()),
+                });
+                pictures.entry(picture.id.clone()).or_insert(picture);
+            }
+        }
+        let (started_at, _) = TurnScreenshotStep::edit_time(tool.started_at.as_deref(), None);
+        step.started_at = started_at;
+        for action in read_tool_steps(
+            harness,
+            ToolEvidence {
+                name: &tool.name,
+                input: &tool.input,
+                output: tool.output.as_deref(),
+                state: tool.state,
+                working_directory: folder,
+            },
+        ) {
+            if action.outcome == Some(StepOutcomeOverride::Declined)
+                || (!completed && action.outcome != Some(StepOutcomeOverride::Completed))
+                || action
+                    .command
+                    .as_ref()
+                    .and_then(|command| command.exit_code)
+                    .is_some_and(|code| code != 0)
+            {
+                continue;
+            }
+            let files = match action.action {
+                StepAction::Edit {
+                    targets: FileTargets::Paths(files),
+                    ..
+                }
+                | StepAction::Create {
+                    targets: FileTargets::Paths(files),
+                    ..
+                }
+                | StepAction::Delete { paths: files, .. } => files,
+                _ => continue,
+            };
+            if !files.is_empty() {
+                // An unknown duration in any reported edit leaves this call's end unknown.
+                let (_, end) = TurnScreenshotStep::edit_time(
+                    tool.started_at.as_deref(),
+                    action
+                        .command
+                        .as_ref()
+                        .and_then(|command| command.duration_ms),
+                );
+                step.ended_at = if step.edited_files.is_empty() {
+                    end
+                } else {
+                    step.ended_at.zip(end).map(|(left, right)| left.max(right))
+                };
+                step.edited_files.extend(files.into_iter().map(|path| {
+                    let folder = action
+                        .command
+                        .as_ref()
+                        .and_then(|command| command.working_directory.as_deref())
+                        .unwrap_or(folder);
+                    ticketd_core::chat_changes::absolute(&path, folder)
+                }));
+            }
+        }
+        steps.push(step);
+    }
+    let report = turn_screenshots(folder, &steps)?;
+    let before = report
+        .before
+        .as_ref()
+        .and_then(|id| pictures.get(id))
+        .cloned();
+    let after = pictures.get(&report.after)?.clone();
+    Some(TurnScreenshotView {
+        pictures: report
+            .pictures
+            .into_iter()
+            .filter_map(|id| pictures.remove(&id))
+            .collect(),
+        before,
+        after,
+        changed_since: report.changed_since,
+    })
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -532,6 +657,70 @@ pub(crate) fn compare_pixels(before: &[u8], after: &[u8]) -> Option<PictureCompa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turn_screenshot_view_reads_codex_steps_and_keeps_the_report_order() {
+        let tool = |position, name: &str, input: Value| ChatTool {
+            id: format!("step-{position}"),
+            position,
+            turn_id: Some("turn".to_owned()),
+            owner: ticketd_core::ChatOwner::Main,
+            name: name.to_owned(),
+            input: input.to_string(),
+            state: ChatToolState::Completed,
+            output: None,
+            output_truncated: false,
+            started_at: None,
+        };
+        let look = |position, id| {
+            tool(
+                position,
+                "take_screenshot",
+                serde_json::json!({
+                    "ticketd_step_pictures": [{
+                        "id": id, "kind": "screenshot", "width": 640, "height": 360,
+                        "capture": {
+                            "page_id": "00000000-0000-4000-8000-000000000010",
+                            "viewport": {"width": 640, "height": 360}, "theme": "light",
+                        },
+                    }],
+                }),
+            )
+        };
+        let edit = |position, path| {
+            tool(
+                position,
+                "Edit",
+                serde_json::json!({
+                    "type": "fileChange", "changes": [{"path": path, "kind": {"type": "update"}}],
+                }),
+            )
+        };
+        let before = "00000000-0000-4000-8000-000000000001";
+        let after = "00000000-0000-4000-8000-000000000002";
+        let view = read_turn_screenshots(
+            ticketd_core::harnesses::CODEX.key.as_str(),
+            "/project",
+            &[
+                look(1, before),
+                edit(2, "app.ts"),
+                look(3, after),
+                edit(4, "src/new.ts"),
+                edit(5, "src/./new.ts"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(view.before.unwrap().id, before);
+        assert_eq!(view.after.id, after);
+        assert_eq!(view.changed_since, 1);
+        assert_eq!(
+            view.pictures
+                .iter()
+                .map(|picture| picture.id.as_str())
+                .collect::<Vec<_>>(),
+            [before, after]
+        );
+    }
 
     #[test]
     fn comparison_uses_full_depth_and_pixel_coordinates() {

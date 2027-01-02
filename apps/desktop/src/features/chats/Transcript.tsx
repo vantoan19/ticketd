@@ -3096,7 +3096,7 @@ const TurnView = memo(function TurnView({
         <TurnScreenshots
           key={chatId}
           chatId={chatId}
-          evidence={turn.screenshots}
+          source={turn.screenshots}
         />
       )}
       {!resultsBeforeWork && resultCard}

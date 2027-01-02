@@ -439,6 +439,7 @@ pub use chats::journal::{
 };
 pub use chats::line_comments as chat_line_comments;
 pub use chats::turn_changes as chat_changes;
+pub use chats::turn_screenshots as chat_turn_screenshots;
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,
     BACKGROUND_TASK_TEXT_LIMIT, BackgroundTaskKind, BackgroundTaskState, BackgroundTaskStopper,

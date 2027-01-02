@@ -235,6 +235,7 @@ pub mod line_comments;
 pub(crate) use files::{local_preview_limit, preview_local_bytes};
 mod receipt;
 pub mod turn_changes;
+pub mod turn_screenshots;
 pub use files::{
     ChatArchive, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind,
     ChatFilePatch, ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison,
@@ -7654,6 +7655,38 @@ impl Workspace {
                 params![chat_id, turn_id, source.owner.column()],
                 tool_from_row,
             )?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The Steps belonging to this screenshot's Turn or sub-agent run.
+    pub fn chat_turn_screenshot_steps(
+        &self,
+        chat_id: &str,
+        source: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let ChatOwner::SubAgent { native_id } = &source.owner else {
+            return self.chat_turn_steps(chat_id, source);
+        };
+        let Some(agent) = self.chat_sub_agent(chat_id, native_id)? else {
+            return Ok(vec![source.clone()]);
+        };
+        let Some(run) = agent.run_at(source.position) else {
+            return Ok(vec![source.clone()]);
+        };
+        let mut runs = agent.runs.iter().filter(|run| !run.terminal_only);
+        let first = runs.next().map(|run| run.position);
+        let start = (first != Some(run.position)).then_some(run.position);
+        let end = runs
+            .find(|next| next.position > run.position)
+            .map(|next| next.position);
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND sub_agent_id = ?2
+               AND (?3 IS NULL OR position >= ?3) AND (?4 IS NULL OR position < ?4)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map(params![chat_id, native_id, start, end], tool_from_row)?
             .collect::<Result<_, _>>()?)
     }
 

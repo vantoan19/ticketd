@@ -608,6 +608,16 @@ export type StepPictureAvailability =
 
 export type StepPicture = z.infer<typeof stepPictureSchema>;
 
+export const turnScreenshotSchema = z
+  .object({
+    pictures: z.array(stepPictureSchema),
+    before: stepPictureSchema.nullable(),
+    after: stepPictureSchema,
+    changed_since: z.number().int().nonnegative(),
+  })
+  .nullable();
+export type TurnScreenshotReport = z.infer<typeof turnScreenshotSchema>;
+
 const pixelCoordinate = z.number().int().min(0).max(4096);
 export const pictureComparisonSchema = z
   .object({
@@ -2217,8 +2227,13 @@ export interface ChatClient {
     original: boolean,
   ): Promise<Uint8Array>;
   listStepPictures(chatId: string): Promise<StepPictureAvailability[]>;
+  turnScreenshots(
+    chatId: string,
+    stepId: string,
+  ): Promise<TurnScreenshotReport>;
   compareStepPictures(
     chatId: string,
+    stepId: string,
     before: string,
     after: string,
   ): Promise<PictureComparison>;
