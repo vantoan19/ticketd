@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use ticketd_core::{
     AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter, EvidenceInput,
     EvidenceKind, Reason, RunAction, Standing, StartStep, StartedBy, Status, StepOutcome,
-    StepStarted, TicketPatch, TicketTagColor, Workspace,
+    StepStarted, TakeWorkflowOutcome, TicketPatch, TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -559,4 +559,84 @@ fn an_app_that_is_not_set_up_here_is_named_before_a_start_is_tried() {
             reason: Reason::YouStart
         }
     );
+}
+
+#[test]
+fn a_steps_message_puts_your_words_first_then_the_step_then_the_type() {
+    let mut f = Fixture::new("read");
+    let mut status = |name: &str| {
+        f.workspace
+            .add_workspace_status(name, Status::InReview, TicketTagColor::Teal, None)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == name)
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let review = status("Your look");
+    let request = serde_json::from_value(serde_json::json!({ "changes": [
+        { "kind": "save_type", "entries": {
+            "name": "Defect", "instructions": "Name the cause in the brief."
+        }},
+        { "kind": "save_step", "workflow": EVERYDAY, "id": review, "entries": { "outcomes": [{
+            "id": "5b0f3c1e-2a7d-4f55-9a8e-6a3f1c2d4e5f", "name": "Ask for a change",
+            "to": {"kind": "step", "id": f.step}
+        }]}}
+    ]}))
+    .unwrap();
+    f.workspace.change_setup("review", &request).unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                ticket_type: Some(Some("Defect".into())),
+                project_status: Some(review),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    f.workspace
+        .change_ticket(
+            &f.ticket,
+            TicketPatch {
+                outcome: Some(TakeWorkflowOutcome {
+                    outcome: Some("Ask for a change".into()),
+                    words: Some("Safari still fails.".into()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let (_, start) = f.running();
+
+    let message = Fixture::message(&start);
+    let at = |words: &str| {
+        message
+            .find(words)
+            .unwrap_or_else(|| panic!("{words} is missing from {message}"))
+    };
+    let order = [
+        at("The person wrote: Safari still fails."),
+        at("Try the fix on a slow network."),
+        at("Name the cause in the brief."),
+        at("You are Folio."),
+    ];
+    assert!(order.is_sorted(), "{message}");
+}
+
+#[test]
+fn the_chat_of_a_step_stays_when_its_run_is_removed_after_90_days() {
+    let mut f = Fixture::new("read");
+    let (run, start) = f.running();
+    f.workspace.stop_automation_run(&run).unwrap();
+
+    f.workspace.upkeep(Some(LATER)).unwrap();
+
+    assert!(f.workspace.automation_run(&run).is_err());
+    let chats = f.workspace.list_chats(ChatListFilter::Active).unwrap();
+    assert!(chats.iter().any(|chat| chat.id == start.chat_id));
 }

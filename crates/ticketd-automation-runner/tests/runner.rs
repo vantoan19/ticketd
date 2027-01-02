@@ -3774,6 +3774,34 @@ async fn an_agent_at_a_step_is_asked_once_for_its_result_in_the_same_chat() {
     );
 }
 
+/// A step's Chat is told what any Chat is told, ahead of the step's own words: where
+/// the Project's or the Workspace's instructions are, and the Workspace's agent guide.
+#[tokio::test(start_paused = true)]
+async fn the_chat_of_a_step_gets_the_instructions_and_agent_guide_of_any_chat() {
+    let f = Fixture::start(AgentHarness::Codex, true);
+    f.core()
+        .write(
+            Some("guide"),
+            ticketd_core::WriteRequest::CreateWorkflowGuide,
+        )
+        .unwrap();
+    start_at_a_step(&f);
+    f.tick().await;
+
+    let sent = written(&f).remove(0);
+    let at = |words: &str| {
+        sent.find(words)
+            .unwrap_or_else(|| panic!("{words} is missing from {sent}"))
+    };
+    let order = [
+        at("ticketd context for this Chat"),
+        at("run `ticketd instructions <topic> --workspace`"),
+        at("Agent guide for this Workspace: Untitled guide"),
+        at("You work at \"Check the fix\" in "),
+    ];
+    assert!(order.is_sorted(), "{sent}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn writing_in_the_chat_of_a_step_takes_its_agent_over() {
     let f = Fixture::new();
