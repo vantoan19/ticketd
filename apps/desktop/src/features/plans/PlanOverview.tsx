@@ -192,6 +192,7 @@ export const PlanOverview = memo(function PlanOverview({
       <>
         <PlanReviewCard
           planId={view.plan.id}
+          first={view.review}
           members={view.members}
           spec={spec}
           onOpen={onOpen}

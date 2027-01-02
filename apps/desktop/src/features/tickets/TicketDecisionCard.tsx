@@ -212,6 +212,7 @@ export function TicketDecisionCard({
     // The Chat beside the ticket shows its own work.
     !(
       stepState.standing.kind === "working" &&
+      stepState.chat_id !== null &&
       inspectingChatId === stepState.chat_id
     )
       ? stepState

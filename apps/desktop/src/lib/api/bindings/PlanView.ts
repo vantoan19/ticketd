@@ -3,6 +3,7 @@ import type { LatestUpdate } from "./LatestUpdate";
 import type { Plan } from "./Plan";
 import type { PlanCounts } from "./PlanCounts";
 import type { PlanDocument } from "./PlanDocument";
+import type { PlanReview } from "./PlanReview";
 import type { PlanWork } from "./PlanWork";
 import type { PlanWorkSummary } from "./PlanWorkSummary";
 import type { Ticket } from "./Ticket";
@@ -27,4 +28,9 @@ work?: PlanWork,
 /**
  * Aggregate work for the Plans index, read without hydrating any tickets.
  */
-work_summary?: PlanWorkSummary, };
+work_summary?: PlanWorkSummary,
+/**
+ * For the Overview of a Plan with a review card, so that the card is there when
+ * the page first shows.
+ */
+review?: PlanReview, };
