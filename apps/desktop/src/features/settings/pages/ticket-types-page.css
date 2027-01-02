@@ -1,0 +1,28 @@
+/* A type's row: the Workflow it follows, its Agent and how many tickets have it,
+ * each in a column so the rows line up. */
+.ticket-types-detail {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+}
+.ticket-types-flow {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+}
+.ticket-types-flow > small {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+.ticket-types-agent {
+  display: inline-flex;
+  inline-size: 20px;
+}
+.ticket-types-count {
+  min-inline-size: 64px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
