@@ -1078,7 +1078,7 @@ function RecoveredCreateTicketDialog({
             ))}
           </div>
           {starter && starterName ? (
-            <p className="text-caption text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Follows {starter.workflow}. Starts at {starter.step}, where{" "}
               {starterName} starts by itself.
             </p>
