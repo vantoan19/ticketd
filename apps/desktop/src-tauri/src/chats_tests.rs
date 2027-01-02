@@ -13516,6 +13516,7 @@ async fn turn_changes_uses_recorded_edits_without_opening_paths() {
         },
         ChatObservation::TurnStarted {
             turn_id: "later-turn".into(), native_turn_id: None, origin: None,
+            harness: None, native_session_id: None,
         },
         ChatObservation::Tool {
             tool_id: "later-edit".into(), turn_id: Some("later-turn".into()), owner: ChatOwner::Main,
