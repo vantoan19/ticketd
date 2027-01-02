@@ -75,6 +75,10 @@ const pickedPreviewSchema = z
       .string()
       .regex(/^http:\/\/127\.0\.0\.1:[0-9]{1,5}\/recording\/[a-f0-9]{32}$/)
       .nullable(),
+    external_id: z
+      .string()
+      .regex(/^[a-f0-9]{32}$/)
+      .optional(),
   })
   .nullable();
 
@@ -541,22 +545,22 @@ export function useOwnerTabsRuntime({
         await invoke("pick_file_preview"),
       );
       if (!selection) return;
-      const { path, view } = selection;
-      const release =
-        view.kind === "recording"
-          ? () =>
-              void invoke("chat_close_recording", {
-                recordingId: view.recording_id,
-              }).catch(() => {})
-          : view.archive_id
-            ? () =>
-                void invoke("chat_close_file_preview", {
-                  chatId: "",
-                  refreshId: view.archive_id,
-                }).catch(() => {})
-            : undefined;
+      const { path, view, external_id: externalId } = selection;
+      const release = () => {
+        if (view.kind === "recording" && view.recording_id)
+          void invoke("chat_close_recording", {
+            recordingId: view.recording_id,
+          }).catch(() => {});
+        for (const id of [view.archive_id, externalId]) {
+          if (id)
+            void invoke("chat_close_file_preview", {
+              chatId: "",
+              refreshId: id,
+            }).catch(() => {});
+        }
+      };
       if (activePicker.current !== request) {
-        release?.();
+        release();
         return;
       }
       store.open({
@@ -564,7 +568,7 @@ export function useOwnerTabsRuntime({
         path,
         title: fileTabTitle(path),
         [pickedFileTab]: selection,
-        ...(release && { [releaseFileTab]: release }),
+        [releaseFileTab]: release,
       });
     } catch (reason) {
       if (activePicker.current === request)

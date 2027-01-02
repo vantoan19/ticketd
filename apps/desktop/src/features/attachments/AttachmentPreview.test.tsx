@@ -3523,10 +3523,10 @@ const bundlePreview = {
   text_excerpt: null,
 };
 
-test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", async () => {
+test("a ZIP with web pages opens in the HTML sandbox and offers checked archive contents", async () => {
   const pages = ["index.html", "screens/detail.htm"];
   const bundleSession = { ...reportSession, pages };
-  vi.mocked(invoke).mockImplementation(async (command) => {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
     if (command === "attachment_workspace_id") return "workspace";
     if (command === "attachment_preview")
       return {
@@ -3534,6 +3534,17 @@ test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", 
         html_bundle: { default_entry: "index.html", pages },
       };
     if (command === "open_html_preview") return bundleSession;
+    if (command === "attachment_file_view") {
+      const revision = "1".repeat(64);
+      if (args && "entry" in args) {
+        expect(args).toMatchObject({ entry: "notes.txt", revision });
+        return { view: { kind: "text", text: "Report notes" } };
+      }
+      return {
+        view: { kind: "archive", entries: [{ path: "notes.txt", size: 12 }] },
+        archive_revision: revision,
+      };
+    }
     return null;
   });
   render(
@@ -3546,6 +3557,12 @@ test("a ZIP with web pages opens in the HTML sandbox and describes the bundle", 
   expect(
     screen.getByText("Isolated sandbox · Interactive & online"),
   ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "View archive" }));
+  fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
+  expect(await screen.findByText("Report notes")).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "View report" }));
+  expect(await screen.findByLabelText("Report: Mock screens")).toBeTruthy();
 });
 
 test.each([

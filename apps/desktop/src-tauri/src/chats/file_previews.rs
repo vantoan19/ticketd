@@ -7,6 +7,7 @@ use ticketd_core::{
     Chat, ChatArchive, ChatFilePreviewReceipt, ChatFileRefreshError, ChatLocalFilePreview,
     ChatRecording, ClickedChatFileConsent, RefreshableChatFilePreview,
     preview_clicked_chat_file_with_refresh, preview_local_chat_file_with_refresh,
+    preview_picked_file,
 };
 use uuid::Uuid;
 
@@ -41,6 +42,13 @@ pub(super) struct FilePreviewReceipt {
     version: u64,
 }
 
+pub(super) struct PickedFileReceipt {
+    id: Uuid,
+    window: String,
+    generation: u64,
+    source: ChatFilePreviewReceipt,
+}
+
 pub(super) struct ArchivePreview {
     id: Uuid,
     chat_id: String,
@@ -65,6 +73,8 @@ pub struct PickedFilePreview {
     path: String,
     view: ChatFilePreview,
     recording_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -371,6 +381,7 @@ impl Chats {
 
     pub fn pick_file_preview(
         &self,
+        window: &str,
         origin: String,
         choose: impl FnOnce() -> Option<std::path::PathBuf>,
         mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
@@ -382,14 +393,14 @@ impl Chats {
         };
         self.check_restore_generation(generation)?;
         let path_display = path.to_string_lossy().into_owned();
-        let Some((preview, _, recording, archive)) =
-            preview_clicked_chat_file_with_refresh(Path::new(""), &path, |request| {
-                consent(request) && self.check_restore_generation(generation).is_ok()
-            })
-            .map_err(|error| local_file_failure(&path_display, error))?
+        let Some(picked) = preview_picked_file(&path, |request| {
+            consent(request) && self.check_restore_generation(generation).is_ok()
+        })
+        .map_err(|error| local_file_failure(&path_display, error))?
         else {
             return Ok(None);
         };
+        let (preview, _, recording, archive) = picked.preview;
 
         let mut restore = lock(&self.restore_state);
         if restore.replacing || restore.generation != generation {
@@ -433,6 +444,19 @@ impl Chats {
             });
             id.simple().to_string()
         });
+        let external_id = picked.original.map(|source| {
+            let id = Uuid::new_v4();
+            if restore.picked_file_receipts.len() == MAX_FILE_PREVIEWS {
+                restore.picked_file_receipts.pop_front();
+            }
+            restore.picked_file_receipts.push_back(PickedFileReceipt {
+                id,
+                window: window.to_owned(),
+                generation,
+                source,
+            });
+            id.simple().to_string()
+        });
         Ok(Some(PickedFilePreview {
             path: path_display,
             view: ChatFilePreview {
@@ -442,12 +466,44 @@ impl Chats {
                 archive_id,
             },
             recording_url,
+            external_id,
         }))
+    }
+
+    pub fn picked_file_original(
+        &self,
+        window: &str,
+        receipt_id: &str,
+    ) -> Outcome<ticketd_core::CheckedChatFile> {
+        let expired = || stale("Pick the original file again.");
+        let id = Uuid::parse_str(receipt_id).map_err(|_| expired())?;
+        let find = |restore: &super::RestoreState| {
+            if restore.replacing {
+                return Err(failed(RESTORING_WORKSPACE));
+            }
+            restore
+                .picked_file_receipts
+                .iter()
+                .find(|entry| {
+                    entry.id == id
+                        && entry.window == window
+                        && entry.generation == restore.generation
+                })
+                .map(|entry| entry.source.clone())
+                .ok_or_else(expired)
+        };
+        let source = find(&lock(&self.restore_state))?;
+        let original = source.checked_original().ok_or_else(expired)?;
+        find(&lock(&self.restore_state))?;
+        Ok(original)
     }
 
     pub fn close_file_preview(&self, chat_id: &str, refresh_id: &str) {
         if let Ok(id) = Uuid::parse_str(refresh_id) {
             let mut restore = lock(&self.restore_state);
+            if chat_id.is_empty() {
+                restore.picked_file_receipts.retain(|entry| entry.id != id);
+            }
             restore
                 .file_previews
                 .retain(|entry| entry.id != id || entry.chat_id != chat_id);

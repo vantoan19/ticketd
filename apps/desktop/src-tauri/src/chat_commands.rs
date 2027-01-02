@@ -1305,6 +1305,7 @@ pub fn pick_file_preview(
     let origin = crate::html_preview::parent_origin(&window)
         .map_err(|_| crate::chats::failed("Could not locate the file preview."))?;
     bridge.chats.pick_file_preview(
+        window.label(),
         origin,
         || {
             window
@@ -1407,6 +1408,7 @@ pub fn chat_close_recording(bridge: State<'_, ChatBridge>, recording_id: String)
 /// file is no longer there.
 #[tauri::command]
 pub fn chat_open_file(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     bridge: State<'_, ChatBridge>,
     chat_id: String,
@@ -1417,6 +1419,9 @@ pub fn chat_open_file(
 ) -> Outcome<()> {
     let file = match (recording_id, refresh_id) {
         (Some(id), _) => bridge.chats.recording_original(&chat_id, &id)?,
+        (_, Some(id)) if chat_id.is_empty() => {
+            std::sync::Arc::new(bridge.chats.picked_file_original(window.label(), &id)?)
+        }
         (_, Some(id)) => std::sync::Arc::new(bridge.chats.file_preview_original(&chat_id, &id)?),
         (None, None) => std::sync::Arc::new(bridge.chats.file_in_folder(&chat_id, &path)?),
     };

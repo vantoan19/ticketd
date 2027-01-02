@@ -80,6 +80,7 @@ export type TabTarget = { title: string } & (
       [pickedFileTab]?: {
         view: LocalFilePreview;
         recording_url: string | null;
+        external_id?: string | undefined;
       };
       path: string;
       line?: number | undefined;

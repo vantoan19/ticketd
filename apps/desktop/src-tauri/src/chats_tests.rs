@@ -9429,6 +9429,46 @@ async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_act
 }
 
 #[tokio::test]
+async fn a_picked_fallback_is_bound_to_its_window_and_original() {
+    let f = Fixture::new().await;
+    let path = f.dir.path().join("legacy.doc");
+    std::fs::write(&path, b"old format").unwrap();
+    let pick = || {
+        let picked = f
+            .chats
+            .pick_file_preview(
+                "main",
+                "http://tauri.localhost".into(),
+                || Some(path.clone()),
+                |_| false,
+            )
+            .unwrap()
+            .unwrap();
+        let response = serde_json::to_value(picked).unwrap();
+        assert_eq!(response["view"]["kind"], "unreadable");
+        response["external_id"].as_str().unwrap().to_owned()
+    };
+
+    let receipt = pick();
+    assert!(
+        f.chats
+            .picked_file_original("another-window", &receipt)
+            .is_err()
+    );
+    let original = f.chats.picked_file_original("main", &receipt).unwrap();
+    assert_eq!(original.path(), path);
+    original.revalidate().unwrap();
+    drop(original);
+    f.chats.close_file_preview("", &receipt);
+    assert!(f.chats.picked_file_original("main", &receipt).is_err());
+
+    let receipt = pick();
+    std::fs::rename(&path, f.dir.path().join("moved.doc")).unwrap();
+    std::fs::write(&path, b"old format").unwrap();
+    assert!(f.chats.picked_file_original("main", &receipt).is_err());
+}
+
+#[tokio::test]
 async fn chat_comment_revision_is_scoped_and_survives_a_fresh_read() {
     let f = Fixture::new().await;
     let id = f.chat().await;
