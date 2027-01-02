@@ -48,7 +48,7 @@ pub(crate) struct Selection {
     #[arg(long, value_name = "OLD=NEW", value_parser = field_rename)]
     rename_field: Vec<(String, String)>,
     /// Send tickets of a taken type to another step (repeatable). KEY is a
-    /// `setup.mappings` key of the preview and STEP the ID of one of its choices.
+    /// `setup.mappings` key of the preview and STEP one of its choice IDs.
     #[arg(long = "move", value_name = "KEY=STEP", value_parser = ticket_move)]
     moves: Vec<(String, String)>,
 }

@@ -225,6 +225,8 @@ export function bridgeDefault(
       return { own: false, statuses: [] };
     case "workflow_setup":
       return { ticket_types: [] };
+    case "template_library":
+      return [];
     case "send_back_destination":
       return "In progress";
     case "board_status_layout":
