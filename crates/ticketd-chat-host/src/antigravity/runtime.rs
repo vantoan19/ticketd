@@ -1586,10 +1586,18 @@ impl Session {
                 }
             };
             prompt.in_flight = prompt.in_flight.saturating_sub(1);
+            let quota_diagnostic = prompt.quota_diagnostic.clone().or_else(|| {
+                // Match the complete main answer across chunks. After a steer, ACP
+                // updates cannot be associated with a particular Prompt's reply.
+                (prompt.segment == 0
+                    && prompt.message_number == 0
+                    && is_individual_quota_warning(&prompt.message))
+                .then(|| prompt.message.clone())
+            });
             (
                 submission,
                 !prompt.thought.is_empty(),
-                prompt.quota_diagnostic.clone(),
+                quota_diagnostic,
                 prompt.in_flight == 0,
             )
         };
@@ -2157,6 +2165,27 @@ fn is_quota_diagnostic(text: &str) -> bool {
         .is_some_and(|(message, _)| !message.is_empty())
 }
 
+fn is_individual_quota_warning(text: &str) -> bool {
+    let Some((hours, rest)) = text
+        .strip_prefix(
+            "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in ",
+        )
+        .and_then(|text| text.strip_suffix("s.\n"))
+        .and_then(|duration| duration.split_once('h'))
+    else {
+        return false;
+    };
+    let Some((minutes, seconds)) = rest.split_once('m') else {
+        return false;
+    };
+    [hours, minutes, seconds]
+        .into_iter()
+        .all(|component| component.bytes().all(|byte| byte.is_ascii_digit()))
+        && hours.parse::<u64>().is_ok()
+        && matches!(minutes.parse::<u8>(), Ok(0..=59))
+        && matches!(seconds.parse::<u8>(), Ok(0..=59))
+}
+
 /// Whether a JSON-RPC error shows the request never ran. The reserved request-validation
 /// codes (parse, invalid request, method not found, invalid params) are raised before the
 /// method does anything. A steer takes no others: an internal or server error can come after
@@ -2508,6 +2537,13 @@ impl AcpRuntime {
                 *value = None;
                 continue;
             }
+            // Said by name: a person whose Chat does not open has to know which.
+            if *setting == SettingKey::Permission
+                && !settings::select(&self.connection.state().peer.configs, *setting)
+                    .is_some_and(|(_, select)| settings::offers(select, wanted))
+            {
+                return Err(missing_mode(wanted));
+            }
             let outcome = self.configure(*setting, wanted.clone()).await;
             if outcome != SettingOutcome::Applied {
                 return Err(opening_setting_problem(*setting, outcome));
@@ -2624,6 +2660,18 @@ impl AcpRuntime {
 fn confirmed(configs: &[acp::SessionConfigOption], setting: SettingKey, value: &str) -> bool {
     settings::select(configs, setting)
         .is_some_and(|(_, select)| select.current_value.0.as_ref() == value)
+}
+
+fn missing_mode(mode: &str) -> Problem {
+    let label = ticketd_core::harnesses::ANTIGRAVITY
+        .permissions
+        .iter()
+        .find(|choice| choice.id == mode)
+        .map_or(mode, |choice| choice.label);
+    problem(
+        ProblemKind::PermissionUnavailable,
+        format!("the mode \u{201c}{label}\u{201d} is not offered"),
+    )
 }
 
 fn opening_setting_problem(setting: SettingKey, outcome: SettingOutcome) -> Problem {

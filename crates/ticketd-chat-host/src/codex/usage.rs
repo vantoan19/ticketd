@@ -36,6 +36,19 @@ pub(super) fn account_usage(reply: &Value) -> HarnessUsage {
     usage
 }
 
+/// Use the same key for a handoff's fresh probes and its destination process.
+pub(super) fn handover_identity(reply: &Value) -> Option<String> {
+    if let Some(identity) = account_identity(reply) {
+        return Some(device_usage_identity(identity));
+    }
+    // A workspace ID on its own can be shared by several people.
+    let email = text(&reply["account"]["email"])?;
+    Some(device_usage_identity([
+        Some(email),
+        account_workspace(reply),
+    ]))
+}
+
 /// Compare the identifiers in memory only. Older versions have email and newer
 /// ones may have an opaque user ID or workspace. With no stable identifier,
 /// the two reads still check the observed auth mode and detect account events.

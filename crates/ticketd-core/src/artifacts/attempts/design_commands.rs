@@ -537,10 +537,12 @@ pub(super) fn judge(
                             .collect::<Vec<_>>()
                     }
                     // It is asked for until it is made, in whichever turn that is.
-                    DesignCommandTarget::New => design_messages::pending_new(tx, &caller.chat_id)?
-                        .into_iter()
-                        .map(Asking::Send)
-                        .collect(),
+                    DesignCommandTarget::New => {
+                        design_messages::pending_new(tx, &caller.chat_id, turn)?
+                            .into_iter()
+                            .map(Asking::Send)
+                            .collect()
+                    }
                 },
             )
         }

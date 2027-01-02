@@ -280,7 +280,13 @@ A **tick** records completion of a to-do on a particular day.
 
 ### Native Chats, Automations, and navigation
 
-**Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant.
+**Chat** is a standalone conversation with optional links to Projects, tickets, Documents and Plans. A Chat can span separate Harness sessions for different participants or a fresh session for the same participant. Each Turn keeps the Harness that ran it, also after the Chat moves to another.
+
+**Handover** is one pending change of who does the work in a **Chat**, to another Agent or another **Harness**. People read **Hand off** or **Switch Harness**. The person sends it with a message for the destination, and sending is the approval. While it is pending the Chat is held: later messages wait in the Queue behind that one and nothing new reaches the Harness. A running Turn goes on to its end unless the person takes over now. The message then goes by itself once, unless something says it has to wait for the person, such as their own Stop. Once the new side accepts its first message it is responsible for the Chat: words that name nobody go to it, also after a guest answered in between. A plain Chat, one no Agent is responsible for, switches its Harness alone and stays plain; where an Agent works, the Harness is never switched without them. The same Agent can go on with another Harness than their profile names, in that Chat only (shown as “for this Chat only”), until somebody else becomes responsible. A **Discussion**'s Chat and an **Advice** Chat can be handed over too: an answer is published only under the name of the Agent who was asked, so another Agent's words stay in the Chat, while whoever takes over an Advice Chat answers the same question to the same **Lead**. The new side starts from what went with that message: a linked record left out then is not told to the Chat again until the person links or mentions it anew, and a later fresh session takes up no history from before it unless the person picks the messages.
+
+**Held message** is a message still in the **Queue** for the side that had the Chat when a **Handover** was accepted, or one written for the new side of a **Handover** that ended without being accepted. It keeps whom it was for and is never sent by itself: the person sends, edits or removes it. A queued message goes out by itself; a held one never does, and it is not part of the conversation.
+
+**Brief** is what the next **Agent** or **Harness** is told of a **Chat** at a **Handover**: quoted excerpts the person can read, edit or remove before anything is sent. It is background and grants no permission.
 
 **Chat file** means a private snapshot supplied with a draft, queued or sent message in one **Chat**. A deliberate save creates a separate **Workspace** copy.
 
@@ -304,7 +310,7 @@ A **tick** records completion of a to-do on a particular day.
 
 **Adviser** is the Agent asked for **Advice**. It sees only the question and the source material the person approved, and cannot ask anyone else.
 
-**Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**.
+**Lead** is the Agent that asked for **Advice**, and stays responsible for the published reply. It is a role in that exchange, not the Harness's **Main agent**. After a handover, a **withheld** reply is an answer the Agent now responsible may not have; only the person can read it.
 
 **Waiting comment** is a comment on a Design that was typed and not yet sent or added as a note. It belongs to this computer and this person; it has the ID its **Discussion** will have.
 

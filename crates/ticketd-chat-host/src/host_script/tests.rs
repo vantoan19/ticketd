@@ -1,12 +1,13 @@
 //! One proving test per harness: real fixtures, the real adapter, supervisor and core.
 
-use super::{Builder, Fixture, HostScript, fixture};
+use super::{Builder, Fixture, Harness, HostScript, fixture};
 use crate::attention::Rank;
 use crate::{ChatUpdate, InteractionAnswer, QuestionAnswer, Subscription};
 use std::time::Duration;
 use ticketd_core::{
-    ChatInteractionKind, ChatInteractionState, ChatItem, ChatRecord, ChatRole, ChatTurnState,
-    DocumentPatch, WriteRequest, WriteResult,
+    BeginHandover, ChatInteractionKind, ChatInteractionState, ChatItem, ChatObservation,
+    ChatRecord, ChatRole, ChatTurnState, DocumentPatch, HandoverPhase, HandoverTiming, HandoverTo,
+    SendHandover, WriteRequest, WriteResult,
 };
 
 #[tokio::test(start_paused = true)]
@@ -337,4 +338,67 @@ async fn an_unexpected_frame_fails_showing_both_frames() {
 
     h.send("Something else").await;
     h.play().await;
+}
+
+/// A plain Chat on Claude Code switches to an Antigravity that cannot ask first: the
+/// opening fails, the person reads why, and Claude Code has the Chat again as it was.
+#[tokio::test(start_paused = true)]
+async fn a_switch_to_an_antigravity_without_an_asking_mode_gives_the_chat_back() {
+    let mut h = HostScript::claude()
+        .process_on(
+            Harness::Antigravity,
+            [fixture!("antigravity", "no_asking_mode")],
+        )
+        .start();
+    let chat = h.chat_id().to_owned();
+    h.core()
+        .record_chat_observations(
+            &chat,
+            vec![ChatObservation::EffectiveSettings {
+                settings: r#"{"permission":"plan"}"#.to_owned(),
+            }],
+        )
+        .unwrap();
+    let handover = h
+        .host()
+        .send_handover(SendHandover {
+            begin: BeginHandover {
+                cancel_restart: None,
+                request_id: "switch".into(),
+                chat_id: chat.clone(),
+                to: HandoverTo {
+                    harness: Some("antigravity".into()),
+                    ..HandoverTo::default()
+                },
+                timing: HandoverTiming::Now,
+            },
+            text: "Carry on.".into(),
+            files: Vec::new(),
+            left_out: Vec::new(),
+            edits: Vec::new(),
+            account: None,
+            links: Vec::new(),
+            desktop_access: Default::default(),
+        })
+        .await
+        .unwrap();
+    // A scripted process does not exit when its input closes, so closing it takes as
+    // long as it may.
+    h.pass(crate::host::CLOSE_TIMEOUT).await;
+
+    assert_eq!(h.opened_by(), [Harness::Antigravity]);
+    let row = h.core().chat_handover(&handover.id).unwrap();
+    assert_eq!(row.phase, HandoverPhase::Review, "{row:?}");
+    assert_eq!(
+        row.refusal.as_deref(),
+        Some(
+            "Antigravity couldn't start: the mode \u{201c}Ask for approval\u{201d} is not offered"
+        )
+    );
+    let chat = h.core().chat(&chat).unwrap();
+    assert_eq!(chat.harness, "claude-code");
+    assert_eq!(
+        chat.effective_settings.as_deref(),
+        Some(r#"{"permission":"plan"}"#)
+    );
 }

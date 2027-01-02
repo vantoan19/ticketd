@@ -542,6 +542,19 @@ pub fn call_key(read: impl Fn(&str) -> Option<String>) -> Option<String> {
     })
 }
 
+impl HarnessDescriptor {
+    /// The mode that asks the person before it acts, else the one the Harness starts a
+    /// Chat with. It is what a program gets when nobody chose what it may do without
+    /// asking, so every place that starts one reads it here.
+    pub fn asking_permission(&self) -> Option<&'static str> {
+        self.permissions
+            .iter()
+            .find(|choice| choice.semantics == PermissionSemantics::Ask)
+            .or_else(|| self.permissions.iter().find(|choice| choice.is_default))
+            .map(|choice| choice.id)
+    }
+}
+
 pub fn descriptor(key: &str) -> Option<&'static HarnessDescriptor> {
     find_descriptor(HARNESS_DESCRIPTORS, key)
 }
@@ -562,6 +575,15 @@ mod tests {
 
     fn environment<'a>(name: &'a str, value: &'a str) -> impl Fn(&str) -> Option<String> + 'a {
         move |asked| (asked == name).then(|| value.to_owned())
+    }
+
+    #[test]
+    fn each_harness_has_one_mode_that_never_grants_more_than_asking() {
+        let asking = |key| descriptor(key).and_then(HarnessDescriptor::asking_permission);
+        assert_eq!(asking("claude-code"), Some("default"));
+        // Codex has no mode of its own that asks: the person's settings decide.
+        assert_eq!(asking("codex"), Some("own"));
+        assert_eq!(asking("antigravity"), Some("default"));
     }
 
     #[test]

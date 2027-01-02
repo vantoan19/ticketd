@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::{ChatLinkKind, ChatLinkedRecord};
+
 pub const PROTOCOL_VERSION: u32 = 2;
 pub const MAX_REQUEST_BYTES: usize = 256 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -70,6 +72,34 @@ pub enum TerminalOwner {
     Ticket { id: String },
     Plan { id: String },
     Board { id: String },
+}
+
+impl TerminalOwner {
+    /// The Chat and its directly linked, non-trashed tickets and Plans.
+    pub fn chat_scope(chat_id: &str, records: &[ChatLinkedRecord]) -> Vec<Self> {
+        let mut owners = vec![Self::Chat {
+            id: chat_id.to_owned(),
+        }];
+        for record in records.iter().filter(|record| !record.trashed) {
+            match record.kind {
+                ChatLinkKind::Ticket => {
+                    owners.push(Self::Ticket {
+                        id: record.id.clone(),
+                    });
+                    if let Some(reference) = &record.reference {
+                        owners.push(Self::Ticket {
+                            id: reference.clone(),
+                        });
+                    }
+                }
+                ChatLinkKind::Plan => owners.push(Self::Plan {
+                    id: record.id.clone(),
+                }),
+                ChatLinkKind::Project | ChatLinkKind::Document => {}
+            }
+        }
+        owners
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

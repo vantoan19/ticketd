@@ -1,0 +1,8 @@
+{"note":"Hand-built from resume_taken_over.jsonl. A Chat taken over from a run is handed over to Codex: the new thread starts with the person's own configuration (here Full access), which a New Chat gets too."}
+{"client":{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ticketd","title":"ticketd","version":"0.0.0-test"},"capabilities":{"experimentalApi":true}}}}
+{"server":{"id":1,"result":{"userAgent":"ticketd/0.162.1 (Windows 10.0.26200; x86_64)","codexHome":"/home/example/.codex","platformFamily":"windows","platformOs":"windows"}}}
+{"client":{"method":"initialized"}}
+{"client":{"id":2,"method":"config/read","params":{"cwd":"/work/chat-1"}}}
+{"server":{"id":2,"result":{"config":{"model":"gpt-test","approval_policy":"never","sandbox_mode":"danger-full-access","mcp_servers":{}},"origins":{},"layers":null}}}
+{"client":{"id":3,"method":"thread/start","params":{"cwd":"/work/chat-1","approvalPolicy":"never","sandbox":"danger-full-access"}}}
+{"server":{"id":3,"result":{"thread":{"id":"thr_1","sessionId":"thr_1","cliVersion":"0.163.0","preview":"","ephemeral":false,"modelProvider":"openai","createdAt":1730910000,"updatedAt":1730910000,"cwd":"/work/chat-1","projectId":null,"source":"appServer","status":{"type":"idle"},"turns":[]},"model":"gpt-test","modelProvider":"openai","approvalPolicy":"never","approvalsReviewer":"user","sandbox":{"type":"dangerFullAccess"},"cwd":"/work/chat-1","instructionSources":["/work/chat-1/AGENTS.md"]}}}

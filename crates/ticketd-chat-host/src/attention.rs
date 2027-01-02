@@ -12,7 +12,7 @@ use serde::Serialize;
 use ticketd_core::harnesses::{ResumePolicy, descriptor};
 use ticketd_core::{
     BackgroundTaskKind, BackgroundTaskState, Chat, ChatAgentChange, ChatBackgroundTask, ChatTurn,
-    ChatTurnState,
+    ChatTurnState, HandoverPhase,
 };
 
 /// How long "Done" waits before it notifies, so a turn that continues at once does not.
@@ -140,6 +140,16 @@ pub struct Facts<'a> {
     pub asking: &'a [Asking],
     /// The Chat's background tasks, as stored.
     pub background_tasks: &'a [ChatBackgroundTask],
+    /// The open handoff of the Chat.
+    pub handover: Option<HandingOver>,
+}
+
+/// What a row says of a change of who does the work in a Chat.
+#[derive(Debug, Clone, Copy)]
+pub struct HandingOver {
+    pub phase: HandoverPhase,
+    /// The sent message waits for the person's click instead of going by itself.
+    pub waits: bool,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -436,6 +446,28 @@ pub fn status(facts: &Facts<'_>) -> Status {
         .is_some_and(|(kind, _)| kind == ChatProblemKind::StopUnconfirmed)
     {
         return make(Rank::Working, "Stop not confirmed", None);
+    }
+    if let Some(handover) = facts.handover {
+        match handover.phase {
+            // What still runs comes first: the reason it waits shows once nothing does.
+            HandoverPhase::Waiting | HandoverPhase::Review
+                if handover.waits
+                    && facts.chat.active_turn.is_none()
+                    && facts.live.outstanding.is_empty() =>
+            {
+                return make(Rank::Question, "Handoff is waiting", None);
+            }
+            // It goes on by itself, so there is nothing to ask.
+            HandoverPhase::Waiting
+            | HandoverPhase::Review
+            | HandoverPhase::Starting
+            | HandoverPhase::Sending => return make(Rank::Working, "Working", None),
+            HandoverPhase::Unknown => {
+                return make(Rank::Question, "Not confirmed", None);
+            }
+            // Settled: the Chat reads as any other.
+            HandoverPhase::Accepted | HandoverPhase::Cancelled | HandoverPhase::SetAside => {}
+        }
     }
     if matches!(facts.activity, "working" | "waiting") {
         let detail = match facts.live.sub_agents {

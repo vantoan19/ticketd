@@ -530,8 +530,7 @@ pub(super) fn read_changes(
 ) -> Result<Vec<ChatAgentChange>, Error> {
     let (harness, observed_start, ended_at): (String, String, Option<String>) = connection
         .prepare_cached(
-            "SELECT c.harness, t.started_at, t.ended_at FROM chat_turns t
-             JOIN chats c ON c.id = t.chat_id WHERE t.id = ?1 AND t.chat_id = ?2",
+            "SELECT harness, started_at, ended_at FROM chat_turns WHERE id = ?1 AND chat_id = ?2",
         )?
         .query_row(params![turn_id, chat_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -665,12 +664,12 @@ pub(super) fn read_changes(
                     ) AND e.at = changes.reported_at AND e.actor IN ('person', 'automation', 'status_setup')
                 )))
              AND NOT EXISTS (
-                 SELECT 1 FROM chat_turns o JOIN chats oc ON oc.id = o.chat_id
+                 SELECT 1 FROM chat_turns o
                  LEFT JOIN chat_record_writes opening
                    ON opening.chat_id = o.chat_id AND opening.activity_id = CAST(:start_key || o.id AS BLOB)
                  LEFT JOIN chat_record_writes closing
                    ON closing.chat_id = o.chat_id AND closing.activity_id = CAST(:end_key || o.id AS BLOB)
-                 WHERE oc.harness = :harness AND o.chat_id <> :chat_id
+                 WHERE o.harness = :harness AND o.chat_id <> :chat_id
                    AND COALESCE(changes.seq > json_extract(opening.history_number, changes.feed_path),
                                 NOT (changes.in_start_time AND changes.in_end_time)
                                     OR ticketd_receipt_timestamp(o.started_at) <= changes.at)
@@ -814,6 +813,8 @@ mod tests {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::TurnEnded {
                     turn_id: "turn".into(),
@@ -932,6 +933,8 @@ mod tests {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt".into(),
@@ -1062,6 +1065,8 @@ mod tests {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt".into(),
@@ -1212,6 +1217,8 @@ mod tests {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::SubmissionProcessing {
                     attempt_id: "attempt".into(),
@@ -1247,6 +1254,8 @@ mod tests {
                 turn_id: "overlap".into(),
                 native_turn_id: None,
                 origin: None,
+                harness: None,
+                native_session_id: None,
             }],
         );
         batch.turn_start = Some(overlap);
@@ -1318,6 +1327,8 @@ mod tests {
                         turn_id: turn_id.clone(),
                         native_turn_id: None,
                         origin: None,
+                        harness: None,
+                        native_session_id: None,
                     },
                     ChatObservation::TurnEnded {
                         turn_id: turn_id.clone(),
@@ -1395,6 +1406,8 @@ mod tests {
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 },
                 ChatObservation::TurnEnded {
                     turn_id: "turn".into(),

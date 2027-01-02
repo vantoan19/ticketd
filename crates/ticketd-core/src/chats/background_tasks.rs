@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{Error, NOW, invalid, log, name, named};
+use super::{Error, NOW, handover, invalid, log, name, named};
 use crate::format::add_column_if_missing;
 
 /// A task's stored output keeps its last this-many bytes (`ChatBackgroundTask::
@@ -296,9 +296,11 @@ pub(super) fn read_runs(
     chat_id: &str,
 ) -> Result<std::collections::HashMap<String, ChatBackgroundTaskRuns>, Error> {
     let mut statement = connection.prepare_cached(
-        "SELECT native_id, run_id, state, payload FROM chat_background_tasks WHERE chat_id = ?1",
+        "SELECT native_id, run_id, state, payload FROM chat_background_tasks
+         WHERE chat_id = ?1 AND position > ?2",
     )?;
-    let rows = statement.query_map([chat_id], |row| {
+    let since = handover::program_position(connection, chat_id)?;
+    let rows = statement.query_map(params![chat_id, since], |row| {
         let state: String = row.get(2)?;
         let payload: String = row.get(3)?;
         let payload: Map<String, Value> = serde_json::from_str(&payload).unwrap_or_default();
@@ -575,12 +577,37 @@ fn read_meta_by_native(
     read_meta(connection, &record_id(chat_id, native_id))
 }
 
+/// A task ID belongs to the program that gave it. A task from before the last handover
+/// moves to an ID of its own when the next program uses that ID, so each Turn keeps its
+/// task. It has ended: nobody stops it by ID any more.
+fn set_aside(connection: &Connection, chat_id: &str, native_id: &str) -> Result<(), Error> {
+    let since = handover::program_position(connection, chat_id)?;
+    let record = record_id(chat_id, native_id);
+    let moved: Option<String> = connection
+        .prepare_cached(
+            "UPDATE chat_background_tasks
+             SET id = id || ':' || position, native_id = native_id || ':' || position
+             WHERE id = ?1 AND position < ?2 RETURNING id",
+        )?
+        .query_row(params![record, since], |row| row.get(0))
+        .optional()?;
+    if let Some(moved) = moved {
+        touch(connection, chat_id, &moved)?;
+    }
+    Ok(())
+}
+
 /// Applies one observation to the Chat's background tasks.
 pub(super) fn observe(
     connection: &Connection,
     chat_id: &str,
     change: Change<'_>,
 ) -> Result<(), Error> {
+    let (Change::Started { native_id, .. }
+    | Change::Updated { native_id, .. }
+    | Change::Output { native_id, .. }
+    | Change::Ended { native_id, .. }) = &change;
+    set_aside(connection, chat_id, native_id)?;
     match change {
         Change::Started {
             native_id,

@@ -19,6 +19,7 @@ import {
   useCloseOnPageHide,
   usePageHideCloseAutoFocus,
 } from "./page-leave";
+import { useMenuOpenFocus, useNarrowWindow } from "./menu-navigation";
 import "./context-menu.css";
 import "./menu.css";
 
@@ -41,23 +42,6 @@ function markBodyOpen(open: boolean) {
   openMenus = Math.max(0, openMenus + (open ? 1 : -1));
   if (openMenus > 0) document.body.dataset.ctxOpen = "";
   else delete document.body.dataset.ctxOpen;
-}
-
-/**
- * Below this window width a submenu opens in place of its menu, under a back
- * row, so nothing overlaps or leaves the window (drawn on the narrow boards).
- */
-export const NARROW_MENU_WIDTH = 560;
-function subscribeResize(notify: () => void) {
-  window.addEventListener("resize", notify);
-  return () => window.removeEventListener("resize", notify);
-}
-function useNarrowWindow() {
-  return React.useSyncExternalStore(
-    subscribeResize,
-    () => window.innerWidth < NARROW_MENU_WIDTH,
-    () => false,
-  );
 }
 
 /** What a submenu needs from the level that holds it. */
@@ -390,7 +374,7 @@ function labelOf(trigger: HTMLElement | null) {
 
 /**
  * A submenu. Beside its menu it opens as Radix does; in a window narrower than
- * `NARROW_MENU_WIDTH` it opens over its menu, in the same place, under a back
+ * 560px it opens over its menu, in the same place, under a back
  * row (`‹ Status`), and only on click, Enter or ArrowRight, never on hover.
  */
 function ContextMenuSub({
@@ -498,37 +482,6 @@ function ContextMenuSubTrigger({
   );
 }
 
-/**
- * On open in narrow mode, focus the current choice (a checked radio or
- * checkbox), else the back row. Radix's own open focus (it moves focus to the
- * content, whose roving focus group hands it to the first row, the back row)
- * runs in a parent effect after this component's, and Radix places its
- * `onOpenAutoFocus` after any prop, so it cannot be replaced: this waits a
- * microtask, until every mount effect has run, then takes focus. Focusing a
- * row marks it `data-highlighted`, which RowHighlight fills.
- */
-function FocusOnOpen() {
-  const probe = React.useRef<HTMLSpanElement>(null);
-  React.useEffect(() => {
-    const menu = probe.current?.closest<HTMLElement>('[role="menu"]');
-    let live = true;
-    queueMicrotask(() => {
-      if (!live || !menu?.isConnected) return;
-      const current = menu.querySelector<HTMLElement>(
-        '[role="menuitemradio"][aria-checked="true"], [role="menuitemcheckbox"][aria-checked="true"]',
-      );
-      (current ?? menu.querySelector<HTMLElement>("[data-back]"))?.focus({
-        preventScroll: true,
-      });
-      current?.scrollIntoView?.({ block: "nearest" });
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-  return <span ref={probe} hidden />;
-}
-
 type SubContentProps = React.ComponentProps<
   typeof ContextMenuPrimitive.SubContent
 > & {
@@ -561,6 +514,7 @@ function SubMenuLevel({
   const boundary = useOverlayBoundary();
   const group = React.useId();
   const narrow = sub?.narrow ?? false;
+  const focusProbe = useMenuOpenFocus(narrow);
   const label = backLabel ?? sub?.label ?? "";
   return (
     <ScrollingSubContent
@@ -608,7 +562,7 @@ function SubMenuLevel({
                   <RowHighlight />
                 </ContextMenuPrimitive.Item>
                 <ContextMenuSeparator />
-                <FocusOnOpen />
+                <span ref={focusProbe} hidden />
               </>
             )}
             {children}

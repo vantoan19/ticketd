@@ -1,6 +1,7 @@
 import { recordOriginSchema } from "@/lib/api/provenance";
 import { g, type Infer, type Input } from "@/lib/wire-guard";
 import { retentionSchema } from "@/features/chats/client-core";
+import type { ChatSummary } from "@/features/chats/client";
 
 /**
  * The agents at work on one ticket (T-UB271 reads it, T-UB238 supplies it).
@@ -19,6 +20,11 @@ export const ticketAgentSchema = g.object({
   chat_id: g.string(),
   /** The Agent this Chat was started for on this ticket, on its main agent's row. */
   started_agent_id: g.string().nullish(),
+  /** The Agent a handed over Chat belongs to, while they are the one at work. */
+  agent_id: g.string().nullish(),
+  agent_name: g.string().nullish(),
+  /** They are on another Harness than their profile names, in this Chat only. */
+  for_this_chat_only: g.boolean().optional(),
   /** Which Chat list the Chat is in; opening it selects that list. */
   retention: retentionSchema.default("active"),
   chat_title: g.string(),
@@ -55,9 +61,28 @@ export type TicketAgent = Infer<typeof ticketAgentSchema>;
 export type TicketAgentInput = Input<typeof ticketAgentSchema>;
 export const ticketAgentsSchema = g.array(ticketAgentSchema);
 
-/** What the agent is called on the ticket: its model, else the harness. */
-export const agentName = (agent: Pick<TicketAgent, "model" | "harness_name">) =>
-  agent.model?.trim() || agent.harness_name;
+/** A saved Agent's name, with the model and Harness as fallbacks. */
+export const agentName = (
+  agent: Pick<TicketAgent, "agent_name" | "model" | "harness_name" | "work"> & {
+    started_agent_name?: ChatSummary["started_agent_name"];
+    sub_agent?: TicketAgent["sub_agent"] | ChatSummary["sub_agent"];
+  },
+) => {
+  // An interrupted main attempt retains its Turn's Harness. The Agent and
+  // model fields refer to the live session, which may have changed since then.
+  if (
+    agent.work?.unidentified_sub_agent ||
+    (agent.work?.state === "interrupted" && !agent.sub_agent)
+  ) {
+    return agent.harness_name;
+  }
+
+  return (
+    agent.agent_name ??
+    agent.started_agent_name ??
+    (agent.model?.trim() || agent.harness_name)
+  );
+};
 
 const EMPTY_LIVE_AGENTS: TicketAgent[] = [];
 export const EMPTY_AGENTS: readonly TicketAgent[] = EMPTY_LIVE_AGENTS;

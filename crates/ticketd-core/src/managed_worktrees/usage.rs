@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::Arc,
@@ -12,6 +12,9 @@ use std::{
 use uuid::Uuid;
 
 use super::{FileIdentity, RECORDS, StoredWorktree, error};
+use crate::program_marks::{
+    BootSession, ProgramMark, boot_session, mark_is_gone, marker_paths, process_is_gone,
+};
 use crate::{Error, Workspace};
 
 const CLAIM_LOCK: &str = "claim.lock";
@@ -41,9 +44,8 @@ impl Drop for UsageLock {
 /// Evidence for a child which could outlive the ticketd process that started it.
 #[derive(Debug)]
 pub struct ManagedWorktreeChild {
-    id: Uuid,
+    mark: ProgramMark,
     _locks: Arc<[UsageLock]>,
-    markers: Vec<PathBuf>,
 }
 
 impl ManagedWorktreeUse {
@@ -62,33 +64,26 @@ impl ManagedWorktreeUse {
     /// Plans paths for a supervised launcher to reserve before it spawns its own
     /// child. The launcher needs its own marker until it exits.
     pub fn plan_supervised_child_markers(&self) -> Vec<PathBuf> {
-        child_marker_paths(&self.0, CHILD, Uuid::new_v4()).collect()
+        marker_paths(directories(&self.0), CHILD, Uuid::new_v4()).collect()
     }
 }
 
 impl ManagedWorktreeChild {
     fn prepare(locks: &Arc<[UsageLock]>, prefix: &str) -> Result<Self, Error> {
-        let id = Uuid::new_v4();
-        let mut child = Self {
-            id,
+        let mark = ProgramMark::reserve(directories(locks), prefix).map_err(|cause| {
+            error(format!(
+                "could not record worktree process startup: {cause}"
+            ))
+        })?;
+        Ok(Self {
+            mark,
             _locks: Arc::clone(locks),
-            markers: Vec::new(),
-        };
-        for marker in child_marker_paths(locks, prefix, id) {
-            if let Err(cause) = File::options().write(true).create_new(true).open(&marker) {
-                child.confirm_exit();
-                return Err(error(format!(
-                    "could not record worktree process startup: {cause}"
-                )));
-            }
-            child.markers.push(marker);
-        }
-        Ok(child)
+        })
     }
 
     /// Stable identifier embedded in this child's marker filename.
     pub fn marker_id(&self) -> Uuid {
-        self.id
+        self.mark.id()
     }
 
     /// Records the PID before starting protocol setup. Four fixed bytes let
@@ -97,28 +92,17 @@ impl ManagedWorktreeChild {
         if pid == 0 {
             return Err(error("the worktree process did not report a PID"));
         }
-        for path in &self.markers {
-            let temporary = path.with_file_name(format!(".pid-{}", Uuid::new_v4()));
-            let mut file = File::options()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            let written = file.write_all(&pid.to_le_bytes());
-            drop(file);
-            if let Err(cause) = written.and_then(|()| fs::rename(&temporary, path)) {
-                let _ = fs::remove_file(temporary);
-                return Err(cause.into());
-            }
-        }
-        Ok(())
+        Ok(self.mark.publish(&pid.to_le_bytes())?)
     }
 
     /// Removes the markers only after the child exited or a spawn was refused.
     pub fn confirm_exit(self) {
-        for marker in &self.markers {
-            let _ = fs::remove_file(marker);
-        }
+        self.mark.confirm_exit();
     }
+}
+
+fn directories(locks: &[UsageLock]) -> impl Iterator<Item = &Path> {
+    locks.iter().map(|lock| lock.directory.as_path())
 }
 
 /// Excludes startup and other removal attempts until removal is reconciled.
@@ -575,18 +559,6 @@ fn try_usage_lock(
     }
 }
 
-fn child_marker_paths(
-    locks: &[UsageLock],
-    prefix: &str,
-    id: Uuid,
-) -> impl Iterator<Item = PathBuf> {
-    let mut name = format!("{prefix}{id}");
-    if let Some(boot) = boot_session() {
-        name.push_str(&format!(".{}.{}", boot.machine, boot.id.simple()));
-    }
-    locks.iter().map(move |lock| lock.directory.join(&name))
-}
-
 #[derive(Clone, Copy)]
 enum ChildCheck<'a> {
     RemovalOnly,
@@ -652,118 +624,13 @@ fn child_is_gone(
     boot: Option<&BootSession>,
     read: impl FnOnce() -> io::Result<Vec<u8>>,
 ) -> io::Result<bool> {
-    if let Some((id, stamp)) = name.split_once('.') {
-        let Some((machine, session)) = stamp.split_once('.') else {
-            return Ok(false);
-        };
-        if Uuid::parse_str(id).is_err() || session.len() != 32 {
-            return Ok(false);
-        }
-        let (Some(boot), Ok(session)) = (boot, Uuid::parse_str(session)) else {
-            return Ok(false);
-        };
-        // A process on another host cannot be checked here. A different boot
-        // of this host rules out survival even without a published PID.
-        if boot.machine != machine {
-            return Ok(false);
-        }
-        if boot.id != session {
-            return Ok(true);
-        }
-    }
-    let pid = <[u8; 4]>::try_from(read()?).map(u32::from_le_bytes);
     // Unknown evidence is still possible use. A recycled PID protects the
     // checkout until that process is also gone.
-    Ok(pid.is_ok_and(process_is_gone))
-}
-
-struct BootSession {
-    machine: String,
-    id: Uuid,
-}
-
-fn boot_session() -> Option<&'static BootSession> {
-    static BOOT: std::sync::OnceLock<Option<BootSession>> = std::sync::OnceLock::new();
-    BOOT.get_or_init(read_boot_session).as_ref()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl BootSession {
-    fn new(machine: &str, boot: &str) -> Option<Self> {
-        use sha2::{Digest, Sha256};
-        let machine = Uuid::parse_str(machine.trim()).ok()?.simple();
-        let id = Uuid::parse_str(boot.trim()).ok()?;
-        Some(Self {
-            machine: format!(
-                "{:x}",
-                Sha256::digest(format!("ticketd worktree process machine {machine}"))
-            ),
-            id,
-        })
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn read_boot_session() -> Option<BootSession> {
-    BootSession::new(
-        &fs::read_to_string("/etc/machine-id").ok()?,
-        &fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?,
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn read_boot_session() -> Option<BootSession> {
-    fn read_tool(tool: &str, args: &[&str]) -> Option<String> {
-        let result = std::process::Command::new(tool).args(args).output().ok()?;
-        result
-            .status
-            .success()
-            .then(|| String::from_utf8(result.stdout).ok())?
-    }
-
-    let properties = read_tool("/usr/sbin/ioreg", &["-rd1", "-c", "IOPlatformExpertDevice"])?;
-    let machine = properties.lines().find_map(|line| {
-        line.trim()
-            .strip_prefix("\"IOPlatformUUID\" = \"")?
-            .strip_suffix('"')
-    })?;
-    let boot = read_tool("/usr/sbin/sysctl", &["-n", "kern.bootsessionuuid"])?;
-    BootSession::new(machine, &boot)
-}
-
-// Keep unknown evidence on platforms without a verified OS boot-session ID.
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn read_boot_session() -> Option<BootSession> {
-    None
-}
-
-#[cfg(unix)]
-fn process_is_gone(pid: u32) -> bool {
-    use rustix::process::{Pid, test_kill_process};
-    i32::try_from(pid)
-        .ok()
-        .and_then(Pid::from_raw)
-        .is_some_and(|pid| test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
-}
-
-#[cfg(windows)]
-fn process_is_gone(pid: u32) -> bool {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    if pid == 0 {
-        return false;
-    }
-    let current = Pid::from_u32(std::process::id());
-    let target = Pid::from_u32(pid);
-    let Ok(mut processes) = System::new() else {
-        return false;
-    };
-    processes.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&[current, target]),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    // An unavailable process snapshot is distinct from an absent process.
-    processes.process(current).is_some() && processes.process(target).is_none()
+    mark_is_gone(name, boot, read, |content| {
+        <[u8; 4]>::try_from(content)
+            .map(u32::from_le_bytes)
+            .is_ok_and(process_is_gone)
+    })
 }
 
 #[cfg(test)]

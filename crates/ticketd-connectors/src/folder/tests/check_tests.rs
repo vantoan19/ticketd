@@ -217,6 +217,8 @@ async fn installed_check_runs_only_safe_reads_with_the_saved_binding() {
                     turn_id: "test-turn".into(),
                     native_turn_id: None,
                     origin: None,
+                    harness: None,
+                    native_session_id: None,
                 }],
             )?;
             Ok(chat.id)

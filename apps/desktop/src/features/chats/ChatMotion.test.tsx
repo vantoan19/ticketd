@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
+import { deferred } from "@/lib/workspace-reads/test-support";
 import { TestReads } from "@/lib/workspace-reads/testing";
 import {
   act,
-  cleanup,
   fireEvent,
   render,
   screen,
@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Fragment, type ReactNode } from "react";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   ChatClientContext,
   type Step,
@@ -34,10 +34,6 @@ window.ResizeObserver = class {
   unobserve() {}
   disconnect() {}
 };
-
-afterEach(() => {
-  cleanup();
-});
 
 const at = "2026-11-10T10:00:00Z";
 const user = (id: string, text: string): TranscriptItem => ({
@@ -76,9 +72,17 @@ async function open(
   over: Parameters<typeof chatState>[0],
   items: TranscriptItem[],
   Motion: (props: { children: ReactNode }) => ReactNode = Fragment,
+  snapshotReady?: Promise<void>,
 ) {
   const chats: MockChat[] = [{ chat: chatState(over), items }];
   const client = createMockChatClient({ chats, records: [] });
+  if (snapshotReady) {
+    const openChat = client.openChat;
+    vi.spyOn(client, "openChat").mockImplementationOnce(async (...args) => {
+      await snapshotReady;
+      return openChat(...args);
+    });
+  }
   render(
     <ChatClientContext value={client}>
       <ChatProvider>
@@ -472,7 +476,16 @@ test("a removed queue card fades out, out of reach, as its space closes; the car
 });
 
 test("Jump to latest is a button that fades in only while the reader is away", async () => {
-  await open({ id: "c1", title: "Limiter" }, [reply("r1", "Hello")]);
+  const snapshotReady = deferred<void>();
+  await open(
+    { id: "c1", title: "Limiter" },
+    [reply("r1", "Hello")],
+    Fragment,
+    snapshotReady.promise,
+  );
+  expect(screen.getByRole("status", { name: "Opening the Chat" })).toBeTruthy();
+  snapshotReady.resolve();
+  await screen.findByRole("textbox", { name: "Message Codex" });
   const strip = document.querySelector<HTMLElement>(".chat-jump")!;
   expect(strip.hasAttribute("inert")).toBe(true);
   expect(strip.querySelector("button")).toBeNull();

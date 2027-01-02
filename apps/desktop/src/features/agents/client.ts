@@ -50,6 +50,7 @@ const chatsSchema = g.object({
   name: g.string(),
   harness: g.string(),
   chat_ids: g.array(g.string()),
+  responsible_for: g.array(g.string()),
 });
 export type AgentChats = ValidatedWire<typeof chatsSchema, WireChats>;
 
