@@ -1203,7 +1203,8 @@
   background: var(--muted);
   color: var(--muted-foreground);
 }
-.wf-graph-step :is([aria-pressed="true"], [aria-current="step"]) {
+.wf-graph-step :is([aria-pressed="true"], [aria-current="step"]),
+.wf-graph-terminal[aria-current="step"] {
   box-shadow: 0 0 0 1.6px var(--foreground);
 }
 .wf-graph-step[data-drop-target] .wf-card {

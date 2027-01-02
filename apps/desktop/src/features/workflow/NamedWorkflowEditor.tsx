@@ -153,14 +153,30 @@ export function NamedWorkflowEditor({
   const startStep = workflow.steps.find((step) => step.start);
   const start = startStep?.id;
   const shownStep = trial ? (trial.step ?? start) : selected;
-  const focused = item ?? steps.find(({ key }) => key === start) ?? steps[0];
+  const focused =
+    steps.find(({ key }) => key === shownStep) ??
+    item ??
+    steps.find(({ key }) => key === start) ??
+    steps[0];
   const layout = workflowGraphLayout(steps, routes);
   const openItem = panelOpen && !trial ? item : undefined;
 
   useEffect(() => {
     if (paneWidth > 0 && !openItem && !trial)
-      onGraphFit(layout.width * MIN_GRAPH_ZOOM <= paneWidth);
-  }, [layout.width, onGraphFit, openItem, paneWidth, trial]);
+      onGraphFit(
+        layout.width * MIN_GRAPH_ZOOM <= paneWidth &&
+          (paneHeight <= 56 ||
+            layout.height * MIN_GRAPH_ZOOM <= paneHeight - 56),
+      );
+  }, [
+    layout.height,
+    layout.width,
+    onGraphFit,
+    openItem,
+    paneHeight,
+    paneWidth,
+    trial,
+  ]);
 
   useEffect(() => {
     if (selected)

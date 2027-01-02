@@ -58,8 +58,25 @@ export function WorkflowGraph({
   );
   const zoom = requestedZoom ?? fit;
   const activeIndex = steps.findIndex(({ key }) => key === activeStep);
+  const special =
+    activeIndex < 0
+      ? layout.outcomes.find(({ route }) => route?.to.id === activeStep)?.route
+      : undefined;
+  const activeTerminal =
+    special?.way === "pause"
+      ? layout.pause
+      : special?.to.kind === "Duplicate"
+        ? layout.duplicate
+        : null;
   const activeTop =
-    activeIndex < 0 ? undefined : layout.stepTop(activeIndex) * zoom;
+    activeIndex >= 0
+      ? layout.stepTop(activeIndex) * zoom
+      : activeTerminal
+        ? activeTerminal.y * zoom
+        : undefined;
+  const activeCenter = activeTerminal
+    ? (activeTerminal.x + 84) * zoom
+    : undefined;
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
@@ -67,19 +84,24 @@ export function WorkflowGraph({
       0,
       layout.center * zoom - viewport.clientWidth / 2,
     );
-  }, [layout.center, paneWidth, zoom]);
+  }, [activeCenter, layout.center, paneWidth, zoom]);
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport || activeTop === undefined) return;
     const top = viewport.scrollTop;
     const height = viewport.clientHeight;
     const cardBottom = activeTop + STEP_HEIGHT * zoom;
+    if (activeCenter !== undefined)
+      viewport.scrollLeft = Math.max(
+        0,
+        activeCenter - viewport.clientWidth / 2,
+      );
     if (activeTop < top + 8 || cardBottom > top + height - 8)
       viewport.scrollTop = Math.max(
         0,
         activeTop - (height - STEP_HEIGHT * zoom) / 2,
       );
-  }, [activeTop, paneHeight, zoom]);
+  }, [activeCenter, activeTop, paneHeight, zoom]);
   if (!steps.length) return null;
   return (
     <section className="wf-graph" aria-label={`${name} graph`}>
@@ -208,6 +230,9 @@ export function WorkflowGraph({
             {layout.pause && (
               <div
                 className="wf-graph-terminal"
+                aria-current={
+                  activeTerminal === layout.pause ? "step" : undefined
+                }
                 style={{ left: layout.pause.x, top: layout.pause.y }}
               >
                 <StatusIcon status="Todo" color="yellow" decorative />
@@ -220,6 +245,9 @@ export function WorkflowGraph({
             {layout.duplicate && (
               <div
                 className="wf-graph-terminal"
+                aria-current={
+                  activeTerminal === layout.duplicate ? "step" : undefined
+                }
                 style={{ left: layout.duplicate.x, top: layout.duplicate.y }}
               >
                 <StatusIcon status="Duplicate" decorative />

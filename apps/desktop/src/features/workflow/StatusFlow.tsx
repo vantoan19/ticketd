@@ -276,8 +276,20 @@ export function StatusFlow({
   const layout = workflowGraphLayout(graphSteps, routes);
   useLayoutEffect(() => {
     if (onGraphFit && paneWidth > 0 && !selected && !trial)
-      onGraphFit(layout.width * MIN_GRAPH_ZOOM <= paneWidth);
-  }, [layout.width, onGraphFit, paneWidth, selected, trial]);
+      onGraphFit(
+        layout.width * MIN_GRAPH_ZOOM <= paneWidth &&
+          (paneHeight <= 56 ||
+            layout.height * MIN_GRAPH_ZOOM <= paneHeight - 56),
+      );
+  }, [
+    layout.height,
+    layout.width,
+    onGraphFit,
+    paneHeight,
+    paneWidth,
+    selected,
+    trial,
+  ]);
   // Another writer can take away a status that is open or about to be deleted.
   const going =
     leaving &&
