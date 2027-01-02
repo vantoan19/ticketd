@@ -15,12 +15,32 @@ pub(crate) struct TemplateDraft {
     revision: i64,
     file: String,
     missing: Vec<TemplateMissing>,
+    /// The Chat that builds this draft.
+    chat_id: Option<String>,
+    /// The draft before the changes its Chat made and nobody decided on.
+    before: Option<String>,
 }
 
 impl TemplateDraft {
-    fn new(saved: SavedTemplate) -> Result<Self, BridgeFailure> {
+    fn new(workspace: &Workspace, saved: SavedTemplate) -> Result<Self, BridgeFailure> {
+        // Only a builder's Chat is shown beside a draft: another Chat that made one is
+        // not limited to it. A deleted Chat leaves room for a new one.
+        let mut chat_id = saved.chat_id;
+        if let Some(chat) = &chat_id
+            && (workspace.chat(chat).is_err()
+                || !workspace
+                    .is_template_builder_chat(chat)
+                    .map_err(BridgeFailure::from)?)
+        {
+            chat_id = None;
+        }
         Ok(Self {
             file: saved.template.write().map_err(refused)?,
+            before: saved
+                .before
+                .map(|before| before.write().map_err(refused))
+                .transpose()?,
+            chat_id,
             id: saved.id,
             revision: saved.revision,
             missing: saved.missing,
@@ -64,7 +84,7 @@ fn drafts(workspace: &Workspace) -> Result<Vec<TemplateDraft>, BridgeFailure> {
         .map_err(BridgeFailure::from)?
         .into_iter()
         .filter(|saved| saved.draft)
-        .map(TemplateDraft::new)
+        .map(|saved| TemplateDraft::new(workspace, saved))
         .collect()
 }
 
@@ -72,14 +92,21 @@ fn save_draft(
     workspace: &mut Workspace,
     draft: Option<DraftRevision>,
     file: &str,
+    before: Option<&str>,
 ) -> Result<TemplateDraftSave, BridgeFailure> {
     let template = Template::read_draft(file.as_bytes()).map_err(refused)?;
-    let over = draft
-        .as_ref()
-        .map(|draft| (draft.id.as_str(), draft.revision));
-    match workspace.save_template_draft(over, None, &template) {
+    let before = before
+        .map(|before| Template::read_draft(before.as_bytes()).map_err(refused))
+        .transpose()?;
+    let saved = match &draft {
+        Some(draft) => {
+            workspace.review_template_draft((&draft.id, draft.revision), &template, before.as_ref())
+        }
+        None => workspace.save_template_draft(None, None, &template),
+    };
+    match saved {
         Ok(saved) => Ok(TemplateDraftSave::Saved {
-            draft: TemplateDraft::new(saved)?,
+            draft: TemplateDraft::new(workspace, saved)?,
         }),
         Err(error) => {
             // Refused for its revision: the draft is there, and somebody saved it since.
@@ -89,7 +116,7 @@ fn save_draft(
             });
             match newer {
                 Some(current) => Ok(TemplateDraftSave::Changed {
-                    draft: TemplateDraft::new(current)?,
+                    draft: TemplateDraft::new(workspace, current)?,
                 }),
                 None => Err(BridgeFailure::from(error)),
             }
@@ -133,11 +160,13 @@ fn template_drafts() -> Result<Vec<TemplateDraft>, BridgeFailure> {
 fn save_template_draft(
     draft: Option<DraftRevision>,
     file: String,
+    before: Option<String>,
 ) -> Result<TemplateDraftSave, BridgeFailure> {
     save_draft(
         &mut *open_workspace().map_err(BridgeFailure::from)?,
         draft,
         &file,
+        before.as_deref(),
     )
 }
 
@@ -184,7 +213,7 @@ mod tests {
         let text = |failure: BridgeFailure| format!("{failure:?}");
 
         let TemplateDraftSave::Saved { draft: first } =
-            save_draft(&mut workspace, None, &file).map_err(text)?
+            save_draft(&mut workspace, None, &file, None).map_err(text)?
         else {
             return Err("the first save was not taken".into());
         };
@@ -194,13 +223,13 @@ mod tests {
 
         let renamed = first.file.replace("\"Mine\"", "\"Ours\"");
         let TemplateDraftSave::Saved { draft: second } =
-            save_draft(&mut workspace, revision(&first), &renamed).map_err(text)?
+            save_draft(&mut workspace, revision(&first), &renamed, None).map_err(text)?
         else {
             return Err("the second save was not taken".into());
         };
         // The first revision is old now: nothing changes, and the newer draft answers.
         let TemplateDraftSave::Changed { draft: current } =
-            save_draft(&mut workspace, revision(&first), &file).map_err(text)?
+            save_draft(&mut workspace, revision(&first), &file, None).map_err(text)?
         else {
             return Err("a stale save was taken".into());
         };
@@ -211,7 +240,7 @@ mod tests {
 
         delete_draft(&mut workspace, &first.id).map_err(text)?;
         assert!(drafts(&workspace).map_err(text)?.is_empty());
-        assert!(save_draft(&mut workspace, revision(&second), &renamed).is_err());
+        assert!(save_draft(&mut workspace, revision(&second), &renamed, None).is_err());
         Ok(())
     }
 }

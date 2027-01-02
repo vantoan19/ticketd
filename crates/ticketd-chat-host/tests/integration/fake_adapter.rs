@@ -31,6 +31,7 @@ async fn open(fake: &FakeAdapter, generation: RuntimeGeneration) -> OpenedRuntim
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
+        draft_only: false,
     })
     .await
     .unwrap()

@@ -407,6 +407,10 @@ pub struct NewChatInput {
     #[serde(default)]
     #[cfg_attr(test, ts(optional, as = "Option<_>"))]
     pub new_design: bool,
+    /// The template draft this Chat builds. It can then change only that draft.
+    #[serde(default)]
+    #[cfg_attr(test, ts(optional = nullable))]
+    pub template_draft: Option<String>,
     /// The Whiteboard board the Chat is started beside.
     #[serde(default)]
     #[cfg_attr(test, ts(optional = nullable))]
@@ -1529,6 +1533,7 @@ struct PostCreateBindings<'a> {
     follows: Option<participation::Follows>,
     today: Option<&'a today::TodayDispatch>,
     new_design: bool,
+    template_draft: Option<&'a str>,
 }
 
 impl PostCreateBindings<'_> {
@@ -1539,6 +1544,7 @@ impl PostCreateBindings<'_> {
             && self.follows.is_none()
             && self.today.is_none()
             && !self.new_design
+            && self.template_draft.is_none()
     }
 }
 
@@ -4523,7 +4529,12 @@ impl Chats {
             follows,
             today,
             new_design,
+            template_draft,
         } = bindings;
+        // Limited before the first send, which opens the session.
+        if let Some(draft) = template_draft {
+            workspace.open_template_builder_chat(draft, chat_id)?;
+        }
         // Bound before the first send, so the first Turn carries the Agent's defaults.
         if let Some(home) = home {
             workspace.set_agent_home(&home.agent_id, chat_id, home.replaces.as_deref())?;
@@ -4618,6 +4629,7 @@ impl Chats {
             notes: Vec<String>,
             board: Option<String>,
             new_design: bool,
+            template_draft: Option<String>,
         }
         enum CreatePrecheck {
             Done(Created),
@@ -4814,6 +4826,13 @@ impl Chats {
                     return Err(ticketd_core::Error::UploadLimit { limit }.into());
                 }
             }
+            if input.template_draft.is_some()
+                && (!new_chat.folder_managed || input.harness_id == "antigravity")
+            {
+                return Err(failed(
+                    "A template is built with Claude Code or Codex, in a folder ticketd keeps.",
+                ));
+            }
             if legacy_saved.is_none() && !new_chat.folder_managed && worktree_id.is_none() {
                 folder_argument(&new_chat.execution_folder)?;
             }
@@ -4851,6 +4870,7 @@ impl Chats {
                 notes: input.notes,
                 board: input.board,
                 new_design: input.new_design,
+                template_draft: input.template_draft,
             })))
         })
         .await
@@ -4876,6 +4896,7 @@ impl Chats {
             notes,
             board,
             new_design,
+            template_draft,
         } = match prechecked {
             CreatePrecheck::Done(created) => return Ok(created),
             CreatePrecheck::Ready(prepared) => *prepared,
@@ -4930,6 +4951,7 @@ impl Chats {
                 follows,
                 today: today_for_create.as_ref(),
                 new_design,
+                template_draft: template_draft.as_deref(),
             };
             let chat = if let Some(chat) = worktree_replay {
                 // The receipt already binds the checkout and links. Only the first input

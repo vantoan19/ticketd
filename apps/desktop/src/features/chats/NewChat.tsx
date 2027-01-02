@@ -177,8 +177,11 @@ export function NewChat({
   home,
   compose,
   suggestions,
+  only,
 }: {
   suggestions?: readonly Suggestion[];
+  /** The only apps this Chat can start with, when not all can. */
+  only?: readonly string[];
   projects?: readonly Project[] | undefined;
   /** This first message starts a saved Agent's Home Chat, with its "Runs with". */
   home?: HomeProfile & {
@@ -537,7 +540,8 @@ export function NewChat({
         }))
     : [];
   const isColdPending = !harnesses && coldPendingHarnesses.length > 0;
-  const found = harnesses ?? coldPendingHarnesses;
+  const listed = harnesses ?? coldPendingHarnesses;
+  const found = only ? listed.filter(({ id }) => only.includes(id)) : listed;
   const [accountCatalog, setAccountCatalog] = useState<{
     accounts: CodexAccount[];
     defaultAccount: string | null;

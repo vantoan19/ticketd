@@ -545,6 +545,11 @@ impl Connection {
             open["unattended"] = super::unattended_options(unattended);
             self.state().session.mark_unattended();
         }
+        // A template builder's Chat is limited the same way with the person there: "don't
+        // ask", none of their own settings, and no tool but the ticketd command line.
+        if request.draft_only && request.unattended.is_none() {
+            open["unattended"] = super::unattended_options(&crate::contract::draft_only_tools());
+        }
         // New Chat's picks, when the person made them, Full access among them. A Chat
         // taken over from a run is an ordinary Chat from here on (#387 M1, D11): what
         // was not picked is what an untouched New Chat sends, so neither the agent's
@@ -586,6 +591,10 @@ impl Connection {
             picks
                 .permission
                 .get_or_insert_with(|| super::report::DEFAULT_PERMISSION_MODE.to_owned());
+        }
+        // The permission of such a session is fixed, whatever was recorded.
+        if request.draft_only {
+            picks.permission = None;
         }
         let picks = &picks;
         for (field, value) in [

@@ -1893,6 +1893,8 @@ export interface ChatClient {
     new_design?: boolean;
     /** The Whiteboard board the Chat is started beside. */
     board?: string;
+    /** The template draft the Chat builds, and can change nothing else of. */
+    template_draft?: string;
     /** New Chat's picks: option ids the harness offered. Unset keeps its own setting. */
     model?: string;
     effort?: string;

@@ -22,6 +22,7 @@ mod artifact_choice;
 mod artifact_cleanup;
 mod artifact_links;
 mod board;
+mod builder_gate;
 mod connector;
 mod design;
 mod instructions;
@@ -4073,11 +4074,16 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
                 .command
         }
     };
+    let mut builder = false;
     let (planning, conversation) = if let Some(chat) = origin.chat_id.as_deref() {
         let path = match ticketd_core::test_workspace_env() {
             Some(path) => path,
             None => ticketd_core::default_workspace_path()?,
         };
+        if path.try_exists()? && Workspace::is_template_builder_chat_in_file(&path, chat)? {
+            builder_gate::check(&raw_args)?;
+            builder = true;
+        }
         if path.try_exists()? && Workspace::is_planning_chat_in_file(&path, chat)? {
             let workspace = Workspace::open_existing(path)?;
             let claim =
@@ -4287,7 +4293,8 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     if let Command::Template(args) = command {
         return template::run(args, origin, output);
     }
-    let may_write = command.may_write();
+    // A builder's Chat always says who it is, so that core closes the Workspace to it.
+    let may_write = command.may_write() || builder;
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
         let mut workspace = open_workspace()?;
         if may_write || planning.is_some() {
