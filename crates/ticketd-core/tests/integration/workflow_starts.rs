@@ -391,13 +391,23 @@ fn a_move_starts_the_agent_after_five_seconds_and_once() {
 fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
     let mut f = Fixture::new();
     let folio = f.at.folio.clone();
+    let (fixing, triage, fixed) = (
+        "ec63ace3-25e6-444c-8340-d4617bf4ef65",
+        "7b1de497-fd55-47fa-87e8-e29b8f0af48b",
+        "f1293f00-94c7-4342-9473-de89ea34bb65",
+    );
     setup(
         &mut f.workspace,
         "typed",
         serde_json::json!([
-            {"kind": "save_step", "workflow": EVERYDAY, "id": "builtin-2",
-             "entries": {"who": owner(&folio, "read")}},
-            {"kind": "save_type", "entries": {"name": "Bug"}}
+            {"kind": "save_type", "entries": {"name": "Bug"}},
+            {"kind": "save_workflow", "id": fixing, "name": "Bug Fixing"},
+            {"kind": "save_step", "workflow": fixing, "id": triage,
+             "entries": {"name": "Triage", "kind": "Todo", "start": true,
+                         "who": owner(&folio, "read")}},
+            {"kind": "save_step", "workflow": fixing, "id": fixed,
+             "entries": {"name": "Fixed", "kind": "Done"}},
+            {"kind": "follow", "ticket_type": "Bug", "workflow": fixing}
         ]),
     );
     let ticket = f
