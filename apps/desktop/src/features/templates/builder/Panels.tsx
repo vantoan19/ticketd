@@ -29,6 +29,13 @@ import {
   ticketTagColors,
   type TicketTagColor,
 } from "@/lib/api/ticket-tag-groups";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { IconButton } from "@/components/ui/icon-button";
 import { DraftMarkdown, DraftText } from "./DraftText";
 import {
   editorAgents,
@@ -85,15 +92,39 @@ function Panel({
   title,
   icon,
   onClose,
+  onRemove,
   children,
 }: {
   title: string;
   icon: ReactNode;
   onClose: () => void;
+  /** Taking the part out of the template, kept in the head's menu. */
+  onRemove?: () => void;
   children: ReactNode;
 }) {
   return (
-    <StepPanel title={title} icon={icon} onClose={onClose}>
+    <StepPanel
+      title={title}
+      icon={icon}
+      onClose={onClose}
+      actions={
+        onRemove && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <IconButton label="More">
+                <DesktopIcon name="Ellipsis" size="inherit" />
+              </IconButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={onRemove}>
+                <DesktopIcon name="Trash2" size={14} />
+                Remove from the template
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )
+      }
+    >
       {children}
     </StepPanel>
   );
@@ -340,6 +371,10 @@ export function AgentView({
       title={agent.name}
       icon={<AgentFace agent={face} size={20} />}
       onClose={onClose}
+      onRemove={() => {
+        change((found, next) => removeAgent(next, found));
+        onClose();
+      }}
     >
       <div className="flow-panel-section">
         <div className="tpl-props">
@@ -415,13 +450,6 @@ export function AgentView({
           </ul>
         </div>
       )}
-      <PanelEnd
-        label="Remove from the template"
-        onRemove={() => {
-          change((found, next) => removeAgent(next, found));
-          onClose();
-        }}
-      />
     </Panel>
   );
 }

@@ -282,7 +282,11 @@ export function BuilderPage({
           onValueChange={setMode}
           options={[
             { value: "build", label: "Build" },
-            { value: "preview", label: "Preview" },
+            {
+              value: "preview",
+              label: "Preview",
+              disabled: draft.types.length === 0,
+            },
           ]}
         />
       </PaneHeader>

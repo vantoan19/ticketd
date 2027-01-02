@@ -300,8 +300,9 @@ body[data-building] aside.settings-nav {
   margin-block-start: auto;
   gap: 2px;
 }
-.tpl-builder .tpl-group-name > .ui-input {
+.tpl-builder .flow-panel .tpl-group-name > .ui-input {
   height: 28px;
+  min-height: 28px;
   margin-inline: -6px;
   background: none;
   font-weight: 500;
@@ -591,7 +592,21 @@ body[data-building] aside.settings-nav {
   box-shadow: none;
 }
 .tpl-builder .wf-who [role="combobox"] span {
-  gap: 4px;
+  gap: 0;
+}
+.tpl-builder .wf-who [role="combobox"] .agent-face {
+  margin-inline-end: 8px;
+}
+.tpl-builder .wf-who [role="combobox"] .agent-face svg {
+  width: 14px;
+  height: 14px;
+}
+.tpl-builder .wf-who [role="combobox"] span.truncate {
+  margin-inline-start: 3px;
+}
+.tpl-builder .flow-panel .wf-switch [role="combobox"],
+.tpl-builder .flow-panel .wf-switch button[aria-haspopup] {
+  padding-inline-end: 8px;
 }
 .tpl-props > .tpl-bare {
   grid-column: 2 / -1;
