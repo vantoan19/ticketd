@@ -143,6 +143,17 @@ test("a completed Turn shows its sub-agents' latest screenshots below the answer
   );
   const gallery = await screen.findByRole("region", { name: "Screenshots" });
   expect(within(gallery).getByText("Review screenshot 2")).toBeTruthy();
+  fireEvent.click(
+    within(gallery).getByRole("button", { name: "Next", exact: true }),
+  );
+  expect(within(gallery).getByText("Review screenshot 3")).toBeTruthy();
+  fireEvent.click(
+    within(gallery).getByRole("button", { name: "Show in Chat" }),
+  );
+  await screen.findByRole("heading", { name: DEMO.tests.title });
+  expect(document.activeElement?.getAttribute("data-chat-search")).toBe(
+    "result-capture-2:0",
+  );
 });
 
 test("each Sub-agent keeps its newest available screenshot from work through completion", async () => {
