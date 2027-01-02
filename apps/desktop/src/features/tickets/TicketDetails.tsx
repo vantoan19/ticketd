@@ -60,6 +60,7 @@ import { ReadingPlaceContext } from "./reading-place";
 import { type BrowseTicket, type Project, type Ticket } from "@/lib/api/client";
 import { OpenTicket, useKnownTicket, useTicket } from "./open-ticket";
 import { hasTicketDraft } from "./ticket-draft";
+import { stepMaySpeak } from "./step-state";
 import { useDraftRecovery } from "@/lib/draft-recovery-context";
 import { useMentionReadiness } from "./use-mention-readiness";
 import type { MentionTarget } from "@/features/tickets/Backlinks";
@@ -623,7 +624,9 @@ export function TicketDetails({
                             seed={
                               reference === selected &&
                               preview &&
-                              "body" in preview
+                              "body" in preview &&
+                              // Its step's card would arrive under the page.
+                              (!stepMaySpeak(preview) || preview.step_state)
                                 ? preview
                                 : undefined
                             }

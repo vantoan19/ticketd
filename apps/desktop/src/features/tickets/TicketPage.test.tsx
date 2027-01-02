@@ -809,3 +809,54 @@ test("6D notices fold behind one harmonized toggle when >= 2 notices exist and k
     within(stack).queryByRole("region", { name: "Source unavailable" }),
   ).toBeNull();
 });
+
+test("the step's card is on the page as soon as the ticket is", async () => {
+  const held = {
+    ...ticket,
+    place: {
+      step: {
+        id: "fix",
+        name: "Fixing",
+        kind: "In progress",
+        who: { kind: "nobody" },
+      },
+      visit: { id: "visit-1", since: "2027-01-02T00:00:00Z", came_with: null },
+    },
+    step_state: {
+      reference: ticket.reference,
+      visit: "visit-1",
+      agent: null,
+      run: null,
+      chat_id: null,
+      standing: { kind: "waits", reason: { kind: "you_start" } },
+      check: false,
+      own_work: [],
+    },
+  } as unknown as Ticket;
+  const never = deferred<unknown>();
+  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+    if (command === "show_ticket") return held;
+    // Its own read is slow: the card must not wait for it.
+    if (command === "step_states") return never.promise;
+    if (command === "is_following") return false;
+    if (command === "reminder") return null;
+    return bridgeDefault(command, args as { reference?: string });
+  });
+  render(
+    <TickingChanges>
+      <OpenTicket reference="T-KQ1">
+        <TicketPage
+          active
+          projects={[]}
+          plans={[]}
+          select={vi.fn()}
+          noteTarget={null}
+          mention={null}
+          onMention={vi.fn()}
+        />
+      </OpenTicket>
+    </TickingChanges>,
+  );
+  await screen.findByDisplayValue("Ship the rail");
+  expect(screen.getByRole("region", { name: "Step" })).toBeTruthy();
+});

@@ -2363,8 +2363,8 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
 pub use workflow_runs::{
-    Behind, DrivenStep, Reason, ReportSwitch, ReportWriting, Standing, StartStep, StepStarted,
-    StepState,
+    Behind, DrivenStep, OpenedTicket, Reason, ReportSwitch, ReportWriting, Standing, StartStep,
+    StepStarted, StepState,
 };
 pub use workflow_runs::{CheckRecord, PlaceCheck};
 pub use workflow_runs::{StepAutomation, StepOtherAutomation};
