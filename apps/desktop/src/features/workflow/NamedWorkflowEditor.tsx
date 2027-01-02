@@ -19,6 +19,8 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { StepPanel } from "@/features/automations/StepPanel";
+import { useAgentsQuestions } from "@/features/templates/api";
+import { LetAgentsStartRow } from "@/features/templates/LetAgentsStart";
 import type { Project } from "@/lib/api/client";
 import type { TicketType } from "@/lib/api/ticket-types";
 import type {
@@ -102,6 +104,11 @@ export function NamedWorkflowEditor({
   operation: ReturnType<typeof useWorkflowChange>;
 }) {
   const reviewsOnce = useWorkflowSetup().value?.plans_review_once;
+  // A template's step still says what it asks for, so the yes is still to be given.
+  const questions = useAgentsQuestions().value;
+  const waits =
+    workflow.steps.some(({ who }) => who?.kind === "agent" && who.asks_for) &&
+    questions?.some(({ workflow_id }) => workflow_id === workflow.id);
   const stepStarts = useStepAutomations().value;
   const switching = useStepSwitch();
   const [selected, setSelected] = useState<string | null>(
@@ -484,19 +491,26 @@ export function NamedWorkflowEditor({
           <DesktopIcon name="Plus" size={14} /> Add step
         </Button>
       </div>
-      {automaticHere.length > 0 && off.size === automaticHere.length && (
-        <div className="wf-none-starts">
-          <span>No Agent starts by itself here.</span>
-          <Button
-            size="sm"
-            variant="outline"
-            busy={switching.busy}
-            onClick={() => switching.set(automaticHere, true, { ask: true })}
-          >
-            Switch them on…
-          </Button>
+      {waits && (
+        <div className="wf-agents-wait">
+          <LetAgentsStartRow workflows={[workflow.id]} />
         </div>
       )}
+      {!waits &&
+        automaticHere.length > 0 &&
+        off.size === automaticHere.length && (
+          <div className="wf-none-starts">
+            <span>No Agent starts by itself here.</span>
+            <Button
+              size="sm"
+              variant="outline"
+              busy={switching.busy}
+              onClick={() => switching.set(automaticHere, true, { ask: true })}
+            >
+              Switch them on…
+            </Button>
+          </div>
+        )}
       {switching.question}
       <div
         className="flow-body"

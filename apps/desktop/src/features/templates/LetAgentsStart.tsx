@@ -171,6 +171,10 @@ export function LetAgentsStart({
       error={failure && <FailureAlert failure={failure} />}
     >
       <div className="tpl">
+        {/* Above the list, so nobody answers without having passed it. */}
+        {reaches.length > 0 && (
+          <p className="mb-3 text-muted-foreground">{reaches.join(" ")}</p>
+        )}
         <ul className="tpl-allow" aria-label="Who gets what">
           {flows.map((flow) => (
             <li key={flow.workflow_id}>
@@ -214,9 +218,6 @@ export function LetAgentsStart({
             </li>
           ))}
         </ul>
-        {reaches.length > 0 && (
-          <p className="mt-3 text-muted-foreground">{reaches.join(" ")}</p>
-        )}
       </div>
     </DialogShell>
   );
