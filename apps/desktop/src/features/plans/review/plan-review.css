@@ -131,6 +131,10 @@
 }
 
 .plan-review-proof .ui-button {
+  flex-shrink: 1;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
   block-size: auto;
   min-block-size: 28px;
   white-space: normal;
@@ -139,6 +143,7 @@
 
 .plan-review-proof {
   display: flex;
+  min-inline-size: 0;
   max-inline-size: 100%;
   margin-inline-start: auto;
   margin-block: -3px;
@@ -194,7 +199,7 @@
 
 /* The footer is the card's own last row: one line above the note is enough. */
 .plan-review .ticket-decision-lip > [data-slot="card-footer"] {
-  border-block-start: 0;
+  box-shadow: none;
 }
 
 .plan-review-points h3 .ui-button {
