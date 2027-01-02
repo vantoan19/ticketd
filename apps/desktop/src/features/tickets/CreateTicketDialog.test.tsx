@@ -1472,7 +1472,7 @@ test("New ticket names the Agent that starts first, and no other", async () => {
     if (command === "step_automations")
       return [
         {
-          step_id: "builtin-todo",
+          step_id: "Todo",
           step: "Todo",
           workflow_id: "w",
           workflow: "Bug Fixing",
