@@ -128,6 +128,7 @@ import {
 } from "./ChatTranscriptMedia";
 import { ChatGitCommitCards } from "./ChatGitCommitCard";
 import { StepPictures } from "./StepPictures";
+import { TurnScreenshots } from "./TurnScreenshots";
 import "./chat-results.css";
 import { draftOf } from "./drafts";
 import { openFileLineTarget, type OpenChatFile } from "./chat-file-tabs";
@@ -3090,6 +3091,13 @@ const TurnView = memo(function TurnView({
             detailShown={failureMarkerMatches(turn.marker, turn.final?.text)}
           />
         </div>
+      )}
+      {turn.screenshots && (
+        <TurnScreenshots
+          key={chatId}
+          chatId={chatId}
+          evidence={turn.screenshots}
+        />
       )}
       {!resultsBeforeWork && resultCard}
       {outsideChanges && <ConnectorReceipt {...outsideChanges} />}

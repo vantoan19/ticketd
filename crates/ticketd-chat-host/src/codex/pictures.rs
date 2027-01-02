@@ -31,7 +31,14 @@ pub(super) fn evidence(
     };
     let mut output = None;
     let mut pictures = Vec::new();
-    if let Some(cache) = cache.filter(|_| succeeded) {
+    // Only a typed screenshot result can identify which page the tool captured.
+    let capture = (is_screenshot && kind == "mcpToolCall")
+        .then(|| &item["result"]["structuredContent"]["ticketd_capture"]);
+    if let Some(cache) = cache.filter(|_| {
+        succeeded
+            && item["result"]["isError"] != true
+            && capture.is_none_or(|capture| capture["page_reached"] != false)
+    }) {
         match kind {
             "imageView" => pictures.push(StepPicture::unverified_file(picture_kind)),
             "imageGeneration" => {
@@ -61,6 +68,12 @@ pub(super) fn evidence(
                     output = Some("Codex did not provide a verified image preview.".to_owned());
                     pictures = cache.record(picture_kind, std::iter::once(None));
                 }
+                if let Some(capture) = capture.filter(|capture| capture["page_reached"] == true)
+                    && let [picture] = pictures.as_mut_slice()
+                    && picture.width.is_some()
+                {
+                    picture.set_capture(capture);
+                }
             }
         }
     }
@@ -84,6 +97,58 @@ mod tests {
         Pictures, StepPictureAvailability, StepPictureLoss, StepPictureSource, read_step_pictures,
     };
     use base64::{Engine, engine::general_purpose::STANDARD};
+
+    #[test]
+    fn only_a_completed_single_png_has_typed_capture_metadata() {
+        let frame = include_str!("../../tests/fixtures/codex/step_picture.jsonl")
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|mut frame| frame["server"]["params"]["item"].take())
+            .find(|item| {
+                item["tool"] == "take_screenshot"
+                    && item["result"]["content"]
+                        .as_array()
+                        .is_some_and(|parts| parts.iter().any(is_image))
+            })
+            .unwrap();
+        let image = frame["result"]["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|part| is_image(part))
+            .unwrap();
+        let session = Pictures::default().session("chat".to_owned());
+        let page_id = "be0740b2-b424-44ed-8ddc-18c44623217d";
+        let run = |parts: Value, reached: bool, reported_page: &str| {
+            let item = json!({
+                "tool": "take_screenshot",
+                "arguments": { "page_id": page_id },
+                "result": { "content": parts, "structuredContent": { "ticketd_capture": {
+                    "page_reached": reached, "page_id": reported_page, "theme": "dark",
+                    "viewport": {"width": 640, "height": 360}, "page": "private URL"
+                }}}
+            });
+            let (_, detail) = evidence(&item, "mcpToolCall", true, Some(&session)).unwrap();
+            assert!(!detail.payload().contains("private URL"));
+            read_step_pictures(detail.payload())
+        };
+        let observed = run(json!([image]), true, page_id);
+        assert_eq!(
+            serde_json::to_value(&observed[0]).unwrap()["capture"]["page_id"],
+            page_id
+        );
+        assert!(
+            run(json!([image]), true, "https://example.invalid/private")[0]
+                .capture
+                .is_none()
+        );
+        assert!(
+            run(json!([image, image]), true, page_id)
+                .iter()
+                .all(|picture| picture.capture.is_none())
+        );
+        assert!(run(json!([image]), false, page_id).is_empty());
+    }
 
     #[test]
     fn codex_step_picture_reopens_only_the_exact_native_generated_file() {

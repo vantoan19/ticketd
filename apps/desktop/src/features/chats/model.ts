@@ -30,6 +30,7 @@ import {
   turnChecks,
   type Retry,
 } from "@/features/chats/turn-checks";
+import { turnScreenshots } from "@/features/chats/turn-screenshots";
 import {
   count,
   exploredCounts,
@@ -767,6 +768,7 @@ export type Turn = {
   commandEdits?: boolean;
   /** Latest observed checks, after the last segment of the Turn. */
   checks?: ReturnType<typeof turnChecks>;
+  screenshots?: ReturnType<typeof turnScreenshots>;
   /** Every item the turn holds, for the reading position. */
   ids: string[];
 };
@@ -1394,6 +1396,10 @@ export function turns(
               : (files?.files ?? []),
           )
         : undefined;
+    const screenshots =
+      !part.until && (!ongoing || unconfirmed)
+        ? turnScreenshots(history ?? part.members)
+        : undefined;
     const commandEdits = steps.some(
       (step) =>
         Boolean(step.command) &&
@@ -1488,6 +1494,7 @@ export function turns(
       ...(plan && planUnfinished(plan) && { plan }),
       ...(files && { files, commandEdits }),
       ...(checkReport && { checks: checkReport }),
+      ...(screenshots && { screenshots }),
       ids: part.members.map((item) => item.id),
     };
     builtTurns.set(first, { inputs, turn });

@@ -343,6 +343,7 @@ const LAZY_ASYNC_METHODS = [
   "readLocalImage",
   "readStepPicture",
   "listStepPictures",
+  "compareStepPictures",
   "hasLocalFile",
   "previewLocalFile",
   "validateLineComments",

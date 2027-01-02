@@ -75,8 +75,8 @@ pub use preview::overlay_live_item;
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};
 pub use step_pictures::{
-    StepPicture, StepPictureAvailability, StepPictureKind, StepPictureLoss, StepPictureSource,
-    read_step_pictures,
+    PictureComparison, StepPicture, StepPictureAvailability, StepPictureKind, StepPictureLoss,
+    StepPictureSource, read_step_pictures,
 };
 pub use subscription::{
     ChatUpdate, SUBSCRIBER_BACKLOG_BYTES, SUBSCRIBER_BACKLOG_ITEMS, Subscription,

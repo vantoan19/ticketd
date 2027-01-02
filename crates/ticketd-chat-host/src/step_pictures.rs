@@ -59,11 +59,28 @@ pub struct StepPicture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepPictureCapture {
     #[serde(skip_serializing_if = "Option::is_none")]
+    page_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     viewport: Option<StepPictureViewport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     captured_at_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     theme: Option<StepPictureTheme>,
+}
+
+impl StepPicture {
+    pub(crate) fn set_capture(&mut self, value: &Value) {
+        self.capture = StepPictureCapture::deserialize(value)
+            .ok()
+            .filter(|capture| {
+                capture
+                    .captured_at_ms
+                    .is_none_or(|ms| ms <= MAX_CAPTURE_TIME_MS)
+                    && capture.page_id.as_ref().is_none_or(|page| {
+                        Uuid::parse_str(page).is_ok_and(|id| id.to_string() == *page)
+                    })
+            });
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,16 +115,10 @@ pub fn read_step_pictures(input: &str) -> Vec<StepPicture> {
                 .filter_map(|mut value| {
                     let capture = value.as_object_mut()?.remove("capture");
                     let mut picture: StepPicture = serde_json::from_value(value).ok()?;
-                    if picture.kind == StepPictureKind::Screenshot {
-                        picture.capture = capture
-                            .and_then(|value| {
-                                serde_json::from_value::<StepPictureCapture>(value).ok()
-                            })
-                            .filter(|capture| {
-                                capture
-                                    .captured_at_ms
-                                    .is_none_or(|ms| ms <= MAX_CAPTURE_TIME_MS)
-                            });
+                    if picture.kind == StepPictureKind::Screenshot
+                        && let Some(capture) = capture.as_ref()
+                    {
+                        picture.set_capture(capture);
                     }
                     Some(picture)
                 })
@@ -437,17 +448,22 @@ fn decode(data: &str) -> Option<DecodedPicture> {
     decode_png(STANDARD.decode(data).ok()?)
 }
 
-fn decode_png(png: Vec<u8>) -> Option<DecodedPicture> {
+fn decode_image(png: &[u8]) -> Option<DynamicImage> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
     limits.max_alloc = Some(64 * 1024 * 1024);
-    let decoder = PngDecoder::with_limits(Cursor::new(&png), limits).ok()?;
+    let decoder = PngDecoder::with_limits(Cursor::new(png), limits).ok()?;
     let (width, height) = decoder.dimensions();
     if width.checked_mul(height)? > MAX_PIXELS || decoder.is_apng().ok()? {
         return None;
     }
-    let image = DynamicImage::from_decoder(decoder).ok()?;
+    DynamicImage::from_decoder(decoder).ok()
+}
+
+fn decode_png(png: Vec<u8>) -> Option<DecodedPicture> {
+    let image = decode_image(&png)?;
+    let (width, height) = (image.width(), image.height());
     let thumbnail = if width > THUMBNAIL_EDGE || height > THUMBNAIL_EDGE {
         let mut buffer = Cursor::new(Vec::new());
         image
@@ -465,9 +481,78 @@ fn decode_png(png: Vec<u8>) -> Option<DecodedPicture> {
     })
 }
 
+#[derive(Serialize)]
+pub struct PictureComparison {
+    pub same: bool,
+    /// The pixel rectangle enclosing changes, when the originals have the same dimensions.
+    pub region: Option<[u32; 4]>,
+}
+
+pub(crate) fn compare_pixels(before: &[u8], after: &[u8]) -> Option<PictureComparison> {
+    let mut before = decode_image(before)?;
+    let mut after = decode_image(after)?;
+    let (width, height) = (before.width(), before.height());
+    if (width, height) != (after.width(), after.height()) {
+        return Some(PictureComparison {
+            same: false,
+            region: None,
+        });
+    }
+    if before.color() != after.color() {
+        before = DynamicImage::ImageRgba16(before.into_rgba16());
+        after = DynamicImage::ImageRgba16(after.into_rgba16());
+    }
+    let stride = usize::from(before.color().bytes_per_pixel());
+    let mut left = width;
+    let mut right = 0;
+    let mut top = height;
+    let mut bottom = 0;
+    for (index, (before, after)) in before
+        .as_bytes()
+        .chunks_exact(stride)
+        .zip(after.as_bytes().chunks_exact(stride))
+        .enumerate()
+    {
+        if before != after {
+            let index = u32::try_from(index).ok()?;
+            let (x, y) = (index % width, index / width);
+            left = left.min(x);
+            right = right.max(x);
+            top = top.min(y);
+            bottom = bottom.max(y);
+        }
+    }
+    let same = left == width;
+    Some(PictureComparison {
+        same,
+        region: (!same).then(|| [left, top, right - left + 1, bottom - top + 1]),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparison_uses_full_depth_and_pixel_coordinates() {
+        let png = |value| {
+            let mut image = image::ImageBuffer::from_pixel(2, 2, image::Luma([100u16]));
+            image.put_pixel(1, 0, image::Luma([value]));
+            let mut output = Cursor::new(Vec::new());
+            DynamicImage::ImageLuma16(image)
+                .write_to(&mut output, ImageFormat::Png)
+                .unwrap();
+            output.into_inner()
+        };
+        let before = png(100);
+        let same = compare_pixels(&before, &before).unwrap();
+        assert!(same.same);
+        assert!(same.region.is_none());
+        let changed = compare_pixels(&before, &png(101)).unwrap();
+        assert!(!changed.same);
+        assert_eq!(changed.region, Some([1, 0, 1, 1]));
+        assert!(compare_pixels(&before, b"not a PNG").is_none());
+    }
 
     #[test]
     fn an_older_inline_picture_survives_invalid_neighbor_metadata() {

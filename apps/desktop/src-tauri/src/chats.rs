@@ -8023,6 +8023,21 @@ impl Chats {
         )
     }
 
+    pub fn compare_step_pictures(
+        &self,
+        chat_id: &str,
+        before: &str,
+        after: &str,
+    ) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(None);
+        };
+        let (host, generation) = host?;
+        let comparison = host.compare_step_pictures(chat_id, before, after);
+        self.check_restore_generation(generation)?;
+        Ok(comparison)
+    }
+
     /// A file in the Chat's folder, for the system to open: one a step named
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file
