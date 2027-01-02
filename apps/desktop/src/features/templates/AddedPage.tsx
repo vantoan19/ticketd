@@ -29,7 +29,8 @@ import { SettingsNavigation, ViewNavigation } from "@/lib/settings-navigation";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { useWorkflowSetup } from "@/lib/workspace-reads/workflow-setup";
 import type { Added } from "./added";
-import type { TemplatePart } from "./api";
+import { useAgentsQuestions, type TemplatePart } from "./api";
+import type { DialogRow } from "./choice";
 import { LetAgentsStartRow } from "./LetAgentsStart";
 import { RouteArt } from "./RouteArt";
 import { TemplateNeeds } from "./TemplateNeeds";
@@ -71,6 +72,32 @@ export function AddedPage({
       automations: () => view("automations"),
     }),
   };
+  // How far the yes got: an Agent's steps wait until a person answers.
+  const questions = useAgentsQuestions();
+  const made = new Set(
+    added.rows.find(({ part }) => part === "workflows")?.names,
+  );
+  const withAgents = template.data.workflows.filter(
+    (workflow) =>
+      made.has(workflow.name) &&
+      workflow.steps.some((step) => typeof step.who === "object"),
+  ).length;
+  const waiting = (questions.value ?? []).filter(({ workflow_id }) =>
+    added.workflows.includes(workflow_id),
+  ).length;
+  const untouched = !questions.value || waiting >= withAgents;
+  const describe = (row: DialogRow) => {
+    if (row.part === "agents")
+      return untouched
+        ? row.added.replace(/read-only$/, "read-only for now")
+        : row.added.replace(/, read-only$/, "");
+    if (row.part === "automations" && !untouched)
+      return row.added.replace(
+        "all switched off",
+        waiting ? "some switched off" : "all switched on",
+      );
+    return row.added;
+  };
   const moved = added.taken.length
     ? `${words.format(added.taken)} ${added.taken.length === 1 ? "follows" : "follow"} the new workflow now. Nothing else you had was changed.`
     : added.project
@@ -86,9 +113,27 @@ export function AddedPage({
           {added.project ? added.where : "your Workspace"}. {moved}
         </p>
       </header>
-      <FirstTicket template={template} added={added} />
+      <FirstTicket template={template} added={added} untouched={untouched} />
       <TemplateNeeds needs={added.needs} />
-      <LetAgentsStartRow workflows={added.workflows} title="Make it fit" />
+      <LetAgentsStartRow
+        workflows={added.workflows}
+        title="Make it fit"
+        started={
+          withAgents > 0 && (
+            <SettingsList>
+              <SettingsRow
+                leading={<DesktopIcon name="Zap" />}
+                title="The Agents start by themselves"
+                description="On this computer, when a ticket arrives at their step."
+                {...(view && {
+                  openText: "Open Automations",
+                  onOpen: () => view("automations"),
+                })}
+              />
+            </SettingsList>
+          )
+        }
+      />
       <SettingsSection title="What was added">
         <SettingsList role="list" aria-label="What was added">
           {added.rows
@@ -99,11 +144,7 @@ export function AddedPage({
                 role="listitem"
                 leading={<DesktopIcon name={ICONS[row.part] ?? "FileText"} />}
                 title={row.label}
-                description={
-                  row.part === "agents"
-                    ? row.added.replace(/read-only$/, "read-only for now")
-                    : row.added
-                }
+                description={describe(row)}
                 {...(open[row.part] && {
                   onOpen: open[row.part]!,
                   openLabel: `Open ${row.label}`,
@@ -120,9 +161,12 @@ export function AddedPage({
 function FirstTicket({
   template,
   added,
+  untouched,
 }: {
   template: Template;
   added: Added;
+  /** Nobody starts by itself yet. */
+  untouched: boolean;
 }) {
   const setup = useWorkflowSetup();
   const wrote = useWrote();
@@ -266,7 +310,7 @@ function FirstTicket({
           </header>
           {failure && <FailureAlert failure={failure} />}
           <footer>
-            <span>No Agent starts by itself yet</span>
+            <span>{untouched && "No Agent starts by itself yet"}</span>
             <Button
               type="submit"
               size="compact"

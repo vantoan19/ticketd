@@ -1407,8 +1407,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-block-end: 8px;
-  padding: 12px 16px;
+  margin-block-end: 16px;
+  padding: 10px 16px;
   border-radius: var(--radius-card);
   background: var(--recessed);
 }
@@ -1433,6 +1433,9 @@
 .tpl-added:not(:empty) {
   margin-block-end: 16px;
 }
+.tpl-allow + .tpl-use-note {
+  margin-block-start: 12px;
+}
 .tpl-runs {
   display: flex;
   align-items: center;
@@ -1452,7 +1455,10 @@
   width: 100%;
   max-width: 720px;
   margin-inline: auto;
-  padding-block: 32px 48px;
+  padding-block: 16px 48px;
+}
+.tpl-ready > * {
+  margin: 0px;
 }
 .tpl-ready > header {
   display: grid;

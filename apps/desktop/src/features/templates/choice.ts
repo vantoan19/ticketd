@@ -32,6 +32,8 @@ export type DialogRow = {
   part: TemplatePart;
   label: string;
   added: string;
+  /** The new ones, by name. */
+  names?: string[];
   /** What you have already, and what will not work: a few plain words each. */
   notes: string[];
 };
@@ -70,7 +72,7 @@ export function dialogRows(preview: TemplatePreview, template: Template) {
       part === "agents" && added.length
         ? `${words.format(added)}, read-only`
         : words.format(added);
-    return [{ part, label, added: listed, notes }];
+    return [{ part, label, added: listed, names: added, notes }];
   });
 }
 

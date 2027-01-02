@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
 import { FailureAlert } from "@/components/ui/failure-alert";
@@ -64,10 +64,13 @@ const REACH: Record<string, string> = {
 export function LetAgentsStartRow({
   workflows,
   title,
+  started,
 }: {
   workflows: readonly string[];
   /** The heading above the row, where it stands in a section of its own. */
   title?: string;
+  /** What stands there once nobody waits. */
+  started?: ReactNode;
 }) {
   const [asking, setAsking] = useState(false);
   const questions = useAgentsQuestions();
@@ -85,14 +88,11 @@ export function LetAgentsStartRow({
       />
     </SettingsList>
   );
+  const row = waits ? list : questions.value && started;
   return (
     <>
-      {waits &&
-        (title ? (
-          <SettingsSection title={title}>{list}</SettingsSection>
-        ) : (
-          list
-        ))}
+      {row &&
+        (title ? <SettingsSection title={title}>{row}</SettingsSection> : row)}
       {asking && (
         <LetAgentsStart
           workflows={workflows}
