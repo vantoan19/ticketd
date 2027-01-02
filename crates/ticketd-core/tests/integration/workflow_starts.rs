@@ -397,7 +397,7 @@ fn a_new_ticket_of_a_type_starts_the_agent_of_its_first_step() {
         serde_json::json!([
             {"kind": "save_step", "workflow": EVERYDAY, "id": "builtin-2",
              "entries": {"who": owner(&folio, "read")}},
-            {"kind": "save_type", "entries": {"name": "Bug", "workflow": EVERYDAY}}
+            {"kind": "save_type", "entries": {"name": "Bug"}}
         ]),
     );
     let ticket = f
