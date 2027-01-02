@@ -418,7 +418,7 @@ pub use activities::{
 pub use advice::{ADVICE_TIMEOUT_MS, Advice, AdviceDispatch, AdviceState, LeadInput, NewAdvice};
 pub use agent_home::{AgentChats, AgentHome};
 pub use agent_templates::{AgentTemplate, agent_templates};
-pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access};
+pub use agents::{Agent, AgentChanges, AgentSaved, RunsWith, owner_profile_access, restore_access};
 pub use automation_advance::{AgentStart, RunAction, StartedBy, TicketData};
 pub use automation_agents::{
     AgentHarness, AutomationAgent, AutomationAgentSettings, AutomationAgentTools,
@@ -2329,7 +2329,7 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
-pub use workflow_runs::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
+pub use workflow_runs::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,

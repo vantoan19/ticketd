@@ -86,7 +86,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS],
+    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS, crate::workflow_runs::DRIVEN_STEPS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -2044,6 +2044,14 @@ fn refresh_changed_aliases(connection: &Connection, types: &[TypeWrite]) -> Resu
 }
 
 fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupAnswer, Error> {
+    // The one way a request says who works at a step.
+    for change in &request.changes {
+        if let SetupChange::SaveStep { id, entries, .. } = change
+            && let Some(who) = &entries.who
+        {
+            outcomes::guard_step_owner(connection, id.as_deref().unwrap_or_default(), who)?;
+        }
+    }
     let plan = plan_setup(connection, request)?;
     let preview = &plan.preview;
     if preview

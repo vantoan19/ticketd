@@ -459,7 +459,6 @@ impl Workspace {
         if let Some((chat_id, _)) = receipt::writer(&self.connection)?
             && let Some(bound) = crate::workflow_runs::work(&self.connection, &chat_id)?
             && bound.result_receipt.is_none()
-            && let Some(run) = &bound.run
         {
             let found: String = self.connection.query_row(
                 "SELECT id FROM tickets WHERE reference = ?1",
@@ -467,7 +466,10 @@ impl Workspace {
                 |row| row.get(0),
             )?;
             if found == bound.ticket {
-                checked = Some(self.check_step_folder(run, reference)?);
+                checked = Some(match &bound.run {
+                    Some(run) => self.check_step_folder(run, reference)?,
+                    None => self.check_driven_folder(&chat_id, reference, &bound.agent_name)?,
+                });
             }
         }
         write_scope::run(&self.connection, |scope| {
@@ -572,9 +574,9 @@ impl Workspace {
                     "UPDATE automation_runs SET outcome = ?2 WHERE id = ?1",
                     params![run, outcome],
                 )?;
-                for input in checked.iter().flat_map(|checked| &checked.evidence) {
-                    crate::evidence::record_in(scope, &ticket.reference, input, false)?;
-                }
+            }
+            for input in checked.iter().flat_map(|checked| &checked.evidence) {
+                crate::evidence::record_in(scope, &ticket.reference, input, false)?;
             }
             scope.execute(
                 "UPDATE workflow_chat_work SET result_input = ?2, result_receipt = ?3
