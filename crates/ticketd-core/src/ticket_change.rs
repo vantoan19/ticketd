@@ -160,6 +160,7 @@ pub(crate) enum Mode {
     /// A batch, and so the combined single-ticket change: refuses.
     Bulk,
     UndoDecision,
+    FinishWorkflowWork,
 }
 
 /// How long a batch may take. It is one of the bounds on a request that came with batches
@@ -546,6 +547,16 @@ fn edit_returning_id(
     let title = patch.title.as_deref().map(non_empty_title).transpose()?;
     let needs_body = patch.body.is_some() || patch.expected_body.is_some();
     let (found, stored_status_id, stored_type_id) = scope.ticket_for_edit(reference, needs_body)?;
+    if mode != Mode::FinishWorkflowWork
+        && (patch.outcome.is_some()
+            || patch.status.is_some()
+            || patch.project_status.is_some()
+            || patch.ticket_type.is_some()
+            || patch.project_id.is_some()
+            || patch.plan_id.is_some())
+    {
+        crate::workflow_runs::guard_direct_move(scope, &found.id)?;
+    }
     let type_id = crate::workflows::target_type(scope, stored_type_id.as_deref(), patch)?;
     let decision = if let Some(choice) = &patch.outcome {
         if patch.status.is_some()
@@ -1188,6 +1199,7 @@ pub(crate) fn move_plan_tickets(
                         plan_validated = true;
                     }
                     if to_plan_id != plan_id.as_deref() {
+                        crate::workflow_runs::guard_direct_move(scope, id)?;
                         crate::workflows::outcomes::guard_review(scope, id, &reference, None)?;
                         *plan_id = to_plan_id.map(str::to_owned);
                         updated_ids.push(id.clone());

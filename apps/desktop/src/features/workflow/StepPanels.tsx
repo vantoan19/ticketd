@@ -51,9 +51,11 @@ export function StepSettings({
   onDelete,
   starts,
   outcomes,
+  who,
 }: {
   starts: ReactNode;
   outcomes?: ReactNode;
+  who?: ReactNode;
   project: string;
   item: Step;
   name: string;
@@ -178,6 +180,7 @@ export function StepSettings({
           </small>
         </label>
       )}
+      {who}
       {outcomes}
       {starts}
       <div className="flow-panel-section wf-panel-end">

@@ -2298,17 +2298,19 @@ use migration_guard::MigrationGuard;
 pub use migration_guard::test_workspace_env;
 mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
+mod workflow_runs;
+pub use workflow_runs::chat_task as workflow_chat_task;
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
     ProjectTypeChoice, ProjectWorkflowEdit, ReviewedTicketsAnswer, ReviewedTicketsRequest,
-    SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepEntries,
-    TagConversionChoice, TagConversionDecision, TagConversionOffer, TagConversionPreview,
-    TagConversionRow, TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType,
-    TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, VisitChange, Workflow,
-    WorkflowCounts, WorkflowDecision, WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome,
-    WorkflowOutcomeTarget, WorkflowRef, WorkflowResultOrigin, WorkflowSetup, WorkflowStep,
-    WorkflowVisit, WorkflowWay,
+    SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepAccess,
+    StepEntries, StepStarts, StepWho, TagConversionChoice, TagConversionDecision,
+    TagConversionOffer, TagConversionPreview, TagConversionRow, TakeWorkflowOutcome,
+    TicketDestination, TicketPlace, TicketType, TicketTypeName, TicketTypeRef, TypeEntries,
+    UndoneTickets, VisitChange, Workflow, WorkflowCounts, WorkflowDecision,
+    WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowRef,
+    WorkflowResultOrigin, WorkflowSetup, WorkflowStep, WorkflowVisit, WorkflowWay,
 };
 
 /// Isolated home directory for `perf-lab` builds (`TICKETD_PERF_HOME`), returning

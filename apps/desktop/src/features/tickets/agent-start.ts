@@ -2,6 +2,8 @@
 import { useSyncExternalStore } from "react";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useChatClient } from "@/features/chats/client";
+import { useChatRequests } from "@/features/chats/chat-contexts";
+import type { Ticket } from "@/lib/api/client";
 import { useTicketAgents } from "@/features/chats/use-ticket-agents";
 import { describeFailure } from "@/lib/api/describe-failure";
 
@@ -21,8 +23,13 @@ function subscribe(listener: () => void) {
 /** Starts the Agent in a Chat of its own. Says what happened on the status line. */
 export function useStartAgent() {
   const client = useChatClient();
+  const { requestChat } = useChatRequests();
   const line = useStatusLine();
-  return async (reference: string, agent: StartedAgent) => {
+  return async (
+    reference: string,
+    agent: StartedAgent,
+    place?: Ticket["place"],
+  ) => {
     const key = `${reference} ${agent.id}`;
     if (starting.has(key)) return;
     starting.add(key);
@@ -31,12 +38,23 @@ export function useStartAgent() {
       line.show({ message: `Nothing started. ${why}`, tone: "error" });
     try {
       if (!client.startTicketAgent) throw new Error("Chats are not available.");
-      const { send_error } = await client.startTicketAgent({
+      const { chat_id, send_error } = await client.startTicketAgent({
         reference,
         agent_id: agent.id,
       });
       if (send_error) refused(send_error);
-      else line.show({ message: `${agent.name} started on ${reference}` });
+      else {
+        line.show({ message: `${agent.name} started on ${reference}` });
+        const who = place?.step.who?.kind;
+        if (place?.ways?.length && (who === "holder" || who === "agent")) {
+          requestChat({
+            kind: "open",
+            chatId: chat_id,
+            from: reference,
+            retention: "active",
+          });
+        }
+      }
     } catch (reason) {
       refused(
         describeFailure(reason, `start ${agent.name}`, { readable: true })

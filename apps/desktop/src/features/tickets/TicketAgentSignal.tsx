@@ -3,6 +3,7 @@ import { lazyView } from "@/app/lazy-view";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Tooltip } from "@/components/ui/tooltip";
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { HarnessMark } from "@/features/chats/HarnessMark";
 import {
   requestLabel,
@@ -47,14 +48,18 @@ export function TicketAgentSignal({
   return (
     <span className="ticket-agent-signal" data-waiting={!!first || undefined}>
       <span className="ticket-agent-marks" aria-hidden>
-        {agents.map((agent) => (
-          <HarnessMark
-            key={agent.id}
-            harness={agent.harness_id}
-            name={agent.harness_name}
-            decorative
-          />
-        ))}
+        {agents.map((agent) =>
+          agent.started_agent_id ? (
+            <RecordAgentFace key={agent.id} id={agent.started_agent_id} />
+          ) : (
+            <HarnessMark
+              key={agent.id}
+              harness={agent.harness_id}
+              name={agent.harness_name}
+              decorative
+            />
+          ),
+        )}
       </span>
       {first ? (
         <StatusDot tone="attention" size={6} />

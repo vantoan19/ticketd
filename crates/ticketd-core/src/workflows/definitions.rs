@@ -59,12 +59,60 @@ pub struct WorkflowStep {
     pub color: TicketTagColor,
     pub default: bool,
     pub start: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<StepWho>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub says: String,
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outcomes: Vec<WorkflowOutcome>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
     #[serde(default, skip_serializing_if = "is_false")]
     pub only_outcomes: bool,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum StepWho {
+    You,
+    Holder,
+    Nobody,
+    Agent {
+        agent: String,
+        starts: StepStarts,
+        access: StepAccess,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        asks_for: Option<StepAccess>,
+    },
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepStarts {
+    ByHand,
+    ByItself,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepAccess {
+    Read,
+    Check,
+    Edit,
+}
+
+pub(super) fn read_who(value: Option<String>) -> Result<Option<StepWho>, Error> {
+    value
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(Into::into)
 }
 
 fn is_false(value: &bool) -> bool {
@@ -85,6 +133,10 @@ pub struct StepEntries {
     pub default: Option<bool>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub start: Option<bool>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub who: Option<StepWho>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub says: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     pub outcomes: Option<Vec<WorkflowOutcome>>,
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
@@ -175,7 +227,7 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
         });
     let mut stmt = connection.prepare_cached(
         "SELECT s.project_id, s.id, s.name, s.kind, s.color, s.is_default, COALESCE(m.start, 0),
-                o.outcomes, COALESCE(o.only_outcomes, 0)
+                o.outcomes, COALESCE(o.only_outcomes, 0), m.who, COALESCE(m.says, '')
          FROM project_statuses s LEFT JOIN workflow_steps m ON m.status_id = s.id
          LEFT JOIN workflow_outcomes o ON o.status_id = s.id
          WHERE s.trashed = 0 AND (s.project_id IS NULL OR s.project_id IN (SELECT id FROM workflows)
@@ -209,6 +261,8 @@ pub(super) fn read(connection: &Connection) -> Result<BTreeMap<String, StoredWor
             start: row.get(6)?,
             outcomes: outcomes::deserialize(row.get(7)?)?,
             only_outcomes: row.get(8)?,
+            who: read_who(row.get(9)?)?,
+            says: row.get(10)?,
         });
     }
     Ok(workflows)
@@ -270,6 +324,8 @@ pub(super) fn virtual_steps() -> Vec<WorkflowStep> {
             default: true,
             outcomes: Vec::new(),
             only_outcomes: false,
+            who: None,
+            says: String::new(),
             start: kind == Status::Todo,
         })
         .collect()
@@ -490,6 +546,7 @@ pub(super) fn save_step(
         if let Some(only_outcomes) = entries.only_outcomes {
             step.only_outcomes = only_outcomes;
         }
+        apply_step_owner(step, entries)?;
         return Ok(());
     }
     let workflow = named_mut(workflows, workflow)?;
@@ -530,8 +587,10 @@ pub(super) fn save_step(
             .map(|step| step.outcomes.clone())
             .unwrap_or_default(),
     };
-    let next = WorkflowStep {
+    let mut next = WorkflowStep {
         id,
+        who: current.and_then(|step| step.who.clone()),
+        says: current.map(|step| step.says.clone()).unwrap_or_default(),
         outcomes: result_choices,
         only_outcomes: entries
             .only_outcomes
@@ -548,6 +607,7 @@ pub(super) fn save_step(
             .unwrap_or_else(|| !workflow.steps.iter().any(|step| step.kind == kind)),
         start,
     };
+    apply_step_owner(&mut next, entries)?;
     for step in &mut workflow.steps {
         if next.start {
             step.start = false;
@@ -616,6 +676,35 @@ pub(super) fn order_steps(
     Ok(())
 }
 
+fn apply_step_owner(step: &mut WorkflowStep, entries: &StepEntries) -> Result<(), Error> {
+    if let Some(who) = &entries.who {
+        if matches!(who, StepWho::Agent { .. })
+            && !matches!(step.who, Some(StepWho::Agent { .. }))
+            && entries.outcomes.is_none()
+            && !step.outcomes.iter().any(|outcome| {
+                outcome.to == WorkflowOutcomeTarget::NeedsInfo
+                    || name_key(&outcome.name) == "needs info"
+            })
+        {
+            step.outcomes.push(WorkflowOutcome {
+                id: Uuid::new_v5(
+                    &Uuid::NAMESPACE_OID,
+                    format!("needs-info:{}", step.id).as_bytes(),
+                )
+                .to_string(),
+                name: "Needs info".into(),
+                to: WorkflowOutcomeTarget::NeedsInfo,
+            });
+            step.outcomes = outcomes::clean(&step.outcomes, &step.id)?;
+        }
+        step.who = Some(who.clone());
+    }
+    if let Some(says) = &entries.says {
+        step.says.clone_from(says);
+    }
+    Ok(())
+}
+
 pub(super) fn store(
     connection: &Connection,
     before: Option<&StoredWorkflow>,
@@ -650,7 +739,7 @@ pub(super) fn store(
     let previous = before.map_or(&[][..], |stored| stored.workflow.steps.as_slice());
     if legacy_owner {
         for step in &workflow.steps {
-            store_step_outcomes(connection, step, previous)?;
+            store_step_entries(connection, step, previous)?;
         }
         return Ok(());
     }
@@ -679,7 +768,7 @@ pub(super) fn store(
             if written != 1 {
                 return Err(validation("that status belongs to another Workflow"));
             }
-            store_step_outcomes(connection, step, previous)?;
+            store_step_entries(connection, step, previous)?;
             let old_start = previous
                 .iter()
                 .find(|old| old.id == step.id)
@@ -696,7 +785,7 @@ pub(super) fn store(
     Ok(())
 }
 
-fn store_step_outcomes(
+fn store_step_entries(
     connection: &Connection,
     step: &WorkflowStep,
     previous: &[WorkflowStep],
@@ -707,5 +796,76 @@ fn store_step_outcomes(
     }) {
         outcomes::store(connection, &step.id, &step.outcomes, step.only_outcomes)?;
     }
+    if old.map_or(step.who.is_some() || !step.says.is_empty(), |old| {
+        old.who != step.who || old.says != step.says
+    }) {
+        store_owner_fields(connection, &step.id, step.who.as_ref(), &step.says)?;
+    }
     Ok(())
+}
+
+pub(crate) fn store_owner_fields(
+    connection: &Connection,
+    step: &str,
+    who: Option<&StepWho>,
+    says: &str,
+) -> Result<(), Error> {
+    connection.execute(
+        "INSERT INTO workflow_steps (status_id, who, says) VALUES (?1, ?2, ?3)
+         ON CONFLICT(status_id) DO UPDATE SET who=excluded.who, says=excluded.says",
+        params![step, who.map(serde_json::to_string).transpose()?, says],
+    )?;
+    Ok(())
+}
+
+/// The file field keeps an Agent and their access together as one merge value.
+pub(crate) fn owner_to_wire(owner: &StepWho) -> Result<String, Error> {
+    let value = match owner {
+        StepWho::You => serde_json::json!("you"),
+        StepWho::Holder => serde_json::json!("holder"),
+        StepWho::Nobody => serde_json::json!("nobody"),
+        StepWho::Agent {
+            agent,
+            starts,
+            access,
+            asks_for,
+        } => {
+            let wire_access = |value| match value {
+                StepAccess::Read => "read_only",
+                StepAccess::Check => "run_checks",
+                StepAccess::Edit => "edit_files",
+            };
+            let mut value = serde_json::json!({
+                "agent": agent, "starts": starts, "access": wire_access(*access),
+            });
+            if let Some(asks_for) = asks_for {
+                value["asks_for"] = serde_json::json!(wire_access(*asks_for));
+            }
+            value
+        }
+    };
+    Ok(serde_json::to_string(&value)?)
+}
+
+pub(crate) fn owner_from_wire(value: &str) -> Result<StepWho, Error> {
+    let mut value: serde_json::Value = serde_json::from_str(value)?;
+    if let Some(kind) = value.as_str() {
+        return Ok(serde_json::from_value(serde_json::json!({ "kind": kind }))?);
+    }
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert("kind".into(), serde_json::json!("agent"));
+        for key in ["access", "asks_for"] {
+            if let Some(original) = fields.get_mut(key)
+                && let Some(access) = match original.as_str() {
+                    Some("read_only") => Some("read"),
+                    Some("run_checks") => Some("check"),
+                    Some("edit_files") => Some("edit"),
+                    _ => None,
+                }
+            {
+                *original = serde_json::json!(access);
+            }
+        }
+    }
+    Ok(serde_json::from_value(value)?)
 }

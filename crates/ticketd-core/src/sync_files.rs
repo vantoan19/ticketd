@@ -1013,8 +1013,10 @@ fn workflow_wire_field(block: Block, name: &str) -> Option<Type> {
 }
 
 fn unprojected_workflow_field(block: Block, name: &str, value: &SyncValue) -> bool {
-    if matches!(block, Block::Record(SyncKind::ProjectStatus)) && step_outcome_field(name)
-        || matches!(block, Block::Record(SyncKind::RecordOrigin)) && name == "outcome"
+    if matches!(block, Block::Record(SyncKind::ProjectStatus))
+        && (step_outcome_field(name) || matches!(name, "who" | "says"))
+        || matches!(block, Block::Record(SyncKind::RecordOrigin))
+            && matches!(name, "outcome" | "agent")
     {
         return false;
     }
@@ -1735,11 +1737,15 @@ fn write_block(
         Block::Record(SyncKind::ProjectStatus)
             if fields.contains_key("workflow")
                 || fields.contains_key("start")
+                || fields.contains_key("who")
+                || fields.contains_key("says")
                 || fields.keys().any(|name| step_outcome_field(name)) =>
         {
             FILE_FORMAT_WITH_WORKFLOWS
         }
-        Block::Record(SyncKind::RecordOrigin) if fields.contains_key("outcome") => {
+        Block::Record(SyncKind::RecordOrigin)
+            if fields.contains_key("outcome") || fields.contains_key("agent") =>
+        {
             FILE_FORMAT_WITH_WORKFLOWS
         }
         Block::Record(SyncKind::Ticket) if fields.contains_key(TICKET_TYPE) => {
@@ -3818,11 +3824,11 @@ fn read_record_inner(
             SyncKind::RecordOrigin => (
                 "SELECT kind, record_id, ticket_id, created_at, actor, device_label, checkout_label,
                         channel, source_label, from_status, to_status, work_action, from_status_id, to_status_id,
-                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor, workflow_outcome FROM record_origins WHERE id = ?1",
+                        today_day, CAST(today_order AS TEXT), today_wall_day, today_predecessor, workflow_outcome, agent_id FROM record_origins WHERE id = ?1",
                 &[
                     "record_kind", "record_id", "ticket_id", "created_at", "actor", "device_label",
                     "checkout_label", "channel", "source_label", "from_status", "to_status", "work_action",
-                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor", "outcome",
+                    "from_status_id", "to_status_id", "today_day", "today_order", "today_wall_day", "today_predecessor", "outcome", "agent",
                 ],
             ),
             SyncKind::Document => (
@@ -3861,7 +3867,7 @@ fn read_record_inner(
             SyncKind::ProjectStatus => (
                 "SELECT CASE WHEN w.id IS NULL THEN NULLIF(s.project_id, '') END, s.name,
                         s.kind, s.color, CAST(s.position AS TEXT), s.is_default, s.trashed,
-                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start
+                        CASE WHEN s.project_id IS NULL THEN 1 END, w.id, step.start, NULLIF(step.says, '')
                    FROM project_statuses s LEFT JOIN workflows w ON w.id = s.project_id
                    LEFT JOIN workflow_steps step ON step.status_id = s.id WHERE s.id = ?1",
                 &[
@@ -3875,6 +3881,7 @@ fn read_record_inner(
                     WORKSPACE_STATUS_OWNER,
                     "workflow",
                     "start",
+                    "says",
                 ],
             ),
             SyncKind::Workflow => (
@@ -3993,6 +4000,19 @@ fn read_record_inner(
     match kind {
         SyncKind::ProjectStatus => {
             crate::workflows::outcomes::export_fields(c, id, &mut fields)?;
+            let who: Option<String> = c
+                .query_row(
+                    "SELECT who FROM workflow_steps WHERE status_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            if let Some(who) = who {
+                let owner = serde_json::from_str(&who)?;
+                let wire = crate::workflows::definitions::owner_to_wire(&owner)?;
+                fields.insert("who".into(), SyncValue::Text(wire));
+            }
         }
         SyncKind::Ticket if current => {
             if let Some(tag) = crate::workflows::tag_conversion::raw_tag(c, id)? {
@@ -5546,6 +5566,21 @@ impl Apply<'_> {
                 .any(|name| current.fields.get(name) != record.fields.get(name))
         {
             crate::workflows::outcomes::apply_fields(c, &record.id, &record.fields)?;
+        }
+        if record.kind == SyncKind::ProjectStatus
+            && ["who", "says"]
+                .iter()
+                .any(|key| current.fields.get(*key) != record.fields.get(*key))
+        {
+            let who = text(&record.fields, "who")
+                .map(crate::workflows::definitions::owner_from_wire)
+                .transpose()?;
+            crate::workflows::definitions::store_owner_fields(
+                c,
+                &record.id,
+                who.as_ref(),
+                text(&record.fields, "says").unwrap_or_default(),
+            )?;
         }
         let mut wrote_source = false;
         let mut wrote_duplicate = false;

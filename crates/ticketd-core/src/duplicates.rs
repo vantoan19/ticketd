@@ -369,6 +369,7 @@ impl Workspace {
             let source_id = tx.even_if_trashed(source)?;
             let canonical_id = tx.even_if_trashed(canonical)?;
             tx.ensure_editable(&source_id)?;
+            crate::workflow_runs::guard_direct_move(tx, &source_id)?;
             crate::workflows::outcomes::guard_review(tx, &source_id, source, agent)?;
             crate::source::guard_duplicate(tx, &source_id, source)?;
             tx.ensure_editable(&canonical_id)?;

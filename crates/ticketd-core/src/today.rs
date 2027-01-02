@@ -1530,6 +1530,7 @@ impl Workspace {
                                 id,
                                 created_at: due_at.clone(),
                                 actor: None,
+                                agent_id: None,
                                 device_label: None,
                                 checkout_label: None,
                                 channel: None,

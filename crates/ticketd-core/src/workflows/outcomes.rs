@@ -227,8 +227,11 @@ pub(crate) fn guard_review(
             "SELECT EXISTS (SELECT 1 FROM tickets t
               WHERE t.id = ?1 AND t.status = 'In review'
                 AND EXISTS (SELECT 1 FROM workflow_outcomes rules
-                 WHERE rules.outcomes <> '[]' AND rules.status_id = {}))",
-            crate::statuses::shown_sql("t")
+                 WHERE rules.outcomes <> '[]' AND rules.status_id = {step})
+                AND NOT EXISTS (SELECT 1 FROM workflow_steps st
+                  WHERE st.status_id = {step}
+                    AND json_extract(st.who, '$.kind') IN ('holder', 'agent', 'nobody')))",
+            step = crate::statuses::shown_sql("t")
         ))?
         .query_row([ticket_id], |row| row.get(0))?;
     if protected {
@@ -380,6 +383,8 @@ pub(super) fn needs_info() -> WorkflowStep {
         start: false,
         outcomes: Vec::new(),
         only_outcomes: false,
+        who: None,
+        says: String::new(),
     }
 }
 

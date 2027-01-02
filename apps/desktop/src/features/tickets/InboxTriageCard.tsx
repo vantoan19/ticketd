@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { useSources } from "@/features/settings/sources/use-sources";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -640,7 +641,11 @@ function InboxTriage({
       <div className="inbox-triage-card" data-mark={agent ? "" : undefined}>
         <div className="inbox-triage-header">
           <div className="inbox-triage-context" data-slot="triage-context">
-            {agent && <HarnessMark harness={harness} name={agent} decorative />}
+            {entry?.agent_id ? (
+              <RecordAgentFace id={entry.agent_id} />
+            ) : (
+              agent && <HarnessMark harness={harness} name={agent} decorative />
+            )}
             <span className="font-medium">
               {agent ?? (isReminder ? "Your reminder" : "Ticket update")}
             </span>

@@ -40,7 +40,7 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Ticket status**: The name a ticket shows for its status kind. A Workflow or Project can supply that name. Otherwise the ticket shows the built-in name. Status changes never cascade automatically to related tickets.
 
-**Outcome**: A named result of a workflow step and the place it leads to. A result belongs to one **Visit**.
+**Outcome**: A named result of a workflow step and the place it leads to. A result belongs to one **Visit**. A Workflow Chat reports one outcome with an update when it finishes.
 
 **Visit**: One stay of a ticket at a workflow step, from arrival until it leaves. Moving between steps of the same **Status kind** starts a new visit.
 

@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { quoteOf } from "./update-quote";
 import { providerName } from "@/lib/api/sources";
@@ -1779,7 +1780,9 @@ const ActivityTimeline = memo(function ActivityTimeline({
                   : MessageSquare
               }
               mark={
-                editingHarness(author) ? (
+                item.note.origin?.agent_id ? (
+                  <RecordAgentFace id={item.note.origin.agent_id} />
+                ) : editingHarness(author) ? (
                   <HarnessMark
                     harness={editingHarness(author)}
                     name={author ?? ""}

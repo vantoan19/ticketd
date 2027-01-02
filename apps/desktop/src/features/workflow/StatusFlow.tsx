@@ -69,6 +69,7 @@ import { WorkflowSetupReview } from "./WorkflowSetupReview";
 import { useWorkflowChange } from "./use-workflow-change";
 import { StepOutcomeList, StepOutcomes } from "./StepOutcomes";
 import { ColorIcon, MoveTickets, StepSettings } from "./StepPanels";
+import { StepWhoSettings } from "./StepWhoSettings";
 import {
   WorkspaceStatusReview,
   type StatusReview,
@@ -165,6 +166,8 @@ export function StatusFlow({
     return entry
       ? {
           ...step,
+          who: entry.who,
+          says: entry.says,
           outcomes: entry.outcomes,
           only_outcomes: entry.only_outcomes,
         }
@@ -1278,6 +1281,34 @@ export function StatusFlow({
                 }
                 onChange={(edit) => patch(step, edit)}
                 onDelete={() => askDelete(step)}
+                who={
+                  step.id &&
+                  outcomeData.has(step.id) && (
+                    <StepWhoSettings
+                      key={step.key}
+                      step={withOutcomes(step)}
+                      busy={outcomeChange.busy}
+                      save={(entries, saved) =>
+                        void outcomeChange.apply({
+                          request: {
+                            changes: [
+                              {
+                                kind: "save_step",
+                                workflow: owner,
+                                id: step.id,
+                                entries,
+                              },
+                            ],
+                          },
+                          title: `Change who has ${step.name}?`,
+                          label: "Apply change",
+                          message: `Updated ${step.name}`,
+                          onApplied: saved,
+                        })
+                      }
+                    />
+                  )
+                }
                 outcomes={
                   step.id &&
                   outcomeData.has(step.id) && (

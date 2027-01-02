@@ -119,6 +119,12 @@ write an Activity for the ticket the worker is tracking. Finish ends the work
 attempt. Use `ticketd change TICKET --status STATUS` separately when the workflow
 calls for a status change, including a review handoff.
 
+When Assign and start opens a Workflow Chat, use the outcome it names:
+`ticketd work finish TICKET --outcome "PASSED" --brief "What you did and checked"`.
+That command moves the ticket, posts the brief, and ends work together. An
+unknown result lists the current options. If the ticket moved on, read its
+current step and ask the person to start a new visit's work.
+
 Give each intended work operation a unique `--request-id`. Save the command and
 retry it with the same arguments and ID if the result is uncertain.
 

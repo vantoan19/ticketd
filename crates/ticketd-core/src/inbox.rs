@@ -62,6 +62,9 @@ pub struct InboxEntry {
     pub timestamp: String,
     pub read: bool,
     pub editing_agent: Option<String>,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     /// True when the update this entry announces has since been deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -146,31 +149,39 @@ pub struct ReminderState {
 
 /// The read of each `InboxEntry`, up to its `WHERE`. A status update is written right after
 /// the history row `h` it announces, which names the Project statuses of the change.
-const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+const ENTRIES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, COALESCE(CASE WHEN o.agent_id IS NOT NULL THEN o.actor END, i.editing_agent),
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.from_status_id),
         (SELECT json_object('id', s.id, 'name', s.name, 'color', s.color) FROM project_statuses s WHERE s.id = h.to_status_id),
         EXISTS (SELECT 1 FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
           WHERE i.kind = 'automation_run' AND r.id = i.from_value AND COALESCE(a.trashed, 0) = 0
           AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
-        i.ticket_id
+        i.ticket_id, o.agent_id
    FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
    LEFT JOIN ticket_history h ON h.number =
         CASE WHEN i.kind = 'status' THEN (
              SELECT c.number FROM ticket_history c
               WHERE c.ticket_id = i.ticket_id AND c.kind = 'status' AND c.timestamp <= i.timestamp
                 AND c.from_value = i.from_value AND c.to_value = i.to_value
-              ORDER BY c.timestamp DESC, c.number DESC LIMIT 1) END";
+              ORDER BY c.timestamp DESC, c.number DESC LIMIT 1) END
+   LEFT JOIN record_origins o ON o.id = CASE WHEN i.kind = 'activity' THEN (
+        SELECT a.id FROM record_origins a
+        WHERE a.kind = 'activity' AND a.ticket_id = i.ticket_id AND a.record_id = i.from_value
+        ORDER BY a.created_at, a.id LIMIT 1) ELSE h.origin_id END";
 
-const ENTRIES_NO_PROJECT_STATUSES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, i.editing_agent,
+const ENTRIES_NO_PROJECT_STATUSES: &str = "SELECT i.id, COALESCE(t.reference, ''), COALESCE(t.title, i.editing_agent, 'Automation run'), i.kind, i.from_value, i.to_value, i.timestamp, i.read, COALESCE(CASE WHEN o.agent_id IS NOT NULL THEN o.actor END, i.editing_agent),
         (i.kind = 'activity' AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.id = i.from_value)),
         NULL,
         NULL,
         EXISTS (SELECT 1 FROM automation_runs r LEFT JOIN automations a ON a.id = r.automation_id
           WHERE i.kind = 'automation_run' AND r.id = i.from_value AND COALESCE(a.trashed, 0) = 0
           AND r.status = 'needs_attention' AND r.attention_cleared = 0) AS run_needs_you,
-        i.ticket_id
-   FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id";
+        i.ticket_id, o.agent_id
+   FROM inbox_entries i LEFT JOIN tickets t ON t.id = i.ticket_id
+   LEFT JOIN record_origins o ON i.kind = 'activity' AND o.id = (
+        SELECT a.id FROM record_origins a
+        WHERE a.kind = 'activity' AND a.ticket_id = i.ticket_id AND a.record_id = i.from_value
+        ORDER BY a.created_at, a.id LIMIT 1)";
 
 fn entries_sql(connection: &Connection) -> Result<&'static str, Error> {
     let has_project_statuses: bool = connection
@@ -304,6 +315,7 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxEntry> {
         timestamp: row.get(6)?,
         read: row.get(7)?,
         editing_agent: row.get(8)?,
+        agent_id: row.get(14)?,
         deleted: row.get(9)?,
         review_cycle: None,
         from_project_status: row.get(10)?,

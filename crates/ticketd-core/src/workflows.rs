@@ -13,13 +13,16 @@ use crate::format::{
     ChangeToken::{Moves, Unchanged},
     Storage, Table,
 };
-mod definitions;
+pub(crate) mod definitions;
 pub(crate) mod outcomes;
 mod placement;
 mod project;
 use definitions::{EVERYDAY, WorkflowWrite};
 pub(crate) use definitions::{EVERYDAY as EVERYDAY_ID, copy_step_id};
-pub use definitions::{MappingGroup, StatusChoice, StepEntries, Workflow, WorkflowStep};
+pub use definitions::{
+    MappingGroup, StatusChoice, StepAccess, StepEntries, StepStarts, StepWho, Workflow,
+    WorkflowStep,
+};
 pub use outcomes::{
     DecisionKind, OutcomeWay, TakeWorkflowOutcome, VisitChange, WorkflowDecision,
     WorkflowDuplicateDecision, WorkflowOutcome, WorkflowOutcomeTarget, WorkflowResultOrigin,
@@ -81,7 +84,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, outcomes::MIGRATION],
+    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -1683,6 +1686,11 @@ pub(crate) fn ticket_place(
     let configured = if let Some(shown) = shown {
         shown.id == crate::statuses::NEEDS_INFO_STATUS_ID
             || outcomes::has_outcomes(connection, &shown.id)?
+            || connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workflow_steps WHERE status_id = ?1 AND who IS NOT NULL)",
+                [&shown.id],
+                |row| row.get::<_, bool>(0),
+            )?
     } else {
         false
     };
@@ -1732,6 +1740,8 @@ pub(crate) fn ticket_place(
                 start: false,
                 outcomes: Vec::new(),
                 only_outcomes: false,
+                who: None,
+                says: String::new(),
             })
     };
     let visit = outcomes::visit(connection, ticket)?;

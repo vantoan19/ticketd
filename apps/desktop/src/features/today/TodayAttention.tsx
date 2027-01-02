@@ -1,3 +1,4 @@
+import { RecordAgentFace } from "@/features/agents/RecordAgentFace";
 import { use, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ContextMenuItem } from "@/components/ui/context-menu";
@@ -651,7 +652,9 @@ export function TodayAttention({
                 }}
               >
                 <div className="today-row-main min-h-14">
-                  {chat ? (
+                  {review?.agent_id ? (
+                    <RecordAgentFace id={review.agent_id} />
+                  ) : chat ? (
                     <HarnessMark
                       harness={chat.harness_id ?? ""}
                       name={chat.harness_name}
