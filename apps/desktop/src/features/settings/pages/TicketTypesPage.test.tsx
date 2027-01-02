@@ -23,6 +23,13 @@ afterEach(() => {
   invoke.mockReset();
 });
 
+// A radio in the dialog's form measures itself.
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
 test("a first type names older computers before creation and offers Undo", async () => {
   const bug = {
     id: "bugs",
