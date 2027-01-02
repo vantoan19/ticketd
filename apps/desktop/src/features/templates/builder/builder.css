@@ -636,3 +636,17 @@ body[data-building] aside.settings-nav {
     display: inline-flex;
   }
 }
+.tpl-builder-main .tpl-types [data-slot="segmented-control"] > button {
+  font-size: var(--text-caption);
+  line-height: 16px;
+  font-weight: 500;
+}
+.tpl-builder-main
+  .tpl-types
+  [data-slot="segmented-control"]
+  > button[aria-checked="false"] {
+  color: var(--muted-foreground);
+}
+.tpl-builder .tpl-draft {
+  line-height: var(--text-ui-line);
+}

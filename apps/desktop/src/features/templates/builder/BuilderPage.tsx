@@ -197,7 +197,6 @@ export function BuilderPage({
             <span className="tpl-wide">
               <IconButton
                 label="Undo"
-                size="sm"
                 disabled={!editing.canUndo}
                 onClick={undo}
               >
@@ -205,7 +204,6 @@ export function BuilderPage({
               </IconButton>
               <IconButton
                 label="Redo"
-                size="sm"
                 disabled={!editing.canRedo}
                 onClick={redo}
               >
@@ -245,7 +243,7 @@ export function BuilderPage({
             <span className="tpl-narrow">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <IconButton label="More" size="sm">
+                  <IconButton label="More">
                     <DesktopIcon name="Ellipsis" size={14} />
                   </IconButton>
                 </DropdownMenuTrigger>
