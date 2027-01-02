@@ -150,3 +150,107 @@ fn template_preview_refuses_bad_input_before_creating_a_workspace() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("damaged"));
     assert!(!workspace.exists());
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn the_command_previews_what_core_gives_the_app_and_sends_taken_tickets_where_it_is_told() {
+    use ticketd_core::{Template, TemplateChoice, TicketPatch};
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("workspace.sqlite3");
+    let mut workspace = Workspace::open(&path).unwrap();
+    let file = directory.path().join("fixes.ticketd.json");
+    let text = json!({
+        "ticketd": "template", "format": 1, "name": "Fixes", "version": 1, "author": "A",
+        "types": [{ "name": "Bug", "workflow": "Bug Fixing" }],
+        "workflows": [{ "name": "Bug Fixing", "steps": [
+            { "name": "Needs triage", "kind": "Todo", "start": true },
+            { "name": "Fixing", "kind": "In progress" },
+            { "name": "Done", "kind": "Done" }
+        ]}]
+    })
+    .to_string();
+    std::fs::write(&file, &text).unwrap();
+    let file = file.to_str().unwrap();
+    // A Bug of yours with a ticket, on Everyday.
+    let own = Template::read(
+        br#"{"ticketd":"template","format":1,"name":"Own","version":1,"author":"A",
+            "types":[{"name":"Bug"}]}"#,
+    )
+    .unwrap();
+    let choice = TemplateChoice::default();
+    let basis = workspace.preview_template(&own, &choice).unwrap().basis;
+    workspace
+        .use_template("own", &own, &choice, &basis)
+        .unwrap();
+    let ticket = workspace
+        .create_ticket_with_patch(
+            "Export splits titles",
+            None,
+            None,
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+
+    let mut choice = TemplateChoice::default();
+    choice.take.insert("Bug".into());
+    let app = serde_json::to_value(
+        workspace
+            .preview_template(&Template::read(text.as_bytes()).unwrap(), &choice)
+            .unwrap(),
+    )
+    .unwrap();
+    let command = success(
+        cli(&path)
+            .args(["template", "preview", file, "--take", "Bug"])
+            .output()
+            .unwrap(),
+    );
+    for part in ["added", "existing", "unavailable", "conflicts"] {
+        assert_eq!(command[part], app[part], "{part}");
+    }
+    assert_eq!(command["setup"]["mappings"], app["setup"]["mappings"]);
+
+    let mapping = &command["setup"]["mappings"][0];
+    let fixing = mapping["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|choice| choice["name"] == "Fixing")
+        .unwrap();
+    let moved = format!(
+        "{}={}",
+        mapping["key"].as_str().unwrap(),
+        fixing["id"].as_str().unwrap()
+    );
+    let preview = success(
+        cli(&path)
+            .args([
+                "template", "preview", file, "--take", "Bug", "--move", &moved,
+            ])
+            .output()
+            .unwrap(),
+    );
+    success(
+        cli(&path)
+            .args([
+                "template",
+                "apply",
+                file,
+                "--take",
+                "Bug",
+                "--move",
+                &moved,
+                "--basis",
+                preview["basis"].as_str().unwrap(),
+            ])
+            .output()
+            .unwrap(),
+    );
+    let place = workspace.show_ticket(&ticket).unwrap().place.unwrap();
+    assert_eq!(place.step.name, "Fixing");
+}
