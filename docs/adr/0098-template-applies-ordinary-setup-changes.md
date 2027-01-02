@@ -24,9 +24,9 @@ Everyday elsewhere. Future changes to the source file have no effect on those
 records.
 
 Only a person can apply or undo a template. The file is data. Parsing rejects
-unknown entries and private ticketd references in formatted text. Agent
-assignments and start declarations remain inactive. The preview identifies
-unavailable parts for review.
+unknown entries and private ticketd references in formatted text. A template
+can set a step to You, the ticket holder, or Nobody. Agent assignments, start
+declarations and access remain inactive, and the preview identifies them.
 
 Undo uses the receipt to compare what apply wrote and find later uses. A changed
 or used part prevents the whole Undo. The existing setup Undo still owns ticket
