@@ -2279,6 +2279,11 @@ impl Chats {
         )
     }
 
+    /// Whether an Agent's app can run here, as far as an earlier check found.
+    pub(crate) fn agent_app_ready(&self, harness: &str) -> bool {
+        self.check_agent_app(harness).is_ok()
+    }
+
     /// Refuses an Agent whose app can't run here, in the words the app's status says.
     /// It reads what an earlier check found, so a start waits for no probe.
     fn check_agent_app(&self, harness: &str) -> Outcome<()> {

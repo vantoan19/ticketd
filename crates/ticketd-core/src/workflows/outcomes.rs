@@ -213,6 +213,41 @@ pub(crate) fn person_decides(connection: &Connection, agent: Option<&str>) -> Re
         && crate::chats::writer_chat(connection)?.is_none())
 }
 
+/// Whether this connection is the app in a person's hands: not the command line, which
+/// an Agent reaches too, and nothing that writes for a Chat or a run.
+pub(crate) fn by_the_app(connection: &Connection) -> Result<bool, Error> {
+    Ok(person_decides(connection, None)? && !crate::provenance::from_command_line(connection)?)
+}
+
+/// Who works at a step and how far they may go is what an Agent is allowed to do, so
+/// only the app changes it. A person at a command line may still hand a step to
+/// themselves, its holder or nobody, as a template does.
+pub(crate) fn guard_step_owner(
+    connection: &Connection,
+    step: &str,
+    next: &crate::StepWho,
+) -> Result<(), Error> {
+    if by_the_app(connection)? {
+        return Ok(());
+    }
+    let current: Option<String> = connection
+        .prepare_cached("SELECT who FROM workflow_steps WHERE status_id = ?1")?
+        .query_row([step], |row| row.get(0))
+        .optional()?
+        .flatten();
+    let current = current
+        .map(|who| serde_json::from_str::<crate::StepWho>(&who))
+        .transpose()?;
+    let gives_an_agent = matches!(next, crate::StepWho::Agent { .. });
+    if current.as_ref() == Some(next) || (person_decides(connection, None)? && !gives_an_agent) {
+        return Ok(());
+    }
+    Err(Error::ProjectStatus(
+        "Only a person changes who works at a step and how far they may go, in the ticketd app."
+            .into(),
+    ))
+}
+
 pub(crate) fn guard_review(
     connection: &Connection,
     ticket_id: &str,
