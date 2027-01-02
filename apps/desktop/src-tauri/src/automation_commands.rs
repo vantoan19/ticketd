@@ -442,9 +442,15 @@ pub fn set_start_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
 
 /// What goes on at the step of each of these tickets, on this computer.
 #[tauri::command]
-pub fn step_states(references: Vec<String>) -> Result<Vec<StepState>, String> {
+pub fn step_states(
+    bridge: State<'_, ChatBridge>,
+    references: Vec<String>,
+) -> Result<Vec<StepState>, String> {
+    let chats = bridge.chats();
     open_workspace()
-        .and_then(|workspace| workspace.step_states(&references))
+        .and_then(|workspace| {
+            workspace.step_states_with(&references, &|app| chats.agent_app_ready(app))
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -493,7 +499,7 @@ async fn start_or_open(
     };
     let created = bridge
         .chats()
-        .start_on_ticket(StartTicketInput {
+        .start_driven_step(StartTicketInput {
             reference,
             agent_id: agent.clone(),
         })

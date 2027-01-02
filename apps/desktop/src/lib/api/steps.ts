@@ -25,6 +25,7 @@ const reasonSchema = lazySchema(() =>
     g.object({ kind: g.literal("agent_gone") }),
     g.object({ kind: g.literal("own_work") }),
     g.object({ kind: g.literal("outdated") }),
+    g.object({ kind: g.literal("app_missing"), app: g.string() }),
   ]),
 );
 
@@ -53,10 +54,10 @@ const stepStateSchema = lazySchema(() =>
     agent: g.string().nullable(),
     run: g.string().nullable(),
     chat_id: g.string().nullable(),
+    unchecked: g.boolean().optional(),
     standing: standingSchema,
     check: g.boolean(),
     own_work: g.array(g.string()),
-    unwatched: g.boolean(),
   }),
 );
 export type StepState = ValidatedWire<typeof stepStateSchema, WireStepState>;

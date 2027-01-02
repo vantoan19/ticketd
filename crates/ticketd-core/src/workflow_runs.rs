@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 pub use check::{CheckRecord, PlaceCheck};
 pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
 pub(crate) use step::is_step_run;
-pub use step::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
+pub use step::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
 
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::{Error, Ticket};
@@ -43,6 +43,30 @@ pub(crate) const CHECKS: Migration = Migration {
 fn migrate_checks(transaction: &Transaction<'_>) -> Result<(), Error> {
     // What was linked on the ticket when the Agent of a check started.
     crate::format::add_column_if_missing(transaction, "workflow_chat_work", "looked_at", "TEXT")?;
+    Ok(())
+}
+
+pub(crate) const DRIVEN_STEPS: Migration = Migration {
+    id: "workflows.driven-steps",
+    requires: &["workflows.agent-steps"],
+    apply: migrate_driven_steps,
+    tables: &[Table::omitted(
+        "workflow_driven_steps",
+        "the folder and access of a step Chat the person drives on this computer",
+        Moves,
+    )],
+};
+
+fn migrate_driven_steps(transaction: &Transaction<'_>) -> Result<(), Error> {
+    transaction.execute_batch(
+        "CREATE TABLE workflow_driven_steps (
+            chat_id TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+            access TEXT NOT NULL,
+            worktree_id TEXT,
+            head TEXT,
+            baseline TEXT
+        );",
+    )?;
     Ok(())
 }
 

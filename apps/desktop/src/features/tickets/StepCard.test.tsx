@@ -62,7 +62,6 @@ function answer(standing: StepState["standing"], more?: Partial<StepState>) {
           standing,
           check: false,
           own_work: [],
-          unwatched: false,
           ...more,
         },
       ];
@@ -218,15 +217,18 @@ test("who checks this one ticket is the person's to pick, never its author", asy
   });
 });
 
-test("a check without Git says that ticketd can't compare the folder", async () => {
+test("a missing app is named with what helps, and a folder without Git is said", async () => {
   answer(
-    { kind: "waits", reason: { kind: "you_start" } },
-    { run: null, chat_id: null, check: true, unwatched: true },
+    { kind: "waits", reason: { kind: "app_missing", app: "claude-code" } },
+    { run: null, chat_id: null, unchecked: true },
   );
   show();
   expect(
     await screen.findByText(
-      "This folder has no Git, so ticketd can’t tell whether Iris changes a file.",
+      "Claude Code isn’t set up on this computer, so Iris can’t start. This folder has no Git, so ticketd can’t tell whether files change.",
     ),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Set up Claude Code" }),
   ).toBeTruthy();
 });

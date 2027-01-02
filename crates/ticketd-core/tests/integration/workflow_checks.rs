@@ -181,6 +181,8 @@ impl Fixture {
             .record_chat_observations(
                 &start.chat_id,
                 vec![ChatObservation::TurnStarted {
+                    harness: None,
+                    native_session_id: None,
                     turn_id: format!("turn-{run}"),
                     native_turn_id: None,
                     origin: None,
@@ -441,6 +443,6 @@ fn a_check_in_a_folder_without_git_says_that_ticketd_cannot_compare() {
     let mut f = Fixture::with(false, "check", Some("plain"));
     f.move_to(&f.check.clone());
 
-    assert!(f.state().unwatched);
-    assert!(!Fixture::new(false).state().unwatched);
+    assert!(f.state().unchecked);
+    assert!(!Fixture::new(false).state().unchecked);
 }

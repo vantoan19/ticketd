@@ -12785,6 +12785,67 @@ async fn assign_and_start_explains_the_workflow_visit_even_with_open_blockers() 
     );
 }
 
+/// The Chat of a step the person drives gets what an Agent working alone gets.
+#[tokio::test(start_paused = true)]
+async fn a_driven_step_chat_gets_the_steps_words_and_folder() {
+    use ticketd_core::{Status, TicketPatch, TicketTagColor};
+    let f = Fixture::new().await;
+    let (ticket, agent) = assigned_ticket(&f);
+    let mut workspace = f.core();
+    let step = workspace
+        .add_workspace_status(
+            "Agent check",
+            Status::InProgress,
+            TicketTagColor::Teal,
+            None,
+        )
+        .unwrap()
+        .statuses
+        .into_iter()
+        .find(|status| status.name == "Agent check")
+        .and_then(|status| status.id)
+        .unwrap();
+    let setup = serde_json::from_value(serde_json::json!({
+        "changes": [{
+            "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step,
+            "entries": {
+                "who": {"kind": "agent", "agent": agent, "starts": "by_hand", "access": "read"}
+            }
+        }]
+    }))
+    .unwrap();
+    workspace.change_setup("driven-step", &setup).unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    drop(workspace);
+
+    let started = f
+        .chats
+        .start_driven_step(start_input(&ticket, &agent))
+        .await
+        .unwrap();
+    f.wait_for_turn(&started.chat_id, ChatTurnState::Active)
+        .await;
+
+    let sent = f.submitted();
+    for expected in [
+        "You work at \"Agent check\"",
+        "You may read files. You may not change files.",
+        "Don't push, and leave other branches alone.",
+    ] {
+        assert!(sent[0].contains(expected), "{expected}: {sent:?}");
+    }
+    let folder = f.core().chat(&started.chat_id).unwrap().execution_folder;
+    assert!(folder.contains(".steps"), "{folder}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_chat_started_from_a_design_is_named_after_it() {
     let f = Fixture::new().await;

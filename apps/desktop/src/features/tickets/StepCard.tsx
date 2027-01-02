@@ -15,10 +15,6 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { AgentFace } from "@/features/agents/AgentFace";
 import type { Agent } from "@/features/agents/client";
 import { agentsRead } from "@/features/agents/reads-boot";
-import {
-  harnessStanding,
-  useHarnessStatus,
-} from "@/features/automations/use-harnesses";
 import { useHarnessCatalog } from "@/features/chats/harness-catalog";
 import { useChatRequests } from "@/features/chats/use-chats";
 import { describeFailure } from "@/lib/api/describe-failure";
@@ -54,7 +50,6 @@ export function StepCard({
   const projects = useRead(projectsRead, undefined).value;
   const agent = agents?.find(({ id }) => id === step.agent);
   const catalog = useHarnessCatalog();
-  const statusOf = useHarnessStatus();
   const harness = catalog.find(({ id }) => id === agent?.runs_with.harness);
   const settings = useContext(SettingsNavigation);
   const { requestChat } = useChatRequests();
@@ -75,9 +70,6 @@ export function StepCard({
     step: ticket.place?.step.name ?? ticket.status,
     project: project?.name ?? null,
     app: harness?.name ?? agent?.runs_with.harness ?? "Its app",
-    appMissing: Boolean(
-      agent && !harnessStanding(statusOf(agent.runs_with.harness)).usable,
-    ),
     driveOnly: harness !== undefined && harness.unattended === null,
   });
   if (!words) return null;
@@ -285,13 +277,13 @@ export function StepCard({
               {working && step.chat_id ? (
                 <ChatDoing chatId={step.chat_id} fallback={words.line} />
               ) : step.standing.kind === "waits" &&
-                step.standing.reason.kind === "you_start" ? (
+                step.standing.reason.kind === "you_start" &&
+                !step.unchecked ? (
                 // The button beside it says the rest.
                 words.state
               ) : (
                 words.line
               )}
-              {words.note && ` ${words.note}`}
             </span>
           </div>
           <div className="ticket-review-ribbon-actions">
@@ -320,7 +312,6 @@ export function StepCard({
             </span>
           </div>
           <p className="ticket-decision-byline">{words.line}</p>
-          {words.note && <p className="ticket-decision-byline">{words.note}</p>}
           {working && step.chat_id && (
             <p className="ticket-decision-byline">
               <ChatDoing chatId={step.chat_id} />

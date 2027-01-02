@@ -4215,6 +4215,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
         return Ok(());
     }
     if let Command::RestoreWorkspace { path, target } = &command {
+        ticketd_core::restore_access(
+            origin.chat_id.as_deref(),
+            origin.automation_run_id.as_deref(),
+        )?;
         let destination = target
             .as_ref()
             .map(std::path::PathBuf::from)
