@@ -1114,7 +1114,7 @@ named_pending_records! {
         "SELECT NULL, name FROM plans WHERE id = ?1",
     Project("project", "d.id IN (SELECT id FROM projects)") =>
         "SELECT NULL, name FROM projects WHERE id = ?1",
-    ProjectStatus("project_status", "d.id IN (SELECT id FROM project_statuses)") =>
+    ProjectStatus("project_status", "d.id IN (SELECT id FROM project_statuses WHERE project_id IS NOT char(1))") =>
         "SELECT NULL, name FROM project_statuses WHERE id = ?1",
     Workflow("workflow", "d.id IN (SELECT id FROM workflows)") =>
         "SELECT NULL, name FROM workflows WHERE id = ?1",
@@ -1602,7 +1602,7 @@ impl Workspace {
                     SyncDirection::Upload => {
                         count(
                             connection,
-                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses) + (SELECT COUNT(*) FROM ticket_types) + (SELECT COUNT(*) FROM ticket_fields) + (SELECT COUNT(*) FROM ticket_field_options) + (SELECT COUNT(*) FROM project_fields) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
+                            "SELECT (SELECT COUNT(*) FROM tickets) + (SELECT COUNT(*) FROM documents) + (SELECT COUNT(*) FROM notes) + (SELECT COUNT(*) FROM plans) + (SELECT COUNT(*) FROM projects) + (SELECT COUNT(*) FROM project_statuses WHERE project_id IS NOT char(1)) + (SELECT COUNT(*) FROM ticket_types) + (SELECT COUNT(*) FROM ticket_fields) + (SELECT COUNT(*) FROM ticket_field_options) + (SELECT COUNT(*) FROM project_fields) + (SELECT COUNT(*) FROM automations) + (SELECT COUNT(*) FROM automation_agents) + (SELECT COUNT(*) FROM agent_memories) + (SELECT COUNT(*) FROM discussions) + (SELECT COUNT(*) FROM attachments WHERE kind = 'local_snapshot') + (SELECT COUNT(*) FROM portable_record_origins)",
                         )? + super::ticket_tags::ids(connection, SyncKind::TicketTagLayout)?.len()
                             as u64
                             + super::ticket_tags::ids(connection, SyncKind::TicketTagAppearance)?

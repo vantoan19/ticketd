@@ -1064,7 +1064,9 @@ impl Workspace {
             .collect();
         if ids.is_empty() {
             let mut choices: Vec<String> = Vec::new();
-            let names = in_reach().map(|status| status.name.clone());
+            let names = in_reach()
+                .filter(|status| status.id != NEEDS_INFO_STATUS_ID)
+                .map(|status| status.name.clone());
             for name in names.chain(Status::ALL.map(|kind| kind.to_string())) {
                 if !choices
                     .iter()

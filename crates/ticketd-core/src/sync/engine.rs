@@ -1751,16 +1751,6 @@ fn take_pair(merged: &mut Merged, side: &Fields, names: [&str; 2]) {
 
 fn merge_status_pairs(base: Option<&Fields>, local: &Fields, remote: &Fields, merged: &mut Merged) {
     if let Some(side) = pair_side(base, local, remote, STATUS_PAIR) {
-        let side = side.or_else(|| {
-            let before = base?.get("status")?;
-            let ours = local.get("status")?;
-            let theirs = remote.get("status")?;
-            match (ours == before, theirs == before) {
-                (true, false) => Some(remote),
-                (false, true) => Some(local),
-                _ => None,
-            }
-        });
         take_pair(merged, side.unwrap_or(local), STATUS_PAIR);
         if side.is_none() {
             merged.conflicts.push(Conflict {
