@@ -870,19 +870,18 @@ impl Workspace {
             .prepare_cached(&format!("SELECT COALESCE(?1 > {NOW}, 0)"))?
             .query_row([&run.not_before], |row| row.get(0))?;
         let mut holders = Vec::new();
-        let behind = match &run.blocked {
-            Some(Reason::FolderHeld { chats }) => {
+        // What keeps it from starting counts at once: Undo is only shown for a start
+        // that would happen.
+        let behind = match (&run.blocked, start::waits_for(&self.connection, &run.id)?) {
+            (Some(Reason::FolderHeld { chats }), _) => {
                 holders.clone_from(chats);
                 Behind::Folder
             }
-            _ if early => Behind::Undo,
-            _ => match start::waits_for(&self.connection, &run.id)? {
-                (true, _) => Behind::Blockers,
-                (_, true) => Behind::AgentAtWork,
-                // The runner takes it at its next look.
-                _ if run.by_hand => Behind::Undo,
-                _ => Behind::Places,
-            },
+            (_, (true, _)) => Behind::Blockers,
+            (_, (_, true)) => Behind::AgentAtWork,
+            // Once the five seconds are over, the runner takes it at its next look.
+            _ if early || run.by_hand => Behind::Undo,
+            _ => Behind::Places,
         };
         Ok(Standing::InLine { behind, holders })
     }

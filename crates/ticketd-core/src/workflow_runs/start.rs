@@ -237,33 +237,13 @@ impl Workspace {
     pub fn step_automations(&self) -> Result<Vec<StepAutomation>, Error> {
         self.read(|_| {
             let automations = self.automations()?;
-            let mut statement = self.connection.prepare_cached(
-                "SELECT st.status_id, s.name, w.id, w.name, st.who, s.kind
-                   FROM workflow_steps st
-                   JOIN project_statuses s ON s.id = st.status_id AND s.trashed = 0
-                   JOIN workflows w ON w.id = s.project_id
-                  WHERE st.who IS NOT NULL
-                  ORDER BY w.name, s.name, st.status_id",
-            )?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, String>(5)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
             let mut found = Vec::new();
-            for (step_id, step, workflow_id, workflow, who, kind) in rows {
-                let who: StepWho = serde_json::from_str(&who)?;
-                let Some((agent, access)) = by_itself(Some(&who)) else {
+            for (workflow_id, workflow, step) in crate::workflows::every_step(&self.connection)? {
+                let Some((agent, access)) = by_itself(step.who.as_ref()) else {
                     continue;
                 };
-                let on = switched_on(&self.connection, &step_id, agent, access)?.is_some();
+                let on = switched_on(&self.connection, &step.id, agent, access)?.is_some();
+                let kind = step.kind.to_string();
                 let others = automations
                     .iter()
                     .filter(|automation| {
@@ -271,7 +251,7 @@ impl Workspace {
                             &automation.definition.trigger,
                             Some(crate::Trigger::StatusChanged { to, to_project_status, .. })
                                 if match to_project_status {
-                                    Some(id) => *id == step_id,
+                                    Some(id) => *id == step.id,
                                     None => to.is_some_and(|to| to.to_string() == kind),
                                 }
                         )
@@ -286,9 +266,9 @@ impl Workspace {
                     access,
                     on,
                     others,
-                    step_id,
-                    step,
-                    workflow_id,
+                    step_id: step.id,
+                    step: step.name,
+                    workflow_id: workflow_id.clone(),
                     workflow,
                 });
             }
@@ -684,6 +664,10 @@ fn at_work_sql() -> String {
                      AND o.channel = 'command_line' AND o.actor IS NOT NULL
                      AND o.actor COLLATE NOCASE NOT IN ('local-person', 'person')
                      AND o.agent_id IS NULL AND o.workflow_outcome IS NULL
+                     -- The move that began the visit hands the ticket on; it is no work.
+                     AND o.id IS NOT (SELECT h.origin_id FROM ticket_history h
+                                       WHERE h.ticket_id = r.ticket_id AND h.kind = 'status'
+                                       ORDER BY h.number DESC LIMIT 1)
                      AND julianday(o.created_at) > julianday('now', '-12 hours')
                      AND julianday(o.created_at) > COALESCE(
                            (SELECT julianday(h.timestamp) FROM ticket_history h

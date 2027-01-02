@@ -219,6 +219,20 @@ impl Fixture {
         )?;
         self.workspace
             .advance_automation_run(run, Some(ticketd_core::StepOutcome::Completed))?;
+        // Its turn is over: until then the next Agent waits for it.
+        self.workspace
+            .record_chat_observations(
+                &start.chat_id,
+                vec![ChatObservation::TurnEnded {
+                    turn_id: format!("turn-{run}"),
+                    state: ticketd_core::ChatTurnState::Completed,
+                    detail: None,
+                    problem: None,
+                    problem_resets_at: None,
+                    ending: None,
+                }],
+            )
+            .unwrap();
         Ok(())
     }
 

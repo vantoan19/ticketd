@@ -228,6 +228,12 @@ impl Fixture {
         self.workspace
             .advance_automation_run(run, Some(StepOutcome::Completed))
             .unwrap();
+        self.end_turn(&start);
+        start
+    }
+
+    /// Ends the turn of the Agent that was begun last.
+    fn end_turn(&mut self, start: &AgentStart) {
         self.observe(
             &start.chat_id,
             ChatObservation::TurnEnded {
@@ -239,7 +245,6 @@ impl Fixture {
                 ending: None,
             },
         );
-        start
     }
 
     /// Reads the moves and takes up the one run that is ready.
@@ -553,6 +558,8 @@ fn two_agents_work_at_once_and_one_you_start_takes_a_place_without_waiting() {
     let mut f = Fixture::new();
     let tickets = [f.arrived(), f.arrived(), f.arrived()];
     assert_eq!(f.take().len(), 2);
+    // Once the five seconds are over, it says what it waits for.
+    std::thread::sleep(std::time::Duration::from_millis(5100));
     assert_eq!(f.standing(&tickets[2]), behind(Behind::Places));
 
     let mine = f.ticket();
@@ -766,8 +773,9 @@ fn a_held_folder_keeps_the_start_in_line_and_says_who_holds_it() {
         .reference;
     move_to(&mut f.workspace, &ticket, &f.at.fix.clone());
     let run = f.next();
-    f.begin(&run);
+    let start = f.begin(&run);
     f.workspace.stop_automation_run(&run).unwrap();
+    f.end_turn(&start);
     let worktree = f.workspace.managed_worktrees().unwrap().remove(0);
     let claim = f
         .workspace
@@ -835,13 +843,13 @@ fn the_automations_page_lists_the_same_start() {
     let (fix, check) = (f.at.fix.clone(), f.at.check.clone());
     let listed = f.workspace.step_automations().unwrap();
     let ids: Vec<_> = listed.iter().map(|step| step.step_id.as_str()).collect();
-    assert_eq!(ids, vec![check.as_str(), fix.as_str()]);
+    assert_eq!(ids, vec![fix.as_str(), check.as_str()]);
     assert!(listed.iter().all(|step| step.on));
 
     f.workspace
         .switch_steps(std::slice::from_ref(&check), false)
         .unwrap();
-    assert!(!f.workspace.step_automations().unwrap()[0].on);
+    assert!(!f.workspace.step_automations().unwrap()[1].on);
     assert!(f.workspace.automations_need_the_runner().unwrap());
 }
 

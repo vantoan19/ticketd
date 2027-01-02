@@ -2148,6 +2148,30 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     Ok(SetupAnswer::Applied(applied))
 }
 
+/// Every step of every live workflow and Project, with the workflow's ID and name.
+pub(crate) fn every_step(
+    connection: &Connection,
+) -> Result<Vec<(String, String, definitions::WorkflowStep)>, Error> {
+    let mut workflows: Vec<_> = definitions::read(connection)?
+        .into_values()
+        .filter(|stored| !stored.trashed)
+        .collect();
+    workflows.sort_by(|left, right| {
+        (left.position, &left.workflow.id).cmp(&(right.position, &right.workflow.id))
+    });
+    Ok(workflows
+        .into_iter()
+        .flat_map(|stored| {
+            let workflow = stored.workflow;
+            let (id, name) = (workflow.id, workflow.name);
+            workflow
+                .steps
+                .into_iter()
+                .map(move |step| (id.clone(), name.clone(), step))
+        })
+        .collect())
+}
+
 fn automatic_steps(
     connection: &Connection,
 ) -> Result<std::collections::BTreeSet<(String, String)>, Error> {
