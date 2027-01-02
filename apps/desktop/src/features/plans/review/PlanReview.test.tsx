@@ -154,6 +154,22 @@ test("a Plan reviewed once with no report can go back to ticket by ticket", asyn
   );
 });
 
+test("the review that came with the Plan stands before its own read answers", () => {
+  vi.mocked(invoke).mockImplementation(() => new Promise(() => {}));
+  renderWithReads(
+    <StatusLineRegion>
+      <PlanReviewCard
+        planId="plan-1"
+        first={review}
+        members={[{ reference: "T-1", title: "Reminders", status: "Done" }]}
+        spec={null}
+        onOpen={() => {}}
+      />
+    </StatusLineRegion>,
+  );
+  expect(screen.getByRole("region", { name: "Ready for review" })).toBeTruthy();
+});
+
 test("a Plan reviewed ticket by ticket shows no card", async () => {
   core({ ...review, once: false, report: null });
   card();

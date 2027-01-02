@@ -810,60 +810,73 @@ test("6D notices fold behind one harmonized toggle when >= 2 notices exist and k
   ).toBeNull();
 });
 
-test("the step's card is on the page as soon as the ticket is", async () => {
-  const held = {
-    ...ticket,
-    place: {
-      workflow: { id: "bugs", name: "Bug Fixing" },
-      step: {
-        id: "fix",
-        name: "Fixing",
-        kind: "In progress",
-        color: "neutral",
-        default: false,
-        start: false,
-        who: { kind: "nobody" },
-        outcomes: [],
+test.each([
+  ["it waits", { kind: "waits", reason: { kind: "you_start" } }],
+  [
+    "its run has no Chat yet",
+    { kind: "working", since: "2027-01-02T00:00:00Z", driven: false },
+  ],
+])(
+  "the step's card is on the page as soon as the ticket is: %s",
+  async (_, standing) => {
+    const held = {
+      ...ticket,
+      place: {
+        workflow: { id: "bugs", name: "Bug Fixing" },
+        step: {
+          id: "fix",
+          name: "Fixing",
+          kind: "In progress",
+          color: "neutral",
+          default: false,
+          start: false,
+          who: { kind: "nobody" },
+          outcomes: [],
+        },
+        ticket_type: null,
+        visit: {
+          id: "visit-1",
+          since: "2027-01-02T00:00:00Z",
+          came_with: null,
+        },
+        ways: [],
       },
-      ticket_type: null,
-      visit: { id: "visit-1", since: "2027-01-02T00:00:00Z", came_with: null },
-      ways: [],
-    },
-    step_state: {
-      reference: ticket.reference,
-      visit: "visit-1",
-      agent: null,
-      run: null,
-      chat_id: null,
-      standing: { kind: "waits", reason: { kind: "you_start" } },
-      check: false,
-      own_work: [],
-    },
-  } as unknown as Ticket;
-  const never = deferred<unknown>();
-  bridge.invoke.mockImplementation(async (command: string, args?: object) => {
-    if (command === "show_ticket") return held;
-    // Its own read is slow: the card must not wait for it.
-    if (command === "step_states") return never.promise;
-    if (command === "is_following") return false;
-    if (command === "reminder") return null;
-    return bridgeDefault(command, args as { reference?: string });
-  });
-  render(
-    <TickingChanges>
-      <OpenTicket reference="T-KQ1">
-        <TicketPage
-          active
-          projects={[]}
-          plans={[]}
-          select={vi.fn()}
-          noteTarget={null}
-          mention={null}
-          onMention={vi.fn()}
-        />
-      </OpenTicket>
-    </TickingChanges>,
-  );
-  await screen.findByDisplayValue("Ship the rail");
-  expect(screen.getByRole("region", { name: "Step" })).toBeTruthy();
-});
+      step_state: {
+        reference: ticket.reference,
+        visit: "visit-1",
+        agent: null,
+        run: null,
+        chat_id: null,
+        standing,
+        check: false,
+        own_work: [],
+      },
+    } as unknown as Ticket;
+    const never = deferred<unknown>();
+    bridge.invoke.mockImplementation(async (command: string, args?: object) => {
+      if (command === "show_ticket") return held;
+      // Its own read is slow: the card must not wait for it.
+      if (command === "step_states") return never.promise;
+      if (command === "is_following") return false;
+      if (command === "reminder") return null;
+      return bridgeDefault(command, args as { reference?: string });
+    });
+    render(
+      <TickingChanges>
+        <OpenTicket reference="T-KQ1">
+          <TicketPage
+            active
+            projects={[]}
+            plans={[]}
+            select={vi.fn()}
+            noteTarget={null}
+            mention={null}
+            onMention={vi.fn()}
+          />
+        </OpenTicket>
+      </TickingChanges>,
+    );
+    await screen.findByDisplayValue("Ship the rail");
+    expect(screen.getByRole("region", { name: "Step" })).toBeTruthy();
+  },
+);

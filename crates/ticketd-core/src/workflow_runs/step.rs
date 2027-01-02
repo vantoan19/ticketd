@@ -535,8 +535,10 @@ fn first_message(
     }
     message.push_str("\nDon't push, and leave other branches alone.");
     if access != StepAccess::Read && agent.settings.harness.as_str() == "claude-code" {
-        message
-            .push_str("\nRun commands plainly: one with a variable set in front of it is refused.");
+        message.push_str(
+            "\nRun commands plainly: one with a variable set in front of it, or with a script \
+             written inside it, can be refused.",
+        );
     }
     // Only a run moves the ticket on as it starts.
     let picked = match alone {

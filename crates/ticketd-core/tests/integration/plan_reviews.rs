@@ -165,6 +165,20 @@ fn commit(value: &str) -> EvidenceInput {
 }
 
 #[test]
+fn the_read_a_plan_page_waits_for_brings_the_review_only_for_one_that_shows_it() {
+    let mut desk = desk(false);
+    let plan = desk.plan.clone();
+    let page = |desk: &Desk| desk.workspace.show_plan_overview(&plan).unwrap().review;
+    assert_eq!(page(&desk), None);
+
+    choose_once(&mut desk, "once");
+    let review = desk.workspace.plan_review(&plan).unwrap();
+    assert_eq!(page(&desk), Some(review));
+    // The other reads of a Plan stay as they were.
+    assert_eq!(desk.workspace.show_plan(&plan).unwrap().review, None);
+}
+
+#[test]
 fn every_plan_starts_ticket_by_ticket_and_a_passed_check_waits_for_you() {
     let mut desk = desk(false);
     let ticket = at_check(&mut desk, "Broken export");
@@ -1340,6 +1354,8 @@ fn report_over_two_branches(first: &str, second: &str) -> (Desk, RunAction) {
     git(&source, &["config", "user.name", "Fixture"]);
     git(&source, &["config", "user.email", "fixture@example.test"]);
     git(&source, &["config", "commit.gpgSign", "false"]);
+    // Git on Windows would otherwise check files out with other line ends.
+    git(&source, &["config", "core.autocrlf", "false"]);
     git(&source, &["commit", "--allow-empty", "-m", "Project base"]);
     let project = desk
         .workspace
