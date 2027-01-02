@@ -1598,7 +1598,7 @@
 }
 
 .wf-agents-wait {
-  margin-block-end: 8px;
+  margin: 0 24px 8px;
 }
 .wf-none-starts {
   display: flex;

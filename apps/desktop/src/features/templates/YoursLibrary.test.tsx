@@ -202,6 +202,10 @@ test("an opened file adds nothing until it is kept; yours can be shared, deleted
   expect(sent("use_template")).toEqual([]);
 
   fireEvent.click(screen.getByRole("button", { name: "Keep this template" }));
+  // The page of the kept one replaces the opened file's.
+  await vi.waitFor(() =>
+    expect(screen.queryByText(/Nothing was added yet/)).toBeNull(),
+  );
   const more = await screen.findByRole("button", {
     name: "More for Mori ships",
   });
