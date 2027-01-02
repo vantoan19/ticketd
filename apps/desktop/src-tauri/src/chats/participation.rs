@@ -314,26 +314,33 @@ impl Chats {
                     chats.check_agent_app(&harness)?;
                     // The new Chat's first message decodes them again, by the same rules.
                     request_files(&host, &harness, input.attachments.clone())?;
+                    let continues = input.continues;
+                    let earlier = if let Some(id) = &continues {
+                        let earlier = workspace.chat(id)?;
+                        workspace.prepare_chat_execution_folder(&earlier)?;
+                        let worktree = workspace.chat_worktree_id(&earlier.id)?;
+                        let gone = !earlier.folder_managed
+                            && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                        if gone && worktree.is_some() {
+                            return Err(failed(
+                                "The earlier Chat's folder is unavailable. Restore it or choose another Chat.",
+                            ));
+                        }
+                        Some((earlier, worktree, gone))
+                    } else {
+                        None
+                    };
                     save_hand_edits(&mut workspace, &request_id, &mut changes)?;
                     let message = workspace.design_changes_message(&request_id, &changes)?;
                     let found = workspace.design_answerers(&changes.artifact_id)?;
-                    let continues = input.continues;
                     // As "Continue with": the earlier Chat's folder and links. Else the
                     // Design's links and Project, else a folder of its own.
-                    let (folder, worktree_id, links, board) = match &continues {
-                        Some(id) => {
-                            let earlier = workspace.chat(id)?;
-                            let gone = !earlier.folder_managed
-                                && !std::path::Path::new(&earlier.execution_folder).is_dir();
+                    let (folder, worktree_id, links, board) = match earlier {
+                        Some((earlier, worktree, gone)) => {
                             let folder = if earlier.folder_managed || gone {
                                 found.project_folder
                             } else {
                                 Some(earlier.execution_folder)
-                            };
-                            let worktree = if gone {
-                                None
-                            } else {
-                                workspace.chat_worktree_id(&earlier.id)?
                             };
                             let links = earlier.links.into_iter().map(LinkRef::from).collect();
                             let board = workspace.chat_board(&earlier.id)?.map(|board| board.id);

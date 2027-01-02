@@ -3,7 +3,6 @@
 //! The harnesses and whether each can run are the desktop's to add.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use rusqlite::params;
 
@@ -95,7 +94,7 @@ impl Workspace {
                     agent_name,
                     // A folder ticketd made is made again when the Chat goes on.
                     folder_gone: !chat.folder_managed
-                        && !Path::new(&chat.execution_folder).is_dir(),
+                        && !workspace.chat_can_request_execution_folder(&chat)?,
                     chat_id: chat.id,
                     title: chat.title,
                     harness: chat.harness,
