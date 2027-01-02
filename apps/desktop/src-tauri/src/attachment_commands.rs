@@ -299,6 +299,26 @@ pub async fn attachment_text_first_line(
     .map_err(BridgeFailure::from)?
 }
 
+#[tauri::command]
+pub fn attachment_file_view(
+    workspace: String,
+    id: String,
+    drive: bool,
+) -> Result<ticketd_core::ChatLocalFilePreview, BridgeFailure> {
+    let work = open_workspace()?;
+    if drive {
+        let provider = ticketd_core::drive::GoogleDriveCopies::new(
+            &ticketd_core::drive::PlatformCredentialStore,
+            crate::sync_commands::shared_google_transport(),
+        );
+        return work
+            .drive_file_view(&workspace, &id, &provider)
+            .map_err(BridgeFailure::from);
+    }
+    work.attachment_file_view(&workspace, &id)
+        .map_err(BridgeFailure::from)
+}
+
 /// The bytes of a stored PDF, for the viewer to render page by page. They cross as one
 /// raw binary response (not JSON), read through the checked snapshot and capped by core.
 #[tauri::command]
@@ -1053,6 +1073,7 @@ command_family![
     attachment_uri: blocking,
     resolve_attachment_uri: blocking,
     attachment_preview,
+    attachment_file_view: blocking,
     attachment_history: blocking,
     merge_attachment: blocking,
     undo_attachment_merge: blocking,

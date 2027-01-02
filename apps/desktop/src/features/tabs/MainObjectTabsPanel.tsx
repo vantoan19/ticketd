@@ -22,6 +22,11 @@ import { ReadsContext } from "@/lib/workspace-reads/reads-context";
 const AttachmentTabStage = lazyView(() =>
   import("./AttachmentTabStage").then((module) => module.AttachmentTabStage),
 );
+const LocalPickedFileStage = lazyView(() =>
+  import("@/features/chats/ChatFileStage").then(
+    (module) => module.PickedFileStage,
+  ),
+);
 const TicketCommitStage = lazy(() =>
   import("@/features/chats/ChatFileStage").then((module) => ({
     default: module.TicketCommitStage,
@@ -38,7 +43,12 @@ import {
   useMainObjectTabs,
   type MainObjectTabsExtensions,
 } from "./main-object-tabs-context";
-import type { MainObjectOwner, OwnerTab, OwnerTabs } from "./owner-tabs";
+import {
+  pickedFileTab,
+  type MainObjectOwner,
+  type OwnerTab,
+  type OwnerTabs,
+} from "./owner-tabs";
 import { terminalShortcuts, useOwnerTabsRuntime } from "./owner-tabs-runtime";
 import { isEditablePanelTarget } from "./tab-targets";
 import { useTabsShortcuts } from "./use-tabs-shortcuts";
@@ -171,6 +181,9 @@ function renderTabStage(
   }
   const runtime = runtimeStage(tab, active);
   if (runtime) return runtime;
+  if (tab.kind === "file" && tab[pickedFileTab]) {
+    return <LocalPickedFileStage tab={tab} active={active} />;
+  }
   if (tab.kind === "attachment") {
     return <AttachmentTabStage tab={tab} active={active} />;
   }

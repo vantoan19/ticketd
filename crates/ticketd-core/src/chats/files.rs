@@ -898,7 +898,7 @@ fn local_preview_extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn local_preview_limit(path: &Path) -> u64 {
+pub(crate) fn local_preview_limit(path: &Path) -> u64 {
     match local_preview_extension(path).as_str() {
         "pdf" => attachment_previews::PDF_PREVIEW_BYTES,
         "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
@@ -914,7 +914,7 @@ fn local_unreadable(reason: &str) -> ChatLocalFilePreview {
     }
 }
 
-fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> ChatLocalFilePreview {
+pub(crate) fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> ChatLocalFilePreview {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())

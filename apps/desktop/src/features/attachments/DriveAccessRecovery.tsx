@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/failure-alert";
 import {
@@ -35,6 +35,7 @@ export function DriveAccessRecovery({
   onRefresh,
   uploadedCopy = false,
   copy = null,
+  renderContent,
   family = "file",
   label = "DRIVE ↗",
 }: {
@@ -42,10 +43,12 @@ export function DriveAccessRecovery({
   onRefresh: () => void;
   uploadedCopy?: boolean;
   copy?: DriveCopyInspection | null;
+  renderContent?: (name: string, observation: number) => ReactNode;
   /** The tile's glyph and word ("SHEET ↗"). */
   family?: FileFamily;
   label?: string;
 }) {
+  const [confirmed, setConfirmed] = useState(0);
   const [access, setAccess] = useState<DriveAccess | null>(null);
   const [configuration, setConfiguration] = useState<DriveConfiguration | null>(
     null,
@@ -67,7 +70,10 @@ export function DriveAccessRecovery({
           observation.current === sequence
         ) {
           setAccess(value);
-          if (!value.failure) onRefresh();
+          if (!value.failure) {
+            setConfirmed(sequence);
+            onRefresh();
+          }
         }
       })
       .catch((reason: unknown) => {
@@ -108,6 +114,7 @@ export function DriveAccessRecovery({
       if (generation.current !== current || observation.current !== sequence)
         return;
       setAccess(result);
+      if (!result.failure) setConfirmed(sequence);
       if (!result.failure || uploadedCopy) onRefresh();
     } catch (reason) {
       if (generation.current === current)
@@ -180,7 +187,7 @@ export function DriveAccessRecovery({
               disabled={busy || !configuration?.configured}
               onClick={() => void check(true)}
             >
-              {kind === "reauthorize" ? "Reconnect" : "Authorize file"}
+              {kind === "reauthorize" ? "Reconnect" : "Choose in Google Drive…"}
             </Button>
           )}
           {(kind === "permission_denied" ||
@@ -244,6 +251,11 @@ export function DriveAccessRecovery({
               Access applies only to the file you choose.
             </p>
           )}
+          {access &&
+            !kind &&
+            !uploadedCopy &&
+            confirmed > 0 &&
+            renderContent?.(access.reference.metadata.name, confirmed)}
           {configuration && <DriveSetupNotice configuration={configuration} />}
           <small className="attachment-hint">
             Your saved details and links stay in place.

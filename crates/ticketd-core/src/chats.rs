@@ -231,6 +231,7 @@ pub use credit::{
 };
 pub(crate) mod addressing;
 mod files;
+pub(crate) use files::{local_preview_limit, preview_local_bytes};
 mod receipt;
 pub mod turn_changes;
 pub use files::{

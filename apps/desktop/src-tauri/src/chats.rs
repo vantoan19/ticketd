@@ -43,7 +43,7 @@ use crate::folder_probe;
 mod advice;
 pub(crate) use advice::tend_advice;
 mod file_previews;
-pub(crate) use file_previews::ChatFilePreview;
+pub(crate) use file_previews::{ChatFilePreview, PickedFilePreview};
 mod participation;
 mod planning;
 mod today;

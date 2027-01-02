@@ -47,7 +47,7 @@ test("per-file authorization uses recovery Picker and refreshes without replacin
   const refreshed = vi.fn();
   render(<DriveAccessRecovery id="attachment" onRefresh={refreshed} />);
   fireEvent.click(
-    await screen.findByRole("button", { name: "Authorize file" }),
+    await screen.findByRole("button", { name: "Choose in Google Drive…" }),
   );
   await screen.findByText("Current source in Google Drive");
   expect(invoke).toHaveBeenCalledWith("recover_drive_reference", {

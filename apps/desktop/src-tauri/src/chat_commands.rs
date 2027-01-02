@@ -1280,26 +1280,66 @@ pub fn chat_preview_clicked_file(
     chat_id: String,
     path: String,
 ) -> Outcome<Option<crate::chats::ChatFilePreview>> {
-    use ticketd_core::ClickedChatFileConsent;
+    bridge
+        .chats
+        .preview_clicked_file(&chat_id, &path, |request| confirm_preview(&window, request))
+}
 
-    bridge.chats.preview_clicked_file(&chat_id, &path, |request| {
-        let (title, message, allow) = match request {
-            ClickedChatFileConsent::Network(path) => (
-                "Open a network file?",
-                format!("Opening this file contacts another computer and may sign in with your system account.\n\n{}", path.display()),
-                "Connect",
+#[tauri::command]
+pub fn pick_file_preview(
+    window: tauri::WebviewWindow,
+    bridge: State<'_, ChatBridge>,
+) -> Outcome<Option<crate::chats::PickedFilePreview>> {
+    let origin = crate::html_preview::parent_origin(&window)
+        .map_err(|_| crate::chats::failed("Could not locate the file preview."))?;
+    bridge.chats.pick_file_preview(
+        origin,
+        || {
+            window
+                .dialog()
+                .file()
+                .set_parent(&window)
+                .blocking_pick_file()
+                .and_then(|path| path.into_path().ok())
+        },
+        |request| confirm_preview(&window, request),
+    )
+}
+
+fn confirm_preview(
+    window: &tauri::WebviewWindow,
+    request: ticketd_core::ClickedChatFileConsent<'_>,
+) -> bool {
+    use ticketd_core::ClickedChatFileConsent;
+    let (title, message, allow) = match request {
+        ClickedChatFileConsent::Network(path) => (
+            "Open a network file?",
+            format!(
+                "Opening this file contacts another computer and may sign in with your system account.\n\n{}",
+                path.display()
             ),
-            ClickedChatFileConsent::Download(path) => (
-                "Download this file?",
-                format!("This file is only online. Download it to preview its contents.\n\n{}", path.display()),
-                "Download",
+            "Connect",
+        ),
+        ClickedChatFileConsent::Download(path) => (
+            "Download this file?",
+            format!(
+                "This file is only online. Download it to preview its contents.\n\n{}",
+                path.display()
             ),
-        };
-        window.dialog().message(message).title(title).parent(&window)
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancelCustom(allow.into(), "Cancel".into()))
-            .blocking_show()
-    })
+            "Download",
+        ),
+    };
+    window
+        .dialog()
+        .message(message)
+        .title(title)
+        .parent(window)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            allow.into(),
+            "Cancel".into(),
+        ))
+        .blocking_show()
 }
 
 #[tauri::command]
@@ -2248,6 +2288,7 @@ command_family![
     chat_has_local_file: blocking,
     chat_preview_local_file: blocking,
     chat_preview_clicked_file: blocking,
+    pick_file_preview: blocking,
     chat_refresh_file: blocking,
     chat_close_file_preview,
     chat_open_recording: blocking,

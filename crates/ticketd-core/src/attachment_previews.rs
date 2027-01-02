@@ -761,6 +761,32 @@ impl Workspace {
         )))
     }
 
+    /// Read the selected File revision using the same viewers as working files.
+    pub fn attachment_file_view(
+        &self,
+        workspace: &str,
+        id: &str,
+    ) -> Result<crate::ChatLocalFilePreview, Error> {
+        let attachment = self.preview_attachment(workspace, id)?;
+        let (_, file) = open_snapshot(&self.connection, &attachment)
+            .map_err(|failure| Error::Attachment(failure.message))?;
+        let name = Path::new(&attachment.original_filename);
+        let limit = crate::chats::local_preview_limit(name);
+        if file.metadata()?.len() > limit {
+            return Ok(crate::ChatLocalFilePreview::Unreadable {
+                reason: "This file is too large to preview.".into(),
+            });
+        }
+        let mut bytes = Vec::new();
+        file.take(limit + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > limit {
+            return Ok(crate::ChatLocalFilePreview::Unreadable {
+                reason: "This file is too large to preview.".into(),
+            });
+        }
+        Ok(crate::chats::preview_local_bytes(name, bytes))
+    }
+
     /// The bytes of a stored PDF, for the viewer to render page by page. It reads through
     /// the checked snapshot (never a path), only a file that starts like a PDF, and only up
     /// to `PDF_PREVIEW_BYTES`.

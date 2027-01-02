@@ -50,6 +50,13 @@ pub struct ChatFilePreview {
 }
 
 #[derive(Debug, Serialize)]
+pub struct PickedFilePreview {
+    path: String,
+    view: ChatFilePreview,
+    recording_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct RefreshFields {
     refresh_id: String,
     refresh_version: u64,
@@ -274,6 +281,68 @@ impl Chats {
             })?
             .map(|preview| self.keep_file_preview(&chat, generation, preview))
             .transpose()
+    }
+
+    pub fn pick_file_preview(
+        &self,
+        origin: String,
+        choose: impl FnOnce() -> Option<std::path::PathBuf>,
+        mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    ) -> Outcome<Option<PickedFilePreview>> {
+        let generation = lock(&self.restore_state).generation;
+        self.check_restore_generation(generation)?;
+        let Some(path) = choose() else {
+            return Ok(None);
+        };
+        self.check_restore_generation(generation)?;
+        let path_display = path.to_string_lossy().into_owned();
+        let Some((preview, _, recording)) =
+            preview_clicked_chat_file_with_refresh(Path::new(""), &path, |request| {
+                consent(request) && self.check_restore_generation(generation).is_ok()
+            })
+            .map_err(|error| local_file_failure(&path_display, error))?
+        else {
+            return Ok(None);
+        };
+
+        let mut restore = lock(&self.restore_state);
+        if restore.replacing || restore.generation != generation {
+            return Err(failed(RESTORING_WORKSPACE));
+        }
+        let (recording_id, recording_url) = if let Some(recording) = recording {
+            restore.recordings.retain(|entry| {
+                entry.listener.is_some() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
+            });
+            if restore.recordings.len() == MAX_RECORDINGS {
+                return Err(failed(
+                    "Close a recording tab before opening another recording.",
+                ));
+            }
+            let (url, listener) = RecordingListener::start(recording, origin)
+                .map_err(|_| failed("Could not start the recording player."))?;
+            let id = Uuid::new_v4();
+            restore.recordings.push(RecordingPreview {
+                id,
+                chat_id: String::new(),
+                folder: String::new(),
+                opened: Instant::now(),
+                source: None,
+                original: None,
+                listener: Some(listener),
+            });
+            (Some(id.simple().to_string()), Some(url))
+        } else {
+            (None, None)
+        };
+        Ok(Some(PickedFilePreview {
+            path: path_display,
+            view: ChatFilePreview {
+                preview,
+                refresh: None,
+                recording_id,
+            },
+            recording_url,
+        }))
     }
 
     pub fn close_file_preview(&self, chat_id: &str, refresh_id: &str) {
