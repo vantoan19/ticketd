@@ -690,6 +690,32 @@ pub(super) fn waits_for(connection: &Connection, run: &str) -> Result<(bool, boo
         .query_row([run], |row| Ok((row.get(0)?, row.get(1)?)))?)
 }
 
+/// Who is at work on the ticket of this run: the Agents of other runs, else the
+/// Chats in a turn. A command of a named Agent names nobody here.
+pub(super) fn at_work_on(connection: &Connection, run: &str) -> Result<Vec<String>, Error> {
+    let running = connection
+        .prepare_cached(
+            "SELECT COALESCE(o.owner_name, 'Agent') FROM automation_runs r
+               JOIN automation_runs o ON o.ticket_id = r.ticket_id AND o.id <> r.id
+              WHERE r.id = ?1 AND o.status = 'running'",
+        )?
+        .query_map([run], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    if !running.is_empty() {
+        return Ok(running);
+    }
+    Ok(connection
+        .prepare_cached(
+            "SELECT DISTINCT c.title FROM automation_runs r
+               JOIN chat_links l ON l.kind = 'ticket' AND l.target_id = r.ticket_id
+               JOIN chats c ON c.id = l.chat_id AND c.trashed = 0
+               JOIN chat_turns turn ON turn.chat_id = c.id AND turn.state = 'active'
+              WHERE r.id = ?1",
+        )?
+        .query_map([run], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?)
+}
+
 /// The Chats that work in this folder, by name.
 fn chats_in(connection: &Connection, folder: &str) -> Result<Vec<String>, Error> {
     Ok(connection
