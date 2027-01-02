@@ -283,7 +283,8 @@ fn a_later_send_into_a_chat_goes_to_the_agent_of_the_one_before() {
         .address_chat_input(&desk.chat, &message.id)
         .unwrap();
     assert!(
-        matches!(&addressing, Addressing::Addressed(to) if to.participant.contains(&agent)),
+        matches!(&addressing, Addressing::Addressed(to)
+            if to.participant.as_deref().and_then(|id| id.split('/').next()) == Some(agent.as_str())),
         "{addressing:?}"
     );
 }

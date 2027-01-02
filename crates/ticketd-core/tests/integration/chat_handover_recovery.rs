@@ -397,7 +397,7 @@ fn a_set_aside_message_stays_out_of_a_guest_continuation_after_a_late_receipt() 
         .unwrap();
     let request = "guest-follow-up";
     f.workspace
-        .begin_chat_follow_up(request, &continuation.id, &f.chat, &guest, &[])
+        .begin_chat_follow_up(request, &continuation.id, &f.chat, Some(&guest), &[])
         .unwrap();
     let first = f
         .workspace
