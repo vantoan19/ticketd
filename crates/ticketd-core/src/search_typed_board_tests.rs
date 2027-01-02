@@ -265,3 +265,26 @@ fn typed_row_page_reads_only_the_statuses_it_shows() {
         "the same 50 rows used {small_cost} SQLite instructions at 100 tickets and {large_cost} at 10,000 with extra steps in an unused Workflow",
     );
 }
+
+#[test]
+fn typed_row_page_uses_a_project_override_for_an_implicit_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(dir.path().join("board.sqlite3")).unwrap();
+    board_fixture(&workspace, true);
+    workspace
+        .connection
+        .execute_batch(
+            "UPDATE ticket_types SET projects = json_object('board-p19', 'board-w9')
+          WHERE id = 'board-type-5';",
+        )
+        .unwrap();
+    fill_board(&workspace, 9_999, 9_999, true);
+
+    let page = workspace
+        .find_ticket_row_page(&TicketFilter::default())
+        .unwrap();
+    assert_eq!(page.rows.len(), 1);
+    let row = &page.rows[0];
+    assert_eq!(row.reference, "T-WP9999");
+    assert_eq!(row.project_status.as_ref().unwrap().id, "board-w9-0");
+}

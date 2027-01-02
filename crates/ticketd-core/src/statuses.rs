@@ -294,9 +294,6 @@ fn has_project_workflow_choices(
             projects.extend(project);
         }
     }
-    if types.is_empty() {
-        return Ok(false);
-    }
     Ok(connection
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM workflows WHERE copy_of IS NOT NULL AND trashed = 0)
@@ -329,7 +326,7 @@ pub(crate) fn hydrate_typed_refs(
     }
 
     // Resolve each Project/type pair once, then fetch only the defaults for the
-    // resulting owner/kind pairs. Unused workflows have no effect on a page.
+    // resulting owner/kind pairs. No hydration work depends on unused steps.
     let mut owners = HashMap::new();
     if !implicit_pairs.is_empty() {
         let pairs = serde_json::to_string(&implicit_pairs)?;
@@ -337,7 +334,9 @@ pub(crate) fn hydrate_typed_refs(
         let ticket_type = "json_extract(p.value, '$[1]')";
         // With no Project overrides, opt-outs or copies, the original
         // typed owner expression is equivalent and skips those lookups per pair.
-        let owner = if has_project_workflow_choices(connection, &implicit_pairs)? {
+        let owner = if implicit_pairs.iter().all(|(_, kind)| kind.is_none()) {
+            owner_sql(project)
+        } else if has_project_workflow_choices(connection, &implicit_pairs)? {
             owner_sql_for_type(project, ticket_type)
         } else {
             original_typed_owner_sql(project, ticket_type)
@@ -379,7 +378,7 @@ pub(crate) fn hydrate_typed_refs(
             "SELECT id, name, color, NULL, NULL FROM project_statuses
               WHERE id IN (SELECT value FROM json_each(?1))
              UNION ALL
-             SELECT ps.id, ps.name, ps.color, {owner}, {kind}
+             SELECT ps.id, ps.name, ps.color, ps.project_id, ps.kind
                FROM json_each(?2) keys JOIN project_statuses ps ON ps.id = {}",
             default_sql(owner, kind),
         ))?;
