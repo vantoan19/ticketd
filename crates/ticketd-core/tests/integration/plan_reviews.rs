@@ -1186,7 +1186,13 @@ fn a_ticket_github_closed_gives_the_same_list_on_two_computers() {
     }
     assert_eq!(refresh(&mut devices.workspaces[0], &engine).len(), 1);
     // The issue changes again before the second computer looks.
-    fake.0.lock().unwrap().issues.get_mut(&1).unwrap().updated_at = "2026-03-02T00:00:00Z".into();
+    fake.0
+        .lock()
+        .unwrap()
+        .issues
+        .get_mut(&1)
+        .unwrap()
+        .updated_at = "2026-03-02T00:00:00Z".into();
     assert_eq!(refresh(&mut devices.workspaces[1], &engine).len(), 1);
     devices.workspaces[0]
         .report_plan_review(
