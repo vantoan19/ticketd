@@ -7,7 +7,6 @@ import { z } from "zod";
 import type { ChatArtifactFile } from "@/lib/api/artifacts";
 import { Sheets } from "@/features/artifacts/sheet/Sheets";
 import { Slides } from "@/features/artifacts/slides/Slides";
-import type { Attachment } from "@/lib/api/attachments";
 import {
   useCallback,
   useContext,
@@ -33,7 +32,6 @@ import {
   type WorkingFile,
 } from "./chat-file-tabs";
 import { useWorkingFileHistory } from "./working-file-history";
-import { fileCounts } from "./reports";
 import { FailureAlert, FailureState } from "@/components/ui/failure-alert";
 import { EmptyState } from "@/components/ui/empty-state";
 import { draftOf } from "./drafts";
@@ -53,6 +51,7 @@ import { withoutVerbatim } from "@/lib/paths";
 import type { HtmlStageCommands } from "@/features/attachments/HtmlStage";
 import { openHtmlFindShortcut } from "@/features/attachments/html-preview-keys";
 import { ImageStage } from "@/features/attachments/ImageStage";
+import type { Size } from "@/features/attachments/image-layout";
 import { PdfStage, type StageKeys } from "@/features/attachments/PdfStage";
 import { PreviewLoading } from "@/features/attachments/PreviewState";
 import { useHistoricalPreview } from "@/features/attachments/use-historical-preview";
@@ -101,7 +100,7 @@ import { BackgroundTaskStage } from "./BackgroundTaskStage";
 import { useChatGitCommitVersion } from "./chat-git";
 import { InlineDiffView } from "./InlineDiffView";
 import { languageOf } from "@/features/markdown/code-language";
-import { TurnChangesStage } from "./TurnChangesStage";
+import { ChangeCounts, TurnChangesStage } from "./TurnChangesStage";
 import { ExternalLink } from "@/features/markdown/MarkdownDocument";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -231,6 +230,7 @@ function FilePathLabel({ path }: { path: string }) {
 function InsetStage({
   children,
   path,
+  metadata,
   action,
   header,
   onKeyDown,
@@ -238,6 +238,7 @@ function InsetStage({
 }: {
   children: ReactNode;
   path?: string | undefined;
+  metadata?: string | undefined;
   action?: ReactNode;
   header?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -251,13 +252,33 @@ function InsetStage({
     >
       {header ??
         ((path || action) && (
-          <div className="file-stage-toolbar">
-            {path && <FilePathLabel path={path} />}
+          <div className="file-stage-toolbar" data-file-header="">
+            {path && (
+              <div className="file-stage-identity">
+                <FilePathLabel path={path} />
+                {metadata && (
+                  <span className="file-stage-meta">{metadata}</span>
+                )}
+              </div>
+            )}
             {action && <div className="file-stage-actions">{action}</div>}
           </div>
         ))}
       {children}
     </div>
+  );
+}
+
+function FileActionsMenu({ children }: { children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton label="File actions" size="icon-compact">
+          <DesktopIcon name="Ellipsis" />
+        </IconButton>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -370,6 +391,8 @@ function WorkspaceStage({
   const current = usePreview(tab.target, undefined, active);
   const preview = useHistoricalPreview(current, current.pinned, active);
   const { file, busy } = preview;
+  const saveFile = useSaveAsArtifact();
+  const saveArtifact = file && saveFile(file);
   const revision = current.pinned;
   const workspace = preview.workspace;
   const fileId = file?.id;
@@ -476,6 +499,13 @@ function WorkspaceStage({
       );
   }, [active]);
   const displayPath = file ? previewFileLabel(file, tab.title) : undefined;
+  const metadata = [
+    file?.size_bytes != null && formatSize(file.size_bytes),
+    preview.pictureSize &&
+      `${preview.pictureSize.width} × ${preview.pictureSize.height}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <InsetStage
       onKeyDown={(event) => {
@@ -487,6 +517,7 @@ function WorkspaceStage({
         openHtmlFindShortcut(event, htmlCommands.current);
       }}
       path={displayPath}
+      metadata={metadata}
       action={
         file && (
           <>
@@ -501,29 +532,32 @@ function WorkspaceStage({
                 Download version
               </Button>
             )}
-            <SaveWorkspaceFile file={file} />
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={busy || openBlocked(preview) !== null}
-              onClick={() =>
-                void preview.action("open the file", () =>
-                  attachments.open(file.id),
-                )
-              }
-            >
-              Open externally
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="compact"
-              disabled={busy || storedBlocked(preview) !== null}
-              onClick={() => exportFile(preview, file)}
-            >
-              Export…
-            </Button>
+            <FileActionsMenu>
+              {saveArtifact && (
+                <DropdownMenuItem
+                  onSelect={() => window.setTimeout(saveArtifact, 0)}
+                >
+                  Save as Artifact…
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem
+                disabled={busy || openBlocked(preview) !== null}
+                onSelect={() =>
+                  void preview.action("open the file", () =>
+                    attachments.open(file.id),
+                  )
+                }
+              >
+                <ArrowUpRight aria-hidden />
+                Open externally
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={busy || storedBlocked(preview) !== null}
+                onSelect={() => exportFile(preview, file)}
+              >
+                Export…
+              </DropdownMenuItem>
+            </FileActionsMenu>
           </>
         )
       }
@@ -601,6 +635,7 @@ function SnapshotStage({
   showEarlier,
   newerLines,
   pictureReview,
+  onImageSize,
 }: {
   title: string;
   preview:
@@ -620,6 +655,7 @@ function SnapshotStage({
   showEarlier?: ReactNode;
   newerLines?: boolean | undefined;
   pictureReview?: PictureReview | undefined;
+  onImageSize?: ((size: Size) => void) | undefined;
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const capturePaneSize = useRef<() => void>(null);
@@ -674,6 +710,7 @@ function SnapshotStage({
             {...input}
             url={preview.src}
             onError={onError}
+            {...(onImageSize && { onNaturalSize: onImageSize })}
             controls={pictureComments.control}
             overlay={pictureComments.overlay}
           />
@@ -838,17 +875,6 @@ function commentOnWords(
 function wordsComment(onComment: OnSelectionComment | undefined) {
   return (
     onComment && ((words: WordSelection) => commentOnWords(onComment, words))
-  );
-}
-
-/** "Save as Artifact…" of a File ticketd already keeps. */
-function SaveWorkspaceFile({ file }: { file: Attachment }) {
-  const save = useSaveAsArtifact()(file);
-  if (!save) return null;
-  return (
-    <Button type="button" variant="ghost" size="compact" onClick={save}>
-      Save as Artifact…
-    </Button>
   );
 }
 
@@ -1468,6 +1494,12 @@ function WorkingFilePreview({
   );
   const file = result && "value" in result ? result.value : undefined;
   const revision = file?.revision;
+  const imageSource = file?.kind === "image" ? file.src : undefined;
+  const [imageSize, setImageSize] = useState<{
+    source: string;
+    size: Size;
+  }>();
+  if (imageSize && imageSize.source !== imageSource) setImageSize(undefined);
   const selections = useSelectionComments(
     canReview ? chatId : undefined,
     revision ? { kind: "file", path, revision } : undefined,
@@ -1653,9 +1685,31 @@ function WorkingFilePreview({
       page.current?.focus({ preventScroll: true });
     }
   }, [result, source]);
+  const bytes =
+    file?.kind === "log" || file?.kind === "recording"
+      ? file.total_bytes
+      : file?.size;
+  const changedAt =
+    file?.modified_ms !== undefined &&
+    new Date(file.modified_ms).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  const dimensions =
+    imageSize?.source === imageSource && imageSize
+      ? `${imageSize.size.width} × ${imageSize.size.height}`
+      : undefined;
+  const metadata = [
+    bytes !== undefined && formatSize(bytes),
+    changedAt && `Changed ${changedAt}`,
+    dimensions,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <InsetStage
       path={path}
+      metadata={metadata}
       action={
         <>
           {change && open && (
@@ -1676,48 +1730,28 @@ function WorkingFilePreview({
             >
               Changes
               {change.file.added_lines != null &&
-              change.file.removed_lines != null
-                ? " " + fileCounts(change.file)
-                : ""}
+                change.file.removed_lines != null && (
+                  <>
+                    {" "}
+                    <ChangeCounts
+                      counts={{
+                        added: change.file.added_lines,
+                        removed: change.file.removed_lines,
+                      }}
+                    />
+                  </>
+                )}
             </Button>
           )}
-          {(file?.size !== undefined ||
-            file?.kind === "log" ||
-            file?.kind === "recording") && (
-            <span className="chat-fine">
-              {formatSize(
-                file.kind === "log" || file.kind === "recording"
-                  ? file.total_bytes
-                  : (file.size ?? 0),
-              )}
-              {file.modified_ms !== undefined && (
-                <>
-                  {" "}
-                  ·{" "}
-                  {new Date(file.modified_ms).toLocaleTimeString(undefined, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  })}
-                </>
-              )}
-            </span>
-          )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <IconButton label="File actions" size="icon-compact">
-                <DesktopIcon name="Ellipsis" />
-              </IconButton>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={!canOpenExternally}
-                onSelect={openExternally}
-              >
-                <ArrowUpRight aria-hidden />
-                Open externally
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <FileActionsMenu>
+            <DropdownMenuItem
+              disabled={!canOpenExternally}
+              onSelect={openExternally}
+            >
+              <ArrowUpRight aria-hidden />
+              Open externally
+            </DropdownMenuItem>
+          </FileActionsMenu>
         </>
       }
     >
@@ -1909,6 +1943,11 @@ function WorkingFilePreview({
           language={languageOf(path)}
           views={views}
           workingFile
+          onImageSize={
+            imageSource
+              ? (size) => setImageSize({ source: imageSource, size })
+              : undefined
+          }
           editedLines={marked}
           pictureReview={
             comments && {

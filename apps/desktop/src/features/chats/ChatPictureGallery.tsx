@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip } from "@/components/ui/tooltip";
 import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOpenArtifact } from "@/features/artifacts/chat/artifact-open";
 import { SaveChatFileContext } from "@/features/artifacts/save-as-artifact";
@@ -24,7 +25,14 @@ import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
 import type { ScreenshotPair } from "@/features/tabs/owner-tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { attachments } from "@/lib/api/attachments";
-import { ChevronLeft, ChevronRight, Image, MoreHorizontal } from "@/lib/icons";
+import {
+  ArrowDown,
+  ChevronLeft,
+  ChevronRight,
+  History,
+  Image,
+  MoreHorizontal,
+} from "@/lib/icons";
 import {
   useChatClient,
   type LinkedRecord,
@@ -200,14 +208,14 @@ export function ChatPictureGallery({
       />
       <footer className="chat-gallery-film">
         {onLoadEarlier && (
-          <Button
-            variant="edge"
-            size="control"
+          <IconButton
+            label="Load earlier"
+            size="icon-control"
             busy={loadingEarlier ?? false}
             onClick={onLoadEarlier}
           >
-            Load earlier
-          </Button>
+            <History />
+          </IconButton>
         )}
         <IconButton
           label="Previous"
@@ -250,12 +258,13 @@ export function ChatPictureGallery({
           <ChevronRight />
         </IconButton>
         <Button
-          variant="edge"
+          variant="ghost"
           size="control"
           aria-pressed={chosen === undefined}
           onClick={() => setChosen(undefined)}
         >
-          Follow latest
+          <ArrowDown aria-hidden="true" />
+          Newest
         </Button>
       </footer>
     </section>
@@ -433,32 +442,57 @@ function GalleryOriginal({
   const { viewport, captured_at_ms: capturedAt, theme } = picture.capture ?? {};
   const at = capturedAt === undefined ? startedAt : capturedAt;
   const timestamp = at === null ? null : new Date(at);
+  const time =
+    timestamp && Number.isFinite(timestamp.getTime())
+      ? clock.format(timestamp)
+      : null;
+  const peerTime = stacked ? other?.capture?.captured_at_ms : undefined;
+  const shownTime =
+    peerTime !== undefined && capturedAt !== undefined
+      ? [Math.min(peerTime, capturedAt), Math.max(peerTime, capturedAt)]
+          .map(clock.format)
+          .join(" and ")
+      : time;
+  const timeLabel =
+    shownTime &&
+    `${capturedAt === undefined ? "Step started" : "Captured"} ${shownTime}`;
+  const size = viewport ?? picture;
+  const dimensions =
+    size.width && size.height ? `${size.width} × ${size.height}` : null;
+  const details = [
+    picture.width &&
+      picture.height &&
+      `Image size ${picture.width} × ${picture.height} px`,
+    viewport && `Viewport ${dimensions} CSS px`,
+    theme && (theme === "dark" ? "Dark theme" : "Light theme"),
+  ].filter(Boolean);
   return (
     <>
       <div className="chat-gallery-tools">
-        <strong className="chat-gallery-name">{name}</strong>
-        {picture.width && picture.height && (
-          <span className="chat-fine">
-            Image size {picture.width} × {picture.height} px
+        <Tooltip
+          content={[name, ...details, timeLabel].filter(Boolean).join(" · ")}
+          side="bottom"
+          align="start"
+          openOnPress
+        >
+          <span className="chat-gallery-info" tabIndex={0}>
+            <strong className="truncate font-medium">{name}</strong>
+            <span className="chat-fine truncate" aria-hidden="true">
+              {dimensions && <span>{dimensions}</span>}
+              {dimensions && shownTime && " · "}
+              {shownTime && <span>{shownTime}</span>}
+            </span>
+            <span className="sr-only">
+              {details.map((detail) => (
+                <span key={detail}>{detail} </span>
+              ))}
+              {timestamp && timeLabel && (
+                <time dateTime={timestamp.toISOString()}>{timeLabel}</time>
+              )}
+            </span>
           </span>
-        )}
-        {viewport && (
-          <span className="chat-fine">
-            Viewport {viewport.width} × {viewport.height} CSS px
-          </span>
-        )}
-        {theme && (
-          <span className="chat-fine">
-            {theme === "dark" ? "Dark theme" : "Light theme"}
-          </span>
-        )}
-        {timestamp && Number.isFinite(timestamp.getTime()) && (
-          <time className="chat-fine" dateTime={timestamp.toISOString()}>
-            {capturedAt === undefined ? "Step started" : "Captured"}{" "}
-            {clock.format(timestamp)}
-          </time>
-        )}
-        <Button variant="edge" size="control" onClick={onShowInChat}>
+        </Tooltip>
+        <Button variant="ghost" size="control" onClick={onShowInChat}>
           Show in Chat
         </Button>
         <DropdownMenu>
@@ -552,6 +586,7 @@ function GalleryOriginal({
           </>
         ) : source && picture.width && picture.height ? (
           <ImageStage
+            narrow
             file={{
               id: picture.id,
               display_name: name,

@@ -96,6 +96,7 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
+    case "turn-changes":
     case "pull-request":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "new-design":
@@ -120,6 +121,7 @@ function tabIcon(
       if (tab.recordKind === "plan")
         return <DesktopIcon name="Layers" size={15} />;
       return <DesktopIcon name="FileText" size={15} />;
+    case "file":
     case "attachment":
     case "sent":
     case "document":

@@ -21,7 +21,7 @@ import { commandMayHaveChangedFiles } from "./chat-git";
 import { PathText } from "./FileName";
 import { CurrentFileOpener, openFileLineTarget } from "./chat-file-tabs";
 import type { TurnChanges } from "./client";
-import { diffstat } from "./model";
+import { lineCount } from "./model";
 import { TurnChangeLines } from "./TurnChangeLines";
 import { useLineCommentRows } from "./line-comment-rows";
 
@@ -61,12 +61,32 @@ function comparisonCounts(files: TurnChanges["files"]) {
     }
     added += plus;
     removed += minus;
-    return diffstat(plus, minus);
+    return { added: plus, removed: minus };
   });
   return {
     labels,
-    total: labels.includes(null) ? null : diffstat(added, removed),
+    total: labels.includes(null) ? null : { added, removed },
   };
+}
+
+export function ChangeCounts({
+  counts,
+}: {
+  counts: { added: number; removed: number };
+}) {
+  return (
+    <span className="chat-file-counts whitespace-nowrap tabular-nums">
+      <span className="text-icon-positive">+{lineCount(counts.added)}</span>
+      {counts.removed > 0 && (
+        <>
+          {" "}
+          <span className="text-(--error-foreground)">
+            −{lineCount(counts.removed)}
+          </span>
+        </>
+      )}
+    </span>
+  );
 }
 
 export function TurnChangesStage({
@@ -142,7 +162,7 @@ export function TurnChangesStage({
       aria-label={proposed ? "Proposed file changes" : "Recorded file changes"}
     >
       {(comparisonControls || wide || changes.files.length > 0) && (
-        <div className="file-stage-toolbar">
+        <div className="file-stage-toolbar flex-wrap">
           {comparisonControls}
           {changes.files.length === 1 && (
             <span className="shrink-0 text-muted-foreground">1 file</span>
@@ -184,7 +204,7 @@ export function TurnChangesStage({
                     </span>
                     {counts.labels[index] && (
                       <DropdownMenuMeta>
-                        {counts.labels[index]}
+                        <ChangeCounts counts={counts.labels[index]} />
                       </DropdownMenuMeta>
                     )}
                   </DropdownMenuItem>
@@ -193,7 +213,7 @@ export function TurnChangesStage({
             </DropdownMenu>
           )}
           {!changes.incomplete && changes.files.length > 0 && counts.total && (
-            <span className="chat-file-counts">{counts.total}</span>
+            <ChangeCounts counts={counts.total} />
           )}
           {wide && (
             <Button
@@ -244,8 +264,8 @@ export function TurnChangesStage({
               (file.fold_reason !== undefined || change === "deleted"));
           const bodyId = `${stageId}-${index}`;
           return (
-            <section key={key} className="border-b">
-              <div className="sticky top-0 z-10 flex items-center gap-1 border-y bg-(--recessed) px-3 py-2">
+            <section key={key}>
+              <div className="sticky top-0 z-10 flex items-center gap-1 border-b bg-(--recessed) px-2 py-1">
                 <IconButton
                   type="button"
                   variant="ghost"
@@ -269,14 +289,12 @@ export function TurnChangesStage({
                       : undefined
                   }
                   tabIndex={-1}
-                  className="min-w-0 flex-1 font-mono wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring"
+                  className="min-w-0 flex-1 wrap-anywhere text-(length:--text-ui) focus-visible:outline-2 focus-visible:outline-ring"
                 >
                   <PathText path={file.path} />
                 </h3>
                 {counts.labels[index] && (
-                  <span className="chat-file-counts">
-                    {counts.labels[index]}
-                  </span>
+                  <ChangeCounts counts={counts.labels[index]} />
                 )}
                 {change === "deleted" && (
                   <span className="text-muted-foreground">
@@ -414,8 +432,8 @@ export function TurnChangesStage({
         })}
       </div>
       {changes.commands.some(commandMayHaveChangedFiles) && (
-        <p className="flex flex-col items-start gap-1 border-t px-3 py-2 text-muted-foreground">
-          A command may have changed more files.
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 border-t px-3 py-2 text-muted-foreground">
+          <span>A command may have changed more files.</span>
           {onShowUncommitted && (
             <Button
               type="button"

@@ -174,6 +174,7 @@ test("switching the missing picture to replace discards the previous spot editor
 function steps(
   count: number,
   source: "inline" | "verified_file" = "inline",
+  captures?: number[],
 ): TranscriptItem[] {
   return Array.from({ length: count }, (_, index) => ({
     kind: "steps",
@@ -191,6 +192,7 @@ function steps(
             width: 1280,
             height: 2708,
             source,
+            capture: captures && { captured_at_ms: captures[index] },
           },
         ],
       },
@@ -202,6 +204,7 @@ test("rechecks the Turn pair and withdraws comparison when either side expires",
   const client = createMockChatClient();
   const before = pictureId(0);
   const after = pictureId(1);
+  const captures = [20, 23].map((minute) => Date.UTC(2027, 0, 1, 10, minute));
   let available = [before, after];
   client.listStepPictures = async () => available;
   client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
@@ -213,7 +216,7 @@ test("rechecks the Turn pair and withdraws comparison when either side expires",
     <ChatClientContext value={client}>
       <ChatPictureGallery
         chatId="chat"
-        items={steps(2)}
+        items={steps(2, "inline", captures)}
         links={[]}
         requested={after}
         pair={{ stepId: "last", before, after }}
@@ -228,8 +231,12 @@ test("rechecks the Turn pair and withdraws comparison when either side expires",
     after,
   );
   expect(screen.getAllByRole("figure")).toHaveLength(2);
+  const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+  const times = captures.map(clock.format).join(" and ");
+  expect(screen.getByText(times)).toBeTruthy();
   fireEvent.click(choice);
   await screen.findByRole("img", { name: "Page 1" });
+  expect(screen.queryByText(times)).toBeNull();
   await waitFor(() =>
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Before" }),
@@ -269,6 +276,9 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
   );
   const { rerender } = render(gallery(200));
   await screen.findByText("200 of 200");
+  expect(
+    screen.getByRole("button", { name: "Newest" }).getAttribute("aria-pressed"),
+  ).toBe("true");
   expect(screen.getByText("Image size 1280 × 2708 px")).toBeTruthy();
   expect(screen.getByText(/^Step started /).getAttribute("datetime")).toBe(
     "2027-01-01T10:11:12.000Z",
@@ -294,6 +304,9 @@ test("opens the newest screenshot from 200 entries and follows until keyboard na
   });
   rerender(gallery(202));
   await waitFor(() => expect(screen.getByText("200 of 202")).toBeTruthy());
+  expect(
+    screen.getByRole("button", { name: "Newest" }).getAttribute("aria-pressed"),
+  ).toBe("false");
   fireEvent.click(screen.getByRole("button", { name: "Show in Chat" }));
   expect(jump).toHaveBeenCalledWith("step-199:0", null);
 });
@@ -408,6 +421,7 @@ test("shows capture metadata independently of the image size and Step timestamp"
     </ChatClientContext>,
   );
   expect(screen.getByText("Image size 1280 × 2708 px")).toBeTruthy();
+  expect(screen.getByText("640 × 480")).toBeTruthy();
   expect(screen.getByText("Viewport 640 × 480 CSS px")).toBeTruthy();
   expect(screen.getByText("Dark theme")).toBeTruthy();
   expect(screen.getByText(/^Captured /).getAttribute("datetime")).toBe(

@@ -1396,6 +1396,7 @@
 
 .chat-picture-gallery {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   flex: 1;
   min-height: 0;
@@ -1403,24 +1404,38 @@
 }
 
 .chat-gallery-tools,
+.chat-gallery-info,
 .chat-gallery-film,
 .chat-gallery-strip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  min-width: 0;
+  gap: 4px;
 }
 
 .chat-gallery-tools {
-  flex-wrap: wrap;
+  min-height: 40px;
+  padding: 4px 12px 4px 16px;
+  border-bottom: 1px solid var(--group-hairline);
 }
 
-.chat-gallery-name {
-  overflow-wrap: anywhere;
+.chat-gallery-info {
+  gap: 8px;
+  margin-inline-end: auto;
+}
+
+.chat-gallery-info .chat-fine {
+  flex-shrink: 0;
+  max-width: 68%;
+}
+
+.chat-picture-gallery .chat-picture-original {
+  background: var(--recessed);
 }
 
 .chat-gallery-film {
-  min-width: 0;
+  min-height: 72px;
+  padding: 6px 10px;
   border-top: 1px solid var(--group-hairline);
 }
 
@@ -1430,18 +1445,27 @@
 
 .chat-gallery-strip {
   flex: 1;
-  min-width: 0;
   overflow-x: auto;
-  padding: 2px;
+  padding: 4px;
 }
 
 .chat-gallery-strip > button {
-  flex: 0 0 72px;
+  flex: 0 0 auto;
+  max-width: 84px;
+  min-width: 38px;
   height: 48px;
+}
+
+.chat-gallery-strip > button > img {
+  width: auto;
+  max-width: 84px;
+  object-fit: contain;
+  object-position: center;
 }
 
 .chat-gallery-strip > button[aria-pressed="true"] {
   outline: var(--focus-outline-width) solid var(--ring);
+  outline-offset: 1px;
 }
 .chat-stretch-steps {
   padding-left: 16px;

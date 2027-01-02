@@ -2,6 +2,7 @@ import { useLayoutEffect, type CSSProperties } from "react";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { diffWords } from "@/features/sync-review/text-diff";
 import { plural } from "@/lib/format";
+import { ChevronRight } from "@/lib/icons";
 import type { ChatFileDiff } from "./client";
 import type { CommentLocation } from "./comment-anchors";
 import type { useLineCommentRows } from "./line-comment-rows";
@@ -84,7 +85,7 @@ function LineCell({
   showLineNumbers: boolean;
   review?: LineReview | undefined;
 }) {
-  if (!row) return <div aria-hidden />;
+  if (!row) return <div className="bg-(--recessed)" aria-hidden />;
   const { line, number, peer, side } = row;
   const anchor = review && {
     ...review.location,
@@ -110,7 +111,7 @@ function LineCell({
           </span>
         )}
         <code
-          className="min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
+          className="block min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:first-letter:text-icon-positive data-[kind=remove]:first-letter:text-(--error-foreground)"
           data-kind={line.kind}
         >
           {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
@@ -119,7 +120,8 @@ function LineCell({
                 part.changed ? (
                   <mark
                     key={index}
-                    className="bg-accent font-semibold text-current"
+                    data-kind={line.kind}
+                    className="text-current data-[kind=add]:bg-(--tag-green-tint) data-[kind=remove]:bg-(--error-surface)"
                   >
                     {part.text}
                   </mark>
@@ -243,8 +245,12 @@ export function TurnChangeLines({
           },
         );
         return group.context ? (
-          <details key={index}>
-            <summary className="cursor-pointer px-3 py-1 text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          <details key={index} className="group">
+            <summary className="flex cursor-pointer items-center gap-1 px-3 py-1 font-sans text-(length:--text-caption) text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
+              <ChevronRight
+                className="size-3 group-open:rotate-90"
+                aria-hidden
+              />
               {plural(group.rows.length, "unchanged line")}
             </summary>
             {chunks}

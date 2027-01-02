@@ -1,14 +1,26 @@
 .chat-compare-controls {
   display: flex;
+  padding: 2px;
+  background: var(--segmented-track);
+  border-radius: var(--radius);
+}
+
+.chat-compare-controls .ui-button {
+  min-width: 56px;
+  height: 24px;
+}
+
+.chat-compare-controls .ui-button[aria-pressed="true"] {
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-segmented-thumb);
 }
 
 .chat-compare-stack {
   display: grid;
   gap: 16px;
   min-height: 100%;
-  padding: 12px 16px 72px;
-  align-content: center;
-  background: var(--surface);
+  padding: 16px 16px 72px;
+  align-content: start;
 }
 
 .chat-compare-stack figure {
@@ -24,6 +36,7 @@
   display: block;
   width: 100%;
   border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
 }
 
 .chat-picture-change {

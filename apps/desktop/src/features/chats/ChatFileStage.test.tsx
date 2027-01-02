@@ -1467,11 +1467,19 @@ test.each([
       },
       {},
     );
-    const openBtn = await screen.findByRole("button", {
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "File actions",
+      }),
+    );
+    const openBtn = await screen.findByRole("menuitem", {
       name: "Open externally",
     });
     const toolbar = document.querySelector<HTMLElement>(".file-stage-toolbar")!;
     expect(toolbar).toBeTruthy();
+    expect(toolbar.querySelector(".file-stage-meta")?.textContent).toBe(
+      "120 B",
+    );
     expect(toolbar.querySelector(".file-stage-path-dir")?.textContent).toBe(
       directory,
     );

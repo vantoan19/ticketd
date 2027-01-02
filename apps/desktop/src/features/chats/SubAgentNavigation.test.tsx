@@ -1171,6 +1171,31 @@ test("Chat Details shows a regular-weight heading, file changes, plan progress, 
             added_lines: 42,
             removed_lines: 8,
           },
+          {
+            path: "~/Downloads/source.csv",
+            open_path: "/home/reviewer/Downloads/source.csv",
+            kind: "modified",
+            confirmed: true,
+          },
+        ],
+      },
+      {
+        id: "screenshots",
+        kind: "steps",
+        turn_id: "t1",
+        at,
+        steps: [
+          {
+            kind: "other",
+            target: "Checkout screenshots",
+            state: "done",
+            pictures: [1, 2].map((index) => ({
+              id: `00000000-0000-4000-8000-00000000000${index}`,
+              kind: "screenshot",
+              width: 320,
+              height: 200,
+            })),
+          },
         ],
       },
       {
@@ -1204,7 +1229,11 @@ test("Chat Details shows a regular-weight heading, file changes, plan progress, 
     name: "Files",
   });
   expect(filesToggle.getAttribute("aria-expanded")).toBe("true");
-  expect(within(filesSection).getByText("1")).toBeTruthy();
+  expect(within(filesToggle).getByText("2")).toBeTruthy();
+  expect(
+    within(filesSection).getByRole("button", { name: "Screenshots, 2" }),
+  ).toBeTruthy();
+  expect(within(filesSection).getByText("Downloads")).toBeTruthy();
   expect(filesSection.querySelector(".rail-diff-add")?.textContent).toBe("+42");
   expect(filesSection.querySelector(".rail-diff-del")?.textContent).toBe(
     "\u22128",

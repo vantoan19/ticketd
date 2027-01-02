@@ -55,6 +55,36 @@
   box-shadow: inset 0 -1px 0 var(--group-hairline);
 }
 
+.file-stage-toolbar[data-file-header] {
+  min-height: 40px;
+  padding-inline-end: 12px;
+}
+
+.file-stage-identity {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.file-stage-identity .file-stage-path {
+  flex: 0 1 auto;
+  font-family: inherit;
+}
+
+.file-stage-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+  line-height: var(--text-caption-line);
+}
+
 .file-stage-path {
   flex: 1 1 0;
   min-width: 0;
@@ -114,6 +144,25 @@
   font-size: var(--text-title);
   line-height: 1.3;
   letter-spacing: -0.5px;
+}
+
+.chat-file-stage .word-page {
+  padding: 24px clamp(12px, 5%, 24px);
+}
+
+.chat-file-stage .word-page > .markdown-document {
+  padding: clamp(40px, 13%, 64px) clamp(24px, 10%, 52px) 72px;
+}
+
+.chat-file-stage .word-page .markdown-document h2 {
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+  font-weight: 600;
+}
+
+.chat-file-stage .word-page .markdown-document td {
+  border: 1px solid var(--border);
+  padding-inline: 10px;
 }
 
 .diff-stage-header {
