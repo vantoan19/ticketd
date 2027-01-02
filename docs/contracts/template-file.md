@@ -17,10 +17,10 @@ Workflow has at most 50 steps, one start step and a Done step; a step has at mos
 
 An example stays in the preview. Nothing from it gets into a Workspace.
 
-| Entry | Holds |
-| --- | --- |
-| `type`, `title`, `ask` | The ticket as it is filed. `title` is required. |
-| `fields`, `tags` | Its values, by name. |
-| `says` | At most 50 notes, one for each step of the walkthrough in order. An empty string says nothing at that step. |
-| `result` | What comes back: `lead`, `text` and `proof` are required; `open` names what was not checked. |
-| `picture` | `shape` and `thing` name the drawing. An unknown name gets a plain one. |
+| Entry                  | Holds                                                                                                       |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `type`, `title`, `ask` | The ticket as it is filed. `title` is required.                                                             |
+| `fields`, `tags`       | Its values, by name.                                                                                        |
+| `says`                 | At most 50 notes, one for each step of the walkthrough in order. An empty string says nothing at that step. |
+| `result`               | What comes back: `lead`, `text` and `proof` are required; `open` names what was not checked.                |
+| `picture`              | `shape` and `thing` name the drawing. An unknown name gets a plain one.                                     |
