@@ -1819,6 +1819,8 @@ fn workflow_chat_result(harness: &str, leave_and_return: bool) {
         turn_id: "workflow-turn".into(),
         native_turn_id: None,
         origin: None,
+        harness: None,
+        native_session_id: None,
     }];
     if harness == "codex" {
         observations.extend([
