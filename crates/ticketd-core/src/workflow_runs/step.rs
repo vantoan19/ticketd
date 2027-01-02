@@ -44,6 +44,10 @@ pub struct StepState {
     pub run: Option<String>,
     // The Chat of this ticket and step, while there is one.
     pub chat_id: Option<String>,
+    // The step may not change files, and this Project has no Git: nothing is compared.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<bool>"))]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unchecked: bool,
     pub standing: Standing,
 }
 
@@ -372,6 +376,12 @@ fn first_message(
         StepAccess::Check => "You may read files and run checks. You may not change files.",
         StepAccess::Edit => "You may edit files and run commands in this folder.",
     });
+    if prepared.unchecked {
+        message.push_str(
+            "\nThis folder has no Git, so ticketd cannot tell whether you changed something. \
+             Leave every file as you found it.",
+        );
+    }
     message.push_str("\nDon't push, and leave other branches alone.");
     if access != StepAccess::Read && agent.settings.harness.as_str() == "claude-code" {
         message
@@ -633,12 +643,19 @@ impl Workspace {
             },
         };
         let run = run.map(|run| run.id);
+        let checks = agent_of(place).is_some_and(|(_, access)| access == StepAccess::Check);
+        let unchecked = checks
+            && project_folder(self, &ticket)?
+                .ok()
+                .flatten()
+                .is_some_and(|folder| !folder.ancestors().any(|dir| dir.join(".git").exists()));
         Ok(Some(StepState {
             reference: ticket.reference.clone(),
             visit: visit.id.clone(),
             agent,
             run,
             chat_id: chat,
+            unchecked,
             standing,
         }))
     }

@@ -500,6 +500,22 @@ fn only_the_app_says_who_works_at_a_step_and_how_far_they_may_go() {
 }
 
 #[test]
+fn a_check_in_a_folder_without_git_says_that_nothing_is_compared() {
+    let mut f = Fixture::in_project("check", true);
+    std::fs::remove_dir_all(f.temp.path().join("project/.git")).unwrap();
+    let states = f
+        .workspace
+        .step_states(std::slice::from_ref(&f.ticket))
+        .unwrap();
+    assert!(states[0].unchecked);
+
+    let (_, start) = f.running();
+
+    let message = Fixture::message(&start);
+    assert!(message.contains("This folder has no Git"), "{message}");
+}
+
+#[test]
 fn a_deleted_agent_is_the_reason_a_step_waits() {
     let mut f = Fixture::new("read");
     f.workspace.delete_automation_agent(&f.agent).unwrap();
