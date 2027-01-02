@@ -960,11 +960,17 @@ test("a starting description is kept when Back comes before Save changes", async
   fireEvent.click(
     await within(region).findByRole("button", { name: "Edit Markdown source" }),
   );
-  fireEvent.change(
+  fireEvent.paste(
     await within(region).findByRole("textbox", {
       name: "Description starts with source",
     }),
-    { target: { value: "Steps to see it" } },
+    {
+      clipboardData: {
+        items: [],
+        getData: (type: string) =>
+          type === "text/plain" ? "Steps to see it" : "",
+      },
+    },
   );
   // Escape is Back, with the box still holding the focus.
   await act(async () => {

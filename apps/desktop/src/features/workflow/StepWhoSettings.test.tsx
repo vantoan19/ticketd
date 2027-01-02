@@ -119,10 +119,7 @@ test("choosing a saved Agent keeps its identity and starts with manual access", 
     "Check the export.",
   );
   await user.tab();
-  expect(save).toHaveBeenLastCalledWith(
-    { says: "Check the export." },
-    expect.any(Function),
-  );
+  expect(save).toHaveBeenLastCalledWith({ says: "Check the export." });
 
   const choice = screen.getByRole("combobox", { name: "Who" });
   expect(within(choice).queryByText("Folio")).not.toBeNull();
