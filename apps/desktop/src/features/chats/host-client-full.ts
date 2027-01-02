@@ -482,7 +482,10 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       chatAgentsSchema.parse(await call("chat_agents", { chatId })),
     continueChat: async (input, commentGuard) =>
       createdChatSchema.parse(
-        await call("chat_continue", { input, ...(commentGuard && { commentGuard }) }),
+        await call("chat_continue", {
+          input,
+          ...(commentGuard && { commentGuard }),
+        }),
       ),
     startTicketAgent: async (input) =>
       createdChatSchema.parse(await call("chat_start_on_ticket", { input })),

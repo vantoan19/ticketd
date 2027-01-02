@@ -1907,9 +1907,14 @@ test("T-AX238: Changes inspector shows persistent .git-inspect-bar, preserves Co
 test("maximized FloatingComposerPill renders quotes, focuses floating input instead of inert main composer, and removes or sends quotes", async () => {
   const user = userEvent.setup();
   const { client } = setup(inspectorChat());
-  const sendSpy = vi.spyOn(client, "send").mockRejectedValueOnce(
-    new ChatError("comment_changed", "The file changed while preparing to send. Open it and add the comment again."),
-  );
+  const sendSpy = vi
+    .spyOn(client, "send")
+    .mockRejectedValueOnce(
+      new ChatError(
+        "comment_changed",
+        "The file changed while preparing to send. Open it and add the comment again.",
+      ),
+    );
   await openChat("Inspector conversation", 1600);
 
   const mainPane = document.querySelector(

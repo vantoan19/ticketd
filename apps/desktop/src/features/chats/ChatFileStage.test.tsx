@@ -2371,28 +2371,26 @@ test.each(["csv", "docx"])(
     vi.spyOn(syncReview, "availability").mockResolvedValue([
       { id: file.id, state: "downloaded", progress: null },
     ]);
-    const invoke = vi.fn(
-      async (command) => {
-        if (command !== "attachment_file_view") return null;
-        return {
-          view: csv
-            ? { kind: "csv", text: "Name,Price\nOranges,4" }
-            : {
-                kind: "word",
-                page: {
-                  pictures: [],
-                  blocks: [
-                    {
-                      kind: "paragraph",
-                      heading: 1,
-                      content: [{ kind: "text", text: "Order details" }],
-                    },
-                  ],
-                },
+    const invoke = vi.fn(async (command) => {
+      if (command !== "attachment_file_view") return null;
+      return {
+        view: csv
+          ? { kind: "csv", text: "Name,Price\nOranges,4" }
+          : {
+              kind: "word",
+              page: {
+                pictures: [],
+                blocks: [
+                  {
+                    kind: "paragraph",
+                    heading: 1,
+                    content: [{ kind: "text", text: "Order details" }],
+                  },
+                ],
               },
-        };
-      },
-    );
+            },
+      };
+    });
     vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
     show(
       {
@@ -2410,7 +2408,9 @@ test.each(["csv", "docx"])(
       (await screen.findByRole("gridcell", { name: "A1, Name" })).focus();
       await user.keyboard("{ArrowRight}{ArrowDown}");
     } else {
-      await user.click(await screen.findByRole("button", { name: "Select words" }));
+      await user.click(
+        await screen.findByRole("button", { name: "Select words" }),
+      );
       const words = screen.getByRole<HTMLTextAreaElement>("textbox", {
         name: `Words in ${filename}`,
       });
@@ -2418,7 +2418,10 @@ test.each(["csv", "docx"])(
       fireEvent.select(words);
     }
     await user.click(screen.getByRole("button", { name: label }));
-    await user.type(screen.getByRole("textbox", { name: label }), "Please check");
+    await user.type(
+      screen.getByRole("textbox", { name: label }),
+      "Please check",
+    );
     await user.keyboard("{Enter}");
     expect(invoke).toHaveBeenCalledWith(
       "attachment_file_view",

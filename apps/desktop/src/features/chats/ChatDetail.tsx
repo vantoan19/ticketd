@@ -1079,7 +1079,8 @@ function Conversation({
           ...chatFailure(reason, name, retry, {
             readable:
               reason instanceof LineCommentSendError ||
-              (reason instanceof ChatError && reason.code === "comment_changed"),
+              (reason instanceof ChatError &&
+                reason.code === "comment_changed"),
           }),
           retryRequiresSend,
         });
@@ -2085,15 +2086,18 @@ function Conversation({
           "A queued message from the earlier edit is gone. Your draft is ready to send.";
         return "keep_draft";
       }
-      const { attachments: outgoingAttachments, verifiedRecipient, commentGuard } =
-        await prepareCommentSend(
-          client,
-          id,
-          quotes,
-          action,
-          recipient,
-          attachments,
-        );
+      const {
+        attachments: outgoingAttachments,
+        verifiedRecipient,
+        commentGuard,
+      } = await prepareCommentSend(
+        client,
+        id,
+        quotes,
+        action,
+        recipient,
+        attachments,
+      );
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         id,

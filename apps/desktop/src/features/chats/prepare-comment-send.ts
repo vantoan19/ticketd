@@ -33,10 +33,20 @@ export async function prepareCommentSend(
 ) {
   const lines = quotes.flatMap(({ code }) => (code ? [code] : []));
   const selections = quotes.flatMap(({ selection }) =>
-    selection ? [{ source: selection.source, recipient: selection.recipient }] : [],
+    selection
+      ? [{ source: selection.source, recipient: selection.recipient }]
+      : [],
   );
   const pictures = quotes.flatMap(({ picture }) =>
-    picture ? [{ source: picture.source, digest: picture.digest, recipient: picture.recipient }] : [],
+    picture
+      ? [
+          {
+            source: picture.source,
+            digest: picture.digest,
+            recipient: picture.recipient,
+          },
+        ]
+      : [],
   );
   const hasPictures = pictures.length > 0;
   const hasSelections = selections.length > 0;
@@ -59,7 +69,13 @@ export async function prepareCommentSend(
     );
   const commentGuard: CommentSendGuard | undefined =
     lines.length || hasSelections || hasPictures
-      ? { action, recipient: verifiedRecipient ?? null, lines, selections, pictures }
+      ? {
+          action,
+          recipient: verifiedRecipient ?? null,
+          lines,
+          selections,
+          pictures,
+        }
       : undefined;
   if (!hasPictures) return { attachments, verifiedRecipient, commentGuard };
   const cutouts = await preparePictureComments(

@@ -540,7 +540,8 @@ function WorkspaceStage({
         imageControls={pictureComments.control}
         pictureOverlay={pictureComments.overlay}
         selectionReview={
-          select && selectionSource && {
+          select &&
+          selectionSource && {
             locator: selectionSource.revision,
             onComment: select,
             onWordComment: (page, words) => commentOnWords(select, words, page),
