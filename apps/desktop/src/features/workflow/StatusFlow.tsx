@@ -322,7 +322,7 @@ export function StatusFlow({
       if (item.key === draft?.key) {
         startsByStep.set(item.key, EMPTY_STEP_STARTS);
       } else {
-        map.set(
+        startsByStep.set(
           item.key,
           startsAt(automations, {
             projectId,

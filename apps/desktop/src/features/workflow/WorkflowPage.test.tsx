@@ -2312,7 +2312,12 @@ test("the graph and list edit the same outcome and Try follows the saved route w
       },
     ],
   });
-  await user.click(screen.getByRole("button", { name: "Try it" }));
+  await user.click(screen.getByRole("radio", { name: "Graph" }));
+  const tryButton = screen.getByRole("button", { name: "Try it" });
+  await user.click(tryButton);
+  const active = () =>
+    screen.getByRole("button", { current: "step" }).getAttribute("aria-label");
+  expect(active()).toContain("Needs triage");
   const trial = within(
     screen.getByRole("complementary", { name: "Try Bug Fixing" }),
   );
@@ -2327,6 +2332,15 @@ test("the graph and list edit the same outcome and Try follows the saved route w
     trial.getByRole("button", { name: "Try again leads to Needs triage" }),
   );
   expect(trial.getByRole("status").textContent).toContain("Needs triage");
+  expect(active()).toContain("Needs triage");
+  await user.click(
+    trial.getByRole("button", { name: "Submitted leads to Review" }),
+  );
+  await user.click(trial.getByRole("button", { name: "Start again" }));
+  expect(active()).toContain("Needs triage");
+  await user.keyboard("{Escape}");
+  expect(document.activeElement).toBe(tryButton);
+  expect(screen.queryByRole("button", { current: "step" })).toBeNull();
   expect(
     bridge.calls.filter(([command]) =>
       /^(change_setup|create_ticket|decide_step|start_)/.test(command),

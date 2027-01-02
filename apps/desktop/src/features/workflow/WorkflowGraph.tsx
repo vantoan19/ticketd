@@ -24,6 +24,7 @@ export function WorkflowGraph({
   layout,
   paneWidth,
   paneHeight,
+  activeStep,
   busy,
   card,
   onInsert,
@@ -35,6 +36,7 @@ export function WorkflowGraph({
   layout: ReturnType<typeof workflowGraphLayout>;
   paneWidth: number;
   paneHeight: number;
+  activeStep?: string | undefined;
   busy: boolean;
   card: (step: Step, index: number) => ReactNode;
   onInsert: (index: number, opener: HTMLButtonElement) => void;
@@ -55,6 +57,9 @@ export function WorkflowGraph({
     ),
   );
   const zoom = requestedZoom ?? fit;
+  const activeIndex = steps.findIndex(({ key }) => key === activeStep);
+  const activeTop =
+    activeIndex < 0 ? undefined : layout.stepTop(activeIndex) * zoom;
   useLayoutEffect(() => {
     const viewport = scroller.current;
     if (!viewport) return;
@@ -63,6 +68,18 @@ export function WorkflowGraph({
       layout.center * zoom - viewport.clientWidth / 2,
     );
   }, [layout.center, paneWidth, zoom]);
+  useLayoutEffect(() => {
+    const viewport = scroller.current;
+    if (!viewport || activeTop === undefined) return;
+    const top = viewport.scrollTop;
+    const height = viewport.clientHeight;
+    const cardBottom = activeTop + STEP_HEIGHT * zoom;
+    if (activeTop < top + 8 || cardBottom > top + height - 8)
+      viewport.scrollTop = Math.max(
+        0,
+        activeTop - (height - STEP_HEIGHT * zoom) / 2,
+      );
+  }, [activeTop, paneHeight, zoom]);
   if (!steps.length) return null;
   return (
     <section className="wf-graph" aria-label={`${name} graph`}>

@@ -73,7 +73,7 @@ export function SettingsWorkflow({
   const everydayOpener = useRef<HTMLButtonElement>(null);
   const [namedView, setNamedView] = useState<WorkflowEditorView>();
   const [graphFits, setGraphFits] = useState(true);
-  const [trial, setTrial] = useState(false);
+  const [trial, setTrial] = useState<{ step?: string } | null>(null);
   const tryButton = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const opening = useRef(!!initialDestination);
@@ -305,7 +305,7 @@ export function SettingsWorkflow({
 
   function openEditor(id: string, last?: StatusReference) {
     setNamedView(undefined);
-    setTrial(false);
+    setTrial(null);
     setGraphFits(true);
     returnScroll.current =
       shell.current?.closest<HTMLElement>(".settings-page")?.scrollTop ?? 0;
@@ -386,7 +386,7 @@ export function SettingsWorkflow({
               setEverydayOpen(false);
               setKeptOpen(false);
               setNamedId(undefined);
-              setTrial(false);
+              setTrial(null);
               setAdding(false);
             },
           },
@@ -408,8 +408,8 @@ export function SettingsWorkflow({
                   variant="outline"
                   size="sm"
                   aria-label="Try it"
-                  aria-pressed={trial}
-                  onClick={() => setTrial(!trial)}
+                  aria-pressed={trial !== null}
+                  onClick={() => setTrial(trial ? null : {})}
                 >
                   <DesktopIcon name="Play" size={14} /> Try it
                 </Button>

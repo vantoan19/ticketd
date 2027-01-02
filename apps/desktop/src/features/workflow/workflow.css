@@ -1133,7 +1133,7 @@
   margin-inline: auto;
 }
 .wf-named-editor {
-  block-size: calc(100dvh - 48px);
+  block-size: var(--wf-editor-height, calc(100dvh - 100px));
   min-block-size: min(66vh, 440px);
 }
 @container cfg-column (width < 680px) {
@@ -1202,7 +1202,7 @@
   background: var(--muted);
   color: var(--muted-foreground);
 }
-.wf-graph-step [aria-pressed="true"] {
+.wf-graph-step :is([aria-pressed="true"], [aria-current="step"]) {
   box-shadow: 0 0 0 1.6px var(--foreground);
 }
 .wf-graph-step[data-drop-target] .wf-card {

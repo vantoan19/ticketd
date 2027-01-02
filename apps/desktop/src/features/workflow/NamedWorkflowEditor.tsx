@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { DialogShell } from "@/components/ui/dialog-shell";
@@ -81,8 +87,8 @@ export function NamedWorkflowEditor({
   routes: WorkflowRoutes;
   exampleType?: TicketType | undefined;
   onGraphFit: (fits: boolean) => void;
-  trial: boolean;
-  setTrial: (trial: boolean) => void;
+  trial: { step?: string } | null;
+  setTrial: (trial: { step?: string } | null) => void;
   tryButton: React.RefObject<HTMLButtonElement | null>;
   initiallyOpen?: string | undefined;
   adding: boolean;
@@ -97,6 +103,29 @@ export function NamedWorkflowEditor({
   const [insertAt, setInsertAt] = useState<number>();
   const [dragging, setDragging] = useState<number | null>(null);
   const { canvas, paneWidth, paneHeight } = useGraphPane();
+  const measureEditor = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    const page = element.closest(".settings-page");
+    const header = element
+      .closest(".settings-shell")
+      ?.querySelector(".settings-panel-bar");
+    const update = () => {
+      const bottom = page?.getBoundingClientRect().bottom ?? window.innerHeight;
+      element.style.setProperty(
+        "--wf-editor-height",
+        `${bottom - element.getBoundingClientRect().top}px`,
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (page) observer.observe(page);
+    if (header) observer.observe(header);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
   const outcomeOpener = useRef<HTMLButtonElement>(null);
   const insertButton = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState<{ id: string; name: string }>();
@@ -123,6 +152,7 @@ export function NamedWorkflowEditor({
   const item = steps.find(({ key }) => key === selected);
   const startStep = workflow.steps.find((step) => step.start);
   const start = startStep?.id;
+  const shownStep = trial ? (trial.step ?? start) : selected;
   const focused = item ?? steps.find(({ key }) => key === start) ?? steps[0];
   const layout = workflowGraphLayout(steps, routes);
   const openItem = panelOpen && !trial ? item : undefined;
@@ -273,7 +303,7 @@ export function NamedWorkflowEditor({
   const panelAutomations = item && startsAt(automations, place(item));
 
   function openStep(step: Step, rename = false) {
-    setTrial(false);
+    setTrial(null);
     if (rename) {
       focusName.current = true;
       if (panelOpen && selected === step.key)
@@ -328,7 +358,8 @@ export function NamedWorkflowEditor({
           if (button) cards.current.set(step.key, button);
           else cards.current.delete(step.key);
         }}
-        aria-pressed={selected === step.key}
+        aria-pressed={!trial && selected === step.key}
+        aria-current={trial && shownStep === step.key ? "step" : undefined}
         aria-label={`${step.name}, ${step.kind}, ${plural(step.tickets, "ticket")}`}
         onClick={(event) =>
           openStep(
@@ -402,7 +433,10 @@ export function NamedWorkflowEditor({
   }
 
   return (
-    <div className="auto-editor wf-settings-status-flow wf-named-editor">
+    <div
+      ref={measureEditor}
+      className="auto-editor wf-settings-status-flow wf-named-editor"
+    >
       <div className="wf-named-overview">
         {workflow.about && <p>{workflow.about}</p>}
         {countScope && <p>Counts show tickets in {countScope}.</p>}
@@ -419,7 +453,7 @@ export function NamedWorkflowEditor({
       <div
         className="flow-body"
         data-panel={openItem || trial ? undefined : "none"}
-        data-trial={trial || undefined}
+        data-trial={trial ? true : undefined}
       >
         <div ref={canvas} className="wf-canvas q-scroll">
           {view === "graph" ? (
@@ -429,6 +463,7 @@ export function NamedWorkflowEditor({
               layout={layout}
               paneWidth={paneWidth}
               paneHeight={paneHeight}
+              activeStep={shownStep ?? undefined}
               busy={operation.busy}
               card={stepCard}
               onInsert={insert}
@@ -541,8 +576,9 @@ export function NamedWorkflowEditor({
             steps={workflow.steps}
             agents={agents}
             type={exampleType}
+            onStep={(step) => setTrial({ step })}
             onClose={() => {
-              setTrial(false);
+              setTrial(null);
               tryButton.current?.focus();
             }}
           />

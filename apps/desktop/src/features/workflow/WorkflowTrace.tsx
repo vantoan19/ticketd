@@ -26,6 +26,7 @@ export function WorkflowTrace({
   routes,
   steps,
   agents,
+  onStep,
   onClose,
 }: {
   name: string;
@@ -34,6 +35,7 @@ export function WorkflowTrace({
   routes: WorkflowRoutes;
   steps: readonly WorkflowStep[];
   agents: readonly Agent[];
+  onStep?: (id: string) => void;
   onClose: () => void;
 }) {
   const [trace, setTrace] = useState<TraceStop[]>([]);
@@ -52,6 +54,10 @@ export function WorkflowTrace({
   const glyph = type && tagGlyphIcon(type.icon);
   const options =
     now?.way === "pause" || now?.way === "end" ? [] : (routes[step.id] ?? []);
+  function advance(event: TraceStop) {
+    setTrace([...trace, event]);
+    onStep?.(event.step.id);
+  }
   return (
     <StepPanel
       title={`Try ${name}`}
@@ -109,10 +115,7 @@ export function WorkflowTrace({
             variant="outline"
             size="sm"
             onClick={() =>
-              setTrace([
-                ...trace,
-                { step: route.to, outcome: route.name, way: route.way },
-              ])
+              advance({ step: route.to, outcome: route.name, way: route.way })
             }
           >
             <span>{route.name}</span>
@@ -123,9 +126,7 @@ export function WorkflowTrace({
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
-              setTrace([...trace, { step: previous, outcome: "Answered" }])
-            }
+            onClick={() => advance({ step: previous, outcome: "Answered" })}
           >
             Answer
           </Button>
@@ -137,7 +138,10 @@ export function WorkflowTrace({
           variant="ghost"
           size="sm"
           disabled={trace.length === 0}
-          onClick={() => setTrace([])}
+          onClick={() => {
+            setTrace([]);
+            onStep?.(start.id);
+          }}
         >
           <DesktopIcon name="RotateCcw" size={14} /> Start again
         </Button>
