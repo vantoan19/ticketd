@@ -100,6 +100,8 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TemplatePreview,
         core::TemplateApply,
         core::TemplateUndone,
+        core::AgentsQuestion,
+        core::AgentsAllowed,
         core::TemplateMissing,
         template_draft_commands::TemplateDraft,
         template_draft_commands::DraftRevision,

@@ -24,7 +24,7 @@ pub(crate) use report::{
 pub use report::{ReportSwitch, ReportWriting};
 pub(crate) use start::{
     STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, on_here as step_starts_here,
-    retain,
+    retain, switch_off,
 };
 pub use start::{StepAutomation, StepOtherAutomation};
 pub(crate) use step::is_step_run;

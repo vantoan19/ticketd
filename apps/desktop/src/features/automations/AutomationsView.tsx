@@ -361,7 +361,8 @@ export function AutomationsView({
   onRunOpened?: () => void;
 }) {
   const harnessCatalog = useHarnessCatalog();
-  const stepStarts = useStepAutomations().value ?? [];
+  const stepRead = useStepAutomations();
+  const stepStarts = stepRead.value ?? [];
   const stepSwitch = useStepSwitch();
   /** The steps' heading is closed until the person opens it. */
   const [stepsOpen, setStepsOpen] = useState(false);
@@ -769,7 +770,14 @@ export function AutomationsView({
       failed(kind === "delete" ? "delete" : "switch", "That did not work."),
     );
 
-  const count = { automations, agents, runs }[tab]?.length;
+  // The steps that start by themselves are listed with the Automations, so the
+  // page is not empty, or counted, before both are known.
+  const listed =
+    automations &&
+    (automations.length > 0 || stepRead.value || stepRead.failure)
+      ? automations.length + stepStarts.length
+      : undefined;
+  const count = tab === "automations" ? listed : { agents, runs }[tab]?.length;
   const empty = count === 0;
   const needsYou = runs?.some((run) => run.needs_you);
   const copy = emptyCopy(tab === "runs" ? "automation-runs" : tab);

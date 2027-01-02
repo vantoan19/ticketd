@@ -1267,6 +1267,10 @@
   order: 1;
   margin-inline-start: auto;
 }
+.tpl-bar-added {
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
 .settings-panel-bar:has(> .tpl-bar-action) > .settings-panel-bar-end {
   margin-inline-start: 0px;
 }
@@ -1371,4 +1375,157 @@
   font-size: var(--text-row);
   font-weight: 500;
   line-height: var(--text-row-line);
+}
+
+/* Who gets which access, one row for each workflow. */
+.tpl-allow {
+  display: grid;
+  margin: 0px;
+  padding: 0px;
+  list-style: none;
+  border-radius: var(--radius-card);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.tpl-allow > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tpl-allow > li + li {
+  border-top: 1px solid var(--hairline);
+}
+.tpl-allow > li > span:not([aria-hidden]) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.tpl-allow > li > [aria-hidden] {
+  display: flex;
+  gap: 2px;
+}
+.tpl-need {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block-end: 16px;
+  padding: 10px 16px;
+  border-radius: var(--radius-card);
+  background: var(--recessed);
+}
+.tpl-need > svg {
+  flex: none;
+}
+.tpl-need > p {
+  flex: 1 1 0%;
+  min-width: 0;
+  margin: 0px;
+  font-size: var(--text-ui);
+  line-height: var(--text-ui-line);
+}
+@media (max-width: 767px) {
+  .tpl-need {
+    flex-wrap: wrap;
+  }
+  .tpl-need > p {
+    flex-basis: calc(100% - 32px);
+  }
+}
+.tpl-added:not(:empty) {
+  margin-block-end: 16px;
+}
+.tpl-runs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-size: var(--text-ui);
+}
+.tpl-runs > small {
+  min-width: 24px;
+  margin-inline-start: 10px;
+  font-size: var(--text-ui);
+}
+/* What is ready after a template was added. */
+.tpl-ready {
+  display: grid;
+  gap: 32px;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+  padding-block: 16px 48px;
+}
+.tpl-ready > * {
+  margin: 0px;
+}
+.tpl-ready > header {
+  display: grid;
+  gap: 4px;
+}
+.tpl-ready h2,
+.tpl-ready header p {
+  margin: 0px;
+}
+.tpl-ready > header > h2 {
+  font-size: var(--text-title);
+  font-weight: 500;
+  line-height: var(--text-title-line);
+}
+.tpl-ready > header > p {
+  color: var(--muted-foreground);
+  font-size: var(--text-row);
+  line-height: var(--text-row-line);
+}
+.tpl-ready > header + .tpl-first {
+  margin-block-start: -12px;
+}
+.tpl-ready > .tpl-need {
+  margin-block: -20px 0px;
+}
+.tpl-first {
+  display: grid;
+  grid-template-columns: minmax(0px, 1fr) minmax(0px, 1fr);
+  align-items: center;
+  gap: 12px;
+  overflow: hidden;
+  padding: 16px 16px 16px 4px;
+  border-radius: var(--radius-panel);
+  container: none;
+}
+.tpl-first .route {
+  background: none;
+  box-shadow: none;
+}
+.tpl-first > .tpl-first-art {
+  display: grid;
+  min-width: 0px;
+}
+.tpl-first > .tpl-ticket {
+  height: auto;
+  min-height: 172px;
+  contain: none;
+}
+.tpl-first .tpl-ticket > header {
+  flex: 1;
+  align-content: start;
+}
+.tpl-first-title::placeholder {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.tpl-first-reference {
+  color: var(--muted-foreground);
+  font-size: var(--text-caption);
+}
+@media (max-width: 767px) {
+  .tpl-ready {
+    padding-block: 20px 32px;
+  }
+  .tpl-first {
+    grid-template-columns: minmax(0px, 1fr);
+    padding: 8px 12px 12px;
+  }
 }

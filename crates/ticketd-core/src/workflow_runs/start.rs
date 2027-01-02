@@ -211,7 +211,7 @@ pub(crate) fn follow_choice(connection: &Connection, step: &str) -> Result<(), E
 }
 
 /// Nobody else starts here: what is in line ends without a word, work goes on.
-fn switch_off(connection: &Connection, step: &str) -> Result<(), Error> {
+pub(crate) fn switch_off(connection: &Connection, step: &str) -> Result<(), Error> {
     connection.execute("DELETE FROM step_starts WHERE step_id = ?1", [step])?;
     let queued = connection
         .prepare_cached(

@@ -155,7 +155,11 @@ export function StartPage({
           without={[]}
           projects={projects}
           onClose={() => setUsing(false)}
-          onAdded={() => setSkipped(true)}
+          onAdded={() => {
+            setSkipped(true);
+            // Its page says what is ready, and asks to let the Agents start.
+            browse(template.id);
+          }}
         />
       )}
     </div>

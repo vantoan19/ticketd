@@ -118,11 +118,12 @@ export function useYours(
           setShown(null);
           onOpen(id);
         }}
-        banner={
+        banner={(added) =>
           shown.kind === "file" && (
             <OpenedFrom
               name={shown.name}
               template={template}
+              added={added}
               onKeep={() => void keepOpened(template.file)}
             />
           )
