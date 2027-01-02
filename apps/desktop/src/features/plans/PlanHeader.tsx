@@ -480,36 +480,24 @@ export function PlanHeader({
                         ...(openGraph && {
                           onOpenGraph: () => openGraph(plan.id),
                         }),
-                        extra: (reviewable || controls) && (
-                          <>
-                            {reviewable && (
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  afterMenu.current = "review";
-                                  setChoosingReview(true);
-                                }}
-                              >
-                                <DesktopIcon name="Check" size={14} />
-                                How you review…
-                              </DropdownMenuItem>
-                            )}
-                            {controls && (
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  afterMenu.current = "options";
-                                  onShowTicketView();
-                                  setOptionsOpen(true);
-                                }}
-                              >
-                                <DesktopIcon
-                                  name="SlidersHorizontal"
-                                  size={14}
-                                />
-                                Filter and display…
-                              </DropdownMenuItem>
-                            )}
-                          </>
+                        extra: controls && (
+                          <DropdownMenuItem
+                            onSelect={() => {
+                              afterMenu.current = "options";
+                              onShowTicketView();
+                              setOptionsOpen(true);
+                            }}
+                          >
+                            <DesktopIcon name="SlidersHorizontal" size={14} />
+                            Filter and display…
+                          </DropdownMenuItem>
                         ),
+                        ...(reviewable && {
+                          review: () => {
+                            afterMenu.current = "review";
+                            setChoosingReview(true);
+                          },
+                        }),
                         rename: {
                           disabled: pending,
                           inline: { shortcut: shortcutLabel("plan-rename") },

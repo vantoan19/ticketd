@@ -21,8 +21,13 @@ import {
   openRecordTarget,
 } from "@/lib/context-menu-policy";
 import { useSteady } from "@/lib/steady";
-import { useWrote } from "@/lib/workspace-reads";
+import { skip, useRead, useWrote } from "@/lib/workspace-reads";
 import { PlanActionRows } from "./PlanActionRows";
+import { planReviewRead } from "./review/reads";
+
+const LazyPlanReviewDialog = lazyView(() =>
+  import("./review/PlanReviewDialog").then((module) => module.PlanReviewDialog),
+);
 
 const LazyPlanRenameDialog = lazyView(() =>
   import("./PlanRenameDialog").then((module) => module.PlanRenameDialog),
@@ -32,6 +37,7 @@ export type PlanMenuAction =
   | { kind: "rename"; anchor: HTMLElement | null }
   | { kind: "link"; anchor: HTMLElement | null }
   | { kind: "startChat" }
+  | { kind: "review"; anchor: HTMLElement | null }
   | { kind: "archive"; archived: boolean; anchor: HTMLElement | null };
 
 export function PlanRowMenuBody({
@@ -44,12 +50,18 @@ export function PlanRowMenuBody({
   onAction: (action: PlanMenuAction) => void;
 }) {
   const openGraph = useContext(ContextGraphNavigation);
+  const review = useRead(planReviewRead, plan.archived ? skip : plan.id).value;
   return (
     <PlanActionRows
       actions={{
         onOpen,
         ...(openGraph && { onOpenGraph: () => openGraph(plan.id) }),
         ...(!plan.archived && { todayId: plan.id }),
+        // Nothing to choose, nothing to offer.
+        ...((review?.can_choose || review?.once) && {
+          review: () =>
+            onAction({ kind: "review", anchor: openRecordTarget() }),
+        }),
         ...(!plan.archived && {
           rename: {
             run: () => onAction({ kind: "rename", anchor: openRecordTarget() }),
@@ -97,6 +109,8 @@ export function PlanRowMenuHost({
   );
   const [saving, setSaving] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewMounted, setReviewMounted] = useState(false);
   const blocked = name.trim() ? null : "A Plan needs a name.";
 
   const fail = (action: string, retry: () => void, reason: unknown) => {
@@ -201,6 +215,11 @@ export function PlanRowMenuHost({
       case "startChat":
         startChat();
         break;
+      case "review":
+        anchor.current = action.anchor;
+        setReviewMounted(true);
+        setReviewing(true);
+        break;
       case "archive":
         setArchived(action.archived, action.anchor);
         break;
@@ -242,6 +261,15 @@ export function PlanRowMenuHost({
           blocked={blocked}
           failure={renameFailure}
           onSubmit={() => void saveName()}
+        />
+      )}
+      {reviewMounted && (
+        <LazyPlanReviewDialog
+          planId={plan.id}
+          open={reviewing}
+          onOpenChange={setReviewing}
+          onExitComplete={() => setReviewMounted(false)}
+          resolveReturnFocus={() => focusableRecordTarget(anchor.current)}
         />
       )}
       <Popover open={linking} onOpenChange={setLinking}>

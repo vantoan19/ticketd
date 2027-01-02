@@ -67,6 +67,7 @@ import { Time } from "@/components/ui/time";
 import { formatTime, plural, startOfLocalDay } from "@/lib/format";
 import { useNowSelector } from "@/lib/use-now";
 import { inboxClient } from "@/lib/api/inbox";
+import { plansClient } from "@/lib/api/plans";
 import { browserClient } from "@/lib/api/browser";
 import { DraftRecoveryReadyContext } from "@/lib/draft-recovery-context";
 import { todayClient } from "@/lib/api/today";
@@ -131,7 +132,7 @@ import { useRequestedTicket } from "./ticket-agent-context";
 import { InboxReviewPreview } from "./InboxReviewPreview";
 import { waitingPlanReportsRead } from "@/features/plans/review/reads";
 import { WaitingReportRow } from "@/features/plans/review/WaitingReportRow";
-import { useRead } from "@/lib/workspace-reads";
+import { useRead, useWrote } from "@/lib/workspace-reads";
 import { Snooze } from "./Snooze";
 import { Count } from "@/components/ui/count";
 
@@ -1084,6 +1085,10 @@ function InboxContent({
   const openPlan = useContext(PlanNavigation);
   // One row for each Plan's report that waits for your answer.
   const reports = useRead(waitingPlanReportsRead, null, { active }).value ?? [];
+  // J and K stand on a report's row too; nothing opens beside it, as the report
+  // is read on its Plan.
+  const [reportAt, setReportAt] = useState<string | null>(null);
+  const wrote = useWrote();
   const reload = attention.reload;
   const blocked = editingBlockedReason(useWorkspaceState());
   const { pending, perform } = useInboxAction(
@@ -1618,6 +1623,7 @@ function InboxContent({
   ) {
     const fresh = latest ?? attention;
     selectionVersion.current += 1;
+    setReportAt(null);
     if (triage) hold(fresh, latest ? null : known);
     triage?.choose(selection);
     setNavigationError(null);
@@ -1798,16 +1804,28 @@ function InboxContent({
     selectionVersion.current += 1;
     const isCurrentVisit = guardSelection();
     const selected = triage?.selection;
-    const index = selected
-      ? queue.findIndex((row) => inRow(row, triageId(selected)))
+    // Reports stand above every other row that waits for you.
+    const at = reports.findIndex((report) => report.report === reportAt);
+    const row = selected
+      ? queue.findIndex((item) => inRow(item, triageId(selected)))
       : -1;
-    const next = queue[index < 0 ? 0 : index + direction];
+    const index = row >= 0 ? reports.length + row : at;
+    const to = index < 0 ? 0 : index + direction;
+    const report = reports[to];
+    const next = queue[to - reports.length];
     try {
       const fresh = (await attention.readLatest?.(isCurrentVisit)) ?? attention;
       if (!isCurrentVisit()) return;
       // Stepping on is the person asking for the list as it is now.
       arrivalHold.release();
-      if (next) {
+      if (report) {
+        setReportAt(report.report);
+        triage?.choose(null);
+        select(null);
+        document
+          .querySelector<HTMLElement>(`[data-report="${report.report}"]`)
+          ?.focus();
+      } else if (next) {
         focusSelection.current = focusRow && next.kind === "entry";
         openSelection(next, fresh);
       } else hold(fresh, null);
@@ -2224,7 +2242,24 @@ function InboxContent({
                   <WaitingReportRow
                     key={report.report}
                     report={report}
+                    current={!triage?.selection && reportAt === report.report}
+                    disabledReason={blocked}
                     onReview={() => openPlan?.(report.plan_id)}
+                    onMark={(read, reportedAt) => {
+                      const write = (seen: boolean) => async () => {
+                        await (
+                          seen
+                            ? plansClient.markUpdatesRead
+                            : plansClient.markUpdatesUnread
+                        )(report.plan_id, reportedAt);
+                        await wrote();
+                      };
+                      void perform(
+                        `Marked updates ${read ? "read" : "unread"}`,
+                        write(read),
+                        write(!read),
+                      );
+                    }}
                   />
                 ))}
               {group === "Needs you" &&

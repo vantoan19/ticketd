@@ -30,21 +30,23 @@ const CHOICES = [
   },
 ] as const;
 
-export function PlanReviewDialog({
-  planId,
-  open,
-  onOpenChange,
-}: {
-  planId: string;
+type DialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}) {
+  onExitComplete?: () => void;
+  resolveReturnFocus?: () => HTMLElement | null;
+};
+
+export function PlanReviewDialog({
+  planId,
+  ...dialog
+}: DialogProps & { planId: string }) {
+  const { open } = dialog;
   const read = useRead(planReviewRead, planId, { active: open });
   if (!read.value)
     return (
       <DialogShell
-        open={open}
-        onOpenChange={onOpenChange}
+        {...dialog}
         title="How do you want to review this Plan?"
         size="sm"
         primaryLabel="Save"
@@ -56,20 +58,14 @@ export function PlanReviewDialog({
         )}
       </DialogShell>
     );
-  return (
-    <ReviewChoice review={read.value} open={open} onOpenChange={onOpenChange} />
-  );
+  return <ReviewChoice review={read.value} {...dialog} />;
 }
 
 function ReviewChoice({
   review,
-  open,
-  onOpenChange,
-}: {
-  review: PlanReview;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
+  ...dialog
+}: DialogProps & { review: PlanReview }) {
+  const { open, onOpenChange } = dialog;
   const group = useId();
   const agentLabel = useId();
   const agents = useRead(agentsRead, null, { active: open }).value ?? [];
@@ -88,8 +84,7 @@ function ReviewChoice({
 
   return (
     <DialogShell
-      open={open}
-      onOpenChange={onOpenChange}
+      {...dialog}
       title="How do you want to review this Plan?"
       size="sm"
       primaryLabel="Save"

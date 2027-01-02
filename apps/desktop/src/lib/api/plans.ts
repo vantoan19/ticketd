@@ -265,4 +265,7 @@ export const plansClient = {
   async markUpdatesRead(planId: string, through: string): Promise<void> {
     await invoke("mark_plan_updates_read", { planId, through });
   },
+  async markUpdatesUnread(planId: string, from: string): Promise<void> {
+    await invoke("mark_plan_updates_unread", { planId, from });
+  },
 };

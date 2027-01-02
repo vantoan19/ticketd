@@ -13,6 +13,8 @@ export type PlanActions = {
   onOpenGraph?: () => void;
   /** Rows the surface adds to the first group, such as "Filter and display…". */
   extra?: ReactNode;
+  /** Opens "How you review"; given only where there is something to choose. */
+  review?: () => void;
   rename?: {
     run: () => void;
     disabled?: boolean;
@@ -30,7 +32,8 @@ export type PlanActions = {
  */
 export function PlanActionRows({ actions }: { actions: PlanActions }) {
   const { Item, Separator, Shortcut } = useMenuParts();
-  const first = actions.onOpen || actions.onOpenGraph || actions.extra;
+  const first =
+    actions.onOpen || actions.onOpenGraph || actions.extra || actions.review;
   const second = actions.rename || actions.linkDocument || actions.startChat;
   return (
     <>
@@ -49,6 +52,12 @@ export function PlanActionRows({ actions }: { actions: PlanActions }) {
         </Item>
       )}
       {actions.extra}
+      {actions.review && (
+        <Item onSelect={actions.review}>
+          <DesktopIcon name="Check" size={14} />
+          How you review…
+        </Item>
+      )}
       {first && second && <Separator />}
       {actions.rename && (
         <Item
