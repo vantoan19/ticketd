@@ -30,6 +30,7 @@ export function useStepState(
     !ticket.trashed &&
     visit !== undefined &&
     (ticket.place?.step.who?.kind === "agent" ||
+      ticket.place?.step.who?.kind === "holder" ||
       ticket.place?.step.who?.kind === "nobody");
   const states = useReadMany(
     stepStateRead,
