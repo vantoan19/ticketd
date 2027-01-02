@@ -49,12 +49,19 @@ export type MainObjectOwner = {
 
 export type ChatOutput = { command: string; text: string; wrap: boolean };
 
+export type ScreenshotPair = { stepId: string; before: string; after: string };
+
 export type TabTarget = { title: string } & (
   | { kind: "attachment"; target: PreviewTarget }
   | { kind: "pull-request"; request: GithubPullRequestKey; evidenceId?: string }
   | { kind: "sent"; file: ChatAttachment }
   | { kind: "image"; path: string; src?: string }
-  | { kind: "pictures"; pictureId: string; jumpId?: number }
+  | {
+      kind: "pictures";
+      pictureId: string;
+      jumpId?: number;
+      pair?: ScreenshotPair;
+    }
   | {
       kind: "diff";
       path: string;

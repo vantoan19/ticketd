@@ -1,3 +1,39 @@
+.chat-compare-controls {
+  display: flex;
+}
+
+.chat-compare-stack {
+  display: grid;
+  gap: 16px;
+  min-height: 100%;
+  padding: 12px 16px 72px;
+  align-content: center;
+  background: var(--surface);
+}
+
+.chat-compare-stack figure {
+  margin: 0;
+}
+
+.chat-compared-image {
+  position: relative;
+  margin-top: 4px;
+}
+
+.chat-compared-image img {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-card);
+}
+
+.chat-picture-change {
+  position: absolute;
+  border-radius: var(--radius-card);
+  outline: 1px solid var(--foreground);
+  box-shadow: 0 0 0 2px var(--background);
+  pointer-events: none;
+}
+
 .chat-turn-screenshots {
   container-type: inline-size;
   padding: 12px;

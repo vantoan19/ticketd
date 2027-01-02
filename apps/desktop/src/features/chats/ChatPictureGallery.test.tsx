@@ -198,6 +198,54 @@ function steps(
   }));
 }
 
+test("rechecks the Turn pair and withdraws comparison when either side expires", async () => {
+  const client = createMockChatClient();
+  const before = pictureId(0);
+  const after = pictureId(1);
+  let available = [before, after];
+  client.listStepPictures = async () => available;
+  client.readStepPicture = async () => Uint8Array.of(137, 80, 78, 71);
+  client.compareStepPictures = vi.fn(async () => ({
+    same: false,
+    region: [12, 50, 40, 10] as [number, number, number, number],
+  }));
+  render(
+    <ChatClientContext value={client}>
+      <ChatPictureGallery
+        chatId="chat"
+        items={steps(2)}
+        links={[]}
+        requested={after}
+        pair={{ stepId: "last", before, after }}
+      />
+    </ChatClientContext>,
+  );
+  const choice = await screen.findByRole("button", { name: "Before" });
+  expect(client.compareStepPictures).toHaveBeenCalledWith(
+    "chat",
+    "last",
+    before,
+    after,
+  );
+  expect(screen.getAllByRole("figure")).toHaveLength(2);
+  fireEvent.click(choice);
+  await screen.findByRole("img", { name: "Page 1" });
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Before" }),
+    ),
+  );
+  expect(
+    screen.getByRole("button", { name: "Before" }).getAttribute("aria-pressed"),
+  ).toBe("true");
+  available = [before];
+  await waitFor(
+    () => expect(screen.queryByRole("button", { name: "After" })).toBeNull(),
+    { timeout: 3000 },
+  );
+  expect(screen.getByRole("img", { name: "Page 1" })).toBeTruthy();
+});
+
 test("opens the newest screenshot from 200 entries and follows until keyboard navigation", async () => {
   const client = createMockChatClient();
   client.listStepPictures = async () =>

@@ -1,5 +1,6 @@
 import {
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -19,15 +20,22 @@ import { useStatusLine } from "@/components/ui/use-status-line";
 import { useOpenArtifact } from "@/features/artifacts/chat/artifact-open";
 import { SaveChatFileContext } from "@/features/artifacts/save-as-artifact";
 import { ImageStage } from "@/features/attachments/ImageStage";
+import { ViewBar, ViewBarGroup } from "@/features/attachments/ViewBar";
+import type { ScreenshotPair } from "@/features/tabs/owner-tabs";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { attachments } from "@/lib/api/attachments";
 import { ChevronLeft, ChevronRight, Image, MoreHorizontal } from "@/lib/icons";
 import {
   useChatClient,
   type LinkedRecord,
+  type PictureComparison,
   type StepPicture,
   type TranscriptItem,
 } from "./client";
-import { usePictureSource } from "./step-picture-availability";
+import {
+  usePictureSource,
+  watchStepPictures,
+} from "./step-picture-availability";
 import { usePictureComments } from "./PictureComments";
 import { stepScreenshots, type StepScreenshot } from "./step-screenshots";
 
@@ -55,6 +63,7 @@ export function ChatPictureGallery({
   chatId,
   items,
   requested,
+  pair,
   request = 0,
   active = true,
   links,
@@ -67,6 +76,7 @@ export function ChatPictureGallery({
   chatId: string;
   items: readonly TranscriptItem[];
   requested: string;
+  pair?: ScreenshotPair | undefined;
   request?: number | undefined;
   active?: boolean;
   links: readonly LinkedRecord[];
@@ -78,7 +88,8 @@ export function ChatPictureGallery({
 }) {
   const entries = useMemo(() => stepScreenshots(items), [items]);
   const newest = entries.at(-1)?.picture.id;
-  const initialChoice = requested === newest ? undefined : requested;
+  const initialChoice = !pair && requested === newest ? undefined : requested;
+  const [both, setBoth] = useState(true);
   const [lastRequest, setLastRequest] = useState(request);
   const [chosen, setChosen] = useState(initialChoice);
   const region = useRef<HTMLElement>(null);
@@ -88,11 +99,22 @@ export function ChatPictureGallery({
   if (request !== lastRequest) {
     setLastRequest(request);
     setChosen(initialChoice);
+    setBoth(true);
   }
   const index = entries.findIndex(
     ({ picture }) => picture.id === (chosen ?? newest),
   );
   const entry = entries[index];
+  const otherId =
+    chosen === pair?.before
+      ? pair?.after
+      : chosen === pair?.after
+        ? pair?.before
+        : undefined;
+  const other = otherId
+    ? entries.find(({ picture }) => picture.id === otherId)?.picture
+    : undefined;
+  const focusComparison = useRef(false);
   const strip = useRef<HTMLDivElement>(null);
   const focusThumbnail = useRef(false);
   useLayoutEffect(() => {
@@ -151,9 +173,26 @@ export function ChatPictureGallery({
       onKeyDown={onKey}
     >
       <GalleryOriginal
-        key={entry.picture.id}
+        key={JSON.stringify([chatId, entry.picture.id, request])}
         chatId={chatId}
         entry={entry}
+        pair={pair}
+        other={other}
+        both={both}
+        showSelected={() => setBoth(false)}
+        onControls={(group) => {
+          if (!focusComparison.current || !group) return;
+          focusComparison.current = false;
+          group
+            .querySelector<HTMLButtonElement>('[aria-pressed="true"]')
+            ?.focus({ preventScroll: true });
+        }}
+        selectSide={(id) => {
+          focusComparison.current =
+            id !== undefined ? both || chosen !== id : !both;
+          setBoth(!id);
+          if (id) setChosen(id);
+        }}
         links={links}
         canReview={canReview}
         onShowDraft={onShowDraft}
@@ -226,6 +265,12 @@ export function ChatPictureGallery({
 function GalleryOriginal({
   chatId,
   entry,
+  pair,
+  other,
+  both,
+  showSelected,
+  onControls,
+  selectSide,
   links,
   onShowInChat,
   canReview,
@@ -233,6 +278,12 @@ function GalleryOriginal({
 }: {
   chatId: string;
   entry: StepScreenshot;
+  pair: ScreenshotPair | undefined;
+  other: StepPicture | undefined;
+  both: boolean;
+  showSelected: () => void;
+  onControls: (group: HTMLDivElement | null) => void;
+  selectSide: (id?: string) => void;
   links: readonly LinkedRecord[];
   onShowInChat: () => void;
   canReview: boolean;
@@ -250,6 +301,7 @@ function GalleryOriginal({
           chatId,
           title: name,
           source: { kind: "step", id: picture.id },
+          onBegin: showSelected,
           onShowDraft,
         }
       : undefined,
@@ -257,6 +309,66 @@ function GalleryOriginal({
     true,
   );
   const client = useChatClient();
+  const mobile = useIsMobile();
+  const [result, setResult] = useState<PictureComparison>(null);
+  useEffect(() => {
+    if (!pair || !other) return;
+    let current = true;
+    const stop = watchStepPictures(client, chatId, (ids) => {
+      if (!ids?.has(pair.before) || !ids.has(pair.after)) {
+        current = false;
+        setResult(null);
+      }
+    });
+    void client
+      .compareStepPictures(chatId, pair.stepId, pair.before, pair.after)
+      .then(
+        (comparison) => {
+          if (current) setResult(comparison);
+        },
+        () => {
+          if (current) setResult(null);
+        },
+      );
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [chatId, client, other, pair]);
+  const compare = pair && other && source && result;
+  const stacked = compare && both && !mobile;
+  const choices = compare && pair && (
+    <div className="chat-compare-controls" ref={onControls}>
+      <ViewBarGroup label="Compare screenshots">
+        {!mobile && (
+          <Button
+            variant="ghost"
+            size="compact"
+            aria-pressed={!!stacked}
+            onClick={() => selectSide()}
+          >
+            Both
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-pressed={!stacked && picture.id === pair.before}
+          onClick={() => selectSide(pair.before)}
+        >
+          Before
+        </Button>
+        <Button
+          variant="ghost"
+          size="compact"
+          aria-pressed={!stacked && picture.id === pair.after}
+          onClick={() => selectSide(pair.after)}
+        >
+          After
+        </Button>
+      </ViewBarGroup>
+    </div>
+  );
   const status = useStatusLine();
   const save = useContext(SaveChatFileContext);
   const openArtifact = useOpenArtifact();
@@ -407,7 +519,38 @@ function GalleryOriginal({
         aria-label="Screenshot preview"
         onKeyDown={(event) => keys.current?.(event)}
       >
-        {source && picture.width && picture.height ? (
+        {stacked && pair && other && source ? (
+          <>
+            <div className="chat-compare-stack">
+              {[pair.before, pair.after].map((id, index) => (
+                <figure key={id}>
+                  <figcaption className="chat-fine">
+                    {index === 0 ? "Before" : "After"}
+                  </figcaption>
+                  {id === picture.id ? (
+                    <ComparedImage
+                      picture={picture}
+                      url={source}
+                      result={compare}
+                      failed={failed}
+                    />
+                  ) : (
+                    <PeerImage
+                      chatId={chatId}
+                      picture={other}
+                      result={compare}
+                      onFailure={() => setResult(null)}
+                    />
+                  )}
+                </figure>
+              ))}
+            </div>
+            <ViewBar label="View">
+              {choices}
+              {comments.control}
+            </ViewBar>
+          </>
+        ) : source && picture.width && picture.height ? (
           <ImageStage
             file={{
               id: picture.id,
@@ -418,8 +561,20 @@ function GalleryOriginal({
             fitWidth={picture.height > picture.width * 2.4}
             url={source}
             onError={failed}
-            overlay={comments.overlay}
-            controls={comments.control}
+            overlay={
+              <>
+                {compare && (
+                  <ChangeOutline picture={picture} result={compare} />
+                )}
+                {comments.overlay}
+              </>
+            }
+            controls={
+              <>
+                {choices}
+                {comments.control}
+              </>
+            }
             scrollerRef={scroller}
             keysRef={keys}
           />
@@ -434,5 +589,63 @@ function GalleryOriginal({
       </div>
       <div>{comments.editor}</div>
     </>
+  );
+}
+
+type Compared = {
+  picture: StepPicture;
+  result: NonNullable<PictureComparison>;
+};
+
+function ChangeOutline({ picture: { width, height }, result }: Compared) {
+  if (!width || !height || !result.region) return null;
+  const [x, y, w, h] = result.region;
+  return (
+    <span
+      aria-hidden
+      className="chat-picture-change"
+      style={{
+        left: `${(100 * x) / width}%`,
+        top: `${(100 * y) / height}%`,
+        width: `${(100 * w) / width}%`,
+        height: `${(100 * h) / height}%`,
+      }}
+    />
+  );
+}
+
+function ComparedImage({
+  picture,
+  result,
+  url,
+  failed,
+}: Compared & { url: string; failed: () => void }) {
+  return (
+    <div className="chat-compared-image">
+      <img src={url} alt="" draggable={false} onError={failed} />
+      <ChangeOutline picture={picture} result={result} />
+    </div>
+  );
+}
+
+function PeerImage({
+  chatId,
+  picture,
+  result,
+  onFailure,
+}: Compared & { chatId: string; onFailure: () => void }) {
+  const { source, problem, failed } = usePictureSource(chatId, picture, true);
+  useEffect(() => {
+    if (problem) onFailure();
+  }, [problem, onFailure]);
+  return (
+    source && (
+      <ComparedImage
+        picture={picture}
+        result={result}
+        url={source}
+        failed={failed}
+      />
+    )
   );
 }

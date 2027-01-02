@@ -64,6 +64,14 @@ test.each(["before", "after"])(
       await screen.findByText("Before and after look the same"),
     ).toBeTruthy();
     expect(screen.getByText("1 file changed since")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open after" }));
+    expect(preview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pictureId: "after",
+        pair: { stepId: "screenshot-step", before: "before", after: "after" },
+      }),
+      expect.any(HTMLElement),
+    );
     fireEvent.click(screen.getByRole("button", { name: "All 3 screenshots" }));
     expect(preview).toHaveBeenCalledWith(
       { kind: "pictures", pictureId: "after", title: "Screenshots" },
