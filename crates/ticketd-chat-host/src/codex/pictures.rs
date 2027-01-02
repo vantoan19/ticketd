@@ -80,7 +80,9 @@ fn is_image(part: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::step_pictures::{Pictures, StepPictureSource, read_step_pictures};
+    use crate::step_pictures::{
+        Pictures, StepPictureAvailability, StepPictureLoss, StepPictureSource, read_step_pictures,
+    };
     use base64::{Engine, engine::general_purpose::STANDARD};
 
     #[test]
@@ -122,11 +124,32 @@ mod tests {
         assert_eq!(path_only.source, StepPictureSource::UnverifiedFile);
         assert_eq!(pictures.read("chat", &path_only.id, true), None);
 
+        let renamed = folder.path().join("moved.png");
+        std::fs::rename(&path, &renamed).unwrap();
+        assert_eq!(pictures.read("chat", &observed.id, true), None);
+        assert_eq!(
+            pictures.available("chat"),
+            vec![StepPictureAvailability::Lost {
+                id: observed.id.clone(),
+                status: StepPictureLoss::Gone,
+            }]
+        );
+        std::fs::rename(renamed, &path).unwrap();
+        assert_eq!(pictures.read("chat", &observed.id, true), None);
+        let second = project(json!({ "status": "completed", "savedPath": path, "result": data }));
         let replacement = folder.path().join("replacement.png");
         std::fs::write(&replacement, &png).unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::rename(replacement, &path).unwrap();
-        assert!(pictures.available("chat").is_empty());
+        assert!(
+            pictures
+                .available("chat")
+                .contains(&StepPictureAvailability::Lost {
+                    id: second.id.clone(),
+                    status: StepPictureLoss::Changed,
+                })
+        );
+        assert_eq!(pictures.read("chat", &second.id, false), None);
         assert_eq!(pictures.read("chat", &observed.id, true), None);
 
         std::fs::write(&path, b"unrelated file").unwrap();
@@ -135,5 +158,7 @@ mod tests {
         }));
         assert_eq!(mismatch.source, StepPictureSource::Inline);
         assert_eq!(pictures.read("chat", &mismatch.id, true), Some(png));
+        drop(session);
+        assert_eq!(std::fs::read(&path).unwrap(), b"unrelated file");
     }
 }

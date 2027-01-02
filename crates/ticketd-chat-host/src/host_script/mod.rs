@@ -324,7 +324,7 @@ impl HarnessAdapter for ScriptedAdapter {
         self.runtime.real.read_step_picture(chat_id, id, original)
     }
 
-    fn list_step_pictures(&self, chat_id: &str) -> Vec<String> {
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
         self.runtime.real.list_step_pictures(chat_id)
     }
 

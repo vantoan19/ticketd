@@ -1232,7 +1232,7 @@ pub fn chat_validate_line_comments(
 pub fn chat_list_step_pictures(
     bridge: State<'_, ChatBridge>,
     chat_id: String,
-) -> Outcome<Vec<String>> {
+) -> Outcome<Vec<ticketd_chat_host::StepPictureAvailability>> {
     bridge.chats.list_step_pictures(&chat_id)
 }
 

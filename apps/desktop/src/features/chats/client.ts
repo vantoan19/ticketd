@@ -598,6 +598,13 @@ const stepPictureSchema = z
       ? width === height
       : source !== "unverified_file" && width * height <= 8 * 1024 * 1024,
   );
+export const stepPictureLossSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(["gone", "changed", "unavailable"]),
+});
+export type StepPictureAvailability =
+  string | z.infer<typeof stepPictureLossSchema>;
+
 export type StepPicture = z.infer<typeof stepPictureSchema>;
 
 /** The host classifies every step; the view only words it (`stepWords`). */
@@ -2191,7 +2198,7 @@ export interface ChatClient {
     id: string,
     original: boolean,
   ): Promise<Uint8Array>;
-  listStepPictures(chatId: string): Promise<string[]>;
+  listStepPictures(chatId: string): Promise<StepPictureAvailability[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
   validateLineComments(

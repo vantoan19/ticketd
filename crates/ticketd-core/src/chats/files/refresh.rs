@@ -221,12 +221,22 @@ impl ChatFilePreviewReceipt {
 
     /// Read the same file and byte revision. A different revision ends the grant.
     pub fn read_unchanged(&self) -> Option<Vec<u8>> {
-        let (opened, mut current) = self.reopen().ok()?;
+        self.read_unchanged_checked().ok()
+    }
+
+    /// Check the live receipt and report why its verified file cannot be read.
+    pub fn read_unchanged_checked(&self) -> Result<Vec<u8>, ChatFileRefreshError> {
+        use ChatFileRefreshError::{Changed, Unavailable};
+        let (opened, mut current) = self.reopen()?;
         if current.revision != self.revision {
-            return None;
+            return Err(Changed);
         }
-        let bytes = opened.read(self.revision.size).ok()?;
-        (current.finish(&opened.file, &bytes) && current.digest == self.digest).then_some(bytes)
+        let bytes = opened
+            .read(self.revision.size)
+            .map_err(|error| Unavailable(error.into()))?;
+        (current.finish(&opened.file, &bytes) && current.digest == self.digest)
+            .then_some(bytes)
+            .ok_or(Changed)
     }
 
     /// Only archived logs lack a live refresh and need to pin even the unread pages.

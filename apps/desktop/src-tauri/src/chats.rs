@@ -7998,7 +7998,10 @@ impl Chats {
         Ok(bytes)
     }
 
-    pub fn list_step_pictures(&self, chat_id: &str) -> Outcome<Vec<String>> {
+    pub fn list_step_pictures(
+        &self,
+        chat_id: &str,
+    ) -> Outcome<Vec<ticketd_chat_host::StepPictureAvailability>> {
         let Some(host) = self.started_host_with_generation() else {
             return Ok(Vec::new());
         };

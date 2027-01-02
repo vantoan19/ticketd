@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
-import { useChatClient, type ChatClient, type StepPicture } from "./client";
+import {
+  useChatClient,
+  type ChatClient,
+  type StepPicture,
+  type StepPictureAvailability,
+} from "./client";
 
-type Reader = (ids: ReadonlySet<string> | null) => void;
+type Loss = Exclude<StepPictureAvailability, string>["status"];
+type Reader = (
+  ids: ReadonlySet<string> | null,
+  losses: ReadonlyMap<string, Loss>,
+) => void;
+const removed = "File no longer available";
+const unavailableTitle = "Preview unavailable";
 type Watch = { readers: Set<Reader>; timer?: number };
 const watches = new WeakMap<ChatClient, Map<string, Watch>>();
 const refreshMs = 1000;
@@ -25,12 +36,15 @@ export function watchStepPictures(
     const refresh = async () => {
       // An observation belongs only to readers present when it was requested.
       const readers = Array.from(watch.readers);
-      const available = await client.listStepPictures(chatId).then(
-        (ids) => new Set(ids),
-        () => null,
-      );
+      const entries = await client.listStepPictures(chatId).catch(() => null);
+      const available = entries && new Set<string>();
+      const losses = new Map<string, Loss>();
+      for (const entry of entries ?? []) {
+        if (typeof entry === "string") available?.add(entry);
+        else losses.set(entry.id, entry.status);
+      }
       for (const notify of readers) {
-        if (watch.readers.has(notify)) notify(available);
+        if (watch.readers.has(notify)) notify(available, losses);
       }
       if (watch.readers.size)
         watch.timer = window.setTimeout(refresh, refreshMs);
@@ -53,9 +67,7 @@ export function usePictureSource(
   const [source, setSource] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const sourceLoss =
-    picture.source === "verified_file"
-      ? "Original file is missing or can no longer be verified"
-      : "Preview expired";
+    picture.source === "verified_file" ? unavailableTitle : "Preview expired";
   useEffect(() => {
     if (!picture.width || !picture.height) return;
     let current = true;
@@ -66,15 +78,22 @@ export function usePictureSource(
       setSource(undefined);
       setProblem(problem);
     };
-    const stop = watchStepPictures(client, chatId, (ids) => {
-      if (!ids) unavailable("Preview unavailable");
-      else if (!ids.has(picture.id)) unavailable(sourceLoss);
+    const stop = watchStepPictures(client, chatId, (ids, losses) => {
+      if (!ids) {
+        unavailable(unavailableTitle);
+      } else if (!ids.has(picture.id)) {
+        const loss = losses.get(picture.id);
+        if (loss === "gone") unavailable(removed);
+        else if (loss === "changed") unavailable("The original file changed");
+        else unavailable(sourceLoss);
+      }
     });
     void client.readStepPicture(chatId, picture.id, original).then(
       (bytes) => {
         if (!current) return;
         if (!bytes.length) {
-          unavailable(sourceLoss);
+          // The shared availability check carries the reason for local source loss.
+          if (picture.source !== "verified_file") unavailable(sourceLoss);
           return;
         }
         // Data URLs keep previews in the document without a browser Blob backing file.
@@ -86,7 +105,7 @@ export function usePictureSource(
         setSource(`data:image/png;base64,${btoa(binary)}`);
       },
       () => {
-        unavailable("Preview unavailable");
+        unavailable(unavailableTitle);
       },
     );
     return () => {
@@ -100,20 +119,21 @@ export function usePictureSource(
     picture.width,
     picture.height,
     original,
+    picture.source,
     sourceLoss,
   ]);
   return {
     source,
-    sourceLoss,
-    problem:
-      picture.source === "unverified_file"
-        ? "Original file could not be verified"
-        : picture.width && picture.height
-          ? problem
-          : "Preview unavailable",
-    failed: (reason = "Preview unavailable") => {
+    problem: picture.width && picture.height ? problem : unavailableTitle,
+    description:
+      problem === removed
+        ? "The original file was removed or moved."
+        : picture.source === "unverified_file"
+          ? "The original file could not be verified."
+          : undefined,
+    failed: () => {
       setSource(undefined);
-      setProblem(reason);
+      setProblem(unavailableTitle);
     },
   };
 }

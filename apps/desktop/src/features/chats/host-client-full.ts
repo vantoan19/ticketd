@@ -37,6 +37,7 @@ import {
   settingChangeSchema,
   openRequestSchema,
   suggestionSchema,
+  stepPictureLossSchema,
   type ChatChange,
   type ChatClient,
   type LinkedRecord,
@@ -716,7 +717,7 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
       }),
     listStepPictures: async (chatId) =>
       z
-        .array(z.string().uuid())
+        .array(z.union([z.string().uuid(), stepPictureLossSchema]))
         .max(200)
         .parse(await call("chat_list_step_pictures", { chatId })),
     readStepPicture: async (chatId, id, original) =>
