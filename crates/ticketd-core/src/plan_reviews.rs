@@ -250,6 +250,8 @@ pub struct PlanReview {
     pub request: Option<PlanRequest>,
     /// The report's Agent at work on this computer, or why it stopped.
     pub writing: Option<ReportWriting>,
+    /// Whether the report starts by itself on this computer.
+    pub starts_here: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -366,6 +368,13 @@ impl Workspace {
                 }
             };
             insert(&workspace.connection, &id, plan, &fact)?;
+            if let Some(once) = match &fact {
+                Fact::Choice { once, .. } => Some(*once),
+                Fact::Undone { .. } => Some(reviewed_once(&workspace.connection, plan)?),
+                _ => None,
+            } {
+                crate::workflow_runs::follow_review_choice(&workspace.connection, plan, once)?;
+            }
             view(&workspace.connection, plan)
         })
     }
@@ -478,6 +487,22 @@ pub(crate) fn ensure_report_due(connection: &Connection, plan: &str) -> Result<(
         return Err(refused("no ticket of this Plan is Done"));
     }
     Ok(())
+}
+
+/// The Plan's tickets with their visits: what a report is about.
+pub(crate) fn ticket_list(connection: &Connection, plan: &str) -> Result<String, Error> {
+    let seen: Vec<String> = members(connection, plan)?
+        .into_iter()
+        .map(|(_, seen)| format!("{}:{}", seen.id, seen.visit))
+        .collect();
+    Ok(seen.join(" "))
+}
+
+/// Whether a report already counts for the Plan as it is.
+pub(crate) fn reported(connection: &Connection, plan: &str) -> Result<bool, Error> {
+    let facts = facts(connection, plan)?;
+    let members = members(connection, plan)?;
+    Ok(newest_report(&facts).is_some_and(|report| saw(report.tickets, &members)))
 }
 
 /// A failed or outdated check never stands in a report as passed.
@@ -941,5 +966,6 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
         changed,
         request,
         writing: crate::workflow_runs::report_writing(connection, plan)?,
+        starts_here: crate::workflow_runs::report_starts_here(connection, plan)?,
     })
 }

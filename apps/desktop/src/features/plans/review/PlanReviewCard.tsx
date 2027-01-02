@@ -441,6 +441,11 @@ function ReportStart({
   return (
     <>
       {writing?.stopped && <p>{writing.stopped}</p>}
+      {agent && !review.starts_here && (
+        <p className="plan-review-note">
+          {agent} is switched off on this computer.
+        </p>
+      )}
       <div className="plan-review-actions">
         <Button
           size="sm"

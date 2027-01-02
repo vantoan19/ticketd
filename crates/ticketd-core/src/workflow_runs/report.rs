@@ -12,28 +12,37 @@ use uuid::Uuid;
 use crate::automation_advance::{AgentStart, RunAction, StartedBy};
 use crate::automation_endings::{Cause, end};
 use crate::automation_run_machine::{RunEnd, StepOutcome};
-use crate::automation_runs::NOW;
+use crate::automation_runs::{DISMISSED, NOW};
 use crate::chats::{ChatLink, ChatLinkKind, NewChat, create_chat_in};
+use crate::events::WorkspaceEvent;
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::git::{Hooks, command};
 use crate::managed_worktrees::WorktreeOwner;
 use crate::{
-    ChangeBaseline, ChangeTarget, Error, NewManagedWorktree, PreparedWorktree, Status, StepAccess,
-    Ticket, Workspace, read_ticket, write_scope,
+    AutomationAgent, ChangeBaseline, ChangeTarget, Error, NewManagedWorktree, PreparedWorktree,
+    Status, StepAccess, Ticket, Workspace, read_ticket, write_scope,
 };
 
 use super::folder::project_folder;
+use super::start::UNDO_SECONDS;
 use super::step::{WORK, definition, for_step, runs_unattended, step_agent};
 
 pub(crate) const MIGRATION: Migration = Migration {
     id: "plan-reviews.runs",
     requires: &["plan-reviews.facts", "workflows.agent-steps"],
     apply: migrate,
-    tables: &[Table::omitted(
-        "plan_report_runs",
-        "the folder and Chat of a run that writes a Plan's report on this computer",
-        Moves,
-    )],
+    tables: &[
+        Table::omitted(
+            "plan_report_runs",
+            "the folder and Chat of a run that writes a Plan's report on this computer",
+            Moves,
+        ),
+        Table::omitted(
+            "plan_report_starts",
+            "the Plans whose report starts by itself on this computer",
+            Moves,
+        ),
+    ],
 };
 
 fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
@@ -42,11 +51,191 @@ fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
             run_id TEXT PRIMARY KEY REFERENCES automation_runs(id) ON DELETE CASCADE,
             plan_id TEXT NOT NULL,
             agent_id TEXT NOT NULL,
+            list TEXT NOT NULL,
             chat_id TEXT,
             baseline TEXT
+        );
+        CREATE TABLE plan_report_starts (
+            plan_id TEXT PRIMARY KEY,
+            agent_id TEXT NOT NULL,
+            after_event INTEGER NOT NULL
         );",
     )?;
-    crate::change_token::track(transaction, "plan_report_runs")
+    crate::change_token::track(transaction, "plan_report_runs")?;
+    crate::change_token::track(transaction, "plan_report_starts")
+}
+
+/// A restored Workspace keeps this computer's switches and starts no report it had
+/// queued.
+pub(crate) fn retain(restored: &Connection, current: &Connection) -> Result<(), Error> {
+    if !crate::backup::table_exists(restored, "plan_report_starts")? {
+        return Ok(());
+    }
+    let head = crate::events::head(restored)?;
+    restored.execute("DELETE FROM plan_report_starts", [])?;
+    restored.execute(
+        "UPDATE automation_runs SET status = 'needs_attention', attention_cleared = ?1
+          WHERE plan_id IS NOT NULL AND status = 'queued'",
+        [DISMISSED],
+    )?;
+    if !crate::backup::table_exists(current, "plan_report_starts")? {
+        return Ok(());
+    }
+    let mut statement = current.prepare("SELECT plan_id, agent_id FROM plan_report_starts")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        restored.execute(
+            "INSERT INTO plan_report_starts (plan_id, agent_id, after_event) VALUES (?1, ?2, ?3)",
+            params![row.get::<_, String>(0)?, row.get::<_, String>(1)?, head],
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether the report of this Plan starts by itself here, for the Agent it names now.
+pub(crate) fn starts_here(connection: &Connection, plan: &str) -> Result<bool, Error> {
+    Ok(switched_on(connection, plan)?.is_some())
+}
+
+fn switched_on(connection: &Connection, plan: &str) -> Result<Option<(String, i64)>, Error> {
+    let found: Option<(String, i64)> = connection
+        .prepare_cached("SELECT agent_id, after_event FROM plan_report_starts WHERE plan_id = ?1")?
+        .query_row([plan], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    Ok(match found {
+        Some(found)
+            if crate::plan_reviews::report_agent(connection, plan)? == Some(found.0.clone()) =>
+        {
+            Some(found)
+        }
+        _ => None,
+    })
+}
+
+/// Follows your choice of how the Plan is reviewed: choosing who writes the report
+/// switches its start on here, and reviewing ticket by ticket switches it off.
+pub(crate) fn follow_review_choice(
+    connection: &Connection,
+    plan: &str,
+    once: bool,
+) -> Result<(), Error> {
+    let agent = crate::plan_reviews::report_agent(connection, plan)?.filter(|_| once);
+    let Some(agent) = agent else {
+        connection.execute("DELETE FROM plan_report_starts WHERE plan_id = ?1", [plan])?;
+        let queued = connection
+            .prepare_cached(
+                "SELECT id FROM automation_runs
+                  WHERE plan_id = ?1 AND status = 'queued' AND by_hand = 0",
+            )?
+            .query_map([plan], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for run in queued {
+            end(connection, &run, Cause::TurnedOff)?;
+        }
+        return Ok(());
+    };
+    connection.execute(
+        "INSERT INTO plan_report_starts (plan_id, agent_id, after_event) VALUES (?1, ?2, ?3)
+         ON CONFLICT(plan_id) DO UPDATE SET agent_id = excluded.agent_id,
+           after_event = excluded.after_event
+         WHERE agent_id <> excluded.agent_id",
+        params![plan, agent, crate::events::head(connection)?],
+    )?;
+    Ok(())
+}
+
+/// A ticket of a Plan moved on this computer. A report at work on another list of
+/// tickets stops; if the move closed the last open ticket, the report starts, once for
+/// each such list.
+pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error> {
+    let moved: Option<(Option<String>, String)> = connection
+        .prepare_cached("SELECT plan_id, status FROM tickets WHERE id = ?1 AND trashed = 0")?
+        .query_row([&event.ticket_id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((Some(plan), status)) = moved else {
+        return Ok(false);
+    };
+    stop_stale(connection, &plan)?;
+    if status != Status::Done.to_string() {
+        return Ok(false);
+    }
+    let Some((agent, after)) = switched_on(connection, &plan)? else {
+        return Ok(false);
+    };
+    if event.id <= after
+        || crate::plans::ensure_active(connection, &plan).is_err()
+        || crate::plan_reviews::ensure_report_due(connection, &plan).is_err()
+    {
+        return Ok(false);
+    }
+    let list = crate::plan_reviews::ticket_list(connection, &plan)?;
+    let started: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM plan_report_runs WHERE plan_id = ?1 AND list = ?2)",
+        )?
+        .query_row(params![plan, list], |row| row.get(0))?;
+    if started || crate::plan_reviews::reported(connection, &plan)? {
+        return Ok(false);
+    }
+    let agent = match step_agent(connection, &agent) {
+        Err(Error::AutomationAgentNotFound(_)) => return Ok(false),
+        other => other?,
+    };
+    if !runs_unattended(&agent) {
+        return Ok(false);
+    }
+    queue(connection, &plan, &agent, &list, Some(event))?;
+    Ok(true)
+}
+
+/// Ends the runs that write about a list of tickets the Plan no longer holds.
+fn stop_stale(connection: &Connection, plan: &str) -> Result<(), Error> {
+    let list = crate::plan_reviews::ticket_list(connection, plan)?;
+    let stale = connection
+        .prepare_cached(
+            "SELECT r.id FROM plan_report_runs p JOIN automation_runs r ON r.id = p.run_id
+              WHERE p.plan_id = ?1 AND p.list <> ?2 AND r.outcome IS NULL
+                AND r.status IN ('queued', 'running')",
+        )?
+        .query_map(params![plan, list], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for run in stale {
+        end(connection, &run, Cause::TurnedOff)?;
+    }
+    Ok(())
+}
+
+/// Puts the report's run in line. One that starts by itself waits as long as Undo shows.
+fn queue(
+    connection: &Connection,
+    plan: &str,
+    agent: &AutomationAgent,
+    list: &str,
+    by_itself: Option<&WorkspaceEvent>,
+) -> Result<String, Error> {
+    let run = Uuid::new_v4().to_string();
+    connection.execute(
+        &format!(
+            "INSERT INTO automation_runs
+               (id, plan_id, owner_name, event_id, event, definition, status, by_hand, not_before)
+             VALUES (?1, ?2, ?3, ?4, 'null', ?5, 'queued', ?6,
+               strftime('%Y-%m-%dT%H:%M:%fZ', ?7, '+{UNDO_SECONDS} seconds'))"
+        ),
+        params![
+            run,
+            plan,
+            agent.settings.name,
+            by_itself.map_or(crate::events::head(connection)?, |event| event.id),
+            serde_json::to_string(&definition(&agent.settings.name, &agent.id, None))?,
+            by_itself.is_none(),
+            by_itself.map(|event| &event.at),
+        ],
+    )?;
+    connection.execute(
+        "INSERT INTO plan_report_runs (run_id, plan_id, agent_id, list) VALUES (?1, ?2, ?3, ?4)",
+        params![run, plan, agent.id, list],
+    )?;
+    Ok(run)
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -243,23 +432,8 @@ impl Workspace {
                   WHERE plan_id = ?1 AND status = 'needs_attention' AND attention_cleared = 0",
                 [plan],
             )?;
-            let run = Uuid::new_v4().to_string();
-            scope.execute(
-                "INSERT INTO automation_runs
-                   (id, plan_id, owner_name, event_id, event, definition, status, by_hand)
-                 VALUES (?1, ?2, ?3, ?4, 'null', ?5, 'queued', 1)",
-                params![
-                    run,
-                    plan,
-                    agent.settings.name,
-                    crate::events::head(scope)?,
-                    serde_json::to_string(&definition(&agent.settings.name, &agent.id, None))?,
-                ],
-            )?;
-            scope.execute(
-                "INSERT INTO plan_report_runs (run_id, plan_id, agent_id) VALUES (?1, ?2, ?3)",
-                params![run, plan, agent.id],
-            )?;
+            let list = crate::plan_reviews::ticket_list(scope, plan)?;
+            let run = queue(scope, plan, &agent, &list, None)?;
             write_scope::save_outcome(scope, request_id, &canonical, &run)?;
             Ok(run)
         })
@@ -405,8 +579,12 @@ impl Workspace {
         if run.status != "running" {
             return Ok(RunAction::Ended);
         }
-        if let Err(error) = crate::plan_reviews::ensure_report_due(&self.connection, &run.plan) {
-            return self.stop_report_run(run_id, error.to_string());
+        // A ticket that opened stops the start without a word.
+        if crate::plan_reviews::ensure_report_due(&self.connection, &run.plan).is_err() {
+            write_scope::run(&self.connection, |scope| {
+                end(scope, run_id, Cause::TurnedOff)
+            })?;
+            return Ok(RunAction::Ended);
         }
         let done = done_tickets(&self.connection, &run.plan)?;
         // All of this runs Git, so never under the write lock.

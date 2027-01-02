@@ -463,7 +463,11 @@ fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Re
     // A write may create a ticket and then fill it in; it counts as one creation. Folding
     // requires at least a `ticket.created` plus one follow-up event after `open.head`.
     let result = result.and_then(|value| {
-        if events::head(connection)? >= open.head.saturating_add(2) {
+        let head = events::head(connection)?;
+        if head > open.head {
+            crate::workflow_runs::note_born(connection, open.head)?;
+        }
+        if head >= open.head.saturating_add(2) {
             events::fold_into_creation(connection, open.head)?;
         }
         Ok(value)

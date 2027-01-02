@@ -9,7 +9,8 @@ use crate::git::{Hooks, command};
 use crate::managed_worktrees::WorktreeOwner;
 use crate::{
     ChangeTarget, Error, EvidenceInput, EvidenceKind, LinkedCommit, NewManagedWorktree,
-    PreparedWorktree, SavedWorktree, StepAccess, Ticket, Workspace, WorktreePrepareBlocker,
+    PreparedWorktree, SavedWorktree, StepAccess, Ticket, Workspace, WorktreeAvailability,
+    WorktreePrepareBlocker,
 };
 
 use super::step::Reason;
@@ -32,6 +33,8 @@ pub(super) enum Preparation {
     Ready(Prepared),
     /// Why the Agent can't start, as a reason the ticket offers help for, and the words.
     Blocked(Option<Reason>, String),
+    /// Something else is using the ticket's folder: these Chats, or a terminal.
+    Held(Vec<String>),
 }
 
 fn folder_id(ticket: &str) -> Uuid {
@@ -168,6 +171,15 @@ impl Workspace {
             .managed_worktrees()?
             .into_iter()
             .find(|worktree| worktree.id == id);
+        if let Some(worktree) = &existing
+            && worktree.availability == WorktreeAvailability::Available
+            && self.lock_managed_worktree_removal(worktree.id).is_err()
+        {
+            return Ok(Preparation::Held(super::start::holders(
+                &self.connection,
+                &worktree.path,
+            )?));
+        }
         let linked = self.linked_commits(ticket)?;
         // Reading needs no folder of its own while there is no work to look at.
         if access == StepAccess::Read && existing.is_none() && linked.is_empty() {

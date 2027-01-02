@@ -11,6 +11,8 @@ export type CoverStop = {
 
 export type CoverArt = {
   line: string;
+  /** Ways that join or leave the line, drawn faintly under it. */
+  branches?: string[];
   thingAt: string;
   thing: string;
   stops: CoverStop[];
@@ -56,7 +58,15 @@ export const COVER_ART: Record<string, CoverArt> = {
     ],
   },
   "product-manager": {
-    line: "M1.95 -.3C1.95 1.7 2.65 3 3.95 3",
+    line: "M1.35 3H9.4",
+    branches: [
+      "M1.95 -.3C1.95 1.7 2.65 3 3.95 3",
+      "M3.95 -.3V3",
+      "M5.95 -.3C5.95 1.7 5.25 3 3.95 3",
+      "M1.95 6.3C1.95 4.3 2.65 3 3.95 3",
+      "M3.95 6.3V3",
+      "M5.95 6.3C5.95 4.3 5.25 3 3.95 3",
+    ],
     thingAt: "translate(7.4 1.17) scale(.0333)",
     thing:
       '<path d="M17 5H69A13 13 0 0 1 82 18V32A13 13 0 0 1 69 45H30L17 57V45A13 13 0 0 1 4 32V18A13 13 0 0 1 17 5Z" class="p"></path><rect x="18" y="18" width="48" height="5" rx="2.5" class="s"></rect><rect x="18" y="29" width="30" height="5" rx="2.5" class="s"></rect><path d="M47 58H103A13 13 0 0 1 116 71V83A13 13 0 0 1 103 96H47A13 13 0 0 1 34 83V71A13 13 0 0 1 47 58Z" class="i"></path><rect x="48" y="70" width="50" height="5" rx="2.5" class="c"></rect><rect x="48" y="81" width="28" height="5" rx="2.5" class="c"></rect>',
@@ -104,7 +114,11 @@ export const COVER_ART: Record<string, CoverArt> = {
     ],
   },
   marketer: {
-    line: "M4.8 3C6.4 3 5.8 1.5 7.4 1.5H9.4",
+    line: "M1.1 3H9.4",
+    branches: [
+      "M4.8 3C6.4 3 5.8 1.5 7.4 1.5H9.4",
+      "M4.8 3C6.4 3 5.8 4.5 7.4 4.5H9.4",
+    ],
     thingAt: "translate(7.4 1.17) scale(.0333)",
     thing:
       '<path d="M25 62L32 94H46L40 66" class="p"></path><path d="M16 40H32L78 16V88L32 64H16A10 10 0 0 1 6 54V50A10 10 0 0 1 16 40Z" class="p"></path><path d="M32 40V64" class="l"></path><path d="M78 14V90" class="h"></path><path d="M91 40A17 17 0 0 1 91 64M100 28A33 33 0 0 1 100 76" class="l3"></path>',

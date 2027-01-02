@@ -2366,6 +2366,7 @@ pub use workflow_runs::{
     Behind, DrivenStep, Reason, ReportWriting, Standing, StartStep, StepStarted, StepState,
 };
 pub use workflow_runs::{CheckRecord, PlaceCheck};
+pub use workflow_runs::{StepAutomation, StepOtherAutomation};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,

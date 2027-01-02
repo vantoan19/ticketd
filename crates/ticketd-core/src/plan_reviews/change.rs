@@ -84,12 +84,14 @@ impl Workspace {
                 starts_by_itself: false,
             });
         };
+        // By itself only where the step is switched on, on this computer.
         let (agent, starts_by_itself) = match &place.step.who {
             Some(StepWho::Agent { agent, starts, .. }) => (
                 crate::automation_agents::read_one(&self.connection, agent)
                     .ok()
                     .map(|agent| agent.settings.name),
-                *starts == StepStarts::ByItself,
+                *starts == StepStarts::ByItself
+                    && crate::workflow_runs::step_starts_here(&self.connection, &place.step.id)?,
             ),
             _ => (None, false),
         };

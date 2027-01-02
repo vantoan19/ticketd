@@ -767,3 +767,55 @@ fn a_report_that_stops_without_one_says_so_and_can_start_again() {
         .start_plan_report("again", &desk.plan)
         .unwrap();
 }
+
+#[test]
+fn closing_the_last_ticket_starts_the_report_once_where_it_is_switched_on() {
+    let mut desk = desk(false);
+    let (ticket, _) = due(&mut desk);
+
+    assert!(desk.workspace.plan_review(&desk.plan).unwrap().starts_here);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
+    let writing = desk.workspace.plan_review(&desk.plan).unwrap().writing;
+    let run = writing.expect("a report in line").run;
+    // It waits as long as Undo shows, then starts like any run.
+    std::thread::sleep(std::time::Duration::from_millis(5100));
+    desk.workspace.start_automation_runs(2).unwrap();
+    assert!(matches!(
+        desk.workspace.advance_automation_run(&run, None).unwrap(),
+        RunAction::RunAgent(_)
+    ));
+
+    // A ticket that opens and closes again is a new list, and a new report.
+    for step in [CHECK, DONE] {
+        desk.workspace
+            .change_ticket(
+                &ticket,
+                TicketPatch {
+                    project_status: Some(step.into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 1);
+}
+
+#[test]
+fn a_plan_reviewed_ticket_by_ticket_again_starts_no_report() {
+    let mut desk = desk(false);
+    due(&mut desk);
+    desk.workspace
+        .change_plan_review(
+            "back",
+            &desk.plan,
+            PlanReviewChange::Choose {
+                once: false,
+                agent: None,
+            },
+        )
+        .unwrap();
+
+    assert!(!desk.workspace.plan_review(&desk.plan).unwrap().starts_here);
+    assert_eq!(desk.workspace.queue_step_arrivals().unwrap(), 0);
+}

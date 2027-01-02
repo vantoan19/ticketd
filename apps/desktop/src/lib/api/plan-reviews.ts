@@ -81,6 +81,7 @@ const reviewSchema = g.object({
       stopped: g.string().optional(),
     })
     .nullable(),
+  starts_here: g.boolean(),
 });
 
 const routeSchema = g.object({

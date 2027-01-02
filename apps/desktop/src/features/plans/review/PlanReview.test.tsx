@@ -48,6 +48,7 @@ const review = {
   changed: null,
   request: null,
   writing: null,
+  starts_here: true,
 };
 
 /** The core: accepting and undoing change what the next read answers. */

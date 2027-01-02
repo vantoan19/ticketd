@@ -22,4 +22,8 @@ request: PlanRequest | null,
 /**
  * The report's Agent at work on this computer, or why it stopped.
  */
-writing: ReportWriting | null, };
+writing: ReportWriting | null, 
+/**
+ * Whether the report starts by itself on this computer.
+ */
+starts_here: boolean, };

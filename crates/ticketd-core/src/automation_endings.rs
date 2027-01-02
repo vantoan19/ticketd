@@ -303,6 +303,10 @@ fn end_without_reacting(
         params![run_id, ending.status.as_str(), ending.reason],
     )?;
     release_step_chats(connection, &[run_id])?;
+    // A ticket that moved on needs no word; anything else tells other computers.
+    if !matches!(cause, Cause::MovedOn) {
+        crate::workflow_runs::note_stopped(connection, &[run_id])?;
+    }
     reactions.add(run_id, ending.reaction);
     Ok(Some(Ended { chats }))
 }
@@ -439,6 +443,10 @@ pub(crate) fn end_each(
     }
 
     release_step_chats(connection, &decided_ids)?;
+    // A ticket that moved on needs no word; anything else tells other computers.
+    if !matches!(cause, Cause::MovedOn) {
+        crate::workflow_runs::note_stopped(connection, &decided_ids)?;
+    }
     reactions.apply(connection)?;
     Ok((count, chats))
 }
