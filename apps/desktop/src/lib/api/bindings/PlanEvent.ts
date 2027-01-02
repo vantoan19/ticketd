@@ -4,7 +4,7 @@ import type { EvidenceKind } from "./EvidenceKind";
 /**
  * A change to the Plan itself that the Plan's Activity records on its own.
  */
-export type PlanEvent = { id: string, plan_id: string, occurred_at: string, editing_agent: string | null, } & ({ "kind": "plan_renamed", from: string, to: string, } | { "kind": "plan_purpose_changed" } | { "kind": "plan_spec_changed", from: string | null, to: string | null,
+export type PlanEvent = { id: string, plan_id: string, occurred_at: string, editing_agent: string | null, } & ({ "kind": "plan_renamed", from: string, to: string, } | { "kind": "plan_purpose_changed" } | { "kind": "plan_review_chosen", once: boolean, } | { "kind": "plan_result_accepted" } | { "kind": "plan_spec_changed", from: string | null, to: string | null,
 /**
  * Read live, so a renamed Document shows its current heading.
  */

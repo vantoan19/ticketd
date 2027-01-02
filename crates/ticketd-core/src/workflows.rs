@@ -13,6 +13,7 @@ use crate::format::{
     ChangeToken::{Moves, Unchanged},
     Storage, Table,
 };
+pub(crate) mod check_counts;
 pub(crate) mod definitions;
 pub(crate) mod outcomes;
 mod placement;
@@ -221,6 +222,11 @@ pub struct WorkflowSetup {
     pub routes: BTreeMap<String, Vec<ResolvedWorkflowOutcome>>,
     #[serde(default)]
     pub follows: Vec<WorkflowFollow>,
+    // Whether "once at the end" can be chosen, so a review step offers its
+    // "Always ask me, also in a Plan" switch.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plans_review_once: bool,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -620,6 +626,7 @@ pub(crate) fn setup(connection: &Connection) -> Result<WorkflowSetup, Error> {
             .map(|stored| &stored.workflow),
     )?;
     Ok(WorkflowSetup {
+        plans_review_once: crate::plan_reviews::REPORTS_CAN_START,
         follows,
         ticket_types,
         workflows: definitions::ordered_live(definitions),
@@ -1864,6 +1871,7 @@ pub(crate) fn ticket_place(
                 start: false,
                 outcomes: Vec::new(),
                 only_outcomes: false,
+                always_asks: false,
                 who: None,
                 says: String::new(),
             })
@@ -1915,6 +1923,20 @@ pub(crate) fn ticket_place(
         decision_basis,
         last_decision,
     }))
+}
+
+/// The owner and steps of the workflow the ticket follows.
+pub(crate) fn ticket_steps(
+    connection: &Connection,
+    ticket: &Ticket,
+) -> Result<(Option<String>, Vec<WorkflowStep>), Error> {
+    let owner = crate::statuses::owner_for_type(
+        connection,
+        ticket.project_id.as_deref(),
+        ticket.ticket_type.as_ref().map(|type_| type_.id.as_str()),
+    )?;
+    let steps = placement::owner_steps(connection, owner.as_deref())?;
+    Ok((owner, steps))
 }
 
 pub(super) fn back_fallback(steps: &[WorkflowStep]) -> StatusChoice {

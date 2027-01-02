@@ -37,6 +37,7 @@ pub enum RemoteKind {
     TodayTodo,
     TodayTick,
     ReviewDecision,
+    PlanReview,
     /// Raw managed Attachment bytes, stored under `attachments/`.
     Attachment,
     /// The small device-registry file.
@@ -44,7 +45,7 @@ pub enum RemoteKind {
 }
 
 impl RemoteKind {
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::TicketTagLayout,
         Self::TicketTagAppearance,
         Self::AttachmentTags,
@@ -70,6 +71,7 @@ impl RemoteKind {
         Self::TodayTodo,
         Self::TodayTick,
         Self::ReviewDecision,
+        Self::PlanReview,
         Self::Attachment,
         Self::Devices,
     ];
@@ -101,6 +103,7 @@ impl RemoteKind {
             Self::TodayTodo => "today_todo",
             Self::TodayTick => "today_tick",
             Self::ReviewDecision => "review_decision",
+            Self::PlanReview => "plan_review",
             Self::Attachment => "attachment",
             Self::Devices => "devices",
         }

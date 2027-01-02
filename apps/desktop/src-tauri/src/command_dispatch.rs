@@ -27,13 +27,13 @@ use crate::{
     design_draft_pictures, design_hand_commands, design_pictures, diagnostics_commands,
     discussion_commands, document_commands, drive_commands, github_commands, graph_commands,
     handover_commands, html_preview, inbox_commands, instruction_commands, notification_permission,
-    participation_commands, plan_commands, plan_record_commands, plugin_connector_commands,
-    plugin_folder_commands, project_commands, project_field_commands, project_status_commands,
-    proposal_commands, pull_request_refresh, quick_capture, quick_capture_prefs, restore_points,
-    review_commands, s3_commands, screen_capture, source_commands, sync_commands,
-    tag_group_organizing_commands, terminal, ticket_commands, ticket_record_commands,
-    today_commands, updates, upgrade_progress, webview_report, whiteboard_commands,
-    workflow_setup_commands, workspace_commands, worktree_storage_commands,
+    participation_commands, plan_commands, plan_record_commands, plan_review_commands,
+    plugin_connector_commands, plugin_folder_commands, project_commands, project_field_commands,
+    project_status_commands, proposal_commands, pull_request_refresh, quick_capture,
+    quick_capture_prefs, restore_points, review_commands, s3_commands, screen_capture,
+    source_commands, sync_commands, tag_group_organizing_commands, terminal, ticket_commands,
+    ticket_record_commands, today_commands, updates, upgrade_progress, webview_report,
+    whiteboard_commands, workflow_setup_commands, workspace_commands, worktree_storage_commands,
 };
 
 const COMMAND_FAMILIES: &[CommandFamily] = &[
@@ -71,6 +71,7 @@ const COMMAND_FAMILIES: &[CommandFamily] = &[
     notification_permission::COMMAND_FAMILY,
     plan_commands::COMMAND_FAMILY,
     plan_record_commands::COMMAND_FAMILY,
+    plan_review_commands::COMMAND_FAMILY,
     plugin_connector_commands::COMMAND_FAMILY,
     plugin_folder_commands::COMMAND_FAMILY,
     project_commands::COMMAND_FAMILY,

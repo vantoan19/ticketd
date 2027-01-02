@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { renderWithReads as render } from "@/test/render-with-reads";
 import { beforeEach, expect, test, vi } from "vitest";
 import { coldTokenCache } from "@/test/motion-tokens";
 import { MotionProvider } from "@/components/ui/motion";
