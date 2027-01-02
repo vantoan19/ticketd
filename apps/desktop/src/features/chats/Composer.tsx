@@ -103,6 +103,7 @@ export function Composer({
   allowEmptySubmit = false,
   hasLineComments = false,
   hasQuotes = hasLineComments,
+  pictureComments = false,
   retryRef,
   attachments: initialAttachments = NO_ATTACHMENTS,
   draft: sharedDraft,
@@ -116,6 +117,7 @@ export function Composer({
   allowEmptySubmit?: boolean;
   hasLineComments?: boolean;
   hasQuotes?: boolean;
+  pictureComments?: boolean;
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
@@ -299,15 +301,28 @@ export function Composer({
         answeringQuestion ? undefined : turnRecipient,
         !unavailable,
       );
+  const explicitSend: ComposerControls =
+    pictureComments && !answeringQuestion
+      ? {
+          send: "send",
+          enabled:
+            available.enabled &&
+            (available.send !== "queue" || Boolean(available.steers)),
+          ...(available.send === "queue" &&
+            !available.steers && {
+              effect: "Send the picture comments after this turn ends.",
+            }),
+        }
+      : available;
   const state =
     waiting || transfer !== null
       ? {
-          ...available,
+          ...explicitSend,
           enabled: false,
-          ...(available.queues !== undefined && { queues: false }),
-          ...(available.steers !== undefined && { steers: false }),
+          ...(explicitSend.queues !== undefined && { queues: false }),
+          ...(explicitSend.steers !== undefined && { steers: false }),
         }
-      : available;
+      : explicitSend;
   const primary = state.send === "queue" ? onQueue : onSend;
   const submit = (action: Submit | undefined) => {
     const current = draft.snapshot();

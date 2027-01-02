@@ -700,6 +700,8 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                         }
                         loadingEarlier={loadingEarlier}
                         onShowInChat={onShowPictureStep}
+                        canReview={canReview}
+                        onShowDraft={showDraft}
                       />
                     ) : (
                       <ChatFileStage
