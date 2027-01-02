@@ -152,6 +152,7 @@ import {
   type ChatState,
   type RecordChange,
   type Step,
+  type StepPicture,
   type TicketdCall,
   type TranscriptItem,
   type ItemOf,
@@ -2478,6 +2479,17 @@ const TurnView = memo(function TurnView({
     .map((id) => adviceByAnswer?.get(id))
     .find((found) => found !== undefined);
   const key = `${chatId}:${turn.key}`;
+  const generatedPictures = useMemo(() => {
+    const pictures = new Map<string, StepPicture>();
+    for (const row of turn.rows) {
+      if (row.kind !== "step") continue;
+      for (const picture of row.step.pictures ?? []) {
+        if (picture.kind === "generated_image")
+          pictures.set(picture.id, picture);
+      }
+    }
+    return [...pictures.values()];
+  }, [turn.rows]);
   const [toggled, setToggled] = useState(() =>
     arrival === undefined ? savedToggle(`${chatId}:`, turn.ids) : undefined,
   );
@@ -3130,6 +3142,9 @@ const TurnView = memo(function TurnView({
             detailShown={failureMarkerMatches(turn.marker, turn.final?.text)}
           />
         </div>
+      )}
+      {!turn.live && generatedPictures.length > 0 && (
+        <StepPictures key={chatId} pictures={generatedPictures} turnResult />
       )}
       {turn.screenshots && (
         <TurnScreenshots
