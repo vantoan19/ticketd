@@ -403,6 +403,9 @@ pub(crate) fn migrate_workflow_setup_capture(
 }
 
 pub(crate) fn migrate_workflow_outcome_capture(connection: &Connection) -> Result<(), Error> {
+    if !crate::format::defer_fresh_triggers_active_on(connection)? {
+        super::engine::adopt_workflow_outcomes(connection)?;
+    }
     capture_tables(
         connection,
         &[("workflow_outcomes", RecordKind::ProjectStatus, "status_id")],
