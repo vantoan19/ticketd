@@ -270,6 +270,27 @@ fn step_chat(
         .optional()?)
 }
 
+/// The Agent as a step runs it. One set to an app that cannot work alone keeps an
+/// earlier app for its Automations; at a step it is the app the person chose.
+fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
+    let mut agent = crate::automation_agents::read_one(connection, id)?;
+    let chosen = connection
+        .prepare_cached("SELECT chat_harness, chat_model FROM automation_agents WHERE id = ?1")?
+        .query_row([id], |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+            ))
+        })?;
+    if let (Some(app), model) = chosen {
+        agent.settings.harness = app
+            .parse()
+            .map_err(|_| Error::InvalidAutomationAgent(format!("unknown harness '{app}'")))?;
+        agent.settings.model = model;
+    }
+    Ok(agent)
+}
+
 fn runs_unattended(agent: &AutomationAgent) -> bool {
     find_descriptor(HARNESS_DESCRIPTORS, agent.settings.harness.as_str())
         .is_some_and(|app| matches!(app.unattended, UnattendedSupport::Supported(_)))
@@ -715,7 +736,7 @@ impl Workspace {
         agent: &str,
         app_ready: &dyn Fn(&str) -> bool,
     ) -> Result<Option<Reason>, Error> {
-        let app = match self.automation_agent(agent) {
+        let app = match step_agent(&self.connection, agent) {
             Ok(agent) => agent.settings.harness,
             Err(Error::AutomationAgentNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
@@ -732,7 +753,7 @@ impl Workspace {
         agent: &str,
         app_ready: &dyn Fn(&str) -> bool,
     ) -> Result<Reason, Error> {
-        match self.automation_agent(agent) {
+        match step_agent(&self.connection, agent) {
             Err(Error::AutomationAgentNotFound(_)) => return Ok(Reason::AgentGone),
             Err(error) => return Err(error),
             Ok(_) => {}
@@ -787,7 +808,7 @@ impl Workspace {
                 )));
             };
             let agent_id = start.agent.as_deref().unwrap_or(configured);
-            let agent = match crate::automation_agents::read_one(scope, agent_id) {
+            let agent = match step_agent(scope, agent_id) {
                 Err(Error::AutomationAgentNotFound(_)) => {
                     return Err(Error::AutomationRun(
                         "the Agent of this step was deleted. Choose another Agent".into(),
@@ -871,7 +892,7 @@ impl Workspace {
         let Some((_, access)) = agent_of(&place) else {
             return Ok(None);
         };
-        let agent = self.automation_agent(agent_id)?;
+        let agent = step_agent(&self.connection, agent_id)?;
         let prepared = match self.prepare_step_folder(&ticket, access)? {
             Preparation::Ready(prepared) => prepared,
             Preparation::Blocked(_, words) => return Err(Error::AutomationRun(words)),
@@ -1095,12 +1116,17 @@ impl Workspace {
             write_scope::run(&self.connection, |scope| end(scope, run_id, Cause::MovedOn))?;
             return Ok(RunAction::Ended);
         };
-        let preparation = match self.automation_agent(&run.agent) {
+        let preparation = match step_agent(&self.connection, &run.agent) {
             Err(Error::AutomationAgentNotFound(_)) => Preparation::Blocked(
                 Some(Reason::AgentGone),
                 "The Agent of this step was deleted. Choose another Agent.".to_owned(),
             ),
             Err(error) => return Err(error),
+            // Its app was changed since the start.
+            Ok(agent) if !runs_unattended(&agent) => Preparation::Blocked(
+                None,
+                "This Agent now runs with an app you drive. Start it to open its Chat.".to_owned(),
+            ),
             // What kept the folder from being made is what the ticket says.
             Ok(_) => match self.prepare_step_folder(&ticket, run.access) {
                 Ok(preparation) => preparation,
@@ -1157,7 +1183,7 @@ impl Workspace {
                 );
             }
         }
-        let agent = for_step(self.automation_agent(&run.agent)?, run.access);
+        let agent = for_step(step_agent(&self.connection, &run.agent)?, run.access);
         let harness = agent.settings.harness.as_str();
         let message = first_message(
             &self.connection,
@@ -1345,7 +1371,7 @@ impl Workspace {
             [&run.id],
             |row| row.get(0),
         )?;
-        let agent = for_step(self.automation_agent(&run.agent)?, run.access);
+        let agent = for_step(step_agent(&self.connection, &run.agent)?, run.access);
         self.connection.execute(
             "UPDATE automation_runs SET asked = 1 WHERE id = ?1",
             [&run.id],

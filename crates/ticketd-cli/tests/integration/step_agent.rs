@@ -9,9 +9,10 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentHarness, AgentStart, AutomationAgentSettings, AutomationRunStatus, CHAT_ID_VARIABLE,
+    AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, CHAT_ID_VARIABLE,
     ChatLink, ChatLinkKind, ChatObservation, ChatOwner, ChatToolState, EvidenceKind, NewChat,
-    RunAction, StartStep, Status, StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
+    RunAction, RunsWith, StartStep, Status, StepOutcome, StepStarted, TicketPatch, TicketTagColor,
+    Workspace,
 };
 
 const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
@@ -53,11 +54,23 @@ fn at_a_step(
     let agent = workspace
         .create_automation_agent(AutomationAgentSettings {
             name: "Folio".into(),
-            harness: AgentHarness::try_from(harness.to_owned()).unwrap(),
             ..Default::default()
         })
         .unwrap()
         .id;
+    // The way the app gives an Agent an app that cannot work alone.
+    workspace
+        .update_agent(
+            &agent,
+            AgentChanges {
+                runs_with: Some(RunsWith {
+                    harness: harness.parse().unwrap(),
+                    model: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
     let request = serde_json::from_value(serde_json::json!({ "changes": [{
         "kind": "save_step", "workflow": EVERYDAY, "id": step,
         "entries": {
@@ -138,11 +151,11 @@ impl Fixture {
             .record_chat_observations(
                 &start.chat_id,
                 vec![ChatObservation::TurnStarted {
+                    harness: None,
+                    native_session_id: None,
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
-                    harness: None,
-                    native_session_id: None,
                 }],
             )
             .unwrap();
@@ -296,14 +309,28 @@ fn a_result_for_a_ticket_that_moved_on_is_refused() {
 fn an_agent_cannot_change_what_it_is_allowed_to_do() {
     let f = Fixture::new("read");
     let request = f.temp.path().join("request.json");
-    std::fs::write(
-        &request,
-        r#"{"operation":"change_setup","request":{"changes":[]}}"#,
-    )
-    .unwrap();
+    let step = f
+        .workspace
+        .show_ticket(&f.ticket)
+        .unwrap()
+        .place
+        .unwrap()
+        .step
+        .id;
+    let handed_back = serde_json::json!({"operation": "change_setup", "request": {"changes": [{
+        "kind": "save_step", "workflow": EVERYDAY, "id": step,
+        "entries": {"who": {"kind": "nobody"}}
+    }]}});
+    std::fs::write(&request, handed_back.to_string()).unwrap();
     let backup = f.temp.path().join("copy.ticketd-backup");
     for arguments in [
-        vec!["write", "--file", request.to_str().unwrap()],
+        vec![
+            "write",
+            "--file",
+            request.to_str().unwrap(),
+            "--request-id",
+            "hand",
+        ],
         vec!["template", "apply", "any.json", "--basis", "any"],
         vec!["template", "undo", "any"],
         vec!["agent", "edit", "Folio", "--instructions", "Edit anything."],
@@ -312,6 +339,15 @@ fn an_agent_cannot_change_what_it_is_allowed_to_do() {
         let output = f.agent(&arguments);
         assert_eq!(output.status.code(), Some(1), "{arguments:?}");
     }
+    let refused = f.agent(&[
+        "write",
+        "--file",
+        request.to_str().unwrap(),
+        "--request-id",
+        "hand",
+    ]);
+    let refused = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(refused.contains("Only a person"), "{refused}");
     let error = f.agent(&["restore-workspace", backup.to_str().unwrap()]);
     let error = String::from_utf8_lossy(&error.stderr).into_owned();
     assert!(error.contains("an Agent can't restore"), "{error}");
@@ -360,11 +396,11 @@ fn a_driven_steps_chat_works_in_the_tickets_folder_and_its_result_saves_it() {
             &chat.id,
             vec![
                 ChatObservation::TurnStarted {
+                    harness: None,
+                    native_session_id: None,
                     turn_id: "turn".into(),
                     native_turn_id: None,
                     origin: None,
-                    harness: None,
-                    native_session_id: None,
                 },
                 ChatObservation::Tool {
                     tool_id: "conv-main:call-result".into(),
