@@ -676,6 +676,19 @@ pub(crate) fn define_tag(connection: &Connection, name: &str) -> Result<(), Erro
     Ok(())
 }
 
+/// Remove the tag created by an unused template within its guarded Undo transaction.
+pub(crate) fn remove_unused_template_tag(
+    connection: &Connection,
+    tag: &TicketTag,
+) -> Result<(), Error> {
+    connection.execute(
+        "DELETE FROM ticket_tag_definitions WHERE id = ?1",
+        [&tag.id],
+    )?;
+    connection.execute("DELETE FROM tags WHERE name = ?1", [&tag.name])?;
+    Ok(())
+}
+
 pub(crate) fn group_of(connection: &Connection, name: &str) -> Result<Option<String>, Error> {
     scoped_tags::group_of(connection, TagCollection::Tickets, name)
 }

@@ -147,6 +147,7 @@ mod sync_merge;
 mod sync_setup;
 mod sync_setup_reads;
 mod sync_uploads_folder;
+mod templates;
 mod ticket_change;
 mod ticket_creation;
 mod ticket_discussions;
@@ -172,6 +173,7 @@ mod whiteboard_sync_rules;
 mod whiteboard_tags;
 mod whiteboard_trash;
 mod whiteboards;
+
 mod workflow_setup;
 mod workflow_sync;
 mod workspace;

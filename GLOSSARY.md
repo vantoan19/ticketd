@@ -32,6 +32,8 @@ ticketd organizes workable outcomes and their supporting context.
 
 **Starting description**: The text a **Ticket type** puts into the empty description of a new ticket. _Avoid_: ticket template, form.
 
+**Template**: A portable file of setup choices for one kind of work. A person previews it, then adds a copy to the Workspace or a Project. Existing definitions keep their names and settings. Undo is available while the added parts are unused and unchanged.
+
 **Open Ticket**: The Ticket currently shown in the detail pane; says nothing about its status or external issue state.
 
 **Workflow**: A named set of statuses, with a start for new tickets. **Everyday** is the Workspace's original set. A **Ticket type** can choose another Workflow. A Project that keeps its own or built-in statuses uses those first. _Avoid_: process, Automation.

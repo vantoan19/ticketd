@@ -1,0 +1,44 @@
+# 0098. A template applies ordinary setup changes
+
+Status · Accepted
+
+## Context
+
+A ticketd template is a portable, versioned JSON file. It names ticket types,
+Workflows, steps, fields, tags and instructions. A person needs to see the
+effects of adding it to a particular Workspace or Project before committing.
+The Workspace may change between preview and apply.
+
+## Decision
+
+The core turns named template parts into ordinary Workspace setup changes.
+Preview reads a snapshot. Apply recomputes the same plan under the Workspace
+write lock and compares the reviewed basis before applying it. A successful
+apply records its receipt in the same transaction. Existing names keep their
+definitions. Explicit selections govern omissions, field renames and an
+existing type's use of an included Workflow.
+
+Apply creates ordinary Workspace records using the same setup rules as the app.
+A Project's new Workflow belongs to that Project. Its new ticket type follows
+Everyday elsewhere. Future changes to the source file have no effect on those
+records.
+
+Only a person can apply or undo a template. The file is data. Parsing rejects
+unknown entries and private ticketd references in formatted text. Agent
+assignments and start declarations remain inactive. The preview identifies
+unavailable parts for review.
+
+Undo uses the receipt to compare what apply wrote and find later uses. A changed
+or used part prevents the whole Undo. The existing setup Undo still owns ticket
+placements, whose later changes also prevent template Undo.
+
+## Consequences
+
+One transaction covers the setup, including whether a ticket moves. Sync,
+backup and export see ordinary Workspace records in their existing formats.
+Apply and Undo receipts stay local. A stale review leads to a fresh preview.
+
+An importer with separate writes would duplicate setup and ownership rules.
+Keeping a file and pointing tickets into it would make changes to the file affect
+setup already in use. Copying ordinary records gives each Workspace its own
+setup and keeps the file portable.
