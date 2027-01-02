@@ -165,6 +165,7 @@ export type BridgeCommand =
   | "chat_assign_to_start"
   | "chat_attachment_pdf"
   | "chat_attachment_preview"
+  | "chat_attachment_zip_entry"
   | "chat_background_task_output"
   | "chat_branch_from_message"
   | "chat_cancel_continue"
