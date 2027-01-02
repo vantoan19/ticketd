@@ -110,7 +110,8 @@ export function AttachmentTabStage({
   const historyButton = useRef<HTMLButtonElement>(null);
   const compareButton = useRef<HTMLButtonElement>(null);
   const earlier = useEarlierVersion(
-    managed ? current.file?.id : undefined,
+    // Only a File opened to be compared looks for what it was before.
+    managed && tab.compare ? current.file?.id : undefined,
     current.attempt,
   );
   const asked = useRef<number>(undefined);
@@ -221,7 +222,8 @@ export function AttachmentTabStage({
             {comparing ? (
               <FileCompareButton pressed onClick={closeComparison} />
             ) : (
-              earlier && (
+              earlier &&
+              !history && (
                 <Button
                   ref={compareButton}
                   variant="ghost"

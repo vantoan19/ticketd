@@ -205,6 +205,14 @@ pub(crate) fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<
 /// Ends the runs that write about a list of tickets their Plan no longer holds,
 /// whoever changed it: a move here, on another computer, or the Trash.
 pub(crate) fn stop_stale(connection: &Connection) -> Result<(), Error> {
+    for run in stale(connection)? {
+        end(connection, &run, Cause::TurnedOff)?;
+    }
+    Ok(())
+}
+
+/// Those runs. Sync can bring a second visit of Done and no move to tell of it.
+pub(crate) fn stale(connection: &Connection) -> Result<Vec<String>, Error> {
     let live = connection
         .prepare_cached(
             "SELECT r.id, p.plan_id, p.list
@@ -219,12 +227,13 @@ pub(crate) fn stop_stale(connection: &Connection) -> Result<(), Error> {
             ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut stale = Vec::new();
     for (run, plan, list) in live {
         if crate::plan_reviews::ticket_list(connection, &plan)? != list {
-            end(connection, &run, Cause::TurnedOff)?;
+            stale.push(run);
         }
     }
-    Ok(())
+    Ok(stale)
 }
 
 /// Puts the report's run in line. One that starts by itself waits as long as Undo shows.

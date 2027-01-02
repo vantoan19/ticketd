@@ -13,7 +13,7 @@ version: Array<string>,
  */
 current: boolean, 
 /**
- * Work was linked after it looked.
+ * Work was linked that it did not see.
  */
 newer_work: boolean, points: Array<ReportPoint>, not_tried: Array<string>, 
 /**

@@ -315,7 +315,7 @@ impl Workspace {
             [],
             |row| row.get(0),
         )?;
-        if !waiting {
+        if !waiting && super::report::stale(&self.connection)?.is_empty() {
             return Ok(0);
         }
         write_scope::run(&self.connection, |scope| {

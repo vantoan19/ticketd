@@ -11,6 +11,6 @@ proof: string,
  */
 ticket?: string, 
 /**
- * The File that is the proof, which opens beside the report.
+ * The File that shows it, of a ticket of the Plan or of the Plan.
  */
 file?: string, };
