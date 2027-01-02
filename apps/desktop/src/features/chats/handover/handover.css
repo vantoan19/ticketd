@@ -373,6 +373,33 @@
   color: var(--disabled-foreground);
 }
 
+/* Let oversized handoff content scroll in place. The message and toolbar
+   keep their space, and the header stays outside the scroll area. */
+.chat-dock:has(.chat-composer > :is(.takes-over, .takes-over-queue)),
+.chat-dock:has(.chat-composer > :is(.takes-over, .takes-over-queue)) .chat-tray,
+.chat-dock .chat-composer:has(> :is(.takes-over, .takes-over-queue)) {
+  flex-shrink: 1;
+  min-block-size: 0;
+}
+.chat-dock .chat-composer > :is(.takes-over, .takes-over-queue) {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.chat-dock
+  .chat-composer:has(> :is(.takes-over, .takes-over-queue))
+  > .chat-composer-row {
+  flex: none;
+}
+/* Match the suggestion menu's height and gap so it can open above the tray.
+   At smaller windows the existing short-window rule puts it inside the tray. */
+@media (width > 480px) or (height > 520px) {
+  .chat-reading:has(
+      + .chat-dock .chat-composer > :is(.takes-over, .takes-over-queue)
+    ):has(+ .chat-dock .chat-menu) {
+    min-block-size: calc(min(328px, 34vh) + 8px);
+  }
+}
 /* One line in the box, one row in the queue. */
 .takes-over {
   display: flex;
@@ -410,6 +437,7 @@
   display: block;
   color: var(--muted-foreground);
   font-size: inherit;
+  line-height: var(--text-caption-line);
 }
 /* One line or three, the sentence and its icon start at the same height. */
 .takes-over > svg {

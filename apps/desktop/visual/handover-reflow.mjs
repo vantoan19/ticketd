@@ -6,6 +6,20 @@ const multiword =
 const unbroken = "ReconciliationSettlementCompliancePrincipalReviewer";
 export const reflow = [
   [
+    "home-enlarged",
+    "picked-home",
+    "",
+    480,
+    { height: 600, reviewer: multiword, dark: true, textScale: 2 },
+  ],
+  [
+    "home-enlarged-light",
+    "picked-home",
+    "",
+    480,
+    { height: 600, reviewer: multiword, textScale: 2 },
+  ],
+  [
     "preview-narrow",
     "picked-idle",
     "",
@@ -92,6 +106,91 @@ export async function checkReflow(
 ) {
   await scaleReflowText(page, textScale);
   const composer = page.locator(".chat-composer");
+  if (scene === "picked-home") {
+    const note = composer.getByText(/^This stays Builder's Home Chat/);
+    const queue = composer.getByRole("button", { name: "Queue", exact: true });
+    const failures = [];
+    if (
+      !(await note.evaluate((element) => {
+        const { lineHeight, fontSize } = getComputedStyle(element);
+        return parseFloat(lineHeight) >= parseFloat(fontSize);
+      }))
+    )
+      failures.push("The guidance leaves room for each line of enlarged text");
+    if (
+      !(await queue.evaluate((element) => {
+        const { left, right, top, bottom } = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          (left + right) / 2,
+          (top + bottom) / 2,
+        );
+        return bottom <= innerHeight && element.contains(hit);
+      }))
+    )
+      failures.push("Queue is visible and reachable before scrolling");
+    assert.deepEqual(failures, []);
+    await capture("-initial");
+
+    const guidance = composer.locator(".takes-over");
+    const header = page.locator("[data-chat-header]:visible");
+    const headerTop = await header.evaluate(
+      (element) => element.getBoundingClientRect().top,
+    );
+    const bounds = await guidance.boundingBox();
+    assert(bounds);
+    await page.mouse.move(
+      bounds.x + bounds.width / 2,
+      bounds.y + bounds.height / 2,
+    );
+    await page.mouse.wheel(0, 240);
+    await page.waitForFunction(
+      () => document.querySelector(".takes-over")?.scrollTop > 0,
+    );
+    assert.equal(
+      await header.evaluate((element) => element.getBoundingClientRect().top),
+      headerTop,
+      "Scrolling the guidance leaves the Chat header in place",
+    );
+
+    const field = composer.locator("textarea");
+    const toolbar = composer.locator(".chat-composer-row");
+    await field.press("Tab");
+    const toolbarHasFocus = () =>
+      toolbar.evaluate((element) => element.contains(document.activeElement));
+    if (!(await toolbarHasFocus())) {
+      // On macOS, WebKit may require Option+Tab to focus buttons.
+      await field.press("Alt+Tab");
+    }
+    assert(await toolbarHasFocus(), "Tab reaches the toolbar from the message");
+    await queue.focus();
+    assert(
+      await queue.evaluate((element) => element === document.activeElement),
+      "Queue can take keyboard focus",
+    );
+    await queue.click({ trial: true });
+
+    const original = await field.inputValue();
+    await field.focus();
+    await field.evaluate((element) => {
+      element.setSelectionRange(element.value.length, element.value.length);
+    });
+    await page.keyboard.insertText(" #");
+    const option = page.getByRole("option", { name: /Test payment retries/ });
+    await option.waitFor();
+    assert(
+      await option.evaluate((element) => {
+        const { top, bottom } = element.getBoundingClientRect();
+        const tray = element.closest(".chat-tray").getBoundingClientRect();
+        return top >= 0 && bottom <= tray.top;
+      }),
+      "The record suggestion remains visible above the tray",
+    );
+    await option.click({ trial: true });
+    await page.keyboard.press("Escape");
+    await option.waitFor({ state: "hidden" });
+    await field.fill(original);
+    return;
+  }
   if (scene === "picked-idle") {
     const row = composer.locator(".takes-over");
     const title = `What ${reviewer} gets`;

@@ -39,7 +39,7 @@ export function TakesOverLine({
   onCancel: () => void;
 }) {
   return (
-    <div className="takes-over" data-stuck={stuck ? "" : undefined}>
+    <div className="takes-over q-scroll" data-stuck={stuck ? "" : undefined}>
       <DesktopIcon
         name={stuck ? "TriangleAlert" : "ArrowRightLeft"}
         size={14}
@@ -161,7 +161,7 @@ export function TakesOverQueue({
   );
   return (
     <section
-      className="chat-queue takes-over-queue"
+      className="chat-queue takes-over-queue q-scroll"
       data-stuck={stuck ? "" : undefined}
       data-warns={warns ? "" : undefined}
       aria-label={

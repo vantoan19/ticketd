@@ -136,6 +136,18 @@ const SCENES: Record<string, Scene> = {
   "took-back": { work: "finished", switched: "back" },
   picked: { pick: {}, effort: true },
   "picked-idle": idle(),
+  "picked-home": {
+    pick: {
+      words: [
+        "Please review the checkout cutover for October before we publish the release guidance. Compare the two regional rollout checklists and flag any step whose operator, deadline, or rollback owner is still ambiguous.",
+        "Give special attention to the checkout-cache fallback. Verify that the migration can restart safely after a network interruption, name the last known good release, and propose a short update for Support.",
+        "Report the three highest-impact gaps, the evidence required to clear each one, and a final recommendation for the Thursday change window.",
+      ].join("\n\n"),
+      notes: [
+        `This stays Builder's Home Chat. ${party("reviewer").agent?.name} gets none of Builder's Home defaults or memory.`,
+      ],
+    },
+  },
   "picked-out": idle(),
   "picked-words": { pick: { words: "Also log the bank’s answer." } },
   "picked-switch": {
