@@ -102,6 +102,8 @@ impl Fixture {
                     ChatObservation::SessionIdentified {
                         native_session_id: format!("session-{chat}"),
                         origin: ChatSessionOrigin::New,
+                        harness: None,
+                        turns: Vec::new(),
                     },
                     ChatObservation::TurnStarted {
                         turn_id: turn.into(),
