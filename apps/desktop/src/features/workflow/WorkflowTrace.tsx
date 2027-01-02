@@ -56,9 +56,9 @@ export function WorkflowTrace({
     ...trace.slice(0, -1).map(({ step }) => byId.get(step.id)),
   ];
   const who = byId.get(step.id)?.who;
-  const holder = visited.findLast(
-    (visitedStep) => visitedStep?.who?.kind === "agent",
-  )?.who;
+  const holder = visited
+    .reverse()
+    .find((visitedStep) => visitedStep?.who?.kind === "agent")?.who;
   const glyph = type && tagGlyphIcon(type.icon);
   const options =
     now?.way === "pause" || now?.way === "end" ? [] : (routes[step.id] ?? []);

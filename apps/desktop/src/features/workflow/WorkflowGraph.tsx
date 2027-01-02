@@ -199,8 +199,6 @@ export function WorkflowGraph({
                       type="button"
                       className="wf-graph-insert"
                       data-last={index >= steps.length - 2 || undefined}
-                      variant="outline"
-                      size="icon-sm"
                       aria-label={`Add step after ${step.name}`}
                       disabled={busy}
                       onClick={(event) =>
