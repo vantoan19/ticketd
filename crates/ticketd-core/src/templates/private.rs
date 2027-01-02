@@ -12,6 +12,7 @@ use serde::{
 
 use super::{Template, TemplateError};
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrivateKind {
@@ -21,6 +22,7 @@ pub enum PrivateKind {
     Folder,
 }
 
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateText {
     pub kind: PrivateKind,
