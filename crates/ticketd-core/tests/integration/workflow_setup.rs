@@ -3504,7 +3504,10 @@ fn a_step_you_gave_yourself_waits_in_the_inbox_when_somebody_else_brought_the_ti
     ]));
     applied(workspace.change_setup("yours", &request).unwrap());
     let mine = workspace.create_ticket("I move it").unwrap().reference;
-    let theirs = workspace.create_ticket("An Agent brings it").unwrap().reference;
+    let theirs = workspace
+        .create_ticket("An Agent brings it")
+        .unwrap()
+        .reference;
     let move_to = |workspace: &mut Workspace, reference: &str, agent: Option<&str>| {
         workspace
             .change_ticket(
@@ -3564,7 +3567,11 @@ fn a_handoff_from_a_check_to_your_review_names_who_handed_it_over() {
           "entries": { "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",
                                       "to": { "kind": "step", "id": done } }] } }
     ]));
-    applied(workspace.change_setup("check-then-review", &request).unwrap());
+    applied(
+        workspace
+            .change_setup("check-then-review", &request)
+            .unwrap(),
+    );
     let ticket = workspace.create_ticket("Checked").unwrap().reference;
     for (step, agent) in [(&check, "Builder"), (&review, "Checker")] {
         workspace
@@ -3617,7 +3624,7 @@ fn undoing_a_move_of_several_tickets_leaves_the_one_in_trash_alone() {
     let undone = workspace
         .undo_change_tickets("undo-typed", &changed.change)
         .unwrap();
-    assert_eq!(undone.skipped_tickets, [binned.clone()]);
+    assert_eq!(undone.skipped_tickets, std::slice::from_ref(&binned));
     assert_eq!(undone.tickets.len(), 1);
     assert_eq!(undone.tickets[0].reference, kept);
     assert!(undone.tickets[0].ticket_type.is_none());
