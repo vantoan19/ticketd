@@ -158,6 +158,7 @@ fn four_templates_ship_and_each_is_added_and_undone_on_an_empty_workspace() {
         NAMES
     );
     for (data, template) in &files {
+        assert!(template.missing().is_empty(), "{}", text(data, "name"));
         let folder = tempfile::tempdir().unwrap();
         let mut workspace = open(&folder);
         let before = setup(&workspace);
