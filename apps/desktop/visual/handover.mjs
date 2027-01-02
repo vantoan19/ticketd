@@ -7,6 +7,7 @@ import { URLSearchParams } from "node:url";
 import { parseArgs } from "node:util";
 import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
+import { verifyNarrowMenu } from "./handover-narrow-menu.mjs";
 import { reflow, checkReflow } from "./handover-reflow.mjs";
 import { acts, screens, viewport } from "./handover-scenes.mjs";
 
@@ -22,6 +23,7 @@ const { values } = parseArgs({
     output: { type: "string" },
     only: { type: "string" },
     reflow: { type: "boolean" },
+    "narrow-menu": { type: "boolean" },
   },
 });
 const browserType = { chromium, webkit }[values.browser];
@@ -37,6 +39,8 @@ log("Handover captures: " + output);
 await mkdir(target, { recursive: true });
 const outDir = await mkdtemp(path.join(target, "handover-assets-"));
 const only = values.only?.split(",");
+const narrowMenu = values["narrow-menu"];
+const visualScenes = values.reflow ? reflow : narrowMenu ? [] : screens;
 const failures = [];
 let server, browser;
 try {
@@ -77,7 +81,7 @@ try {
     act,
     width,
     { dark, open, height, reviewer, textScale, fileOnly } = {},
-  ] of values.reflow ? reflow : screens) {
+  ] of visualScenes) {
     if (only && !only.includes(id)) continue;
     const context = await browser.newContext({
       // The narrow window has no Chats button to press: it is narrowed after.
@@ -177,6 +181,10 @@ try {
     } finally {
       await context.close();
     }
+  }
+  if (narrowMenu) {
+    await verifyNarrowMenu(browser, origin, output);
+    log("Narrow handoff menus passed");
   }
   assert.deepEqual(failures, [], "Situations that could not be shown");
 } finally {

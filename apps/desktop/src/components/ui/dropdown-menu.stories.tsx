@@ -57,7 +57,7 @@ function ReportMenu({
               >
                 Show totals
               </DropdownMenuCheckboxItem>
-              <DropdownMenuSub>
+              <DropdownMenuSub narrowBackLabel="Sort rows">
                 <DropdownMenuSubTrigger>Sort rows</DropdownMenuSubTrigger>
                 <DropdownMenuSubContent>
                   <DropdownMenuRadioGroup
@@ -107,6 +107,7 @@ const meta = {
           "Group related actions in a menu. Place destructive actions last and describe why a row is unavailable.",
           "Enter opens the menu. Use arrow keys to move between enabled items, Enter to choose and Escape to return to the trigger. Give a lone action its own Button. Use a Popover for fields.",
           "Right Arrow opens Sort rows. Escape returns to Sort rows, then Escape again returns to Report actions. Enter commits a choice.",
+          "Set narrowBackLabel for destination menus that need a full panel. Below 560px, activate Sort rows to replace the parent menu. Back restores focus to Sort rows.",
           "[DropdownMenu source](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/components/ui/dropdown-menu.tsx) · [Production example](https://github.com/vantoan19/ticketd/blob/main/apps/desktop/src/features/projects/Projects.tsx)",
         ].join("\n\n"),
       },

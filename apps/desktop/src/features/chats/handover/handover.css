@@ -4,6 +4,12 @@
   width: 18px;
   height: 18px;
 }
+/* Preserve the whole name in the single-panel destination menu. */
+[data-slot="dropdown-menu-sub-content"][data-narrow]
+  .handover-destination-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .handover-part > h4 {
   margin: 0 0 2px;
   color: var(--foreground);

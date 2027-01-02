@@ -10,9 +10,6 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip } from "@/components/ui/tooltip";
@@ -121,15 +118,7 @@ export function AgentRecipientPicker({
             />
           </DropdownMenuItem>
         ))}
-        <HandOffMenu
-          parts={{
-            Separator: DropdownMenuSeparator,
-            Sub: DropdownMenuSub,
-            SubTrigger: DropdownMenuSubTrigger,
-            SubContent: DropdownMenuSubContent,
-            Item: DropdownMenuItem,
-          }}
-        />
+        <HandOffMenu />
         {chosen && (
           <>
             <DropdownMenuSeparator />
