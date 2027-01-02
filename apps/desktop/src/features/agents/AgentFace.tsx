@@ -157,9 +157,12 @@ const ART: Record<FaceKey, { tint: string; art: ReactNode }> = {
 export function AgentFace({
   agent,
   size = 24,
+  tinted = true,
 }: {
   agent: { id: string; avatar: string };
   size?: 18 | 20 | 24 | 28 | 36 | 48 | 64;
+  /** False where the surface under the face gives it its own ground. */
+  tinted?: boolean;
 }) {
   const key = faceOf(agent);
   const face = key && ART[key];
@@ -168,7 +171,11 @@ export function AgentFace({
       className="agent-face"
       data-size={size}
       data-face={key ?? "own"}
-      style={face ? { backgroundColor: `var(--face-${face.tint})` } : undefined}
+      style={
+        face && tinted
+          ? { backgroundColor: `var(--face-${face.tint})` }
+          : undefined
+      }
       aria-hidden="true"
     >
       {face ? (

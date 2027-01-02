@@ -59,7 +59,7 @@ export function StartPage({
             onClick={() => setSkipped(true)}
           >
             Start without a template
-            <DesktopIcon name="ArrowRight" size={14} />
+            <DesktopIcon name="ArrowRight" data-icon="inline-end" />
           </Button>
         }
       />
@@ -83,12 +83,13 @@ export function StartPage({
               size="compact"
               onClick={() => browse()}
             >
-              <DesktopIcon name="LayoutGrid" size={14} />
-              All templates
+              <DesktopIcon name="LayoutGrid" data-icon="inline-start" />
+              All {templates.length} templates
             </Button>
           </header>
           <div className="tpl-types">
             <SegmentedControl
+              variant="section"
               aria-label="Kind of work"
               value={category}
               onValueChange={setCategory}
@@ -126,11 +127,16 @@ export function StartPage({
                 <Button
                   type="button"
                   variant="outline"
+                  size="compact"
                   onClick={() => browse(template.id)}
                 >
                   See what’s inside
                 </Button>
-                <Button type="button" onClick={() => setUsing(true)}>
+                <Button
+                  type="button"
+                  size="compact"
+                  onClick={() => setUsing(true)}
+                >
                   Use this template
                 </Button>
               </footer>
