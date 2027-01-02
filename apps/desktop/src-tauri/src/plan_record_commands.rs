@@ -243,6 +243,13 @@ pub fn mark_plan_updates_read(plan_id: String, through: String) -> Result<(), Br
         .map_err(BridgeFailure::from)
 }
 
+#[tauri::command]
+pub fn mark_plan_updates_unread(plan_id: String, from: String) -> Result<(), BridgeFailure> {
+    open_workspace()
+        .and_then(|mut workspace| workspace.mark_plan_updates_unread(&plan_id, &from))
+        .map_err(BridgeFailure::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,4 +412,5 @@ command_family![
     delete_plan_evidence: blocking,
     set_plan_attachment: blocking,
     mark_plan_updates_read: blocking,
+    mark_plan_updates_unread: blocking,
 ];

@@ -27,6 +27,7 @@ import { PlanRowMenu } from "@/features/plans/PlanRowMenu";
 import { ProjectActionRows } from "@/features/projects/ProjectActionRows";
 import { ProjectSidebarMenu } from "@/features/projects/ProjectSidebarMenu";
 import type { Project } from "@/lib/api/client";
+import { planReviewsClient } from "@/lib/api/plan-reviews";
 import { SettingsNavigation } from "@/lib/settings-navigation";
 
 beforeAll(async () => {
@@ -491,5 +492,49 @@ describe("right-click and Shift+F10", () => {
       expect(screen.queryByRole("dialog", { name: "Rename Plan" })).toBeNull(),
     );
     expect(document.activeElement).toBe(trigger);
+  });
+});
+
+describe("How you review", () => {
+  it("is in a Plan's right-click menu and opens the choice", async () => {
+    vi.spyOn(planReviewsClient, "show").mockResolvedValue({
+      plan_id: "p1",
+      once: false,
+      agent: null,
+      can_choose: true,
+      open: [],
+      done: 0,
+      report: null,
+      accepted: null,
+      changed: null,
+      request: null,
+      writing: null,
+      starts_here: false,
+    });
+    render(
+      <TestReads>
+        <ul>
+          <PlanRowMenu
+            plan={{ id: "p1", name: "Plan Alpha", archived: false }}
+            ring="card"
+            onOpen={noop}
+          >
+            <li>
+              <button type="button">Plan Alpha</button>
+            </li>
+          </PlanRowMenu>
+        </ul>
+      </TestReads>,
+    );
+    fireEvent.contextMenu(screen.getByRole("button", { name: "Plan Alpha" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "How you review…" }),
+    );
+
+    expect(
+      await screen.findByRole("dialog", {
+        name: "How do you want to review this Plan?",
+      }),
+    ).toBeTruthy();
   });
 });

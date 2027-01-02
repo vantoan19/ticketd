@@ -469,6 +469,7 @@ export type BridgeCommand =
   | "list_trash"
   | "mark_duplicate_reviewed"
   | "mark_plan_updates_read"
+  | "mark_plan_updates_unread"
   | "merge_attachment"
   | "merge_duplicate_attachment_group"
   | "missing_attachments"

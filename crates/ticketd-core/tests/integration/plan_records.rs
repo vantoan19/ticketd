@@ -504,6 +504,12 @@ fn unread_is_device_local_and_leaves_inbox_and_index_alone() {
         w.plan_record(&plan.id).unwrap().seen_through.as_deref(),
         Some(first.reported_at.as_str())
     );
+    // Only marking unread moves it back, and marking read restores it.
+    w.mark_plan_updates_unread(&plan.id, &first.reported_at)
+        .unwrap();
+    assert!(w.plan_record(&plan.id).unwrap().unread);
+    w.mark_plan_updates_read(&plan.id, &first.reported_at)
+        .unwrap();
     // An edit is not new; a newer update is.
     w.edit_plan_update(
         &plan.id,

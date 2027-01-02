@@ -993,4 +993,20 @@ impl Workspace {
             advance_read_marker(tx, plan_id, through)
         })
     }
+
+    /// Mark the update reported at `from`, and those after it, as not seen on this
+    /// device. Only a person does, from its Inbox row.
+    pub fn mark_plan_updates_unread(&mut self, plan_id: &str, from: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |tx| {
+            plans::get(tx, plan_id)?;
+            tx.prepare_cached(
+                "UPDATE plan_update_reads
+                    SET seen_through = min(seen_through, COALESCE((SELECT MAX(reported_at)
+                          FROM plan_updates WHERE plan_id = ?1 AND reported_at < ?2), ''))
+                  WHERE plan_id = ?1",
+            )?
+            .execute(params![plan_id, from])?;
+            Ok(())
+        })
+    }
 }

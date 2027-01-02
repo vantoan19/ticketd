@@ -3038,3 +3038,90 @@ test("a ticket opened from a Chat open beside the Inbox opens beside the same mo
     await screen.findByRole("menuitem", { name: "Close Chat" }),
   ).toBeTruthy();
 });
+
+test("a Plan's report row takes J, K and E as the other Inbox rows do", async () => {
+  let seen: string | null = null;
+  const at = "2026-11-16T00:00:00Z";
+  bridge.invoke.mockImplementation(
+    (command: string, args?: Record<string, unknown>) => {
+      if (command === "waiting_plan_reports")
+        return [
+          {
+            plan_id: "p1",
+            plan_name: "Launch",
+            report: "report-1",
+            brief: "It exports.",
+            written_at: at,
+            agent: "Folio",
+          },
+        ];
+      if (command === "plan_record")
+        return {
+          ...(bridgeDefault(command, args) as object),
+          plan_id: "p1",
+          latest_update: {
+            activity_id: "update-1",
+            brief: { text: "It exports.", truncated: false },
+            reported_at: at,
+            updated_at: at,
+            editing_agent: "Folio",
+            supporting_document_id: null,
+          },
+          seen_through: seen,
+          unread: seen === null,
+        };
+      if (command === "mark_plan_updates_read") {
+        seen = args?.through as string;
+        return null;
+      }
+      if (command === "mark_plan_updates_unread") {
+        seen = null;
+        return null;
+      }
+      if (command === "inbox_attention")
+        return {
+          entries: [
+            {
+              id: 501,
+              reference: "T-KQ1",
+              title: "First",
+              kind: "activity",
+              from_value: "activity",
+              to_value: "A new update",
+              timestamp: at,
+              editing_agent: "codex",
+              read: true,
+            },
+          ],
+          reviews: [],
+          reminders: [],
+        };
+      return bridgeDefault(command, args);
+    },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /^Inbox/ }));
+  const report = await screen.findByRole("button", {
+    name: /^Launch.*Unread/,
+  });
+
+  fireEvent.keyDown(report, { key: "e" });
+  await vi.waitFor(() => expect(seen).toBe(at));
+  await vi.waitFor(() => expect(report.textContent).not.toContain("Unread"));
+  fireEvent.keyDown(report, { key: "e" });
+  await vi.waitFor(() => expect(seen).toBeNull());
+
+  const row = report.closest(".inbox-entry")!;
+  fireEvent.keyDown(report, { key: "j" });
+  await vi.waitFor(() => expect(row.getAttribute("aria-current")).toBe("true"));
+  fireEvent.keyDown(report, { key: "j" });
+  const entry = await screen.findByRole("button", { name: /T-KQ1.*First/ });
+  await vi.waitFor(() =>
+    expect(entry.closest(".inbox-entry")!.getAttribute("aria-current")).toBe(
+      "true",
+    ),
+  );
+  fireEvent.keyDown(entry, { key: "k" });
+  await vi.waitFor(() => expect(document.activeElement).toBe(report));
+  expect(row.getAttribute("aria-current")).toBe("true");
+});
