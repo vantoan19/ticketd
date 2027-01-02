@@ -1397,7 +1397,7 @@
   display: grid;
   flex: 1;
   min-width: 0;
-  gap: 8px;
+  gap: 2px;
 }
 .tpl-allow > li > [aria-hidden] {
   display: flex;

@@ -192,13 +192,11 @@ export function LetAgentsStart({
               <span>
                 {!single && <strong>{flow.workflow}</strong>}
                 {flow.agents.map(({ agent_id, name, access, by_itself }) => (
-                  <span key={`${agent_id}:${by_itself}`}>
-                    <span>
-                      {name}
-                      {!by_itself && ", when you start it"}
-                    </span>
-                    <span className="block text-muted-foreground">
-                      {accessLabel(access)}
+                  <span key={`${agent_id}:${by_itself}`} className="block">
+                    {name}
+                    {!by_itself && ", when you start it"}{" "}
+                    <span className="text-muted-foreground">
+                      · {accessLabel(access)}
                     </span>
                   </span>
                 ))}
