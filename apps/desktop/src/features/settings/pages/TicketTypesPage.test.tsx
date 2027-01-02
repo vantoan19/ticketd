@@ -369,11 +369,7 @@ test("a new type can create and follow a new workflow in one setup write", async
   fireEvent.change(within(dialog).getByLabelText("Name"), {
     target: { value: "Bug" },
   });
-  fireEvent.keyDown(
-    within(dialog).getByRole("combobox", { name: "Workflow" }),
-    { key: "Enter" },
-  );
-  fireEvent.click(await screen.findByRole("option", { name: "New workflow…" }));
+  fireEvent.click(within(dialog).getByRole("radio", { name: "New workflow…" }));
   fireEvent.change(within(dialog).getByLabelText("Workflow name"), {
     target: { value: "Bug Fixing" },
   });
