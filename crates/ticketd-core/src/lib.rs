@@ -225,8 +225,9 @@ pub use plan_records::{
     PlanEvent, PlanEventChange, PlanFeedEntry, PlanRecord, PlanUpdate, UpdateDetails,
 };
 pub use plan_reviews::{
-    OnceFor, OpenPlanTicket, PlanAcceptance, PlanChangedSince, PlanReport, PlanReview,
-    PlanReviewChange, SeenTicket, WaitingPlanReport,
+    OnceFor, OpenPlanTicket, PlanAcceptance, PlanChangeRoute, PlanChangeTarget, PlanChangedSince,
+    PlanReport, PlanRequest, PlanReview, PlanReviewChange, PointMet, ReportPoint, ReportProof,
+    SeenTicket, WaitingPlanReport,
 };
 mod plan_work;
 mod plans;
@@ -2361,7 +2362,9 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
-pub use workflow_runs::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
+pub use workflow_runs::{
+    Behind, DrivenStep, Reason, ReportWriting, Standing, StartStep, StepStarted, StepState,
+};
 pub use workflow_runs::{CheckRecord, PlaceCheck};
 mod templates;
 pub use templates::{

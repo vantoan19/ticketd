@@ -25,7 +25,7 @@ use super::check;
 use super::folder::{Preparation, Prepared, project_folder};
 
 /// The one step a run of a Workflow step has.
-const WORK: &str = "work";
+pub(super) const WORK: &str = "work";
 /// How long a start waits, and how long a run lasts once its ticket moved on.
 const UNDO_SECONDS: i64 = 5;
 /// An Agent that edits gets these where it has the usual limits of any Agent.
@@ -253,7 +253,10 @@ fn step_run(connection: &Connection, id: &str) -> Result<Option<StepRun>, Error>
 /// Whether this run belongs to a Workflow step.
 pub(crate) fn is_step_run(connection: &Connection, run: &str) -> Result<bool, Error> {
     Ok(connection
-        .prepare_cached("SELECT EXISTS(SELECT 1 FROM workflow_step_runs WHERE run_id = ?1)")?
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflow_step_runs WHERE run_id = ?1)
+                 OR EXISTS(SELECT 1 FROM plan_report_runs WHERE run_id = ?1)",
+        )?
         .query_row([run], |row| row.get(0))?)
 }
 
@@ -281,7 +284,7 @@ fn step_chat(
 
 /// The Agent as a step runs it. One set to an app that cannot work alone keeps an
 /// earlier app for its Automations; at a step it is the app the person chose.
-fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
+pub(super) fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Error> {
     let mut agent = crate::automation_agents::read_one(connection, id)?;
     let chosen = connection
         .prepare_cached("SELECT chat_harness, chat_model FROM automation_agents WHERE id = ?1")?
@@ -300,7 +303,7 @@ fn step_agent(connection: &Connection, id: &str) -> Result<AutomationAgent, Erro
     Ok(agent)
 }
 
-fn runs_unattended(agent: &AutomationAgent) -> bool {
+pub(super) fn runs_unattended(agent: &AutomationAgent) -> bool {
     find_descriptor(HARNESS_DESCRIPTORS, agent.settings.harness.as_str())
         .is_some_and(|app| matches!(app.unattended, UnattendedSupport::Supported(_)))
 }
@@ -327,7 +330,7 @@ fn tools(access: StepAccess, harness: &str, use_web: bool) -> AutomationAgentToo
 
 /// The Agent as this step runs it: the step's access, and the longer limits of one
 /// that edits.
-fn for_step(mut agent: AutomationAgent, access: StepAccess) -> AutomationAgent {
+pub(super) fn for_step(mut agent: AutomationAgent, access: StepAccess) -> AutomationAgent {
     let settings = &mut agent.settings;
     settings.tools = tools(access, settings.harness.as_str(), settings.tools.use_web);
     if access == StepAccess::Edit {
@@ -471,7 +474,7 @@ fn first_message(
     Ok(message)
 }
 
-fn definition(name: &str, agent: &str, folder: Option<String>) -> AutomationDefinition {
+pub(super) fn definition(name: &str, agent: &str, folder: Option<String>) -> AutomationDefinition {
     AutomationDefinition {
         name: name.to_owned(),
         trigger: None,
@@ -1217,6 +1220,9 @@ impl Workspace {
         run_id: &str,
         outcome: Option<StepOutcome>,
     ) -> Result<RunAction, Error> {
+        if self.is_report_run(run_id)? {
+            return self.advance_report_run(run_id, outcome);
+        }
         match outcome {
             None => self.begin_step_run(run_id),
             Some(outcome) => self.step_turn_ended(run_id, outcome),

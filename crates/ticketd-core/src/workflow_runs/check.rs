@@ -125,7 +125,7 @@ pub(crate) fn linked(connection: &Connection, ticket: &str) -> Result<Vec<Linked
     Ok(items)
 }
 
-fn is_newer(looked_at: &[String], item: &str) -> bool {
+pub(crate) fn is_newer(looked_at: &[String], item: &str) -> bool {
     if looked_at.iter().any(|seen| seen == item) {
         return false;
     }
@@ -250,6 +250,23 @@ fn results(connection: &Connection, ticket: &str) -> Result<Vec<Given>, Error> {
             })
         })
         .collect()
+}
+
+/// Whether the latest check of the ticket still stands: it passed and nothing newer is
+/// linked. `None` when no Agent checked it.
+pub(crate) fn stands(connection: &Connection, ticket: &str) -> Result<Option<bool>, Error> {
+    let Some(check) = results(connection, ticket)?
+        .into_iter()
+        .find_map(|given| given.result.check)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(
+        check.passed
+            && !items(connection, ticket)?
+                .iter()
+                .any(|item| is_newer(&check.looked_at, item)),
+    ))
 }
 
 /// The Agents that did work on the ticket since the last check that counted. None of

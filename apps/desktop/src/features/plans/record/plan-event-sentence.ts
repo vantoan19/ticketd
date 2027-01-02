@@ -31,6 +31,8 @@ export function eventSentence(event: PlanEvent): {
       };
     case "plan_result_accepted":
       return { text: "accepted the result" };
+    case "plan_change_asked":
+      return { text: "asked for a change", detail: event.reference };
     case "plan_spec_changed":
       return {
         text: !event.to

@@ -479,6 +479,8 @@ export type BridgeCommand =
   | "plan_review"
   | "change_plan_review"
   | "waiting_plan_reports"
+  | "plan_change_route"
+  | "start_plan_report"
   | "plan_record_feed"
   | "plugin_folder_approve"
   | "plugin_folder_cancel"

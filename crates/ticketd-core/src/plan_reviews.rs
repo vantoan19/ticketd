@@ -1,6 +1,10 @@
 //! A Plan's review: ticket by ticket, or once at the end. Every choice, report and
 //! answer is a fact that is added and never changed (ADR 0105).
 
+mod change;
+
+pub use change::{PlanChangeRoute, PlanChangeTarget};
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -8,12 +12,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::format::{ChangeToken::Moves, Storage, Table, named::Migration};
-use crate::workflows::check_counts::{linked_work, passed_check_counts};
+use crate::workflow_runs::{ReportWriting, is_newer, linked_items};
+use crate::workflows::check_counts::passed_check_counts;
 use crate::workflows::outcomes::{self, OutcomeWay};
 use crate::{Error, Status, StatusChoice, StepWho, Ticket, Workspace, plans, read_scope};
 
-/// The report's Agent cannot start yet, so the app does not offer "once at the end".
-pub(crate) const REPORTS_CAN_START: bool = false;
+/// Whether the app offers "once at the end": the report's Agent can start.
+pub(crate) const REPORTS_CAN_START: bool = true;
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
@@ -72,6 +77,20 @@ pub(crate) enum Fact {
         update: String,
         tickets: Vec<SeenTicket>,
         version: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        points: Vec<ReportPoint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        not_tried: Vec<String>,
+    },
+    /// A person's request for a change, and the ticket it became or reopened.
+    Asked {
+        report: String,
+        words: String,
+        ticket: String,
+        reference: String,
+        /// How a reopened ticket stood; none for a new one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        back: Option<change::Back>,
     },
     Accepted {
         report: String,
@@ -87,9 +106,50 @@ impl Fact {
             Self::Choice { .. } => "choice",
             Self::Report { .. } => "report",
             Self::Accepted { .. } => "accepted",
+            Self::Asked { .. } => "asked",
             Self::Undone { .. } => "undone",
         }
     }
+}
+
+/// How one point of the spec, or of the purpose, stands.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointMet {
+    Met,
+    Failed,
+    NotTried,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportPoint {
+    pub met: PointMet,
+    pub asked: String,
+    /// What shows it, in a few words.
+    pub proof: String,
+    /// The ticket whose check or evidence the proof is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    pub ticket: Option<String>,
+}
+
+/// What a report holds beside its words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReportProof {
+    pub points: Vec<ReportPoint>,
+    pub not_tried: Vec<String>,
+}
+
+/// A request for a change that a report answers, or that waits for the next one.
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRequest {
+    pub id: String,
+    pub words: String,
+    pub reference: String,
+    pub asked_at: String,
 }
 
 /// A ticket as a report saw it.
@@ -149,6 +209,10 @@ pub struct PlanReport {
     pub version: Vec<String>,
     /// It saw the tickets as they are now. Only such a report can be accepted.
     pub current: bool,
+    pub points: Vec<ReportPoint>,
+    pub not_tried: Vec<String>,
+    /// The request this report answers first.
+    pub asked: Option<PlanRequest>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -182,6 +246,10 @@ pub struct PlanReview {
     pub report: Option<PlanReport>,
     pub accepted: Option<PlanAcceptance>,
     pub changed: Option<PlanChangedSince>,
+    /// A request for a change that no report answered yet.
+    pub request: Option<PlanRequest>,
+    /// The report's Agent at work on this computer, or why it stopped.
+    pub writing: Option<ReportWriting>,
 }
 
 #[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
@@ -195,7 +263,14 @@ pub enum PlanReviewChange {
     },
     /// Accept the report a person read.
     Accept { report: String },
-    /// Take a choice or an acceptance back.
+    /// Ask for a change to the report a person read: a new ticket in the Plan, or a
+    /// Done one opened again.
+    Ask {
+        report: String,
+        words: String,
+        target: PlanChangeTarget,
+    },
+    /// Take a choice, an acceptance or a request back.
     Undo { fact: String },
 }
 
@@ -249,68 +324,91 @@ impl Workspace {
                 }
                 PlanReviewChange::Accept { report } => {
                     let newest = newest_report(&facts);
-                    if newest.is_none_or(|(stored, ..)| stored.id != report) {
+                    if newest.is_none_or(|found| found.stored.id != report) {
                         return Err(refused("a newer report is there. Read it first"));
                     }
                     let members = members(connection, plan)?;
-                    if newest.is_some_and(|(_, _, tickets, _)| !saw(tickets, &members)) {
+                    if newest.is_some_and(|found| !saw(found.tickets, &members)) {
                         return Err(refused("the Plan changed since this report"));
                     }
                     Fact::Accepted { report }
                 }
+                PlanReviewChange::Ask {
+                    report,
+                    words,
+                    target,
+                } => {
+                    plans::ensure_active(connection, plan)?;
+                    let newest = newest_report(&facts);
+                    let members = members(connection, plan)?;
+                    if newest.is_none_or(|found| found.stored.id != report) {
+                        return Err(refused("a newer report is there. Read it first"));
+                    }
+                    if newest.is_some_and(|found| !saw(found.tickets, &members)) {
+                        return Err(refused("the Plan changed since this report"));
+                    }
+                    workspace.ask_for_change(plan, report, &words, target)?
+                }
                 PlanReviewChange::Undo { fact } => {
-                    let takes_back = facts.iter().any(|stored| {
-                        stored.id == fact
-                            && matches!(stored.fact, Fact::Choice { .. } | Fact::Accepted { .. })
-                    });
-                    if !takes_back {
+                    let Some(taken) = facts.iter().find(|stored| stored.id == fact) else {
                         return Err(refused("there is nothing to undo"));
+                    };
+                    match &taken.fact {
+                        Fact::Choice { .. } | Fact::Accepted { .. } => {}
+                        Fact::Asked {
+                            reference, back, ..
+                        } => workspace.take_back_change(reference, back.as_ref())?,
+                        Fact::Report { .. } | Fact::Undone { .. } => {
+                            return Err(refused("there is nothing to undo"));
+                        }
                     }
                     Fact::Undone { fact }
                 }
             };
-            insert(connection, &id, plan, &fact)?;
-            view(connection, plan)
+            insert(&workspace.connection, &id, plan, &fact)?;
+            view(&workspace.connection, plan)
         })
     }
 
     /// The report about a Plan that is reviewed once, as its Plan update. It counts
-    /// for the tickets as they are now.
+    /// for the tickets as they are now. From a Chat, only the report's own Agent
+    /// writes it, and it leaves the Plan's folder as it found it.
     pub fn report_plan_review(
         &mut self,
         request_id: &str,
         plan: &str,
         brief: &str,
+        proof: ReportProof,
         agent: Option<&str>,
     ) -> Result<PlanReview, Error> {
         let id = fact_id(request_id)?;
+        if exists(&self.connection, &id)? {
+            return self.plan_review(plan);
+        }
+        let run = self.check_report_writer(plan)?;
         self.in_write_scope(|workspace| {
             if exists(&workspace.connection, &id)? {
                 return view(&workspace.connection, plan);
             }
             plans::ensure_active(&workspace.connection, plan)?;
-            if choice(&facts(&workspace.connection, plan)?).is_none_or(|(once, _)| !once) {
-                return Err(refused("this Plan is reviewed ticket by ticket"));
-            }
+            ensure_report_due(&workspace.connection, plan)?;
             let members = members(&workspace.connection, plan)?;
-            if members.iter().any(|(ticket, _)| is_open(ticket.status)) {
-                return Err(refused("a ticket of this Plan is still open"));
-            }
-            if !members
-                .iter()
-                .any(|(ticket, _)| ticket.status == Status::Done)
-            {
-                return Err(refused("no ticket of this Plan is Done"));
-            }
+            check_points(&workspace.connection, &members, &proof.points)?;
             let version = version(&workspace.connection, &members)?;
             let tickets = members.into_iter().map(|(_, seen)| seen).collect();
+            let agent = run.as_ref().map(|run| run.agent_name.as_str()).or(agent);
             let update = workspace.add_plan_update(plan, brief, agent, None, None)?;
             let fact = Fact::Report {
                 update: update.id,
                 tickets,
                 version,
+                points: proof.points.clone(),
+                not_tried: proof.not_tried.clone(),
             };
             insert(&workspace.connection, &id, plan, &fact)?;
+            if let Some(run) = &run {
+                workspace.report_given(&run.run)?;
+            }
             view(&workspace.connection, plan)
         })
     }
@@ -352,7 +450,7 @@ impl Workspace {
 
 /// The facts of a Plan `?1` that its Activity shows, for a query that names them `f`:
 /// choices and acceptances nobody took back.
-pub(crate) const SHOWN_IN_ACTIVITY: &str = "f.kind IN ('choice', 'accepted')
+pub(crate) const SHOWN_IN_ACTIVITY: &str = "f.kind IN ('choice', 'accepted', 'asked')
     AND f.id NOT IN (SELECT json_extract(u.body, '$.fact') FROM plan_review_facts u
                       WHERE u.plan_id = ?1 AND u.kind = 'undone')";
 
@@ -362,6 +460,54 @@ pub(crate) fn activity_count(connection: &Connection, plan: &str) -> Result<u32,
             "SELECT count(*) FROM plan_review_facts f WHERE f.plan_id = ?1 AND {SHOWN_IN_ACTIVITY}"
         ))?
         .query_row([plan], |row| row.get(0))?)
+}
+
+/// A report comes when the Plan is reviewed once, no ticket is open and one is Done.
+pub(crate) fn ensure_report_due(connection: &Connection, plan: &str) -> Result<(), Error> {
+    if !reviewed_once(connection, plan)? {
+        return Err(refused("this Plan is reviewed ticket by ticket"));
+    }
+    let members = members(connection, plan)?;
+    if members.iter().any(|(ticket, _)| is_open(ticket.status)) {
+        return Err(refused("a ticket of this Plan is still open"));
+    }
+    if !members
+        .iter()
+        .any(|(ticket, _)| ticket.status == Status::Done)
+    {
+        return Err(refused("no ticket of this Plan is Done"));
+    }
+    Ok(())
+}
+
+/// A failed or outdated check never stands in a report as passed.
+fn check_points(
+    connection: &Connection,
+    members: &[(Ticket, SeenTicket)],
+    points: &[ReportPoint],
+) -> Result<(), Error> {
+    for point in points {
+        if point.asked.trim().is_empty() {
+            return Err(refused("a point of the report has no words"));
+        }
+        let Some(reference) = &point.ticket else {
+            continue;
+        };
+        let Some((ticket, _)) = members
+            .iter()
+            .find(|(ticket, _)| &ticket.reference == reference)
+        else {
+            return Err(refused(&format!("{reference} is not in this Plan")));
+        };
+        if point.met == PointMet::Met
+            && crate::workflow_runs::check_stands(connection, &ticket.id)? == Some(false)
+        {
+            return Err(refused(&format!(
+                "the check of {reference} failed or no longer counts. Give that point as failed or not tried"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn refused(message: &str) -> Error {
@@ -461,15 +607,68 @@ fn choice(facts: &[Stored]) -> Option<(bool, Option<String>)> {
     })
 }
 
-type Report<'a> = (&'a Stored, &'a str, &'a [SeenTicket], &'a [String]);
+struct Report<'a> {
+    /// Its place among the facts.
+    at: usize,
+    stored: &'a Stored,
+    update: &'a str,
+    tickets: &'a [SeenTicket],
+    version: &'a [String],
+    points: &'a [ReportPoint],
+    not_tried: &'a [String],
+}
+
+/// A request no report answered yet.
+pub(crate) fn unanswered_request(
+    connection: &Connection,
+    plan: &str,
+) -> Result<Option<PlanRequest>, Error> {
+    let facts = facts(connection, plan)?;
+    let from = newest_report(&facts).map_or(0, |report| report.at);
+    Ok(newest_request(&facts[from..]))
+}
+
+/// The Agent chosen to write the report.
+pub(crate) fn report_agent(connection: &Connection, plan: &str) -> Result<Option<String>, Error> {
+    Ok(choice(&facts(connection, plan)?).and_then(|(_, agent)| agent))
+}
 
 fn newest_report(facts: &[Stored]) -> Option<Report<'_>> {
+    facts
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, stored)| match &stored.fact {
+            Fact::Report {
+                update,
+                tickets,
+                version,
+                points,
+                not_tried,
+            } => Some(Report {
+                at,
+                stored,
+                update,
+                tickets,
+                version,
+                points,
+                not_tried,
+            }),
+            _ => None,
+        })
+}
+
+/// The newest request among `facts`.
+fn newest_request(facts: &[Stored]) -> Option<PlanRequest> {
     facts.iter().rev().find_map(|stored| match &stored.fact {
-        Fact::Report {
-            update,
-            tickets,
-            version,
-        } => Some((stored, update.as_str(), &tickets[..], &version[..])),
+        Fact::Asked {
+            words, reference, ..
+        } => Some(PlanRequest {
+            id: stored.id.clone(),
+            words: words.clone(),
+            reference: reference.clone(),
+            asked_at: stored.created_at.clone(),
+        }),
         _ => None,
     })
 }
@@ -522,17 +721,14 @@ fn saw(tickets: &[SeenTicket], members: &[(Ticket, SeenTicket)]) -> bool {
         })
 }
 
+/// What is linked on the Plan's tickets, as a check weighs it.
 fn version(
     connection: &Connection,
     members: &[(Ticket, SeenTicket)],
 ) -> Result<Vec<String>, Error> {
     let mut version = BTreeSet::new();
     for (ticket, _) in members {
-        version.extend(
-            linked_work(connection, &ticket.id)?
-                .into_iter()
-                .map(|work| work.key),
-        );
+        version.extend(linked_items(connection, &ticket.id)?);
     }
     Ok(version.into_iter().collect())
 }
@@ -670,24 +866,34 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
     let mut report = None;
     let mut accepted = None;
     let mut changed = None;
-    if let Some((stored, update, tickets, seen_version)) = newest_report(&facts) {
+    let mut request = newest_request(&facts);
+    if let Some(found) = newest_report(&facts) {
+        let before = &facts[..found.at];
+        let since = before
+            .iter()
+            .rposition(|fact| matches!(fact.fact, Fact::Report { .. }))
+            .map_or(0, |at| at + 1);
+        request = newest_request(&facts[found.at..]);
         report = connection
             .prepare_cached(
                 "SELECT brief, editing_agent FROM plan_updates WHERE id = ?1 AND plan_id = ?2",
             )?
-            .query_row(params![update, plan], |row| {
+            .query_row(params![found.update, plan], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
             })
             .optional()?
             .map(|(brief, by)| PlanReport {
-                id: stored.id.clone(),
-                update_id: update.to_owned(),
+                id: found.stored.id.clone(),
+                update_id: found.update.to_owned(),
                 brief,
-                written_at: stored.created_at.clone(),
+                written_at: found.stored.created_at.clone(),
                 agent: by,
-                tickets: tickets.to_vec(),
-                version: seen_version.to_vec(),
-                current: saw(tickets, &members),
+                tickets: found.tickets.to_vec(),
+                version: found.version.to_vec(),
+                current: saw(found.tickets, &members),
+                points: found.points.to_vec(),
+                not_tried: found.not_tried.to_vec(),
+                asked: newest_request(&before[since..]),
             });
     }
     // The newest acceptance stays, also when a newer report asks again.
@@ -703,7 +909,9 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
             _ => None,
         })
     {
-        let newer_work = self::version(connection, &members)? != *seen_version;
+        let newer_work = self::version(connection, &members)?
+            .iter()
+            .any(|item| is_newer(seen_version, item));
         if newer_work || !saw(tickets, &members) {
             changed = Some(PlanChangedSince {
                 opened: open.iter().map(|ticket| ticket.reference.clone()).collect(),
@@ -730,5 +938,7 @@ fn view(connection: &Connection, plan: &str) -> Result<PlanReview, Error> {
         report,
         accepted,
         changed,
+        request,
+        writing: crate::workflow_runs::report_writing(connection, plan)?,
     })
 }

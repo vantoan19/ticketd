@@ -1920,6 +1920,19 @@ enum PlanCommand {
     Show { id: String },
     /// Show how a Plan is reviewed, its report and what changed since (choosing is done in the app)
     Review { id: String },
+    /// Give the report of a Plan that is reviewed once. Only the Agent ticketd started for it does
+    Report {
+        id: String,
+        /// The result in one line, then what proves it
+        #[arg(long)]
+        brief: String,
+        /// One point of the spec: "met|What was asked|What shows it|T-1" (met, failed or not_tried; the ticket may be left out)
+        #[arg(long, value_parser = report_point)]
+        point: Vec<ticketd_core::ReportPoint>,
+        /// Something you did not try
+        #[arg(long)]
+        not_tried: Vec<String>,
+    },
     /// Rename a Plan
     Rename { id: String, name: String },
     /// Set a Plan's purpose text
@@ -5529,6 +5542,21 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             PlanCommand::List { all } => serde_json::to_string(&workspace.list_plans(all)?)?,
             PlanCommand::Show { id } => serde_json::to_string(&workspace.show_plan(&id)?)?,
             PlanCommand::Review { id } => serde_json::to_string(&workspace.plan_review(&id)?)?,
+            PlanCommand::Report {
+                id,
+                brief,
+                point,
+                not_tried,
+            } => serde_json::to_string(&workspace.report_plan_review(
+                &uuid::Uuid::new_v4().to_string(),
+                &id,
+                &brief,
+                ticketd_core::ReportProof {
+                    points: point,
+                    not_tried,
+                },
+                None,
+            )?)?,
             PlanCommand::Rename { id, name } => {
                 serde_json::to_string(&workspace.change_plan(&id, Some(&name), None)?)?
             }
@@ -6545,6 +6573,28 @@ fn open_workspace() -> Result<Workspace, ticketd_core::Error> {
         Some(path) => Workspace::open(path),
         None => Workspace::open_default(),
     }
+}
+
+fn report_point(text: &str) -> Result<ticketd_core::ReportPoint, String> {
+    let mut parts = text.splitn(4, '|').map(str::trim);
+    let met = match parts.next() {
+        Some("met") => ticketd_core::PointMet::Met,
+        Some("failed") => ticketd_core::PointMet::Failed,
+        Some("not_tried") => ticketd_core::PointMet::NotTried,
+        _ => return Err("begin with met, failed or not_tried".into()),
+    };
+    let Some(asked) = parts.next().filter(|asked| !asked.is_empty()) else {
+        return Err("say what was asked after the first |".into());
+    };
+    Ok(ticketd_core::ReportPoint {
+        met,
+        asked: asked.to_owned(),
+        proof: parts.next().unwrap_or_default().to_owned(),
+        ticket: parts
+            .next()
+            .filter(|ticket| !ticket.is_empty())
+            .map(str::to_owned),
+    })
 }
 
 fn main() {

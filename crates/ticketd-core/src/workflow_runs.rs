@@ -2,12 +2,18 @@
 
 mod check;
 mod folder;
+mod report;
 mod step;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub use check::{CheckRecord, PlaceCheck};
-pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
+pub(crate) use check::{
+    is_newer, items as linked_items, of_visit as check_of_visit, stands as check_stands,
+    weigh as weigh_check,
+};
+pub use report::ReportWriting;
+pub(crate) use report::{MIGRATION as REPORT_RUNS, writing as report_writing};
 pub(crate) use step::is_step_run;
 pub use step::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
 

@@ -273,9 +273,13 @@ fn a_report_needs_every_ticket_closed_and_a_person_accepts_it() {
     let mut desk = desk(false);
     let first = at_check(&mut desk, "First");
     choose_once(&mut desk, "once");
-    let early = desk
-        .workspace
-        .report_plan_review("early", &desk.plan, "Done.", Some("Iris"));
+    let early = desk.workspace.report_plan_review(
+        "early",
+        &desk.plan,
+        "Done.",
+        Default::default(),
+        Some("Iris"),
+    );
     assert!(early.is_err(), "{early:?}");
     outcome(&mut desk.workspace, &first, "Passed", Some("Iris"));
     sleep(Duration::from_millis(5));
@@ -285,7 +289,13 @@ fn a_report_needs_every_ticket_closed_and_a_person_accepts_it() {
 
     let written = desk
         .workspace
-        .report_plan_review("report", &desk.plan, "Both exports open.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &desk.plan,
+            "Both exports open.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap();
     let report = written.report.expect("a report");
     assert!(report.current);
@@ -350,7 +360,13 @@ fn a_report_counts_only_for_the_tickets_it_saw() {
     outcome(&mut desk.workspace, &first, "Passed", Some("Iris"));
     let report = desk
         .workspace
-        .report_plan_review("report", &desk.plan, "One export.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &desk.plan,
+            "One export.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap()
         .report
         .expect("a report")
@@ -459,7 +475,13 @@ fn another_computer_reads_the_same_review_report_and_answer() {
         )
         .unwrap();
     let report = studio
-        .report_plan_review("report", &plan, "It exports.", Some("Iris"))
+        .report_plan_review(
+            "report",
+            &plan,
+            "It exports.",
+            Default::default(),
+            Some("Iris"),
+        )
         .unwrap()
         .report
         .expect("a report")

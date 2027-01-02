@@ -86,7 +86,7 @@ pub(super) fn project_folder(
 
 impl Workspace {
     /// The commits linked on the ticket and on those it waited for, oldest ticket first.
-    fn linked_commits(&self, ticket: &Ticket) -> Result<Vec<LinkedCommit>, Error> {
+    pub(super) fn linked_commits(&self, ticket: &Ticket) -> Result<Vec<LinkedCommit>, Error> {
         let mut linked = Vec::new();
         let waited = ticket
             .prerequisites
