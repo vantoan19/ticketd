@@ -6,6 +6,7 @@ import { lazySchema } from "./lazy-schema";
 import { ticketTypeRefSchema } from "./ticket-type-ref";
 import {
   mappingGroupSchema,
+  resolvedWorkflowOutcomeSchema,
   workflowSchema,
   workflowStepSchema,
   workflowFollowSchema,
@@ -70,6 +71,9 @@ const setupSchema = lazySchema(() =>
       .optional(),
     workflows: g.array(workflowSchema).default(() => []),
     project_steps: g.record(g.string(), g.array(workflowStepSchema)).optional(),
+    routes: g
+      .record(g.string(), g.array(resolvedWorkflowOutcomeSchema))
+      .optional(),
     follows: g.array(workflowFollowSchema).default(() => []),
   }),
 );

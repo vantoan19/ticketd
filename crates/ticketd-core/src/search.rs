@@ -2182,9 +2182,17 @@ mod tests {
         let project = workspace
             .create_project("Press kit", dir.path().to_str().unwrap())
             .unwrap();
-        workspace.create_ticket("A Workspace ticket").unwrap();
-        workspace
+        let workspace_ticket = workspace.create_ticket("A Workspace ticket").unwrap();
+        let project_ticket = workspace
             .create_ticket_in_project("A Project ticket", Some(&project.id))
+            .unwrap();
+        let waiting = crate::statuses::NEEDS_INFO_STATUS_ID;
+        workspace
+            .connection
+            .execute(
+                "UPDATE tickets SET project_status_id = ?1 WHERE id = ?2",
+                (waiting, &project_ticket.id),
+            )
             .unwrap();
         let filter = TicketFilter {
             workspace_status_scope: true,
@@ -2193,13 +2201,59 @@ mod tests {
 
         let (summary, trace) =
             inspect_query_plans(&workspace, |w| w.count_board_with_layout(&filter)).unwrap();
-        assert_eq!(summary.counts.total(), 2);
+        assert_eq!(summary.counts.todo, 2);
+        assert_eq!(summary.unmapped_statuses.todo, 1);
+        assert_eq!(summary.project_statuses, [(waiting.to_owned(), 1)].into());
         trace.assert_matching_statements(
             "Workspace workflow counts",
             |sql| sql.contains("GROUP BY t.status"),
-            &["COVERING INDEX tickets_trashed_status"],
-            &["CORRELATED SCALAR SUBQUERY"],
+            &[
+                "COVERING INDEX tickets_trashed_status",
+                "tickets_waiting_for_answer",
+            ],
+            &["CORRELATED SCALAR SUBQUERY", "USE TEMP B-TREE"],
             &[],
+        );
+
+        let filtered = workspace
+            .count_board_with_layout(&TicketFilter {
+                query: "Workspace".into(),
+                ..filter.clone()
+            })
+            .unwrap();
+        assert_eq!(filtered.counts.todo, 1);
+        assert_eq!(filtered.unmapped_statuses.todo, 1);
+        assert!(filtered.project_statuses.is_empty());
+
+        let namesake = workspace
+            .add_workspace_status(
+                "Needs info",
+                Status::Todo,
+                crate::TicketTagColor::Teal,
+                None,
+            )
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == "Needs info")
+            .unwrap()
+            .id
+            .unwrap();
+        workspace
+            .change_ticket(
+                &workspace_ticket.reference,
+                crate::TicketPatch {
+                    project_status: Some(namesake.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let summary = workspace.count_board_with_layout(&filter).unwrap();
+        assert_eq!(summary.counts.todo, 2);
+        assert_eq!(summary.unmapped_statuses.todo, 0);
+        assert_eq!(
+            summary.project_statuses,
+            [(waiting.to_owned(), 1), (namesake.clone(), 1)].into()
         );
 
         workspace
@@ -2211,14 +2265,10 @@ mod tests {
                 None,
             )
             .unwrap();
-        assert_eq!(
-            workspace
-                .count_board_with_layout(&filter)
-                .unwrap()
-                .counts
-                .total(),
-            1
-        );
+        let summary = workspace.count_board_with_layout(&filter).unwrap();
+        assert_eq!(summary.counts.todo, 1);
+        assert_eq!(summary.unmapped_statuses.todo, 0);
+        assert_eq!(summary.project_statuses, [(namesake, 1)].into());
     }
 
     #[test]

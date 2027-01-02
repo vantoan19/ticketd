@@ -811,6 +811,40 @@ fn columns(
     Ok(projects)
 }
 
+fn count_kinds_and_waiting(
+    workspace: &Workspace,
+    filter: &TicketFilter,
+) -> Result<(StatusCounts, u64), Error> {
+    let (conditions, values) = workspace.filter_conditions(filter)?;
+    // Group by kind on the covering index and count Needs info through its
+    // sparse index. Both reads use the same filter and SQLite snapshot.
+    let mut statement = workspace.connection.prepare_cached(&format!(
+        "SELECT t.status, COUNT(*),
+                CASE WHEN t.status = 'Todo' THEN (
+                    SELECT COUNT(*) FROM tickets t INDEXED BY tickets_waiting_for_answer
+                    WHERE t.trashed = 0 AND t.status = 'Todo'
+                      AND t.project_status_id = '{NEEDS_INFO_STATUS_ID}'{conditions}
+                ) ELSE 0 END
+           FROM tickets t WHERE t.trashed = 0{conditions}
+           GROUP BY t.status"
+    ))?;
+    let rows = statement.query_map(params_from_iter(values.iter().chain(&values)), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, u64>(1)?,
+            row.get::<_, u64>(2)?,
+        ))
+    })?;
+    let mut counts = StatusCounts::default();
+    let mut waiting_count = 0;
+    for row in rows {
+        let (kind, count, waiting) = row?;
+        counts.add(kind.parse()?, count);
+        waiting_count += waiting;
+    }
+    Ok((counts, waiting_count))
+}
+
 impl Workspace {
     /// Read private definitions once and report the source of every Project, including archived ones.
     pub fn project_status_catalog(&self) -> Result<ProjectStatusCatalog, Error> {
@@ -894,12 +928,21 @@ impl Workspace {
             let view = BoardView::read(workspace, connection, filter, has_types(connection)?)?;
             let layout = view.layout;
             let mut project_statuses = BTreeMap::new();
-            if layout.columns.is_empty() && layout.waiting.is_none() && layout.filter_statuses.is_none() {
-                let counts = workspace.count_tickets(filter)?;
+            if layout.columns.is_empty() && layout.filter_statuses.is_none() {
+                let (counts, waiting_count) = if layout.waiting.is_some() {
+                    count_kinds_and_waiting(workspace, filter)?
+                } else {
+                    (workspace.count_tickets(filter)?, 0)
+                };
+                let mut unmapped_statuses = counts;
+                unmapped_statuses.todo -= waiting_count;
+                if waiting_count > 0 {
+                    project_statuses.insert(NEEDS_INFO_STATUS_ID.to_owned(), waiting_count);
+                }
                 return Ok(BoardStatusSummary {
                     counts,
                     project_statuses,
-                    unmapped_statuses: counts,
+                    unmapped_statuses,
                     layout,
                 });
             }
