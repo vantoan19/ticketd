@@ -198,8 +198,8 @@ async fn check(app: &tauri::AppHandle, base: &str) -> Result<(), String> {
             let at = ((y * width + x) * 4) as usize;
             [0, 1, 2].map(|channel| pixels.get(at + channel).is_some_and(|value| *value > 180))
         };
-        // The picture is as wide as asked and as high as the viewport's shape.
-        if (width, height) != (200, 150) {
+        // Allow the same pixel rounding as right_size and the tall viewport below.
+        if width.abs_diff(200) > 2 || height.abs_diff(150) > 2 {
             return Err(format!("dark={dark}: {width}x{height}"));
         }
         // The square is there only if an animation frame ran and was drawn.
