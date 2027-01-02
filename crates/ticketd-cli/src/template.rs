@@ -6,8 +6,8 @@ use std::{
 
 use clap::{Args, Subcommand, ValueEnum};
 use ticketd_core::{
-    Template, TemplateApply, TemplateChoice, TemplateFrom, TemplatePart, TemplateSource,
-    TemplateWriter, Workspace,
+    Template, TemplateApply, TemplateChoice, TemplateFrom, TemplatePart, TemplatePreview,
+    TemplateSource, TemplateWriter, Workspace,
 };
 use uuid::Uuid;
 
@@ -120,6 +120,25 @@ pub(crate) enum Command {
         #[arg(long)]
         request_id: Option<String>,
     },
+    /// Which Agents wait for your yes, Workflow by Workflow
+    Questions,
+    /// Let the Agents of these Workflows start here, with the access their steps ask for
+    Allow {
+        /// Workflow IDs, as `questions` and `apply` print them.
+        #[arg(required = true, value_name = "WORKFLOW")]
+        workflows: Vec<String>,
+        /// Repeating the same request returns the saved result.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
+    /// Take back that yes
+    Disallow {
+        /// ID returned by allow.
+        id: String,
+        /// Repeating the same request returns the saved result.
+        #[arg(long)]
+        request_id: Option<String>,
+    },
     /// Take back an applied template whose parts are still unused
     Undo {
         /// ID returned by apply.
@@ -200,6 +219,12 @@ fn open_current() -> Result<Workspace, Box<dyn std::error::Error>> {
         );
     }
     Ok(Workspace::open_existing(&workspace.path)?)
+}
+
+/// Names only what isn't ready here. This command can ask ticketd's own sign-ins, not
+/// which Chat apps are installed.
+fn keep_missing(workspace: &Workspace, preview: &mut TemplatePreview) {
+    preview.keep_missing(&|_| true, &|name| workspace.service_connected(name));
 }
 
 fn save(args: SaveArgs, output: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
@@ -310,7 +335,8 @@ pub(crate) fn run(
         Command::Preview { file, selection } => {
             let template = read_template(&file)?;
             let workspace = open_current()?;
-            let preview = workspace.preview_template(&template, &selection.choice()?)?;
+            let mut preview = workspace.preview_template(&template, &selection.choice()?)?;
+            keep_missing(&workspace, &mut preview);
             output::write_json(output, &preview)
         }
         Command::Apply {
@@ -325,9 +351,13 @@ pub(crate) fn run(
             let mut workspace = open_current()?;
             workspace.act_from_command_line()?;
             let id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            let result = retry::on_workspace_lock(Some(&id), "apply template", || {
+            let mut result = retry::on_workspace_lock(Some(&id), "apply template", || {
                 workspace.use_template_as(&id, &template, &choice, &basis, writer)
             })?;
+            match &mut result {
+                TemplateApply::Applied(used) => keep_missing(&workspace, &mut used.preview),
+                TemplateApply::Review(preview) => keep_missing(&workspace, preview),
+            }
             output::write_json(output, &result)?;
             if let TemplateApply::Review(preview) = result {
                 if preview.conflicts.is_empty() {
@@ -341,6 +371,30 @@ pub(crate) fn run(
                 );
             }
             Ok(())
+        }
+        Command::Questions => output::write_json(output, &open_current()?.agents_questions()?),
+        Command::Allow {
+            workflows,
+            request_id,
+        } => {
+            writer.require_person()?;
+            let mut workspace = open_current()?;
+            workspace.act_from_command_line()?;
+            let id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            let allowed = retry::on_workspace_lock(Some(&id), "let Agents start", || {
+                workspace.let_agents_start(&id, &workflows, writer)
+            })?;
+            output::write_json(output, &allowed)
+        }
+        Command::Disallow { id, request_id } => {
+            writer.require_person()?;
+            let mut workspace = open_current()?;
+            workspace.act_from_command_line()?;
+            let request_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
+            retry::on_workspace_lock(Some(&request_id), "take back a yes", || {
+                workspace.undo_let_agents_start(&request_id, &id, writer)
+            })?;
+            output::write_json(output, &serde_json::json!({ "undone": id }))
         }
         Command::Undo { id, request_id } => {
             writer.require_person()?;

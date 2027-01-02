@@ -15,6 +15,7 @@ use crate::{
 
 use super::{
     TAG_SYNC_NOTICE, Template, TemplateChoice, TemplateEntry, TemplatePart, TemplatePreview,
+    agents,
     file::{
         TemplateExample, TemplateField, TemplateInstruction, TemplatePerson, TemplateTag,
         TemplateWho,
@@ -32,6 +33,7 @@ pub(super) struct Plan {
     pub instructions: Vec<Instruction>,
     pub new_types: Vec<String>,
     pub new_workflows: Vec<String>,
+    pub new_agents: Vec<agents::NewAgent>,
 }
 
 #[derive(Clone, Serialize)]
@@ -80,6 +82,9 @@ struct Planner<'a> {
     new_types: Vec<String>,
     new_workflows: Vec<String>,
     placements: Vec<Placement>,
+    /// The Agents of yours and of the template, by name.
+    agents: BTreeMap<String, String>,
+    new_agents: Vec<agents::NewAgent>,
 }
 
 fn note(list: &mut Vec<TemplateEntry>, part: TemplatePart, name: &str, detail: impl Into<Value>) {
@@ -120,6 +125,78 @@ fn exact<'a, T>(
 impl Planner<'_> {
     fn has(&self, part: TemplatePart) -> bool {
         !self.choice.without.contains(&part)
+    }
+
+    /// An Agent of yours with the name is the one the template means, and stays as it is.
+    fn agents(&mut self) -> Result<(), Error> {
+        if !self.has(TemplatePart::Agents) {
+            return Ok(());
+        }
+        let yours = self.workspace.agents()?;
+        let names = self
+            .template
+            .agents
+            .iter()
+            .map(|agent| agent.name.as_str())
+            .chain(
+                self.template
+                    .types
+                    .iter()
+                    .filter_map(|kind| kind.agent.as_deref()),
+            )
+            .chain(
+                self.template
+                    .workflows
+                    .iter()
+                    .flat_map(|workflow| &workflow.steps)
+                    .filter_map(|step| match &step.who {
+                        Some(TemplateWho::Agent(who)) => Some(who.agent.as_str()),
+                        _ => None,
+                    }),
+            );
+        for name in names {
+            let key = name_key(name);
+            if self.agents.contains_key(&key) {
+                continue;
+            }
+            if let Some(existing) = exact(yours.iter(), name, |agent| &agent.name)? {
+                note(
+                    &mut self.existing,
+                    TemplatePart::Agents,
+                    &existing.name,
+                    serde_json::to_value(existing)?,
+                );
+                self.agents.insert(key, existing.id.clone());
+                continue;
+            }
+            let Some(named) = self
+                .template
+                .agents
+                .iter()
+                .find(|agent| name_key(&agent.name) == key)
+            else {
+                note(
+                    &mut self.unavailable,
+                    TemplatePart::Agents,
+                    name,
+                    "The template names this Agent but does not hold it",
+                );
+                continue;
+            };
+            let id = item_id(self.seed, "agent", &named.name);
+            note(
+                &mut self.added,
+                TemplatePart::Agents,
+                &named.name,
+                serde_json::to_value(named)?,
+            );
+            self.agents.insert(key, id.clone());
+            self.new_agents.push(agents::NewAgent {
+                id,
+                named: named.clone(),
+            });
+        }
+        Ok(())
     }
 
     fn workflows(&mut self, setup: &WorkflowSetup) -> Result<BTreeMap<String, String>, Error> {
@@ -190,15 +267,10 @@ impl Planner<'_> {
                         TemplatePerson::Holder => StepWho::Holder,
                         TemplatePerson::Nobody => StepWho::Nobody,
                     }),
-                    Some(TemplateWho::Agent(agent)) => {
-                        note(
-                            &mut self.unavailable,
-                            TemplatePart::Agents,
-                            &named,
-                            json!({ "agent": agent.agent, "reason": "Agent step assignments and access are unavailable" }),
-                        );
-                        None
-                    }
+                    Some(TemplateWho::Agent(who)) => self
+                        .agents
+                        .get(&name_key(&who.agent))
+                        .map(|agent| agents::arriving(agent, who)),
                     None => None,
                 };
                 self.changes.push(SetupChange::SaveStep {
@@ -212,17 +284,20 @@ impl Planner<'_> {
                         start: Some(step.start),
                         outcomes: Some(outcomes),
                         only_outcomes: Some(step.only_outcomes),
-                        always_asks: None,
+                        always_asks: step.always_asks,
                         who,
-                        says: None,
+                        says: match &step.who {
+                            Some(TemplateWho::Agent(who)) => who.says.clone(),
+                            _ => None,
+                        },
                     },
                 });
-                if step.about.is_some() || step.always_asks.is_some() {
+                if step.about.is_some() {
                     note(
                         &mut self.unavailable,
                         TemplatePart::Workflows,
                         &named,
-                        "Step descriptions and question settings are unavailable",
+                        "Step descriptions are unavailable",
                     );
                 }
             }
@@ -303,7 +378,11 @@ impl Planner<'_> {
                         description: kind.starting_description.clone(),
                         instructions,
                         instructions_in: self.scope.map(str::to_owned),
-                        ..Default::default()
+                        agent_id: kind
+                            .agent
+                            .as_deref()
+                            .and_then(|name| self.agents.get(&name_key(name)))
+                            .map(|id| Some(id.clone())),
                     },
                 });
                 self.new_types.push(kind.name.trim().to_owned());
@@ -364,14 +443,6 @@ impl Planner<'_> {
                     TemplatePart::Types,
                     &kind.name,
                     format!("Workflow {name:?} is unavailable. The new type follows Everyday."),
-                );
-            }
-            if let Some(agent) = &kind.agent {
-                note(
-                    &mut self.unavailable,
-                    TemplatePart::Agents,
-                    &kind.name,
-                    format!("Agent assignment {agent:?} is unavailable"),
                 );
             }
             active.insert(key, true);
@@ -652,28 +723,6 @@ impl Planner<'_> {
         }
         Ok(instructions)
     }
-
-    fn report_refs(&mut self) {
-        if !self.has(TemplatePart::Agents) {
-            return;
-        }
-        for agent in &self.template.agents {
-            note(
-                &mut self.unavailable,
-                TemplatePart::Agents,
-                &agent.name,
-                "Adding Agents is unavailable",
-            );
-        }
-        for service in &self.template.works_with {
-            note(
-                &mut self.unavailable,
-                TemplatePart::Agents,
-                service,
-                "Template service declarations are unavailable",
-            );
-        }
-    }
 }
 
 fn instruction_titles(connection: &Connection) -> Result<BTreeSet<String>, Error> {
@@ -742,14 +791,16 @@ pub(super) fn build(
         new_types: Vec::new(),
         new_workflows: Vec::new(),
         placements: Vec::new(),
+        agents: BTreeMap::new(),
+        new_agents: Vec::new(),
     };
+    planner.agents()?;
     let configuration = workspace.workflow_setup()?;
     let workflow_ids = planner.workflows(&configuration)?;
     let types = planner.types(&configuration, &workflow_ids)?;
     let fields = planner.fields(&types, &configuration)?;
     let tags = planner.tags()?;
     let instructions = planner.instructions()?;
-    planner.report_refs();
     let setup = if planner.changes.is_empty() || !planner.conflicts.is_empty() {
         None
     } else {
@@ -762,6 +813,11 @@ pub(super) fn build(
             &workspace.connection,
             &request,
             scope,
+            &planner
+                .new_agents
+                .iter()
+                .map(|agent| agent.id.clone())
+                .collect(),
         )?)
     };
     // Only the shown copy is renamed: writing uses this plan's own IDs.
@@ -792,6 +848,11 @@ pub(super) fn build(
         omitted: choice.without.clone(),
         notices,
         setup: shown,
+        needs: if choice.without.contains(&TemplatePart::Agents) {
+            Vec::new()
+        } else {
+            agents::needs(template)
+        },
         examples: if !choice.without.contains(&TemplatePart::Examples) {
             example_view(&template.examples)?
         } else {
@@ -811,5 +872,6 @@ pub(super) fn build(
         instructions,
         new_types: planner.new_types,
         new_workflows: planner.new_workflows,
+        new_agents: planner.new_agents,
     })
 }

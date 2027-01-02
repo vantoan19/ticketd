@@ -620,6 +620,47 @@ impl Template {
             portable(&format!("instructions[{index}].body"), &instruction.body)?;
         }
         for (index, agent) in self.agents.iter().enumerate() {
+            let path = format!("agents[{index}]");
+            if agent
+                .runs_with
+                .parse::<crate::harnesses::HarnessKey>()
+                .is_err()
+            {
+                return Err(invalid(
+                    format!("{path}.runs_with"),
+                    "name an app in lowercase letters, digits and hyphens",
+                ));
+            }
+            for (field, text, limit) in [
+                (
+                    "name",
+                    &agent.name,
+                    crate::automations::AUTOMATION_NAME_LIMIT,
+                ),
+                ("role", &agent.role, crate::agents::DESCRIPTION_LIMIT),
+                (
+                    "instructions",
+                    &agent.instructions,
+                    crate::agents::MARKDOWN_LIMIT,
+                ),
+            ] {
+                if text.chars().count() > limit {
+                    return Err(invalid(
+                        format!("{path}.{field}"),
+                        format!("use at most {limit} characters"),
+                    ));
+                }
+            }
+            if agent
+                .picture
+                .as_ref()
+                .is_some_and(|picture| picture.trim().chars().count() > crate::agents::AVATAR_LIMIT)
+            {
+                return Err(invalid(
+                    format!("{path}.picture"),
+                    format!("use at most {} characters", crate::agents::AVATAR_LIMIT),
+                ));
+            }
             portable(
                 &format!("agents[{index}].instructions"),
                 &agent.instructions,
