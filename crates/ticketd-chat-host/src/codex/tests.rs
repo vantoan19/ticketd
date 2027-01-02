@@ -2470,6 +2470,7 @@ fn unattended(edit_files: bool, use_web: bool) -> crate::Unattended {
             use_web,
         },
         turn_limit: 40,
+        for_step: false,
     }
 }
 

@@ -2329,6 +2329,7 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
+pub use workflow_runs::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,

@@ -52,6 +52,9 @@ pub struct AgentStart {
     pub chat_id: String,
     pub agent: AutomationAgent,
     pub started_by: StartedBy,
+    /// The number of the message, for a run that may send more than one: a run of a
+    /// Workflow step. `None` for an Automation.
+    pub number: Option<u32>,
 }
 
 /// What started a run, for the first message of its agent's Chat.
@@ -65,6 +68,8 @@ pub enum StartedBy {
     ByHand,
     /// A ticket started it, and the run no longer says which.
     UnnamedTicket,
+    /// A Workflow step, which says the whole message itself.
+    Step { message: String },
 }
 
 /// The ticket's own words: its title and what changed. Other people wrote them, so
@@ -270,6 +275,9 @@ impl Workspace {
         run_id: &str,
         outcome: Option<StepOutcome>,
     ) -> Result<RunAction, Error> {
+        if crate::workflow_runs::is_step_run(&self.connection, run_id)? {
+            return self.advance_step_run(run_id, outcome);
+        }
         // The run is read to check the folders its steps will use; it is read again
         // under the lock, which decides everything that follows.
         let run = one(&self.connection, run_id)?;
@@ -352,7 +360,7 @@ impl Workspace {
                 "INSERT INTO automation_run_steps (run_id, position, step_id, status) VALUES (?1, (SELECT COUNT(*) FROM automation_run_steps WHERE run_id = ?1), ?2, 'running')",
                 params![run_id, step_id],
             )?;
-            match self.start_step(&run, &step_id, folders)? {
+            match self.start_run_step(&run, &step_id, folders)? {
                 Started::Finished(outcome) => finished = Some((step_id, outcome)),
                 Started::Handed(action) => return Ok(*action),
             }
@@ -360,7 +368,7 @@ impl Workspace {
     }
 
     /// Starts the step `step_id`, which the run has just been marked as on.
-    fn start_step(
+    fn start_run_step(
         &mut self,
         run: &AutomationRun,
         step_id: &str,
@@ -473,6 +481,7 @@ impl Workspace {
             chat_id: chat.id,
             agent,
             started_by: started_by(run, &|id| crate::statuses::name_of(&self.connection, id)),
+            number: None,
         }))))
     }
 }

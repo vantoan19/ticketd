@@ -1,0 +1,1143 @@
+//! Agents at steps: whether one starts and why not, what it is told, what its result
+//! does. A start is a run of the Automation engine that belongs to a step, so line,
+//! limit, Stop, takeover and recovery are the engine's.
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::automation_advance::{AgentStart, RunAction, StartedBy};
+use crate::automation_agents::{AutomationAgent, AutomationAgentTools};
+use crate::automation_endings::{Cause, end};
+use crate::automation_run_machine::{RunEnd, StepOutcome};
+use crate::automation_runs::{DISMISSED, NOW};
+use crate::automations::{AutomationDefinition, Step, StepAction};
+use crate::chats::{ChatLink, ChatLinkKind, NewChat, create_chat_in};
+use crate::harnesses::{HARNESS_DESCRIPTORS, UnattendedSupport, find_descriptor};
+use crate::ticket_change::{Mode, edit};
+use crate::workflows::{OutcomeWay, TicketPlace, WorkflowWay, ways_at};
+use crate::{
+    ChangeBaseline, DecisionKind, Error, EvidenceInput, StepAccess, StepWho, Ticket, TicketPatch,
+    Workspace, read_ticket, write_scope,
+};
+
+use super::folder::{Preparation, Prepared, project_folder};
+
+/// The one step a run of a Workflow step has.
+const WORK: &str = "work";
+/// How long a start waits, and how long a run lasts once its ticket moved on.
+const UNDO_SECONDS: i64 = 5;
+/// An Agent that edits gets these where it has the usual limits of any Agent.
+const EDIT_TURNS: (u32, u32) = (40, 200);
+const EDIT_MINUTES: (u32, u32) = (20, 60);
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// What goes on at the step of a ticket, here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepState {
+    pub reference: String,
+    // One stay of the ticket at the step. A start names it.
+    pub visit: String,
+    // The ID of the step's Agent.
+    pub agent: Option<String>,
+    // The latest run of this visit, to stop it.
+    pub run: Option<String>,
+    // The Chat of this ticket and step, while there is one.
+    pub chat_id: Option<String>,
+    pub standing: Standing,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Standing {
+    // Nothing to say: a step of yours, or one that is over.
+    Open,
+    Working {
+        since: String,
+        // The person wrote in its Chat, or started the Chat themselves.
+        driven: bool,
+    },
+    // It starts as soon as this is over.
+    InLine {
+        behind: Behind,
+    },
+    // It won't start by itself. What helps is the app's to offer.
+    Waits {
+        reason: Reason,
+    },
+    // It ended without a result.
+    Stopped {
+        text: String,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
+    },
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Behind {
+    // The five seconds in which Undo still keeps it from starting.
+    Undo,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Reason {
+    // The person starts it.
+    YouStart,
+    FolderMissing,
+    WorkMissing {
+        ticket: String,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    WorkClashes {
+        tickets: Vec<String>,
+    },
+    // The step's Agent is deleted.
+    AgentGone,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+/// The person's Start of the Agent at a ticket's step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartStep {
+    pub reference: String,
+    // The visit the person saw. Refused once the ticket has moved on.
+    pub visit: String,
+    // Another Agent for this one time, instead of the step's.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(default)]
+    pub agent: Option<String>,
+}
+
+#[cfg_attr(feature = "desktop-bindings", derive(ts_rs::TS))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StepStarted {
+    // The Agent works in its own Chat. `chat_id` is the Chat of an earlier start;
+    // a first one appears in `StepState` when its turn comes.
+    Runs {
+        run: String,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
+    },
+    // An app that cannot work alone: the person drives a Chat with this Agent.
+    YoursToDrive {
+        agent: String,
+        #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        chat_id: Option<String>,
+    },
+}
+
+/// A run that belongs to a step, as its row says.
+struct StepRun {
+    id: String,
+    ticket: String,
+    step: String,
+    status: String,
+    visit: String,
+    reason: Option<String>,
+    attention_cleared: bool,
+    outcome: Option<String>,
+    asked: bool,
+    started_at: Option<String>,
+    agent: String,
+    agent_name: String,
+    access: StepAccess,
+    worktree: Option<Uuid>,
+    head: Option<String>,
+    baseline: Option<String>,
+    blocked: Option<Reason>,
+}
+
+const STEP_RUNS: &str = "SELECT r.id, r.ticket_id, r.step_id, r.status, r.visit, r.reason,
+       r.attention_cleared, r.outcome, r.asked, r.started_at, s.agent_id,
+       COALESCE(r.owner_name, 'Agent'), s.access, s.worktree_id, s.head, s.baseline,
+       s.reason
+  FROM automation_runs r JOIN workflow_step_runs s ON s.run_id = r.id";
+
+fn step_runs(connection: &Connection, filter: &str, value: &str) -> Result<Vec<StepRun>, Error> {
+    let mut statement =
+        connection.prepare_cached(&format!("{STEP_RUNS} WHERE {filter} ORDER BY r.rowid DESC"))?;
+    let rows = statement
+        .query_map([value], |row| {
+            Ok((
+                StepRun {
+                    id: row.get(0)?,
+                    ticket: row.get(1)?,
+                    step: row.get(2)?,
+                    status: row.get(3)?,
+                    visit: row.get(4)?,
+                    reason: row.get(5)?,
+                    attention_cleared: row.get(6)?,
+                    outcome: row.get(7)?,
+                    asked: row.get(8)?,
+                    started_at: row.get(9)?,
+                    agent: row.get(10)?,
+                    agent_name: row.get(11)?,
+                    access: StepAccess::Read,
+                    worktree: row
+                        .get::<_, Option<String>>(13)?
+                        .and_then(|id| Uuid::parse_str(&id).ok()),
+                    head: row.get(14)?,
+                    baseline: row.get(15)?,
+                    blocked: None,
+                },
+                row.get::<_, String>(12)?,
+                row.get::<_, Option<String>>(16)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .map(|(mut run, access, blocked)| {
+            run.access = serde_json::from_str(&access)?;
+            run.blocked = blocked.as_deref().map(serde_json::from_str).transpose()?;
+            Ok(run)
+        })
+        .collect()
+}
+
+fn step_run(connection: &Connection, id: &str) -> Result<Option<StepRun>, Error> {
+    Ok(step_runs(connection, "r.id = ?1", id)?.pop())
+}
+
+/// Whether this run belongs to a Workflow step.
+pub(crate) fn is_step_run(connection: &Connection, run: &str) -> Result<bool, Error> {
+    Ok(connection
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM workflow_step_runs WHERE run_id = ?1)")?
+        .query_row([run], |row| row.get(0))?)
+}
+
+fn agent_of(place: &TicketPlace) -> Option<(&str, StepAccess)> {
+    match &place.step.who {
+        Some(StepWho::Agent { agent, access, .. }) => Some((agent, *access)),
+        Some(StepWho::You | StepWho::Holder | StepWho::Nobody) | None => None,
+    }
+}
+
+fn step_chat(
+    connection: &Connection,
+    ticket: &str,
+    step: &str,
+) -> Result<Option<(String, String)>, Error> {
+    Ok(connection
+        .prepare_cached(
+            "SELECT s.chat_id, s.agent_id FROM workflow_step_chats s
+             JOIN chats c ON c.id = s.chat_id AND c.trashed = 0
+             WHERE s.ticket_id = ?1 AND s.step_id = ?2",
+        )?
+        .query_row(params![ticket, step], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?)
+}
+
+fn runs_unattended(agent: &AutomationAgent) -> bool {
+    find_descriptor(HARNESS_DESCRIPTORS, agent.settings.harness.as_str())
+        .is_some_and(|app| matches!(app.unattended, UnattendedSupport::Supported(_)))
+}
+
+/// What the access of a step means for the tools of each app.
+fn tools(access: StepAccess, harness: &str, use_web: bool) -> AutomationAgentTools {
+    // Codex reads through its shell, and tests write files, so there a check needs
+    // a folder it can write to. Claude Code needs neither.
+    let codex = harness == "codex";
+    let (edit_files, run_commands) = match access {
+        StepAccess::Read => (false, codex),
+        StepAccess::Check => (codex, true),
+        StepAccess::Edit => (true, true),
+    };
+    AutomationAgentTools {
+        read_files: true,
+        edit_files,
+        run_commands,
+        any_command: run_commands,
+        allowed_commands: Vec::new(),
+        use_web,
+    }
+}
+
+/// The Agent as this step runs it: the step's access, and the longer limits of one
+/// that edits.
+fn for_step(mut agent: AutomationAgent, access: StepAccess) -> AutomationAgent {
+    let settings = &mut agent.settings;
+    settings.tools = tools(access, settings.harness.as_str(), settings.tools.use_web);
+    if access == StepAccess::Edit {
+        if settings.turn_limit == EDIT_TURNS.0 {
+            settings.turn_limit = EDIT_TURNS.1;
+        }
+        if settings.time_limit_minutes == EDIT_MINUTES.0 {
+            settings.time_limit_minutes = EDIT_MINUTES.1;
+        }
+    }
+    agent
+}
+
+fn result_command(reference: &str, ways: &[WorkflowWay]) -> String {
+    let mut text =
+        format!("  ticketd work finish {reference} --outcome \"RESULT\" --brief \"What you did\"");
+    for way in ways {
+        text.push_str(&format!("\n- {}: goes to {}", way.name, way.to.name));
+    }
+    text
+}
+
+/// The only way on from a step, when it leads to whoever has the ticket: ticketd takes
+/// it when the Agent starts.
+fn picked_up<'a>(
+    connection: &Connection,
+    ticket: &Ticket,
+    ways: &'a [WorkflowWay],
+) -> Result<Option<(&'a WorkflowWay, Vec<WorkflowWay>)>, Error> {
+    let mut onward = ways.iter().filter(|way| way.way != OutcomeWay::Pause);
+    let (Some(way), None) = (onward.next(), onward.next()) else {
+        return Ok(None);
+    };
+    if way.way != OutcomeWay::On {
+        return Ok(None);
+    }
+    let holder: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM workflow_steps WHERE status_id = ?1 AND who = ?2)",
+        )?
+        .query_row(
+            params![way.to.id, serde_json::to_string(&StepWho::Holder)?],
+            |row| row.get(0),
+        )?;
+    if !holder {
+        return Ok(None);
+    }
+    Ok(Some((way, ways_at(connection, ticket, &way.to.id)?)))
+}
+
+/// The first message of a start. The ticket's own words are not in it: the Agent reads
+/// them through ticketd, as data.
+fn first_message(
+    connection: &Connection,
+    ticket: &Ticket,
+    place: &TicketPlace,
+    agent: &AutomationAgent,
+    access: StepAccess,
+    prepared: &Prepared,
+) -> Result<String, Error> {
+    let reference = &ticket.reference;
+    let mut message = format!(
+        "You work at \"{}\" in {}.",
+        place.step.name, place.workflow.name
+    );
+    // The person's answer or their request for a change comes before the step.
+    if let Some(decision) = &place.last_decision
+        && matches!(
+            decision.kind,
+            Some(DecisionKind::ChangeRequested | DecisionKind::Answered)
+        )
+        && let Some(id) = &decision.activity_id
+    {
+        let words = crate::activities::get(connection, &ticket.id, id)?.brief;
+        message.push_str(&format!("\n\nThe person wrote: {words}"));
+    }
+    if !place.step.says.is_empty() {
+        message.push_str(&format!("\n\n{}", place.step.says));
+    }
+    if let Some(kind) = &ticket.ticket_type {
+        let instructions: Option<String> = connection
+            .prepare_cached("SELECT instructions FROM ticket_types WHERE id = ?1")?
+            .query_row([&kind.id], |row| row.get(0))
+            .optional()?;
+        if let Some(instructions) = instructions.filter(|text| !text.trim().is_empty()) {
+            message.push_str(&format!("\n\n{}", instructions.trim()));
+        }
+    }
+    message.push_str(&format!(
+        "\n\nRead the ticket with `ticketd show {reference}`. Run it as `ticketd`, by that name, \
+         one command per call, with nothing chained, piped or redirected.\n"
+    ));
+    match (&prepared.branch, &prepared.head) {
+        (Some(branch), Some(head)) => message.push_str(&format!(
+            "Your folder: {}, branch {branch}, commit {}.\n",
+            prepared.folder,
+            head.get(..7).unwrap_or(head)
+        )),
+        _ => message.push_str(&format!("Your folder: {}.\n", prepared.folder)),
+    }
+    message.push_str(match access {
+        StepAccess::Read => "You may read files. You may not change files.",
+        StepAccess::Check => "You may read files and run checks. You may not change files.",
+        StepAccess::Edit => "You may edit files and run commands in this folder.",
+    });
+    message.push_str("\nDon't push, and leave other branches alone.");
+    if access != StepAccess::Read && agent.settings.harness.as_str() == "claude-code" {
+        message
+            .push_str("\nRun commands plainly: one with a variable set in front of it is refused.");
+    }
+    let ways = match picked_up(connection, ticket, &place.ways)? {
+        Some((way, later)) => {
+            message.push_str(&format!(
+                "\nticketd moves the ticket to {} as you start.",
+                way.to.name
+            ));
+            later
+        }
+        None => place.ways.clone(),
+    };
+    message.push_str(&format!(
+        "\n\nWhen you are done, give exactly one result:\n{}\nIn the brief, say what you did, \
+         what proves it, and what you did not try.",
+        result_command(reference, &ways)
+    ));
+    let own = agent.settings.instructions.trim();
+    message.push_str(&format!("\n\nYou are {}.", agent.settings.name));
+    if !own.is_empty() {
+        message.push_str(&format!(" {own}"));
+    }
+    Ok(message)
+}
+
+fn definition(name: &str, agent: &str, folder: Option<String>) -> AutomationDefinition {
+    AutomationDefinition {
+        name: name.to_owned(),
+        trigger: None,
+        conditions: Vec::new(),
+        steps: vec![Step {
+            id: WORK.to_owned(),
+            action: StepAction::RunAgent {
+                agent_id: Some(agent.to_owned()),
+                execution_folder: folder,
+                on_failure: None,
+            },
+        }],
+    }
+}
+
+/// The ticket a run acts on, and its place, while the run's visit still holds.
+fn still_there(connection: &Connection, run: &StepRun) -> Result<Option<Ticket>, Error> {
+    let reference: Option<String> = connection
+        .prepare_cached(
+            "SELECT t.reference FROM tickets t LEFT JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND t.trashed = 0 AND COALESCE(p.archived, 0) = 0",
+        )?
+        .query_row([&run.ticket], |row| row.get(0))
+        .optional()?;
+    let Some(reference) = reference else {
+        return Ok(None);
+    };
+    let ticket = read_ticket(connection, &reference)?;
+    let holds = ticket
+        .place
+        .as_ref()
+        .and_then(|place| place.visit.as_ref())
+        .is_some_and(|visit| visit.id == run.visit);
+    Ok(holds.then_some(ticket))
+}
+
+/// What becomes of a run whose ticket is no longer in the visit it works on.
+enum Moved {
+    Keep,
+    /// The work goes on in this visit.
+    Follow(String),
+    End,
+}
+
+fn moved(connection: &Connection, run: &StepRun, now: Option<&str>) -> Result<Moved, Error> {
+    let reference: Option<String> = connection
+        .prepare_cached(
+            "SELECT t.reference FROM tickets t LEFT JOIN projects p ON p.id = t.project_id
+             WHERE t.id = ?1 AND t.trashed = 0 AND COALESCE(p.archived, 0) = 0",
+        )?
+        .query_row([&run.ticket], |row| row.get(0))
+        .optional()?;
+    let Some(reference) = reference else {
+        return Ok(Moved::End);
+    };
+    let ticket = read_ticket(connection, &reference)?;
+    let Some((place, visit)) = ticket
+        .place
+        .as_ref()
+        .and_then(|place| Some((place, place.visit.as_ref()?)))
+    else {
+        return Ok(Moved::End);
+    };
+    if visit.id == run.visit {
+        return Ok(Moved::Keep);
+    }
+    // At work, it goes on where the step belongs to whoever has the ticket, and where
+    // another type or Project left it at the same step.
+    if run.status == "running"
+        && (matches!(place.step.who, Some(StepWho::Holder))
+            || (place.step.id == run.step && visit.came_with.is_some()))
+    {
+        return Ok(Moved::Follow(visit.id.clone()));
+    }
+    let due: bool = connection
+        .prepare_cached(&format!(
+            "SELECT julianday(COALESCE(?1, {NOW})) - julianday(?2) >= ?3 / 86400.0"
+        ))?
+        .query_row(params![now, visit.since, UNDO_SECONDS], |row| row.get(0))?;
+    Ok(if due { Moved::End } else { Moved::Keep })
+}
+
+/// Moves the ticket on as its Agent starts, and assigns the Agent, in one write.
+fn pick_up(connection: &Connection, run_id: &str) -> Result<(), Error> {
+    write_scope::run(connection, |scope| {
+        let Some(run) = step_run(scope, run_id)? else {
+            return Ok(());
+        };
+        if run.status != "running" && run.status != "taken_over" {
+            return Ok(());
+        }
+        let Some(ticket) = still_there(scope, &run)? else {
+            return Ok(());
+        };
+        let Some(place) = ticket
+            .place
+            .as_ref()
+            .filter(|place| place.step.id == run.step)
+        else {
+            return Ok(());
+        };
+        let Some((way, _)) = picked_up(scope, &ticket, &place.ways)? else {
+            return Ok(());
+        };
+        edit(
+            scope,
+            &ticket.reference,
+            &TicketPatch {
+                editing_agent: Some(run.agent_name.clone()),
+                assigned_agent: Some(Some(run.agent.clone())),
+                outcome: Some(crate::TakeWorkflowOutcome {
+                    visit: Some(run.visit.clone()),
+                    outcome: Some(way.outcome.clone()),
+                    words: None,
+                    basis: None,
+                }),
+                ..Default::default()
+            },
+            Mode::FinishWorkflowWork,
+        )?;
+        let after = read_ticket(scope, &ticket.reference)?;
+        if let Some(visit) = after.place.and_then(|place| place.visit) {
+            follow(scope, run_id, &visit.id)?;
+        }
+        Ok(())
+    })
+}
+
+fn follow(connection: &Connection, run: &str, visit: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE automation_runs SET visit = ?2 WHERE id = ?1",
+        params![run, visit],
+    )?;
+    connection.execute(
+        "UPDATE workflow_chat_work SET visit = ?2 WHERE run_id = ?1",
+        params![run, visit],
+    )?;
+    Ok(())
+}
+
+/// What finishing work in a run's Chat has to do outside the write lock: look at the
+/// folder, or commit what was left in it.
+pub(crate) struct Checked {
+    pub(crate) evidence: Vec<EvidenceInput>,
+}
+
+impl Workspace {
+    /// What goes on at the step of each of these tickets, here.
+    pub fn step_states(&self, references: &[String]) -> Result<Vec<StepState>, Error> {
+        self.read(|_| {
+            let mut states = Vec::with_capacity(references.len());
+            for reference in references {
+                if let Some(state) = self.step_state(reference)? {
+                    states.push(state);
+                }
+            }
+            Ok(states)
+        })
+    }
+
+    fn step_state(&self, reference: &str) -> Result<Option<StepState>, Error> {
+        let ticket = read_ticket(&self.connection, reference)?;
+        let Some((place, visit)) = ticket
+            .place
+            .as_ref()
+            .and_then(|place| Some((place, place.visit.as_ref()?)))
+        else {
+            return Ok(None);
+        };
+        let agent = agent_of(place).map(|(agent, _)| agent.to_owned());
+        let chat = step_chat(&self.connection, &ticket.id, &place.step.id)?.map(|(chat, _)| chat);
+        let run = step_runs(&self.connection, "r.ticket_id = ?1", &ticket.id)?
+            .into_iter()
+            .find(|run| run.visit == visit.id);
+        let standing = match &run {
+            Some(run) => match run.status.as_str() {
+                "queued" => Standing::InLine {
+                    behind: Behind::Undo,
+                },
+                "running" | "taken_over" if run.outcome.is_none() => Standing::Working {
+                    since: run.started_at.clone().unwrap_or_default(),
+                    driven: run.status == "taken_over",
+                },
+                // The person stopped it: there is nothing to report.
+                "needs_attention" if run.attention_cleared && run.blocked.is_none() => {
+                    Standing::Waits {
+                        reason: Reason::YouStart,
+                    }
+                }
+                "needs_attention" => Standing::Stopped {
+                    text: run.reason.clone().unwrap_or_default(),
+                    reason: run.blocked.clone(),
+                },
+                _ => Standing::Open,
+            },
+            None => match &agent {
+                Some(agent) => Standing::Waits {
+                    reason: self.why(&ticket, agent)?,
+                },
+                None => Standing::Open,
+            },
+        };
+        let run = run.map(|run| run.id);
+        Ok(Some(StepState {
+            reference: ticket.reference.clone(),
+            visit: visit.id.clone(),
+            agent,
+            run,
+            chat_id: chat,
+            standing,
+        }))
+    }
+
+    /// Why the Agent of a step hasn't started.
+    fn why(&self, ticket: &Ticket, agent: &str) -> Result<Reason, Error> {
+        match self.automation_agent(agent) {
+            Err(Error::AutomationAgentNotFound(_)) => return Ok(Reason::AgentGone),
+            Err(error) => return Err(error),
+            Ok(_) => {}
+        }
+        Ok(match project_folder(self, ticket)? {
+            Ok(_) => Reason::YouStart,
+            Err(_) => Reason::FolderMissing,
+        })
+    }
+
+    /// The person starts the Agent of a ticket's step. It begins after five seconds,
+    /// never waits for a place but takes one, and may start a ticket with open
+    /// blockers. Refused while an Agent works on the ticket here, or once the ticket
+    /// has moved on.
+    pub fn start_step(
+        &mut self,
+        request_id: &str,
+        start: &StartStep,
+    ) -> Result<StepStarted, Error> {
+        if request_id.trim().is_empty() {
+            return Err(Error::EmptyRequestId);
+        }
+        let canonical = serde_json::to_string(&("start_step", start))?;
+        if let Some(done) = write_scope::run(&self.connection, |scope| {
+            write_scope::replay_outcome(scope, request_id, &canonical)
+        })? {
+            return Ok(done);
+        }
+        let ticket = read_ticket(&self.connection, &start.reference)?;
+        let missing = project_folder(self, &ticket)?.err();
+        write_scope::run(&self.connection, |scope| {
+            if let Some(done) = write_scope::replay_outcome(scope, request_id, &canonical)? {
+                return Ok(done);
+            }
+            crate::upload_destination::reject_reserved_request(scope, request_id)?;
+            let ticket = scope.editable_ticket(&start.reference)?;
+            let (place, visit) = ticket
+                .place
+                .as_ref()
+                .and_then(|place| Some((place, place.visit.as_ref()?)))
+                .filter(|(_, visit)| visit.id == start.visit)
+                .ok_or_else(|| Error::TicketChanged(ticket.reference.clone()))?;
+            let Some((configured, access)) = agent_of(place) else {
+                return Err(Error::AutomationRun(format!(
+                    "{} is not at a step of an Agent",
+                    ticket.reference
+                )));
+            };
+            let agent_id = start.agent.as_deref().unwrap_or(configured);
+            let agent = match crate::automation_agents::read_one(scope, agent_id) {
+                Err(Error::AutomationAgentNotFound(_)) => {
+                    return Err(Error::AutomationRun(
+                        "the Agent of this step was deleted. Choose another Agent".into(),
+                    ));
+                }
+                other => other?,
+            };
+            if !runs_unattended(&agent) {
+                return Ok(StepStarted::YoursToDrive {
+                    agent: agent.id,
+                    chat_id: None,
+                });
+            }
+            if let Some(words) = &missing {
+                return Err(Error::AutomationRun(words.clone()));
+            }
+            let busy: bool = scope.query_row(
+                "SELECT EXISTS(SELECT 1 FROM automation_runs
+                        WHERE ticket_id = ?1 AND status IN ('queued', 'running'))
+                     OR EXISTS(SELECT 1 FROM ticket_work_attempts w
+                        JOIN chat_turns turn ON turn.id = w.turn_id AND turn.state = 'active'
+                        WHERE w.ticket_id = ?1 AND w.state = 'working')",
+                [&ticket.id],
+                |row| row.get(0),
+            )?;
+            if busy {
+                return Err(Error::AutomationRun(format!(
+                    "an Agent already works on {}",
+                    ticket.reference
+                )));
+            }
+            // An earlier start that stopped no longer needs the person.
+            for earlier in step_runs(scope, "r.ticket_id = ?1", &ticket.id)? {
+                if earlier.status == "needs_attention" && !earlier.attention_cleared {
+                    answer(scope, &earlier.id)?;
+                }
+            }
+            let run = Uuid::new_v4().to_string();
+            scope.execute(
+                &format!(
+                    "INSERT INTO automation_runs
+                       (id, step_id, owner_name, event_id, event, ticket_id, definition, status,
+                        by_hand, began_visit, visit, not_before)
+                     VALUES (?1, ?2, ?3, ?4, 'null', ?5, ?6, 'queued', 1, ?7, ?7,
+                       strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+{UNDO_SECONDS} seconds'))"
+                ),
+                params![
+                    run,
+                    place.step.id,
+                    agent.settings.name,
+                    crate::events::head(scope)?,
+                    ticket.id,
+                    serde_json::to_string(&definition(&agent.settings.name, &agent.id, None))?,
+                    visit.id,
+                ],
+            )?;
+            scope.execute(
+                "INSERT INTO workflow_step_runs (run_id, agent_id, access) VALUES (?1, ?2, ?3)",
+                params![run, agent.id, serde_json::to_string(&access)?],
+            )?;
+            let chat_id = step_chat(scope, &ticket.id, &place.step.id)?
+                .filter(|(_, used)| used == &agent.id)
+                .map(|(chat, _)| chat);
+            let started = StepStarted::Runs { run, chat_id };
+            write_scope::save_outcome(scope, request_id, &canonical, &started)?;
+            Ok(started)
+        })
+    }
+
+    /// Ends the runs of steps whose ticket moved on five seconds ago, and clears what a
+    /// stopped one asked once the ticket left. Returns the Chats of the agents that
+    /// were working, for the host to interrupt. `now` is the database clock when
+    /// omitted.
+    pub fn settle_step_runs(&mut self, now: Option<&str>) -> Result<Vec<String>, Error> {
+        const OPEN: &str = "?1 = '' AND (r.status = 'queued' OR r.status = 'running'
+             OR (r.status = 'needs_attention' AND r.attention_cleared = 0)) AND r.outcome IS NULL";
+        let open = step_runs(&self.connection, OPEN, "")?;
+        let mut changed = false;
+        for run in &open {
+            changed |= !matches!(moved(&self.connection, run, now)?, Moved::Keep);
+        }
+        if !changed {
+            return Ok(Vec::new());
+        }
+        write_scope::run(&self.connection, |scope| {
+            let mut chats = Vec::new();
+            for run in step_runs(scope, OPEN, "")? {
+                match moved(scope, &run, now)? {
+                    Moved::Keep => {}
+                    Moved::Follow(visit) => follow(scope, &run.id, &visit)?,
+                    Moved::End if run.status == "needs_attention" => answer(scope, &run.id)?,
+                    Moved::End => {
+                        if let Some(ended) = end(scope, &run.id, Cause::MovedOn)? {
+                            chats.extend(ended.chats);
+                        }
+                    }
+                }
+            }
+            Ok(chats)
+        })
+    }
+
+    /// The Agent's app is open and its first turn has begun: "Picked up". Does nothing
+    /// for a run of an Automation, and once done.
+    pub fn automation_agent_began(&mut self, run_id: &str) -> Result<(), Error> {
+        pick_up(&self.connection, run_id)
+    }
+
+    /// Commits and links what an editing Agent left when its run ended without a
+    /// result. Does nothing for any other run.
+    pub fn save_step_work(&mut self, run_id: &str) -> Result<(), Error> {
+        let Some(run) = step_run(&self.connection, run_id)? else {
+            return Ok(());
+        };
+        if run.outcome.is_some()
+            || run.access != StepAccess::Edit
+            || matches!(run.status.as_str(), "queued" | "running")
+        {
+            return Ok(());
+        }
+        let Some(worktree) = run.worktree else {
+            return Ok(());
+        };
+        let reference: String = self.connection.query_row(
+            "SELECT reference FROM tickets WHERE id = ?1",
+            [&run.ticket],
+            |row| row.get(0),
+        )?;
+        let evidence =
+            self.save_step_folder(worktree, run.head.as_deref(), &reference, &run.agent_name)?;
+        write_scope::run(&self.connection, |scope| {
+            for input in &evidence {
+                crate::evidence::record_in(scope, &reference, input, false)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Looks at the folder of a run that is about to give its result.
+    pub(crate) fn check_step_folder(
+        &mut self,
+        run_id: &str,
+        reference: &str,
+    ) -> Result<Checked, Error> {
+        pick_up(&self.connection, run_id)?;
+        let mut checked = Checked {
+            evidence: Vec::new(),
+        };
+        let Some(run) = step_run(&self.connection, run_id)? else {
+            return Ok(checked);
+        };
+        if let Some(baseline) = &run.baseline {
+            let baseline: ChangeBaseline = serde_json::from_str(baseline)?;
+            if let Some(changed) = self.changed_project_files(&baseline)? {
+                return Err(Error::AutomationRun(format!(
+                    "you may not change files at this step, but {changed}. Put it back and give \
+                     your result again"
+                )));
+            }
+        }
+        if run.access == StepAccess::Edit
+            && let Some(worktree) = run.worktree
+        {
+            checked.evidence =
+                self.save_step_folder(worktree, run.head.as_deref(), reference, &run.agent_name)?;
+        }
+        Ok(checked)
+    }
+
+    /// Moves a run of a step along: begins it, asks once for its result, or ends it.
+    pub(crate) fn advance_step_run(
+        &mut self,
+        run_id: &str,
+        outcome: Option<StepOutcome>,
+    ) -> Result<RunAction, Error> {
+        match outcome {
+            None => self.begin_step_run(run_id),
+            Some(outcome) => self.step_turn_ended(run_id, outcome),
+        }
+    }
+
+    fn begin_step_run(&mut self, run_id: &str) -> Result<RunAction, Error> {
+        let Some(run) = step_run(&self.connection, run_id)? else {
+            return Err(Error::AutomationRunNotFound(run_id.to_owned()));
+        };
+        if run.status != "running" {
+            return Ok(RunAction::Ended);
+        }
+        // Asked again before the folder is made: the ticket may have moved meanwhile.
+        let Some(ticket) = still_there(&self.connection, &run)? else {
+            write_scope::run(&self.connection, |scope| end(scope, run_id, Cause::MovedOn))?;
+            return Ok(RunAction::Ended);
+        };
+        let preparation = match self.automation_agent(&run.agent) {
+            Err(Error::AutomationAgentNotFound(_)) => Preparation::Blocked(
+                Some(Reason::AgentGone),
+                "The Agent of this step was deleted. Choose another Agent.".to_owned(),
+            ),
+            Err(error) => return Err(error),
+            // What kept the folder from being made is what the ticket says.
+            Ok(_) => match self.prepare_step_folder(&ticket, run.access) {
+                Ok(preparation) => preparation,
+                Err(error @ (Error::Database(_) | Error::Directory(_))) => return Err(error),
+                Err(error) => Preparation::Blocked(
+                    None,
+                    format!("ticketd could not prepare the folder. {error}"),
+                ),
+            },
+        };
+        self.in_write_scope(|workspace| workspace.begin_inside(run_id, preparation))
+    }
+
+    fn begin_inside(&mut self, run_id: &str, preparation: Preparation) -> Result<RunAction, Error> {
+        let Some(run) = step_run(&self.connection, run_id)? else {
+            return Err(Error::AutomationRunNotFound(run_id.to_owned()));
+        };
+        if run.status != "running" {
+            return Ok(RunAction::Ended);
+        }
+        let Some(ticket) = still_there(&self.connection, &run)? else {
+            end(&self.connection, run_id, Cause::MovedOn)?;
+            return Ok(RunAction::Ended);
+        };
+        let Some(place) = ticket.place.clone() else {
+            end(&self.connection, run_id, Cause::MovedOn)?;
+            return Ok(RunAction::Ended);
+        };
+        let prepared = match preparation {
+            Preparation::Blocked(reason, words) => return self.block(run_id, reason, words),
+            Preparation::Ready(prepared) => prepared,
+        };
+        // Without Git there is one folder for everybody: one Agent edits at a time.
+        if run.access == StepAccess::Edit && prepared.worktree.is_none() {
+            let taken: bool = self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM automation_runs r
+                   JOIN workflow_step_runs s ON s.run_id = r.id
+                  WHERE r.status = 'running' AND r.id <> ?1 AND s.folder = ?2
+                    AND s.access = ?3)",
+                params![
+                    run_id,
+                    prepared.folder,
+                    serde_json::to_string(&StepAccess::Edit)?
+                ],
+                |row| row.get(0),
+            )?;
+            if taken {
+                return self.block(
+                    run_id,
+                    None,
+                    "Another Agent changes files in this folder, which has no Git. Start again when \
+                     it is done."
+                        .to_owned(),
+                );
+            }
+        }
+        let agent = for_step(self.automation_agent(&run.agent)?, run.access);
+        let harness = agent.settings.harness.as_str();
+        let message = first_message(
+            &self.connection,
+            &ticket,
+            &place,
+            &agent,
+            run.access,
+            &prepared,
+        )?;
+        let earlier = step_chat(&self.connection, &ticket.id, &run.step)?
+            .filter(|(_, used)| used == &run.agent)
+            .map(|(chat, _)| self.chat(&chat))
+            .transpose()?
+            .filter(|chat| {
+                chat.harness == harness
+                    && chat.execution_folder == prepared.folder
+                    && !chat.archived
+                    && chat.active_turn.is_none()
+            });
+        let chat_id = match earlier {
+            Some(chat)
+                if crate::automation_runs::chat_owner(&self.connection, &chat.id)?.is_none() =>
+            {
+                chat.id
+            }
+            _ => {
+                let chat = create_chat_in(
+                    &self.connection,
+                    Some(&format!("{run_id}:chat")),
+                    NewChat {
+                        title: Some(format!(
+                            "{}: {} {}",
+                            place.step.name, ticket.reference, ticket.title
+                        )),
+                        harness: harness.to_owned(),
+                        execution_folder: prepared.folder.clone(),
+                        folder_managed: false,
+                        links: vec![ChatLink {
+                            kind: ChatLinkKind::Ticket,
+                            id: ticket.id.clone(),
+                        }],
+                    },
+                )?;
+                if let Some(worktree) = prepared.worktree {
+                    crate::managed_worktrees::attach_chat(&self.connection, &chat, worktree)?;
+                }
+                chat.id
+            }
+        };
+        self.connection.execute(
+            "UPDATE chats SET automation_run_id = ?2 WHERE id = ?1",
+            params![chat_id, run_id],
+        )?;
+        self.connection.execute(
+            "INSERT INTO workflow_step_chats (ticket_id, step_id, agent_id, chat_id)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(ticket_id, step_id)
+             DO UPDATE SET agent_id = excluded.agent_id, chat_id = excluded.chat_id",
+            params![ticket.id, run.step, run.agent, chat_id],
+        )?;
+        self.connection.execute(
+            "INSERT INTO workflow_chat_work (chat_id, ticket_id, visit, run_id, agent_id, agent_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(chat_id) DO UPDATE SET ticket_id = excluded.ticket_id,
+               visit = excluded.visit, run_id = excluded.run_id, agent_id = excluded.agent_id,
+               agent_name = excluded.agent_name, result_input = NULL, result_receipt = NULL",
+            params![
+                chat_id,
+                ticket.id,
+                run.visit,
+                run_id,
+                run.agent,
+                agent.settings.name
+            ],
+        )?;
+        self.connection.execute(
+            "UPDATE workflow_step_runs SET folder = ?2, worktree_id = ?3, head = ?4, baseline = ?5
+             WHERE run_id = ?1",
+            params![
+                run_id,
+                prepared.folder,
+                prepared.worktree.map(|id| id.to_string()),
+                prepared.head,
+                prepared.baseline
+            ],
+        )?;
+        self.connection.execute(
+            "UPDATE automation_runs SET definition = ?2 WHERE id = ?1",
+            params![
+                run_id,
+                serde_json::to_string(&definition(
+                    &agent.settings.name,
+                    &agent.id,
+                    Some(prepared.folder.clone())
+                ))?
+            ],
+        )?;
+        self.connection.execute(
+            "INSERT INTO automation_run_steps (run_id, position, step_id, status, chat_id)
+             VALUES (?1, 0, ?2, 'running', ?3)",
+            params![run_id, WORK, chat_id],
+        )?;
+        crate::dispatch::before_authority_change(&self.connection)?;
+        Ok(RunAction::RunAgent(AgentStart {
+            step_id: WORK.to_owned(),
+            chat_id,
+            agent,
+            started_by: StartedBy::Step { message },
+            number: Some(1),
+        }))
+    }
+
+    /// The Agent can't start: the run ends saying why.
+    fn block(
+        &mut self,
+        run_id: &str,
+        reason: Option<Reason>,
+        words: String,
+    ) -> Result<RunAction, Error> {
+        if let Some(reason) = reason {
+            self.connection.execute(
+                "UPDATE workflow_step_runs SET reason = ?2 WHERE run_id = ?1",
+                params![run_id, serde_json::to_string(&reason)?],
+            )?;
+        }
+        let ended = RunEnd::NeedsAttention { reason: words };
+        end(&self.connection, run_id, Cause::Path(&ended))?;
+        Ok(RunAction::End(ended))
+    }
+
+    fn step_turn_ended(&mut self, run_id: &str, outcome: StepOutcome) -> Result<RunAction, Error> {
+        self.in_write_scope(|workspace| {
+            let connection = &workspace.connection;
+            let Some(run) = step_run(connection, run_id)? else {
+                return Err(Error::AutomationRunNotFound(run_id.to_owned()));
+            };
+            if run.status != "running" {
+                return Ok(RunAction::Ended);
+            }
+            let ended = match outcome {
+                StepOutcome::Failed { reason } => RunEnd::NeedsAttention { reason },
+                StepOutcome::Completed | StepOutcome::Branched { .. } if run.outcome.is_some() => {
+                    RunEnd::Completed
+                }
+                StepOutcome::Completed | StepOutcome::Branched { .. } => {
+                    if !run.asked
+                        && let Some(reminder) = workspace.ask_for_result(&run)?
+                    {
+                        return Ok(reminder);
+                    }
+                    RunEnd::NeedsAttention {
+                        reason: format!("{} stopped before a result.", run.agent_name),
+                    }
+                }
+            };
+            let connection = &workspace.connection;
+            crate::dispatch::before_authority_change(connection)?;
+            // A run that gave its result completed, however its turn ended.
+            let (status, reason) = match &ended {
+                RunEnd::NeedsAttention { reason } if run.outcome.is_none() => {
+                    ("failed", Some(reason.as_str()))
+                }
+                RunEnd::NeedsAttention { .. } | RunEnd::Completed => ("completed", None),
+            };
+            connection.execute(
+                &format!("UPDATE automation_run_steps SET status = ?2, reason = ?3, ended_at = {NOW} WHERE run_id = ?1 AND status = 'running'"),
+                params![run_id, status, reason],
+            )?;
+            end(connection, run_id, Cause::Path(&ended))?;
+            Ok(RunAction::End(ended))
+        })
+    }
+
+    /// The one reminder in the same Chat. `None` once the ticket has moved on.
+    fn ask_for_result(&mut self, run: &StepRun) -> Result<Option<RunAction>, Error> {
+        let Some(ticket) = still_there(&self.connection, run)? else {
+            return Ok(None);
+        };
+        let Some(place) = &ticket.place else {
+            return Ok(None);
+        };
+        let chat_id: String = self.connection.query_row(
+            "SELECT chat_id FROM automation_run_steps WHERE run_id = ?1 AND status = 'running'",
+            [&run.id],
+            |row| row.get(0),
+        )?;
+        let agent = for_step(self.automation_agent(&run.agent)?, run.access);
+        self.connection.execute(
+            "UPDATE automation_runs SET asked = 1 WHERE id = ?1",
+            [&run.id],
+        )?;
+        Ok(Some(RunAction::RunAgent(AgentStart {
+            step_id: WORK.to_owned(),
+            chat_id,
+            agent,
+            started_by: StartedBy::Step {
+                message: format!(
+                    "You have not given a result yet. Give exactly one now:\n{}",
+                    result_command(&ticket.reference, &place.ways)
+                ),
+            },
+            number: Some(2),
+        })))
+    }
+}
+
+/// A stopped run no longer needs the person.
+fn answer(connection: &Connection, run: &str) -> Result<(), Error> {
+    connection.execute(
+        "UPDATE automation_runs SET attention_cleared = ?2 WHERE id = ?1",
+        params![run, DISMISSED],
+    )?;
+    connection.execute(
+        "UPDATE inbox_entries SET read = 1 WHERE kind = 'automation_run' AND from_value = ?1 AND read = 0",
+        [run],
+    )?;
+    Ok(())
+}

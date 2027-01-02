@@ -651,6 +651,8 @@ export type BridgeCommand =
   | "source_repository_routes"
   | "start_at_login"
   | "start_github_sign_in"
+  | "start_step"
+  | "step_states"
   | "stop_artifact_attempt"
   | "stop_workflow_guide"
   | "storage_free"

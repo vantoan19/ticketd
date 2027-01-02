@@ -344,6 +344,8 @@ pub struct Unattended {
     /// How many turns the agent may take, where the harness can cap them. Codex
     /// cannot.
     pub turn_limit: u32,
+    /// The Agent of a Workflow step: it gets only the tools its access names.
+    pub for_step: bool,
 }
 
 /// Settings a session opens with. `None` leaves the harness's own setting.

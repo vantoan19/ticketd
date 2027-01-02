@@ -1944,12 +1944,21 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
 }
 
 /// Which Chats a list shows, as SQL over `chats`. A Chat owned by an Automation run is
-/// reached from its run, not from a list.
+/// reached from its run, not from a list. One of a Workflow step shows in the list.
 fn list_scope(filter: ChatListFilter) -> &'static str {
     match filter {
-        ChatListFilter::Active => "trashed = 0 AND archived = 0 AND automation_run_id IS NULL",
-        ChatListFilter::Archived => "trashed = 0 AND archived = 1 AND automation_run_id IS NULL",
-        ChatListFilter::Trashed => "trashed = 1 AND automation_run_id IS NULL",
+        ChatListFilter::Active => {
+            "trashed = 0 AND archived = 0 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+        }
+        ChatListFilter::Archived => {
+            "trashed = 0 AND archived = 1 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+        }
+        ChatListFilter::Trashed => {
+            "trashed = 1 AND (automation_run_id IS NULL
+               OR automation_run_id IN (SELECT run_id FROM workflow_step_runs))"
+        }
     }
 }
 

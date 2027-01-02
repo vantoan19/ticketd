@@ -2948,6 +2948,7 @@ mod tests {
                 model: None,
                 tools: AutomationAgentSettings::default().tools,
                 turn_limit: 2,
+                for_step: false,
             },
             host.prompt_fence(run_id, generation),
             generation,

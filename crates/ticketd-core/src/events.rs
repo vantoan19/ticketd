@@ -408,6 +408,16 @@ impl Workspace {
         set_actor(&self.connection, Some(Acting::Automation))
     }
 
+    /// Marks this connection as the CLI run by the Agent of the run `run_id`. An
+    /// Agent at a Workflow step writes as an Agent in a Chat does; any other run
+    /// writes as an Automation.
+    pub fn act_for_run(&mut self, run_id: &str) -> Result<(), Error> {
+        if crate::workflow_runs::is_step_run(&self.connection, run_id)? {
+            return Ok(());
+        }
+        self.act_for_automation()
+    }
+
     /// The housekeeping a host runs at launch and once a day: removes replaced versions
     /// older than 30 days, and Workspace events and finished Automation runs more than
     /// 90 days before `now` (the database clock when omitted). A run is kept while
