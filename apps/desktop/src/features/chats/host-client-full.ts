@@ -746,12 +746,15 @@ export function createFullHostChatClient(bridge: HostBridge): ChatClient {
         .parse(await call("chat_open_recording", { chatId, recordingId })),
     closeRecording: (recordingId) =>
       run("chat_close_recording", { recordingId }),
-    refreshFile: async (chatId, refreshId, before) =>
+    closeFilePreview: (chatId, refreshId) =>
+      run("chat_close_file_preview", { chatId, refreshId }),
+    refreshFile: async (chatId, refreshId, before, viewedVersion) =>
       localFilePreviewSchema.nullable().parse(
         await call("chat_refresh_file", {
           chatId,
           refreshId,
           ...(before !== undefined && { before }),
+          ...(viewedVersion !== undefined && { viewedVersion }),
         }),
       ),
     fileDiff: async (id, path, toolId) =>

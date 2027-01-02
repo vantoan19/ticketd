@@ -1308,14 +1308,16 @@ pub fn chat_refresh_file(
     chat_id: String,
     refresh_id: String,
     before: Option<u64>,
+    viewed_version: Option<u64>,
 ) -> Outcome<Option<crate::chats::ChatFilePreview>> {
-    if let Some(before) = before {
-        bridge
-            .chats
-            .reread_file(&chat_id, &refresh_id, Some(before))
-    } else {
-        bridge.chats.refresh_file(&chat_id, &refresh_id)
-    }
+    bridge
+        .chats
+        .reread_file(&chat_id, &refresh_id, before, viewed_version)
+}
+
+#[tauri::command]
+pub fn chat_close_file_preview(bridge: State<'_, ChatBridge>, chat_id: String, refresh_id: String) {
+    bridge.chats.close_file_preview(&chat_id, &refresh_id);
 }
 
 #[tauri::command]
@@ -2247,6 +2249,7 @@ command_family![
     chat_preview_local_file: blocking,
     chat_preview_clicked_file: blocking,
     chat_refresh_file: blocking,
+    chat_close_file_preview,
     chat_open_recording: blocking,
     chat_close_recording,
     chat_file_diff: blocking,

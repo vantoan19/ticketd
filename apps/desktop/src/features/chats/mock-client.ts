@@ -1790,6 +1790,7 @@ export function createMockChatClient(
     hasLocalFile: async () => false,
     previewLocalFile: async () => ({ kind: "unsupported" }),
     refreshFile: async () => null,
+    closeFilePreview: async () => {},
     openRecording: async () => {
       throw new Error("Recording preview is unavailable.");
     },

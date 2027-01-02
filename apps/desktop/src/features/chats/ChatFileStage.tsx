@@ -106,17 +106,30 @@ export type QuickLookReadingPosition = {
 };
 
 /** Read the selected file only, and never apply a result after its tab leaves. */
-function useStageRead<T>(read: () => Promise<T>, action: string, live = false) {
+function useStageRead<T>(
+  read: () => Promise<T>,
+  action: string,
+  live = false,
+  release?: (value: T) => void,
+) {
   const [result, setResult] = useState<Result<T>>();
   const [attempt, setAttempt] = useState(0);
   const [refreshFailed, setRefreshFailed] = useState(false);
   useEffect(() => {
     let shown = true;
+    let dispose: (() => void) | undefined;
     let refresh: ReturnType<typeof setTimeout> | undefined;
     const load = (refreshing = false) =>
       read()
         .then(
           (value) => {
+            if (release) {
+              if (!shown) {
+                release(value);
+                return;
+              }
+              dispose = () => release(value);
+            }
             if (shown) {
               setResult({ value });
               setRefreshFailed(false);
@@ -141,8 +154,9 @@ function useStageRead<T>(read: () => Promise<T>, action: string, live = false) {
     return () => {
       shown = false;
       clearTimeout(refresh);
+      dispose?.();
     };
-  }, [read, action, attempt, live]);
+  }, [read, action, attempt, live, release]);
   return {
     result,
     setResult,
@@ -978,12 +992,22 @@ function WorkingFileStage({
     if ("error" in current) throw current.error;
     return current.value;
   }, [client, chatId, path, current]);
+  const release = useCallback(
+    (opened: LocalFilePreview) => {
+      if (opened.refresh_id)
+        void client.closeFilePreview(chatId, opened.refresh_id).catch(() => {});
+    },
+    [chatId, client],
+  );
   const { result, setResult, attempt, retry } = useStageRead(
     read,
     "show the file",
+    false,
+    current ? undefined : release,
   );
   const file = result && "value" in result ? result.value : undefined;
-  const refreshId = file?.kind === "log" ? undefined : file?.refresh_id;
+  const refreshId = file?.refresh_paused ? undefined : file?.refresh_id;
+  const viewedVersion = file?.refresh_version;
   const open = useContext(CurrentFileOpener);
   const { readAt, change, marked } = useWorkingFileHistory(
     client,
@@ -993,24 +1017,51 @@ function WorkingFileStage({
     active && file?.kind === "text" ? file.text : undefined,
     folder,
   );
+  const failedRefresh = useCallback(
+    (error: unknown) => {
+      setResult((current) => {
+        if (
+          current &&
+          "failure" in current &&
+          (current.missing || current.replaced)
+        )
+          return current;
+        return {
+          failure: describeFailure(error, "refresh the file"),
+          missing: error instanceof ChatError && error.code === "gone",
+          replaced: error instanceof ChatError && error.code === "replaced",
+        };
+      });
+    },
+    [setResult],
+  );
   useEffect(() => {
     if (!active || !refreshId) return;
     let shown = true;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
       try {
-        const next = await client.refreshFile(chatId, refreshId);
+        const next = await client.refreshFile(
+          chatId,
+          refreshId,
+          undefined,
+          viewedVersion,
+        );
         if (!shown) return;
-        if (next) setResult({ value: next });
-        if (!next || next.refresh_id === refreshId)
+        if (next) {
+          setResult((current) =>
+            current && "failure" in current ? current : { value: next },
+          );
+        }
+        if (
+          !next ||
+          (next.refresh_id === refreshId &&
+            next.refresh_version === viewedVersion)
+        )
           timer = setTimeout(check, 1500);
       } catch (error) {
         if (!shown) return;
-        setResult({
-          failure: describeFailure(error, "refresh the file"),
-          missing: error instanceof ChatError && error.code === "gone",
-          replaced: error instanceof ChatError && error.code === "replaced",
-        });
+        failedRefresh(error);
       }
     };
     timer = setTimeout(check, 1500);
@@ -1018,7 +1069,15 @@ function WorkingFileStage({
       shown = false;
       clearTimeout(timer);
     };
-  }, [active, chatId, client, refreshId, setResult]);
+  }, [
+    active,
+    chatId,
+    client,
+    failedRefresh,
+    refreshId,
+    setResult,
+    viewedVersion,
+  ]);
   const [scoped, setScoped] = useState(false);
   const hasFile = file !== undefined;
   useEffect(() => {
@@ -1255,6 +1314,7 @@ function WorkingFileStage({
           firstPage={result.value}
           retry={retry}
           attempt={attempt}
+          onLost={failedRefresh}
         />
       ) : result.value.kind === "recording" ? (
         <WorkingRecordingStage
@@ -1415,15 +1475,24 @@ function WorkingLogStage({
   firstPage,
   attempt,
   retry,
+  onLost,
 }: {
   title: string;
   chatId: string;
   firstPage: Extract<LocalFilePreview, { kind: "log" }>;
   attempt: number;
   retry: () => void;
+  onLost: (error: unknown) => void;
 }) {
   const client = useChatClient();
-  const [page, setPage] = useState(firstPage);
+  const [loaded, setLoaded] = useState({ tail: firstPage, page: firstPage });
+  if (loaded.tail !== firstPage) {
+    setLoaded({
+      tail: firstPage,
+      page: extendLog(loaded.tail, loaded.page, firstPage),
+    });
+  }
+  const { page } = loaded;
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<FailureDescription>();
   const pending = useRef<AbortController | null>(null);
@@ -1436,7 +1505,12 @@ function WorkingLogStage({
     setLoading(true);
     setFailure(undefined);
     try {
-      const earlier = await client.refreshFile(chatId, id, page.start);
+      const earlier = await client.refreshFile(
+        chatId,
+        id,
+        page.start,
+        firstPage.refresh_version,
+      );
       if (request.signal.aborted) return;
       if (
         earlier?.kind !== "log" ||
@@ -1444,14 +1518,28 @@ function WorkingLogStage({
         earlier.total_bytes !== page.total_bytes
       )
         throw new Error("Earlier lines are unavailable.");
-      setPage({
-        ...page,
-        start: earlier.start,
-        text: earlier.text + page.text,
-      });
+      setLoaded((current) =>
+        current.tail !== firstPage
+          ? current
+          : {
+              tail: firstPage,
+              page: {
+                ...page,
+                start: earlier.start,
+                text: earlier.text + page.text,
+              },
+            },
+      );
     } catch (error) {
-      if (!request.signal.aborted)
-        setFailure(describeFailure(error, "read earlier lines"));
+      if (request.signal.aborted) return;
+      if (error instanceof ChatError) {
+        if (error.code === "gone" || error.code === "replaced") {
+          onLost(error);
+          return;
+        }
+        if (error.code === "log_changed" && !firstPage.refresh_paused) return;
+      }
+      setFailure(describeFailure(error, "read earlier lines"));
     } finally {
       if (!request.signal.aborted) {
         pending.current = null;
@@ -1484,6 +1572,31 @@ function WorkingLogStage({
       />
     </>
   );
+}
+
+type WorkingLogPage = Extract<LocalFilePreview, { kind: "log" }>;
+
+function extendLog(
+  previous: WorkingLogPage,
+  loaded: WorkingLogPage,
+  next: WorkingLogPage,
+): WorkingLogPage {
+  if (
+    next.total_bytes <= previous.total_bytes ||
+    next.start < previous.start ||
+    next.start >= previous.total_bytes
+  )
+    return next;
+  const bytes = new TextEncoder().encode(previous.text);
+  const overlap = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    bytes.subarray(next.start - previous.start),
+  );
+  if (!overlap || !next.text.startsWith(overlap)) return next;
+  return {
+    ...next,
+    start: loaded.start,
+    text: loaded.text + next.text.slice(overlap.length),
+  };
 }
 
 function OutputStage({

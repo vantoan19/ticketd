@@ -9418,7 +9418,12 @@ async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt
     assert_eq!(preview["text"], "before");
     assert_eq!(preview["size"], 6);
     assert!(preview["modified_ms"].is_u64());
-    assert!(f.chats.refresh_file(&id, receipt).unwrap().is_none());
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
 
     std::fs::write(&file, "after!").unwrap();
     std::fs::File::options()
@@ -9427,15 +9432,130 @@ async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt
         .unwrap()
         .set_modified(modified)
         .unwrap();
-    let refreshed = f.chats.refresh_file(&id, receipt).unwrap().unwrap();
+    let refreshed = f
+        .chats
+        .reread_file(&id, receipt, None, Some(0))
+        .unwrap()
+        .unwrap();
     let refreshed = serde_json::to_value(refreshed).unwrap();
     assert_eq!(refreshed["text"], "after!");
     assert_eq!(refreshed["size"], preview["size"]);
     assert_eq!(refreshed["modified_ms"], preview["modified_ms"]);
-    assert_ne!(refreshed["refresh_id"], preview["refresh_id"]);
-    let current = refreshed["refresh_id"].as_str().unwrap();
-    assert!(f.chats.refresh_file(&id, current).unwrap().is_none());
-    assert!(f.chats.refresh_file(&id, receipt).unwrap().is_some());
+    assert_eq!(refreshed["refresh_id"], preview["refresh_id"]);
+    assert_eq!(refreshed["refresh_version"], 1);
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(1))
+            .unwrap()
+            .is_none()
+    );
+    let resynced = f
+        .chats
+        .reread_file(&id, receipt, None, Some(0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::to_value(resynced).unwrap(), refreshed);
+}
+
+#[tokio::test]
+async fn chat_file_refresh_does_not_evict_other_open_previews() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let file = f.dir.path().join("changes.txt");
+    std::fs::write(f.dir.path().join("notes.txt"), "notes").unwrap();
+    std::fs::write(&file, "original").unwrap();
+    let notes =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let original =
+        serde_json::to_value(f.chats.preview_local_file(&id, "changes.txt").unwrap()).unwrap();
+    let notes_id = notes["refresh_id"].as_str().unwrap();
+    let changes_id = original["refresh_id"].as_str().unwrap();
+    for version in 0..130 {
+        std::fs::write(&file, format!("edit {version}")).unwrap();
+        let edit = f
+            .chats
+            .reread_file(&id, changes_id, None, Some(version))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(edit).unwrap()["refresh_id"],
+            changes_id
+        );
+    }
+    assert!(
+        f.chats
+            .reread_file(&id, notes_id, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
+    f.chats.close_file_preview(&id, changes_id);
+    assert_eq!(
+        f.chats
+            .reread_file(&id, changes_id, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+}
+
+#[tokio::test]
+async fn archived_chat_log_pages_are_revision_checked_without_polling() {
+    use std::io::Write;
+
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    f.core().set_chat_archived(&id, true).unwrap();
+    let path = f.dir.path().join("archive.log");
+    std::fs::write(&path, "archived line\n".repeat(450_000)).unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "archive.log").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    let start = preview["start"].as_u64().unwrap();
+    assert_eq!(preview["refresh_paused"], true);
+    let earlier = f
+        .chats
+        .reread_file(&id, receipt, Some(start), Some(0))
+        .unwrap()
+        .unwrap();
+    let earlier = serde_json::to_value(earlier).unwrap();
+    assert_eq!(earlier["start"], 0);
+    assert_eq!(earlier["total_bytes"], preview["total_bytes"]);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"appended\n")
+        .unwrap();
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
+
+    f.core().set_chat_archived(&id, false).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
 }
 
 #[tokio::test]
@@ -9460,11 +9580,17 @@ async fn chat_file_refresh_rejects_missing_and_replaced_scratch_files() {
             std::fs::write(&file, "replacement").unwrap();
         }
         assert_eq!(
-            f.chats.refresh_file(&id, receipt).unwrap_err().code,
+            f.chats
+                .reread_file(&id, receipt, None, None)
+                .unwrap_err()
+                .code,
             if replaced { "replaced" } else { "gone" }
         );
         assert_eq!(
-            f.chats.refresh_file(&id, receipt).unwrap_err().code,
+            f.chats
+                .reread_file(&id, receipt, None, None)
+                .unwrap_err()
+                .code,
             "stale"
         );
     }
@@ -9480,7 +9606,10 @@ async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation(
         serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
     let receipt = preview["refresh_id"].as_str().unwrap();
     assert_eq!(
-        f.chats.refresh_file(&other_id, receipt).unwrap_err().code,
+        f.chats
+            .reread_file(&other_id, receipt, None, None)
+            .unwrap_err()
+            .code,
         "stale"
     );
     let outside = tempfile::tempdir().unwrap();
@@ -9488,7 +9617,10 @@ async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation(
         .set_chat_execution_folder(&id, outside.path().to_str().unwrap(), false)
         .unwrap();
     assert_eq!(
-        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
         "stale"
     );
 
@@ -9496,7 +9628,10 @@ async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation(
         .set_chat_execution_folder(&id, f.dir.path().to_str().unwrap(), false)
         .unwrap();
     assert_eq!(
-        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
         "stale"
     );
     let preview =
@@ -9504,7 +9639,10 @@ async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation(
     let receipt = preview["refresh_id"].as_str().unwrap();
     lock(&f.chats.restore_state).generation += 1;
     assert_eq!(
-        f.chats.refresh_file(&id, receipt).unwrap_err().code,
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
         "stale"
     );
 }
