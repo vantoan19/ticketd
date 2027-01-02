@@ -255,11 +255,15 @@ test("the Agents part lists them beside what the chosen one is told", async () =
   bridge([JSON.stringify(withAgents)]);
   page(<TemplatesPage />);
   fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+  // A narrow window lists the parts under the part, which must come into view.
+  const shown = vi.spyOn(Element.prototype, "scrollIntoView");
   fireEvent.click(
     within(
       screen.getByRole("navigation", { name: "What is in the template" }),
     ).getByRole("button", { name: /^Agents/ }),
   );
+  expect(shown).toHaveBeenCalledWith({ block: "start" });
+  shown.mockRestore();
 
   const told = screen.getByRole("region", { name: "What Tess is told" });
   expect(within(told).getByText("Ask one clear question.")).toBeTruthy();

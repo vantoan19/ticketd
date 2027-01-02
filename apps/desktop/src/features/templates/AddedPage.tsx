@@ -110,7 +110,8 @@ export function AddedPage({
         <h2>Your setup is ready</h2>
         <p>
           {template.data.name} was added to{" "}
-          {added.project ? added.where : "your Workspace"}. {moved}
+          {added.project ? added.where : "your Workspace"}.{" "}
+          {added.follows ?? moved}
         </p>
       </header>
       <FirstTicket template={template} added={added} untouched={untouched} />

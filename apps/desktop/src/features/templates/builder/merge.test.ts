@@ -79,3 +79,16 @@ test("what you change in a part the Chat added stays one of its changes", () => 
   edited.types[1] = { name: "Task", about: "Mine" } as (typeof edited.types)[0];
   expect(carry(before, after, edited, false)).toEqual(before);
 });
+
+test("a new field and its place on a type are one change, and go together", () => {
+  const added = {
+    ...before,
+    types: [{ name: "Bug", fields: ["Severity", "Environment"] }],
+    fields: [{ name: "Environment", type: "single" }],
+    examples: [{ title: "Export", fields: { Environment: "Staging" } }],
+  };
+  const was = { ...before, examples: [{ title: "Export", fields: {} }] };
+  const changes = changesBetween(was, added);
+  expect(changes.map(({ label }) => label)).toEqual(["Bug · Environment"]);
+  expect(takeFrom(added, was, changes[0]!)).toEqual({ ...was, fields: [] });
+});

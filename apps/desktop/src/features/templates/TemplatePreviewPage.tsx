@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   DesktopIcon,
@@ -70,6 +70,7 @@ export function TemplatePreviewPage({
   onOpen?: (id: string) => void;
 }) {
   const [view, setView] = useState<View>("how");
+  const main = useRef<HTMLDivElement>(null);
   const [type, setType] = useState(template.data.types[0]?.name);
   const [without, setWithout] = useState<TemplatePart[]>([]);
   const [using, setUsing] = useState(false);
@@ -127,7 +128,13 @@ export function TemplatePreviewPage({
       className="tpl-rail-row"
       data-state={view === id ? "checked" : "unchecked"}
       aria-current={view === id || undefined}
-      onClick={() => setView(id)}
+      onClick={() => {
+        setView(id);
+        // A narrow window lists the parts under the part: bring it into view.
+        const part = main.current;
+        if (part && part.getBoundingClientRect().top < 48)
+          part.scrollIntoView?.({ block: "start" });
+      }}
     >
       <DesktopIcon name={ICONS[id]} size={16} />
       <span>{label}</span>
@@ -211,7 +218,7 @@ export function TemplatePreviewPage({
             </div>
           )}
           <div className="tpl-window">
-            <div className="tpl-window-main">
+            <div ref={main} className="tpl-window-main">
               {(view === "how" || view === "result") &&
                 template.data.types.length > 0 && (
                   <div className="tpl-window-bar">
