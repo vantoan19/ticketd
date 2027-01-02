@@ -386,6 +386,12 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
 }
+/* Leave room to paint the secondary button's outer edge inside the scroller
+   without moving the message field below it. */
+.chat-dock .chat-composer > .takes-over:has(> .ui-button-secondary) {
+  padding-block-end: 1px;
+  margin-block-end: -1px;
+}
 /* The warning and queued messages scroll together at their full heights. */
 .chat-dock .chat-composer > .takes-over-queue > * {
   flex-shrink: 0;

@@ -9,7 +9,12 @@ import { webkit, chromium } from "playwright";
 import { build, preview } from "vite";
 import { verifyNarrowMenu } from "./handover-narrow-menu.mjs";
 import { checkDetailReflow, detailReflow } from "./handover-detail-reflow.mjs";
-import { reflow, checkReflow, scaleReflowText } from "./handover-reflow.mjs";
+import {
+  checkNoticeActionEdge,
+  checkReflow,
+  reflow,
+  scaleReflowText,
+} from "./handover-reflow.mjs";
 import {
   acts,
   screens,
@@ -180,6 +185,8 @@ try {
         await checkDetailReflow(page, id, scene, width, reviewer, capture);
       } else if (values.reflow) {
         await checkReflow(page, { scene, reviewer, textScale }, capture);
+      } else if (scene === "picked-signin" || scene === "picked-long") {
+        await checkNoticeActionEdge(page);
       }
       await page.screenshot({
         path: path.join(output, id + ".png"),

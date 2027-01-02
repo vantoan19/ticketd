@@ -104,6 +104,24 @@ async function assertFocusOutlineFits(button, label) {
   assert(fits, `${label} focus outline fits inside the scrolling notice`);
 }
 
+export async function checkNoticeActionEdge(page) {
+  const action = page.locator(".takes-over .ui-button-secondary");
+  const fits = await action.evaluate((element) => {
+    const control = element.getBoundingClientRect();
+    const notice = element.closest(".takes-over");
+    const bounds = notice.getBoundingClientRect();
+    const top = bounds.top + notice.clientTop;
+    const left = bounds.left + notice.clientLeft;
+    return (
+      control.top - top >= 1 &&
+      control.left - left >= 1 &&
+      top + notice.clientHeight - control.bottom >= 1 &&
+      left + notice.clientWidth - control.right >= 1
+    );
+  });
+  assert(fits, "The secondary action's outer edge fits inside the notice");
+}
+
 export async function scaleReflowText(page, textScale) {
   if (!textScale) return;
   await page.evaluate((scale) => {
