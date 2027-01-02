@@ -1402,7 +1402,7 @@ export function NewChat({
                 className="flex min-w-0 max-w-full items-center gap-1"
                 data-chat-folder=""
               >
-                {(!home || displayFolder) && (
+                {!guide && (!home || displayFolder) && (
                   <DropdownMenu
                     onOpenChange={(open) => {
                       if (open)

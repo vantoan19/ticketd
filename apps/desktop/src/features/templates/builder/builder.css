@@ -365,7 +365,7 @@ body[data-building] aside.settings-nav {
 
 /* The review, one row for each change. */
 .tpl-review {
-  border-radius: 9px;
+  border-radius: var(--radius-card);
   box-shadow: 0 0 0 1px var(--border);
   font-size: var(--text-ui);
 }
