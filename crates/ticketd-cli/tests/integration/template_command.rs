@@ -156,17 +156,7 @@ fn a_person_saves_a_file_and_an_agent_only_saves_a_draft() {
     let directory = tempfile::tempdir().unwrap();
     let workspace_path = directory.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&workspace_path).unwrap();
-    let guide = workspace
-        .create_document(Some("How we work"), "Ask mia@mori.invalid first.")
-        .unwrap();
-    workspace
-        .write(
-            None,
-            ticketd_core::WriteRequest::ChooseWorkflowGuide {
-                id: Some(guide.id.clone()),
-            },
-        )
-        .unwrap();
+    let guide = guide(&mut workspace, "Ask mia@mori.invalid first.");
     let file = directory.path().join("mine.ticketd.json");
     let path = file.to_str().unwrap();
 
@@ -224,4 +214,36 @@ fn a_person_saves_a_file_and_an_agent_only_saves_a_draft() {
     assert_eq!(next["id"], draft["id"]);
     assert_eq!(next["revision"], 2);
     assert_eq!(workspace.export().unwrap(), export);
+}
+
+/// Makes the Workspace's Agent guide with these words and uses it.
+#[allow(clippy::unwrap_used)]
+fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a guide returns a Document")
+    };
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some("How we work".to_owned())),
+                body: Some(body.to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .write(
+            None,
+            WriteRequest::ChooseWorkflowGuide {
+                id: Some(guide.id.clone()),
+            },
+        )
+        .unwrap();
+    workspace.show_document(&guide.id).unwrap()
 }

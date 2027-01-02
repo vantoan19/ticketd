@@ -163,20 +163,10 @@ fn used_workspace(directory: &std::path::Path) -> (Workspace, Vec<String>) {
         .create_project("Secretproject", directory.to_str().unwrap())
         .unwrap();
     let ticket = workspace.create_ticket("Secretticket").unwrap();
-    let guide = workspace
-        .create_document(
-            Some("How we work"),
-            "Start at ticketd://ticket/T-AA1 and see [the plan](ticketd://plan/p1).",
-        )
-        .unwrap();
-    workspace
-        .write(
-            None,
-            ticketd_core::WriteRequest::ChooseWorkflowGuide {
-                id: Some(guide.id.clone()),
-            },
-        )
-        .unwrap();
+    let guide = guide(
+        &mut workspace,
+        "Start at ticketd://ticket/T-AA1 and see [the plan](ticketd://plan/p1).",
+    );
     let private = vec![
         "Secretproject".to_owned(),
         "Secretticket".to_owned(),
@@ -370,4 +360,36 @@ fn a_file_that_cannot_be_read_says_why() {
         let error = Template::read(file.as_bytes()).unwrap_err().to_string();
         assert!(error.starts_with(message), "{error}");
     }
+}
+
+/// Makes the Workspace's Agent guide with these words and uses it.
+#[allow(clippy::unwrap_used)]
+fn guide(workspace: &mut Workspace, body: &str) -> ticketd_core::Document {
+    use ticketd_core::{DocumentPatch, WriteRequest, WriteResult};
+
+    let WriteResult::Document(guide) = workspace
+        .write(None, WriteRequest::CreateWorkflowGuide)
+        .unwrap()
+    else {
+        unreachable!("creating a guide returns a Document")
+    };
+    workspace
+        .change_document(
+            &guide.id,
+            DocumentPatch {
+                title: Some(Some("How we work".to_owned())),
+                body: Some(body.to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    workspace
+        .write(
+            None,
+            WriteRequest::ChooseWorkflowGuide {
+                id: Some(guide.id.clone()),
+            },
+        )
+        .unwrap();
+    workspace.show_document(&guide.id).unwrap()
 }
