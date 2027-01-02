@@ -20,6 +20,7 @@ use crate::{
 
 use super::check;
 use super::step::{Reason, definition, runs_unattended, step_agent};
+use super::waiting;
 
 /// Starts at one step without the person in between, after which the ticket waits.
 const STARTS_WITHOUT_A_PERSON: i64 = 3;
@@ -319,6 +320,8 @@ impl Workspace {
         write_scope::run(&self.connection, |scope| {
             let mut cursor: i64 =
                 scope.query_row("SELECT cursor FROM step_arrivals", [], |row| row.get(0))?;
+            // What sync brought may close or open a blocker of a ticket that waits.
+            waiting::from_sync(scope, cursor)?;
             // The latest move of each ticket decides: an earlier one is history.
             let mut latest = std::collections::BTreeMap::<String, WorkspaceEvent>::new();
             loop {
@@ -356,7 +359,7 @@ impl Workspace {
 
 /// The reference of a ticket that starts somebody: not in Trash, its Project not
 /// archived.
-fn live(connection: &Connection, ticket: &str) -> Result<Option<String>, Error> {
+pub(super) fn live(connection: &Connection, ticket: &str) -> Result<Option<String>, Error> {
     Ok(connection
         .prepare_cached(
             "SELECT t.reference FROM tickets t LEFT JOIN projects p ON p.id = t.project_id
@@ -465,12 +468,11 @@ fn starts_since_a_person(connection: &Connection, ticket: &str, step: &str) -> R
 /// One arrival: put the step's Agent in line, say why not, or do nothing.
 fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error> {
     // Settings and templates, Automations and Workspace sync start nobody.
-    match event.actor {
-        WorkspaceActor::Person | WorkspaceActor::Sync => {}
-        WorkspaceActor::Automation
-        | WorkspaceActor::WorkspaceSync
-        | WorkspaceActor::StatusSetup => return Ok(false),
-    }
+    let settings = match event.actor {
+        WorkspaceActor::Person | WorkspaceActor::Sync => false,
+        WorkspaceActor::Automation | WorkspaceActor::StatusSetup => true,
+        WorkspaceActor::WorkspaceSync => return Ok(false),
+    };
     let Some(reference) = live(connection, &event.ticket_id)? else {
         return Ok(false);
     };
@@ -482,8 +484,10 @@ fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error
     else {
         return Ok(false);
     };
-    // Another type or Project moved it here: Settings, not a move.
-    if visit.came_with.is_some() {
+    // Another type or Project moved it here: Settings, not a move. A ticket that
+    // stopped waiting because of one of them says that its Agent didn't start.
+    if visit.came_with.is_some() || (settings && waiting::waited(connection, &ticket.id)?.is_none())
+    {
         return Ok(false);
     }
     let step = &place.step.id;
@@ -541,7 +545,12 @@ fn arrive(connection: &Connection, event: &WorkspaceEvent) -> Result<bool, Error
                 .query_row([&ticket.id], |row| row.get(0))
                 .optional()?
                 .unwrap_or(0);
-            if after < 0 {
+            if settings {
+                Some((
+                    Reason::YouStart,
+                    format!("{name} waits for you to start it."),
+                ))
+            } else if after < 0 {
                 Some((
                     Reason::OffHere,
                     format!("{name} is switched off on this computer."),

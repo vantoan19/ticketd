@@ -34,6 +34,7 @@ mod source_command;
 mod source_extension;
 mod step_agent;
 mod step_question;
+mod step_waiting;
 mod template_command;
 
 mod terminal_command;

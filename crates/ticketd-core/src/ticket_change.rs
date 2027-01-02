@@ -1026,6 +1026,19 @@ fn edit_returning_id(
         let local_person = patch.editing_agent.is_none() && inbox::is_acting_local_person(scope)?;
         crate::today::record_ticket_status(scope, &ticket.id, ticket.status, status, local_person)?;
     }
+    // A move back to waiting (`CheckAgain`) follows a blocker that opened, whatever it became.
+    if moved
+        && mode != Mode::CheckAgain
+        && mode != Mode::UndoDecision
+        && let Some(step) = status_ids.1
+    {
+        crate::workflow_runs::guard_waiting(
+            scope,
+            (&ticket.id, reference),
+            step,
+            patch.editing_agent.as_deref(),
+        )?;
+    }
     if let Some(choice) = &patch.outcome {
         if !moved {
             return Err(Error::ProjectStatus(

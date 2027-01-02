@@ -466,6 +466,7 @@ fn leave<T>(connection: &Connection, open: Open, result: Result<T, Error>) -> Re
         let head = events::head(connection)?;
         if head > open.head {
             crate::workflow_runs::note_born(connection, open.head)?;
+            crate::workflow_runs::follow_blockers(connection, open.head)?;
         }
         if head >= open.head.saturating_add(2) {
             events::fold_into_creation(connection, open.head)?;

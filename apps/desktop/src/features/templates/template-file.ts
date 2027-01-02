@@ -92,6 +92,7 @@ const schema = g.object({
         type: g.string().optional(),
         title: g.string(),
         ask: g.string().optional(),
+        fields: g.record(g.string(), g.unknown()).optional(),
         tags: g.array(g.string()).default(() => []),
         says: g.array(g.string()).default(() => []),
         result: g
@@ -151,4 +152,22 @@ export function countParts({ data }: Template) {
     instructions: data.instructions.length,
     agents: data.agents.length,
   };
+}
+
+const agentNamed = (step: TemplateStep) =>
+  typeof step.who === "object" ? step.who.agent : null;
+
+/**
+ * The Agent that has the ticket at one step: the step's own, or for a step of
+ * "whoever has it" the last Agent before it.
+ */
+export function holderOf(
+  steps: readonly TemplateStep[],
+  at: number,
+): string | null {
+  const step = steps[at];
+  if (!step) return null;
+  const name = agentNamed(step);
+  if (name || step.who !== "holder") return name;
+  return steps.slice(0, at).map(agentNamed).filter(Boolean).at(-1) ?? null;
 }
