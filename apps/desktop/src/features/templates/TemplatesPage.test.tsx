@@ -275,3 +275,59 @@ test("the Agents part lists them beside what the chosen one is told", async () =
   expect(within(next).getByText("Check work you did not do.")).toBeTruthy();
   expect(within(next).queryByText("At its steps")).toBeNull();
 });
+
+test("only kinds of work that have a template get a tab, and a small library needs none first", async () => {
+  bridge([file]);
+  page(<StartPage projects={[]} guide={<p>Create your first ticket</p>} />);
+  await screen.findByRole("radio", { name: /Small fixes/ });
+  expect(screen.queryByText("Engineering")).toBeNull();
+  cleanup();
+
+  page(<TemplatesPage />);
+  await screen.findByRole("button", { name: /Small fixes/ });
+  expect(screen.getByRole("radio", { name: "Engineering" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Content" })).toBeNull();
+});
+
+test("a template's parts say what is asked, grouped and readable, without Markdown marks", async () => {
+  const full = JSON.parse(file) as Record<string, unknown>;
+  full.types = [
+    {
+      name: "Bug",
+      fields: ["Severity"],
+      starting_description: "## What happened\n\n## Done when\n- [ ] Fixed",
+    },
+  ];
+  full.fields = [
+    { name: "Severity", type: "single", options: { Major: "red" } },
+  ];
+  full.tags = [{ name: "prod", one_of: "Found in" }, { name: "security" }];
+  full.instructions = [
+    {
+      name: "Agent guide",
+      read_for: "every ticket",
+      body: "Name the result.\n\n## Before you hand it on\n\nAsk.",
+    },
+  ];
+  bridge([JSON.stringify(full)]);
+  page(<TemplatesPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Small fixes/ }));
+  const show = (name: RegExp) =>
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: "What is in the template" }),
+      ).getByRole("button", { name }),
+    );
+
+  show(/^Ticket types/);
+  expect(screen.getByText("Asks for: What happened, done when.")).toBeTruthy();
+  show(/^Fields/);
+  expect(screen.getByText("On Bug")).toBeTruthy();
+  show(/^Tags/);
+  expect(screen.getByText("Found in")).toBeTruthy();
+  expect(screen.getByText("Other tags")).toBeTruthy();
+  show(/^Instructions/);
+  expect(
+    screen.getByRole("heading", { name: "Before you hand it on" }),
+  ).toBeTruthy();
+});

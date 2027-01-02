@@ -1,4 +1,4 @@
-// The eight built-in templates' covers, drawn as in the approved design (v9).
+// Covers for ticketd’s templates, drawn as in the approved design (v9).
 // Static art: paths and stop places in a 12 x 6 drawing.
 
 export type CoverStop = {

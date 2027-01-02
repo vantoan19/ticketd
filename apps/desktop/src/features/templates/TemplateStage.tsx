@@ -72,12 +72,13 @@ export function TemplateStage({
   }
   const step = steps[at];
   const body = useRef<HTMLDivElement>(null);
-  // The card to review sits at the top; otherwise the newest words are read.
+  // The ticket opens at what was asked and the card to review sits at the top;
+  // otherwise the newest words are read.
   useLayoutEffect(() => {
     const element = body.current;
     if (element)
       element.scrollTop =
-        step?.who === "you" && at > 0 ? 0 : element.scrollHeight;
+        at === 0 || step?.who === "you" ? 0 : element.scrollHeight;
   }, [step, at]);
   if (!workflow || !step) return null;
   const example =

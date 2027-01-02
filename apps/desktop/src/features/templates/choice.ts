@@ -58,9 +58,12 @@ export function dialogRows(preview: TemplatePreview, template: Template) {
           )
           .map(({ name }) => name),
       );
-      added = added.map((name) =>
-        carried.has(name) ? `${name} for the new types` : name,
-      );
+      added = [
+        ...added.filter((name) => !carried.has(name)),
+        ...added
+          .filter((name) => carried.has(name))
+          .map((name) => `${name} for the new types`),
+      ];
       const each = added.filter((name) => types.includes(name));
       if (each.length > 2)
         added = [

@@ -196,6 +196,22 @@ fn the_built_in_templates_are_added_in_any_order_and_lose_nothing() {
                 }
             }
         }
+        // A field two of them bring is one field, asked for by the types of both.
+        let fields = workspace.workspace_fields().unwrap();
+        for (data, _) in &files {
+            for kind in list(data, "types") {
+                let id = workspace.ticket_type(text(kind, "name")).unwrap().id;
+                for asked in list(kind, "fields").filter_map(Value::as_str) {
+                    let found: Vec<_> = fields.iter().filter(|f| f.name == asked).collect();
+                    assert_eq!(found.len(), 1, "{order:?}: {asked}");
+                    assert!(
+                        found[0].types.is_empty() || found[0].types.contains(&id),
+                        "{order:?}: {asked} on {}",
+                        text(kind, "name")
+                    );
+                }
+            }
+        }
         for (at, used) in used.iter().enumerate().rev() {
             workspace
                 .undo_template(&format!("undo-{at}"), used)

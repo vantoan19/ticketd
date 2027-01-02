@@ -779,6 +779,10 @@
   min-height: 20px;
   color: var(--icon-foreground);
 }
+.tpl-row-chips {
+  justify-content: flex-end;
+  max-width: 300px;
+}
 .tpl-rows b {
   display: block;
   font-size: var(--text-row);
@@ -834,6 +838,8 @@
 }
 .tpl-paper-row {
   display: grid;
+  grid-auto-flow: column;
+  justify-content: start;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -854,6 +860,8 @@
   outline-offset: -2px;
 }
 .tpl-agent-row {
+  grid-auto-flow: row;
+  justify-content: stretch;
   grid-template-columns: 28px minmax(0px, 1fr);
   min-height: 44px;
 }

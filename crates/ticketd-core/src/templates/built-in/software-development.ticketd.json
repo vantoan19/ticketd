@@ -41,7 +41,7 @@
    "workflow": "Interface Build",
    "agent": "Folio",
    "fields": [
-    "Design link",
+    "Design",
     "Priority"
    ],
    "starting_description": "## What to build\n\n## States it needs\n- Empty\n- Loading\n- Error\n\n## Done when\n- [ ] It matches the design, wide and narrow\n- [ ] It works with the keyboard alone\n"
@@ -605,7 +605,7 @@
    }
   },
   {
-   "name": "Design link",
+   "name": "Design",
    "type": "link"
   },
   {
@@ -789,7 +789,7 @@
    "title": "Build the empty state of the activity feed",
    "ask": "A new team sees a blank page. Build version 3 of the design.",
    "fields": {
-    "Design link": "https://example.com/design/activity-feed",
+    "Design": "https://example.com/design/activity-feed",
     "Priority": "High"
    },
    "tags": [],

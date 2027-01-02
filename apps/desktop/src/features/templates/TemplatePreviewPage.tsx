@@ -20,6 +20,8 @@ import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { AddedPage } from "./AddedPage";
 import { AgentsPart } from "./AgentsPart";
+import { InstructionsPart } from "./InstructionsPart";
+import { fieldRows, tagRows, typeRows, type PartRow } from "./part-rows";
 import { forgetAdded, isFresh, recallAdded, seen } from "./added";
 import { MoreTemplates } from "./MoreTemplates";
 import {
@@ -373,8 +375,8 @@ const ABOUT: Record<string, string> = {
   types: "What each kind of ticket asks for, and the workflow it follows.",
   workflows: "The steps a ticket goes through, and who has it at each one.",
   fields: "What you see about a ticket at a glance.",
-  tags: "Words to sort tickets by.",
-  instructions: "What Agents read before they work.",
+  tags: "Short words to find and filter tickets by.",
+  instructions: "What your Agents read before they work.",
   agents:
     "They can only read at first. You allow more at each step, under Access.",
   automations:
@@ -392,12 +394,7 @@ function PartSheet({
 }) {
   const { data } = template;
   const label = PARTS.find((entry) => entry.part === part)?.label ?? part;
-  const rows: {
-    key: string;
-    mark?: ReactNode;
-    body: ReactNode;
-    end?: ReactNode;
-  }[] =
+  const rows: PartRow[] =
     part === "automations"
       ? automationsOf(data).map(({ workflow, step, agent, types }) => {
           const face = data.agents.find(({ name }) => name === agent);
@@ -425,38 +422,7 @@ function PartSheet({
           };
         })
       : part === "types"
-        ? data.types.map((type) => ({
-            key: type.name,
-            body: (
-              <>
-                <b>
-                  <TicketTypeMark
-                    type={{
-                      id: type.name,
-                      name: type.name,
-                      icon: type.icon ?? "shapes",
-                      color: type.color ?? "neutral",
-                    }}
-                  />
-                </b>
-                <p>
-                  {type.about}
-                  <small>
-                    {[
-                      type.workflow,
-                      type.fields.join(", "),
-                      type.agent && `New ones go to ${type.agent}`,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </small>
-                  {type.starting_description && (
-                    <small>Starts with: {type.starting_description}</small>
-                  )}
-                </p>
-              </>
-            ),
-          }))
+        ? typeRows(data)
         : part === "workflows"
           ? data.workflows.map((workflow) => ({
               key: workflow.name,
@@ -475,34 +441,10 @@ function PartSheet({
               ),
             }))
           : part === "fields"
-            ? data.fields.map((field) => ({
-                key: field.name,
-                body: (
-                  <>
-                    <b>{field.name}</b>
-                    <p>
-                      {Object.keys(field.options ?? {}).join(", ") ||
-                        field.type}
-                    </p>
-                  </>
-                ),
-              }))
+            ? fieldRows(data)
             : part === "tags"
-              ? data.tags.map((tag) => ({
-                  key: tag.name,
-                  body: <b>{tag.name}</b>,
-                }))
-              : part === "instructions"
-                ? data.instructions.map((entry) => ({
-                    key: entry.name,
-                    body: (
-                      <>
-                        <b>{entry.name}</b>
-                        <p>{entry.body}</p>
-                      </>
-                    ),
-                  }))
-                : [];
+              ? tagRows(data)
+              : [];
   return (
     <section className="tpl-sheet" aria-label={label}>
       <header>
@@ -518,6 +460,8 @@ function PartSheet({
       )}
       {part === "agents" ? (
         <AgentsPart data={data} />
+      ) : part === "instructions" ? (
+        <InstructionsPart data={data} />
       ) : (
         <div className="tpl-sheet-body" tabIndex={0}>
           <ul className="tpl-rows">
