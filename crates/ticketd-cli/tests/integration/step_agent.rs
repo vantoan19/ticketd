@@ -239,6 +239,30 @@ fn a_result_that_names_its_agent_is_taken() {
     assert_eq!(f.step(), "Fixed");
 }
 
+/// Claude Code refuses a quoted line starting with `#`, so the heading is ticketd's to write.
+#[test]
+fn open_checks_of_a_result_are_listed_under_their_heading() {
+    let f = Fixture::new("read");
+    succeeded(&f.agent(&[
+        "work",
+        "finish",
+        &f.ticket,
+        "--outcome",
+        "Passed",
+        "--brief",
+        "Looked at the cache.",
+        "--open-check",
+        "Windows",
+        "--open-check",
+        "A full\ndisk",
+    ]));
+    let activities = f.workspace.activities(&f.ticket, 10, 0).unwrap();
+    assert!(activities.iter().any(|activity| {
+        activity.brief
+            == "Looked at the cache.\n\n## Open checks\n\n- [ ] Windows\n- [ ] A full disk"
+    }));
+}
+
 #[test]
 fn an_editing_agents_result_commits_its_work_links_it_and_moves_the_ticket() {
     let mut f = Fixture::new("edit");

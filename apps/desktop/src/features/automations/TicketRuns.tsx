@@ -169,16 +169,14 @@ export function RunNotices({
               trailing={
                 <>
                   <Button
-                    variant={
-                      run.automation_deleted && isPrimary ? "default" : "paper"
-                    }
+                    variant={!again(run) && isPrimary ? "default" : "paper"}
                     size="compact"
                     onClick={() => openRun?.(run.id)}
                   >
                     <ArrowUpRight aria-hidden="true" />
                     Open run
                   </Button>
-                  {!run.automation_deleted && (
+                  {again(run) && (
                     <Button
                       variant={isPrimary ? "default" : "paper"}
                       size="compact"
@@ -241,6 +239,11 @@ export function RunNotices({
       )}
     </>
   );
+}
+
+/** A step's start is made again from its card on the ticket, not from here. */
+function again(run: TicketRun) {
+  return run.automation_id !== "" && !run.automation_deleted;
 }
 
 /**

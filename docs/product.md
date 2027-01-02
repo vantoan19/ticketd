@@ -51,6 +51,14 @@ The app shows templates in Settings and offers them to an empty Workspace first.
 Before adding one it says what is new, what you already have and what can’t work
 yet. A ticket type of yours keeps its workflow unless you choose the new one.
 
+A template’s Agents arrive reading only, with every start off, and an Agent of
+yours with the same name is used as it is. One question for each Workflow names
+who gets which access and lets them start on this computer. Only a person in
+the app answers it, and can take the answer back; the command line only reads it. An app that isn’t set up here, or a
+service that isn’t connected, is named with the Agents that need it. Undo keeps
+an Agent that was changed or has worked. See
+[ADR 0115](adr/0115-a-templates-agents-arrive-reading.md).
+
 A Project can acquire its own Workflow from a template. A new ticket type
 follows that Workflow there and Everyday elsewhere, and only that Project's
 tickets read the instructions the template gave it. The file stays independent

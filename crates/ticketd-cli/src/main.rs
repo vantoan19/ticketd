@@ -2693,6 +2693,9 @@ enum WorkCommand {
         /// The result and any remaining checks, in Markdown
         #[arg(long, allow_hyphen_values = true)]
         brief: String,
+        /// Something you did not try; repeatable. Listed under "Open checks" after the brief
+        #[arg(long, allow_hyphen_values = true)]
+        open_check: Vec<String>,
     },
 }
 
@@ -2847,6 +2850,20 @@ fn read_file_or_stdin(path: &str) -> Result<String, Box<dyn std::error::Error>> 
         read_text_file(path)
     }
 }
+/// The brief with its open checks as a Markdown list. Claude Code refuses a command
+/// with a line that starts with `#` inside quotes, so an Agent can't write the heading.
+fn with_open_checks(mut brief: String, checks: &[String]) -> String {
+    if !checks.is_empty() {
+        brief.push_str("\n\n## Open checks\n");
+        for check in checks {
+            let words: Vec<_> = check.split_whitespace().collect();
+            brief.push_str("\n- [ ] ");
+            brief.push_str(&words.join(" "));
+        }
+    }
+    brief
+}
+
 /// An Activity brief read from a file or stdin, without the newline that ends the
 /// file, so it matches the same text given with `--brief` or in a write request.
 fn read_brief(
@@ -5240,7 +5257,12 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             let (ticket, action, text, outcome) = match command {
                 WorkCommand::Start { ticket, task } => (ticket, TicketWorkAction::Start, task, None),
                 WorkCommand::Progress { ticket, brief } => (ticket, TicketWorkAction::Progress, brief, None),
-                WorkCommand::Finish { ticket, brief, outcome } => (ticket, TicketWorkAction::Finish, brief, outcome),
+                WorkCommand::Finish {
+                    ticket,
+                    brief,
+                    outcome,
+                    open_check,
+                } => (ticket, TicketWorkAction::Finish, with_open_checks(brief, &open_check), outcome),
             };
             let request_id = ticket.request_id.as_deref();
             let receipt = retry::on_workspace_lock(request_id, "record work", || {

@@ -1,4 +1,6 @@
 //! Preview and apply a template through the ordinary Workspace setup operations.
+mod agents;
+mod allow;
 mod apply;
 mod builder;
 mod draft;
@@ -14,6 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, SetupPreview, Workspace, workflows::outcomes};
 
+pub use agents::{TemplateNeed, TemplateNeedKind};
+pub use allow::{AgentMayDo, AgentsAllowed, AgentsQuestion};
 pub(crate) use builder::limit_builder_chat;
 pub use draft::TemplateMissing;
 pub use file::{MAX_TEMPLATE_BYTES, Template, TemplateError};
@@ -40,6 +44,8 @@ pub enum TemplatePart {
     Tags,
     Instructions,
     Agents,
+    // Agents starting by themselves. Left out, every step is started by hand.
+    Automations,
     Examples,
 }
 
@@ -92,6 +98,10 @@ pub struct TemplatePreview {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     pub setup: Option<SetupPreview>,
+    // What the template's Agents use that may not be ready here.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<TemplateNeed>,
     #[cfg_attr(feature = "desktop-bindings", ts(type = "Array<unknown>"))]
     pub examples: Vec<serde_json::Value>,
 }
@@ -111,6 +121,10 @@ pub struct UsedTemplate {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    // The new Workflows, whose Agents can be asked about.
+    #[cfg_attr(feature = "desktop-bindings", ts(optional, as = "Option<_>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<String>,
     pub preview: TemplatePreview,
 }
 

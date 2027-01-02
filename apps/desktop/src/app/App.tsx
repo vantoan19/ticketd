@@ -184,6 +184,7 @@ import { useSyncNavigation } from "@/features/sync/sync-status";
 import { TicketNavigation } from "@/features/tickets/navigation";
 import {
   SettingsNavigation,
+  ViewNavigation,
   type NavigateSettings,
   type SettingsTarget,
   type SourceControlTarget,
@@ -1988,6 +1989,11 @@ function AppContent() {
           }}
         >
           <ShellNavigation
+            views={(view) =>
+              view === "agents"
+                ? openAgents({ page: "directory" })
+                : openView(view)
+            }
             pausePluginFolderRequests={pausePluginFolderRequests}
             showTodayWork={showTodayWork}
             setup={{
@@ -3692,6 +3698,7 @@ function ShellNavigation({
   showTodayWork,
   graph,
   settings,
+  views,
   setup,
   pausePluginFolderRequests,
   children,
@@ -3699,6 +3706,7 @@ function ShellNavigation({
   showTodayWork: (reference: string) => void;
   graph: NonNullable<ContextType<typeof ContextGraphNavigation>>;
   settings: NavigateSettings;
+  views: (view: "agents" | "automations") => void;
   /** What Set up ticketd starts outside Settings. */
   setup: SetupActions;
   pausePluginFolderRequests: () => () => void;
@@ -3713,17 +3721,22 @@ function ShellNavigation({
   );
   return (
     <SteadyProvider context={SettingsNavigation} value={settings}>
-      <SetupActionsContext.Provider value={actions}>
-        <SteadyProvider context={ContextGraphNavigation} value={graph}>
-          <TodayMenusContext.Provider value={!newTicketDisabledReason}>
-            <SteadyProvider context={TodayWorkNavigation} value={showTodayWork}>
-              <PausePluginFolderRequests value={pausePluginFolderRequests}>
-                {children}
-              </PausePluginFolderRequests>
-            </SteadyProvider>
-          </TodayMenusContext.Provider>
-        </SteadyProvider>
-      </SetupActionsContext.Provider>
+      <SteadyProvider context={ViewNavigation} value={views}>
+        <SetupActionsContext.Provider value={actions}>
+          <SteadyProvider context={ContextGraphNavigation} value={graph}>
+            <TodayMenusContext.Provider value={!newTicketDisabledReason}>
+              <SteadyProvider
+                context={TodayWorkNavigation}
+                value={showTodayWork}
+              >
+                <PausePluginFolderRequests value={pausePluginFolderRequests}>
+                  {children}
+                </PausePluginFolderRequests>
+              </SteadyProvider>
+            </TodayMenusContext.Provider>
+          </SteadyProvider>
+        </SetupActionsContext.Provider>
+      </SteadyProvider>
     </SteadyProvider>
   );
 }

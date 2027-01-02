@@ -41,7 +41,7 @@ pub(crate) enum ConnectorView {
 }
 
 #[tauri::command]
-fn list_plugin_connectors(
+pub(crate) fn list_plugin_connectors(
     sources: State<'_, SourceRegistry>,
     github: State<'_, GithubReadinessChecks>,
     operations: State<'_, plugin_folder_commands::PluginFolderOperations>,
