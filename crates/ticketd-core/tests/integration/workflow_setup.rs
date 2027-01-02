@@ -3699,3 +3699,91 @@ fn no_agent_removes_an_outcome_of_a_review_by_deleting_where_it_leads() {
     assert!(passed.is_err(), "{passed:?}");
     assert_eq!(workspace.show_ticket(&ticket).unwrap(), waiting);
 }
+
+#[test]
+fn a_handoff_between_two_statuses_of_one_kind_names_the_same_actor_on_another_computer() {
+    use crate::support::sync_desks::Devices;
+
+    let mut peers = Devices::new(&["Studio", "Road"]);
+    let studio = &mut peers.workspaces[0];
+    let everyday = studio.workflow_setup().unwrap().workflows[0].id.clone();
+    for (name, kind) in [
+        ("Check", Status::InReview),
+        ("Review", Status::InReview),
+        ("Drafting", Status::InProgress),
+        ("Your turn", Status::InProgress),
+    ] {
+        studio
+            .add_workspace_status(name, kind, TicketTagColor::Teal, None)
+            .unwrap();
+    }
+    let statuses = studio.workspace_statuses().unwrap();
+    let [check, review, drafting, yours, done] =
+        ["Check", "Review", "Drafting", "Your turn", "Done"]
+            .map(|name| status_id(&statuses, name));
+    // One review with outcomes, and one step of yours that has none.
+    let request = setup_request(serde_json::json!([
+        { "kind": "save_step", "workflow": everyday, "id": check,
+          "entries": { "outcomes": [{ "id": REVIEW_BACK, "name": "Passed",
+                                      "to": { "kind": "step", "id": review } }] } },
+        { "kind": "save_step", "workflow": everyday, "id": review,
+          "entries": { "outcomes": [{ "id": REVIEW_ACCEPT, "name": "Accept",
+                                      "to": { "kind": "step", "id": done } }] } },
+        { "kind": "save_step", "workflow": everyday, "id": yours,
+          "entries": { "who": { "kind": "you" } } }
+    ]));
+    applied(studio.change_setup("handoffs", &request).unwrap());
+    let reviewed = studio.create_ticket("Reviewed").unwrap().reference;
+    let turned = studio.create_ticket("My turn").unwrap().reference;
+
+    let hand_over = |peers: &mut Devices, steps: [(&str, &String); 2], agent: &str| {
+        for (reference, step) in steps {
+            peers.workspaces[0]
+                .change_ticket(
+                    reference,
+                    TicketPatch {
+                        project_status: Some(step.clone()),
+                        editing_agent: Some(agent.into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        for peer in [0, 1] {
+            assert_eq!(peers.sync(peer).conflicts, 0);
+        }
+    };
+    hand_over(
+        &mut peers,
+        [(&reviewed, &check), (&turned, &drafting)],
+        "Builder",
+    );
+    hand_over(
+        &mut peers,
+        [(&reviewed, &review), (&turned, &yours)],
+        "Checker",
+    );
+
+    for peer in [0, 1] {
+        let entries = peers.workspaces[peer].inbox_attention().unwrap().entries;
+        for (reference, from) in [(&reviewed, &check), (&turned, &drafting)] {
+            let entry = entries
+                .iter()
+                .find(|entry| entry.reference == *reference && entry.review_cycle.is_some())
+                .unwrap_or_else(|| panic!("computer {peer} misses {reference}: {entries:?}"));
+            assert_eq!(
+                entry.editing_agent.as_deref(),
+                Some("Checker"),
+                "computer {peer}, {reference}"
+            );
+            assert_eq!(
+                entry
+                    .from_project_status
+                    .as_ref()
+                    .map(|status| status.id.as_str()),
+                Some(from.as_str()),
+                "computer {peer}, {reference}"
+            );
+        }
+    }
+}
