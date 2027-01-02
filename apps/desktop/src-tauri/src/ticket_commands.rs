@@ -1,4 +1,6 @@
+use crate::chat_commands::ChatBridge;
 use crate::{BridgeFailure, open_workspace};
+use tauri::State;
 use ticketd_core::{
     BatchOperation, MetadataSelection, Status, StatusCounts, Ticket, TicketChange, TicketFilter,
     TicketPatch, WriteRequest, WriteResult,
@@ -9,15 +11,29 @@ pub(super) struct ShownTicket {
     #[serde(flatten)]
     ticket: Ticket,
     progress_summary: Option<ticketd_core::LatestUpdate>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    step_state: Option<ticketd_core::StepState>,
 }
 
 #[tauri::command]
-pub(super) fn show_ticket(reference: String) -> Result<ShownTicket, BridgeFailure> {
+pub(super) fn show_ticket(
+    bridge: State<'_, ChatBridge>,
+    reference: String,
+) -> Result<ShownTicket, BridgeFailure> {
+    let chats = bridge.chats();
+    shown_ticket(&reference, &|app| chats.agent_app_ready(app))
+}
+
+pub(super) fn shown_ticket(
+    reference: &str,
+    app_ready: &dyn Fn(&str) -> bool,
+) -> Result<ShownTicket, BridgeFailure> {
     open_workspace()
-        .and_then(|w| w.show_ticket_with_update(&reference))
-        .map(|result| ShownTicket {
-            ticket: result.ticket,
-            progress_summary: result.latest_update,
+        .and_then(|w| w.open_ticket(reference, app_ready))
+        .map(|opened| ShownTicket {
+            ticket: opened.ticket,
+            progress_summary: opened.latest_update,
+            step_state: opened.step_state,
         })
         .map_err(BridgeFailure::from)
 }
