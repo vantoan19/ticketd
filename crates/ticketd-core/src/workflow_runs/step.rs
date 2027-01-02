@@ -1345,8 +1345,14 @@ impl Workspace {
     /// were working, for the host to interrupt. `now` is the database clock when
     /// omitted.
     pub fn settle_step_runs(&mut self, now: Option<&str>) -> Result<Vec<String>, Error> {
-        const OPEN: &str = "?1 = '' AND (r.status = 'queued' OR r.status = 'running'
-             OR (r.status = 'needs_attention' AND r.attention_cleared = 0)) AND r.outcome IS NULL";
+        // Asked for by rowid, so that both halves use their index of open runs: the
+        // runner asks every few seconds, and most runs are long over.
+        const OPEN: &str = "?1 = '' AND r.rowid IN (
+               SELECT rowid FROM automation_runs WHERE status IN ('queued', 'running')
+               UNION ALL
+               SELECT rowid FROM automation_runs WHERE step_id IS NOT NULL
+                  AND status = 'needs_attention' AND attention_cleared = 0)
+             AND r.outcome IS NULL";
         let open = step_runs(&self.connection, OPEN, "")?;
         let mut changed = false;
         for run in &open {
@@ -1530,7 +1536,8 @@ impl Workspace {
             let taken: bool = self.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM automation_runs r
                    JOIN workflow_step_runs s ON s.run_id = r.id
-                  WHERE r.status = 'running' AND r.id <> ?1 AND s.folder = ?2
+                  WHERE r.status IN ('queued', 'running') AND r.status = 'running'
+                   AND r.id <> ?1 AND s.folder = ?2
                     AND s.access = ?3)",
                 params![
                     run_id,
