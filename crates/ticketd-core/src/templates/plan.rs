@@ -292,6 +292,7 @@ impl Planner<'_> {
                         about: kind.about.clone(),
                         description: kind.starting_description.clone(),
                         instructions,
+                        instructions_in: self.scope.map(str::to_owned),
                         ..Default::default()
                     },
                 });

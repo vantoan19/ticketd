@@ -21,7 +21,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 
 pub(crate) mod chat;
+pub(crate) use chat::other_app;
 pub(crate) mod follow_up;
+pub(crate) mod handover;
 pub(crate) mod ticket_start;
 mod work;
 pub use chat::{ChatAgentChoice, ChatAgentElsewhere, ChatAgentInput, ChatAgents, ChatInputSkips};
@@ -66,7 +68,7 @@ pub(crate) const STORAGE: Storage = Storage {
             tables: &[
                 Table::omitted(
                     "discussion_chats",
-                    "device-local Chats for a discussion, one for each Chat app",
+                    "device-local Chats for a discussion",
                     Unchanged,
                 ),
                 Table::omitted(
@@ -89,7 +91,28 @@ pub(crate) const STORAGE: Storage = Storage {
             apply: |tx| add_column_if_missing(tx, "agent_requests", "resumed_turn_id", "TEXT"),
             tables: &[],
         },
+        CHAT_ROWS,
     ],
+};
+
+/// One row for each Chat of a discussion. A Chat can change the Harness it runs, so a
+/// discussion may have two on one, and a Harness named beside a row would go stale.
+const CHAT_ROWS: Migration = Migration {
+    id: "participation.chat_rows",
+    requires: &["participation.create"],
+    apply: |tx| {
+        tx.execute_batch(
+            "CREATE TABLE discussion_chat_rows (
+               discussion_id TEXT NOT NULL, chat_id TEXT NOT NULL PRIMARY KEY);
+             INSERT INTO discussion_chat_rows (discussion_id, chat_id)
+               SELECT discussion_id, chat_id FROM discussion_chats;
+             DROP TABLE discussion_chats;
+             ALTER TABLE discussion_chat_rows RENAME TO discussion_chats;
+             CREATE INDEX discussion_chats_discussion ON discussion_chats(discussion_id);",
+        )?;
+        Ok(())
+    },
+    tables: &[],
 };
 
 /// A request the person resumes is answered by a new Chat input, saved under this ID
@@ -105,10 +128,10 @@ pub(crate) const RESUME: Migration = Migration {
 const PUBLISHED_CHARS: usize = 19_000;
 const EXCERPT_CHARS: usize = 2_000;
 /// How much of a thread goes along to a fresh Chat; the newest comments are kept.
-const THREAD_CHARS: usize = 8_000;
+pub(crate) const THREAD_CHARS: usize = 8_000;
 /// Stands for the discussion in section IDs previewed before it exists.
 const NEW_DISCUSSION: &str = "new";
-const MEMORY_SECTION: &str = "memory:";
+pub(crate) const MEMORY_SECTION: &str = "memory:";
 /// Stands for saved facts left out because the Harness cannot keep them private.
 const WITHHELD_MEMORY: &str = "memory:withheld";
 
@@ -344,6 +367,22 @@ pub(crate) fn profile_section(agent: &Agent, opening: String) -> ContextSection 
     )
 }
 
+/// What a linked record is, as a person says it.
+pub(crate) fn kind_word(kind: ChatLinkKind) -> &'static str {
+    match kind {
+        ChatLinkKind::Project => "Project",
+        ChatLinkKind::Ticket => "Ticket",
+        ChatLinkKind::Document => "Document",
+        ChatLinkKind::Plan => "Plan",
+    }
+}
+
+/// One linked record as an Agent is told of it.
+pub(crate) fn record_line(record: &crate::ChatLinkedRecord) -> String {
+    let name = record.reference.as_deref().unwrap_or(&record.id);
+    format!("{} {name}: {}", kind_word(record.kind), record.title)
+}
+
 /// The versions of the source material a person approved. Defaults and memories are
 /// left out: an edit to them applies to the next Turn without asking again.
 fn approved(sections: &[ContextSection]) -> Result<String, Error> {
@@ -366,8 +405,8 @@ impl Workspace {
         excluded: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
         self.read(|workspace| {
-            let harness = workspace.agent(agent_id)?.runs_with.harness;
-            let chat = workspace.usable_discussion_chat(discussion_id, harness.as_str())?;
+            let agent = workspace.agent(agent_id)?;
+            let chat = workspace.usable_discussion_chat(discussion_id, &agent)?;
             let given = workspace.given_through(discussion_id, agent_id, chat.as_deref())?;
             let thread = workspace.unseen_thread(
                 discussion_id,
@@ -387,17 +426,47 @@ impl Workspace {
         })
     }
 
-    /// The discussion's Chat on one Chat app, unless it came back from a backup: what
-    /// its session holds then is unknown, so the discussion moves to a fresh one.
+    /// The Chat of the discussion that a question to this Agent goes to: one they may
+    /// answer in as it runs now, and not one that came back from a backup, whose
+    /// session holds nobody knows what. A Chat outside Trash comes first, then one
+    /// they are responsible for, then the one they were asked in last.
     fn usable_discussion_chat(
         &self,
         discussion_id: &str,
-        harness: &str,
+        agent: &Agent,
     ) -> Result<Option<String>, Error> {
-        let Some(chat_id) = self.discussion_chat_on(discussion_id, harness)? else {
-            return Ok(None);
-        };
-        Ok(self.asked_since_restore(&chat_id)?.then_some(chat_id))
+        let chats: Vec<String> = self
+            .connection
+            .prepare_cached(
+                "SELECT d.chat_id FROM discussion_chats d
+                 LEFT JOIN agent_requests r ON r.chat_id = d.chat_id
+                 WHERE d.discussion_id = ?1
+                 GROUP BY d.chat_id
+                 ORDER BY MAX(CASE WHEN r.agent_id = ?2 THEN r.rowid END) DESC,
+                          MAX(r.rowid) DESC",
+            )?
+            .query_map([discussion_id, &agent.id], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut best: Option<((bool, bool), String)> = None;
+        for chat_id in chats {
+            let chat = self.chat(&chat_id)?;
+            // A question put into a Chat that is changing hands would wait there.
+            if self.chat_work_waits(&chat_id)?
+                || !self.asked_since_restore(&chat_id)?
+                || !self.agent_answers_in(&chat, &agent.id, agent.runs_with.harness.as_str())?
+            {
+                continue;
+            }
+            let responsible = self.chat_owner(&chat_id)?.agent;
+            let rank = (
+                chat.trashed,
+                responsible.is_none_or(|owner| owner.id != agent.id),
+            );
+            if best.as_ref().is_none_or(|(best, _)| rank < *best) {
+                best = Some((rank, chat_id));
+            }
+        }
+        Ok(best.map(|(_, chat_id)| chat_id))
     }
 
     fn asked_since_restore(&self, chat_id: &str) -> Result<bool, Error> {
@@ -456,6 +525,14 @@ impl Workspace {
             return Ok(None);
         };
         let thread = format!("discussion:{discussion_id}:thread");
+        // A handover closes the sessions of both sides: what they were given is gone.
+        let closed: i64 = self.connection.query_row(
+            "SELECT COALESCE(MAX(position), 0) FROM chat_handovers
+             WHERE chat_id = ?1 AND phase = 'accepted'
+               AND (from_agent_id = ?2 OR to_agent_id = ?2)",
+            [chat_id, agent_id],
+            |row| row.get(0),
+        )?;
         Ok(self
             .connection
             .prepare_cached(
@@ -464,6 +541,12 @@ impl Workspace {
                  WHERE r.chat_id = ?1
                    AND r.discussion_id = ?2
                    AND r.agent_id = ?3
+                   AND (?5 = 0 OR EXISTS (
+                       SELECT 1 FROM request_outcomes ro
+                       JOIN chat_messages m ON m.id = json_extract(ro.outcome, '$')
+                       WHERE ro.id IN (r.id, r.resume_command) AND json_valid(ro.outcome)
+                         AND m.position > ?5
+                   ))
                    AND (r.excluded = '[]' OR NOT EXISTS (
                        SELECT 1 FROM json_each(r.excluded) e WHERE e.value = ?4
                    ))
@@ -492,9 +575,10 @@ impl Workspace {
                  ORDER BY r.rowid DESC
                  LIMIT 1",
             )?
-            .query_row(params![chat_id, discussion_id, agent_id, thread], |row| {
-                row.get(0)
-            })
+            .query_row(
+                params![chat_id, discussion_id, agent_id, thread, closed],
+                |row| row.get(0),
+            )
             .optional()?)
     }
 
@@ -835,14 +919,13 @@ impl Workspace {
         // A Chat not created yet has no ID to name.
         let chat = match discussion_id {
             Some(discussion_id) => {
-                let harness = self.agent(agent_id)?.runs_with.harness;
-                self.discussion_chat_on(discussion_id, harness.as_str())?
+                self.usable_discussion_chat(discussion_id, &self.agent(agent_id)?)?
             }
             None => None,
         };
         let chat = chat.as_deref().unwrap_or(NEW_DISCUSSION);
         let addressing = Addressing::Addressed(AddressedInput {
-            participant: agent_id.to_owned(),
+            participant: Some(agent_id.to_owned()),
             sections,
             retire_session: false,
             model: SessionModel::Chat,
@@ -1108,6 +1191,7 @@ impl Workspace {
             asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
             asked.question,
             None,
+            asked.excluded,
         )?);
         sections.retain(|section| !asked.excluded.contains(&section.id));
         sections.push(ContextSection::new(
@@ -1153,6 +1237,7 @@ impl Workspace {
             asked.harness.unwrap_or(agent.runs_with.harness.as_str()),
             &format!("{}\n{topic}", asked.question),
             Some(&link),
+            asked.excluded,
         )?);
         // Before the quoted words, and never left out: it is what was asked for.
         sections.retain(|section| !asked.excluded.contains(&section.id));
@@ -1325,8 +1410,7 @@ impl Workspace {
     ) -> Result<AgentRequest, Error> {
         let change = self.change_instruction(&request.request_id)?;
         let agent = self.agent(&request.agent_id)?;
-        let harness = agent.runs_with.harness.as_str();
-        let chat = self.usable_discussion_chat(&request.discussion_id, harness)?;
+        let chat = self.usable_discussion_chat(&request.discussion_id, &agent)?;
         let given =
             self.given_through(&request.discussion_id, &request.agent_id, chat.as_deref())?;
         let thread = self.unseen_thread(
@@ -1347,7 +1431,7 @@ impl Workspace {
                 thread: thread.as_deref(),
             },
         )?;
-        let chat_id = self.bind_discussion_chat(request, harness)?;
+        let chat_id = self.bind_discussion_chat(request, &agent)?;
         let generation = crate::chats::journal::workspace_generation(&self.connection)?;
         self.connection.execute(
             "INSERT INTO agent_requests (id, discussion_id, agent_id, agent_name, chat_id,
@@ -1372,21 +1456,21 @@ impl Workspace {
         self.view(known)
     }
 
-    /// The discussion's Chat on the Agent's own Chat app, made when there is none: an
-    /// Agent is never answered by a different app than the one it is set to.
+    /// The discussion's Chat the Agent is asked in, made on their own Chat app when
+    /// they may answer in none.
     fn bind_discussion_chat(
         &mut self,
         request: &NewAgentRequest,
-        harness: &str,
+        agent: &Agent,
     ) -> Result<String, Error> {
-        if let Some(chat_id) = self.usable_discussion_chat(&request.discussion_id, harness)? {
+        if let Some(chat_id) = self.usable_discussion_chat(&request.discussion_id, agent)? {
             if self.chat(&chat_id)?.trashed {
                 return Err(Error::ChatTrashed(chat_id));
             }
             return Ok(chat_id);
         }
         let mut chat = request.chat.clone();
-        chat.harness = harness.to_owned();
+        chat.harness = agent.runs_with.harness.as_str().to_owned();
         let source = crate::discussions::source_of(&self.connection, &request.discussion_id)?;
         // Chats have no File link; the discussion itself leads back to the location.
         let link = match source.kind {
@@ -1413,15 +1497,14 @@ impl Workspace {
         }
         let chat = crate::chats::create_chat_in(&self.connection, None, chat)?;
         self.connection.execute(
-            "INSERT OR REPLACE INTO discussion_chats (discussion_id, harness, chat_id)
-             VALUES (?1, ?2, ?3)",
-            params![request.discussion_id, harness, chat.id],
+            "INSERT INTO discussion_chats (discussion_id, chat_id) VALUES (?1, ?2)",
+            params![request.discussion_id, chat.id],
         )?;
         Ok(chat.id)
     }
 
     /// The discussion's Chat that was asked last on this desktop, if a request ever
-    /// made one. There is one for each Chat app its Agents run with.
+    /// made one.
     pub fn discussion_chat(&self, discussion_id: &str) -> Result<Option<String>, Error> {
         Ok(self
             .connection
@@ -1430,21 +1513,6 @@ impl Workspace {
                  LEFT JOIN agent_requests r ON r.chat_id = d.chat_id
                  WHERE d.discussion_id = ?1 ORDER BY r.rowid DESC LIMIT 1",
                 [discussion_id],
-                |row| row.get(0),
-            )
-            .optional()?)
-    }
-
-    fn discussion_chat_on(
-        &self,
-        discussion_id: &str,
-        harness: &str,
-    ) -> Result<Option<String>, Error> {
-        Ok(self
-            .connection
-            .query_row(
-                "SELECT chat_id FROM discussion_chats WHERE discussion_id = ?1 AND harness = ?2",
-                [discussion_id, harness],
                 |row| row.get(0),
             )
             .optional()?)
@@ -1789,13 +1857,19 @@ impl Workspace {
         harness: &str,
         query: &str,
         source: Option<&str>,
+        excluded_sections: &[String],
     ) -> Result<Vec<ContextSection>, Error> {
+        let excluded: Vec<String> = excluded_sections
+            .iter()
+            .filter_map(|section| section.strip_prefix(MEMORY_SECTION))
+            .map(str::to_owned)
+            .collect();
         let memories = self.recall_agent_memories(&MemoryRecall {
             agent_id,
             project_id,
             query,
             source,
-            excluded: &[],
+            excluded: &excluded,
         })?;
         if !memories.is_empty() && !crate::memory_recall_isolated(harness) {
             return Ok(vec![ContextSection::new(
@@ -1844,6 +1918,21 @@ impl Workspace {
         self.any_memory_withdrawn(&to_check, project_id)
     }
 
+    /// For whoever a handover gave the Chat to, or a message was already written for.
+    /// An Agent in their own Home is still at home there, not a guest.
+    fn handed_addressing(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        to: chat::Recipient,
+    ) -> Result<Addressing, Error> {
+        if self.home_chat_agent(chat_id)?.as_ref() == Some(&to.agent_id) {
+            self.address_home_input(chat_id, message_id)
+        } else {
+            self.guest_addressing(chat_id, message_id, to, None)
+        }
+    }
+
     /// An Agent's Home Chat is addressed to it for its saved facts; its defaults are
     /// sent by the host with every Turn.
     fn address_home_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
@@ -1856,7 +1945,12 @@ impl Workspace {
         let project = self
             .resolve_chat_project(chat_id)?
             .map(|project| project.id);
-        let excluded = self.left_out(chat_id, message_id)?;
+        let mut excluded = self.left_out(chat_id, message_id)?;
+        excluded.extend(crate::chats::handover::not_passed_on(
+            &self.connection,
+            chat_id,
+            Some(&agent_id),
+        )?);
         let sections = self.home_memory_sections(
             &agent_id,
             project.as_deref(),
@@ -1867,7 +1961,7 @@ impl Workspace {
         let retire_session =
             self.session_holds_withdrawn_memory(chat_id, &agent_id, project.as_deref(), &excluded)?;
         Ok(Addressing::Addressed(AddressedInput {
-            participant: agent_id,
+            participant: Some(agent_id),
             sections,
             retire_session,
             model: SessionModel::Chat,
@@ -1881,129 +1975,211 @@ impl Workspace {
     /// input is held for the person to review.
     pub fn address_chat_input(&self, chat_id: &str, message_id: &str) -> Result<Addressing, Error> {
         self.read(|workspace| {
+            if let Some(addressing) = workspace.handover_addressing(chat_id, message_id)? {
+                return Ok(addressing);
+            }
             if let Some(addressing) = workspace.chat_guest_addressing(chat_id, message_id)? {
                 return Ok(addressing);
             }
-            let Some(discussion_id) = workspace.chat_discussion(chat_id)? else {
-                return match workspace.chat_started_for(chat_id)? {
-                    Some(to) => workspace.guest_addressing(chat_id, message_id, to, None),
-                    None => workspace.address_home_input(chat_id, message_id),
+            // A discussion's own question goes to the one who was asked, with what was
+            // approved for it, whoever is responsible for the Chat by now.
+            let discussion = workspace.chat_discussion(chat_id)?;
+            if let Some(discussion) = &discussion
+                && workspace.request_of_input(chat_id, message_id)?.is_some()
+                && let Some(addressing) =
+                    workspace.discussion_addressing(chat_id, message_id, discussion, None)?
+            {
+                return Ok(addressing);
+            }
+            // A message a handover found waiting, or with its delivery unknown, still
+            // goes to the one it was written for.
+            if let Some(to) =
+                crate::chats::handover::saved_recipient(&workspace.connection, chat_id, message_id)?
+            {
+                if let Some(agent_id) = to.agent_id {
+                    let to = chat::Recipient {
+                        agent_id,
+                        agent_name: to.agent_name.unwrap_or_default(),
+                    };
+                    return workspace.handed_addressing(chat_id, message_id, to);
+                }
+                let harness = workspace.chat(chat_id)?.harness;
+                return Ok(if to.harness == harness {
+                    Addressing::Ordinary
+                } else {
+                    held(&format!(
+                        "this Chat runs on {harness}, and this message was written for {}",
+                        to.harness
+                    ))
+                });
+            }
+            // After a handover, words that name nobody go to its Agent. One who was
+            // asked in the discussion keeps the discussion's sections.
+            if let Some(last) =
+                crate::chats::handover::accepted_owner(&workspace.connection, chat_id)?
+                && let Some(agent_id) = last.agent_id
+            {
+                if let Some(discussion) = &discussion
+                    && let Some(addressing) = workspace.discussion_addressing(
+                        chat_id,
+                        message_id,
+                        discussion,
+                        Some(&agent_id),
+                    )?
+                {
+                    return Ok(addressing);
+                }
+                let to = chat::Recipient {
+                    agent_id,
+                    agent_name: last.agent_name.unwrap_or_default(),
                 };
-            };
-            let outcome = serde_json::to_string(message_id)?;
-            let found: Option<(Stored, bool)> = workspace
-                .connection
-                .prepare_cached(&format!(
-                    "SELECT {COLUMNS_R}, CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END AS is_own
+                return workspace.handed_addressing(chat_id, message_id, to);
+            }
+            if let Some(discussion) = &discussion {
+                return Ok(workspace
+                    .discussion_addressing(chat_id, message_id, discussion, None)?
+                    .unwrap_or(Addressing::Ordinary));
+            }
+            match workspace.chat_started_for(chat_id)? {
+                Some(to) => workspace.guest_addressing(chat_id, message_id, to, None),
+                None => workspace.address_home_input(chat_id, message_id),
+            }
+        })
+    }
+
+    /// The addressing of an input in a discussion's Chat: a request's own, or typed
+    /// words, which go to whoever was asked last and publish nothing. With `only`,
+    /// `None` unless the input is a request's or that Agent was asked here.
+    fn discussion_addressing(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        discussion_id: &str,
+        only: Option<&str>,
+    ) -> Result<Option<Addressing>, Error> {
+        let workspace = self;
+        let outcome = serde_json::to_string(message_id)?;
+        let found: Option<(Stored, bool)> = workspace
+            .connection
+            .prepare_cached(&format!(
+                "SELECT {COLUMNS_R}, CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END AS is_own
                      FROM agent_requests r
                      LEFT JOIN request_outcomes ro ON ro.id = COALESCE(r.resume_command, r.id)
                      WHERE r.chat_id = ?1
+                       AND (?3 IS NULL OR r.agent_id = ?3 OR ro.outcome = ?2)
                      ORDER BY CASE WHEN ro.outcome = ?2 THEN 1 ELSE 0 END DESC, r.rowid DESC
                      LIMIT 1"
-                ))?
-                .query_row(params![chat_id, outcome], |row| {
-                    Ok((stored_row(row)?, row.get(13)?))
-                })
-                .optional()?;
-            // Words typed in the Chat go to whoever was asked last. They publish
-            // nothing: only a send from the discussion carries that right.
-            let Some((request, is_own)) = found else {
-                return Ok(Addressing::Ordinary);
-            };
-            if is_own && request.stopped {
-                return Ok(held("you stopped this request"));
-            }
-            if request.generation
-                != crate::chats::journal::workspace_generation(&workspace.connection)?
-            {
-                return Ok(held(
-                    "this Chat was restored from a backup; ask again from the Document",
-                ));
-            }
-            let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
-            // A fact is left out of the one message the person removed it from.
-            if !is_own {
-                excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
-            }
-            let question = workspace.chat_input_text(message_id)?;
-            let harness = workspace.chat(chat_id)?.harness;
-            // The Agent may have been set to another app since it was asked here.
-            let agent_model = match workspace.agent(&request.agent_id) {
-                Ok(agent) if agent.runs_with.harness.as_str() != harness => {
-                    return Ok(held(&chat::other_app(
-                        &harness,
-                        &agent.name,
-                        agent.runs_with.harness.as_str(),
-                    )));
-                }
-                Ok(agent) => Some(agent.runs_with.model),
-                Err(Error::AutomationAgentNotFound(_)) => None,
-                Err(error) => return Err(error),
-            };
-            let change = if is_own {
-                workspace.change_instruction(&request.id)?
-            } else {
-                None
-            };
-            let thread = if is_own {
-                workspace.unseen_thread(
-                    &request.discussion_id,
-                    &request.agent_id,
-                    Some(chat_id),
-                    request.given_entry_id.as_deref(),
-                    Some(&request.question_entry_id),
-                )?
-            } else {
-                None
-            };
-            let asked = Asked {
-                question: &question,
-                harness: Some(&harness),
-                excluded: &excluded,
-                change: change.as_deref(),
-                thread: thread.as_deref(),
-            };
-            let sections = if !is_own {
-                workspace.context_for_words(&discussion_id, &request.agent_id, asked)
-            } else {
-                match workspace.agent_context(&discussion_id, &request.agent_id, asked) {
-                    Err(error) => match unreadable_source(&error) {
-                        Some(reason) => return Ok(held(reason)),
-                        None => Err(error),
-                    },
-                    sections => sections,
-                }
-            };
-            let sections = match sections {
-                Ok(sections) => sections,
-                Err(Error::AutomationAgentNotFound(_)) => {
-                    return Ok(held("the Agent is no longer available"));
-                }
-                Err(error) => return Err(error),
-            };
-            if is_own && approved(&sections)? != request.approved {
-                return Ok(held(
-                    "what you asked about changed since you sent this; review it and send again",
-                ));
-            }
-            let project = workspace.readable_discussion_project(&discussion_id)?;
-            let retire_session = workspace.session_holds_withdrawn_memory(
+            ))?
+            .query_row(params![chat_id, outcome, only], |row| {
+                Ok((stored_row(row)?, row.get(13)?))
+            })
+            .optional()?;
+        // Words typed in the Chat go to whoever was asked last. They publish
+        // nothing: only a send from the discussion carries that right.
+        let Some((request, is_own)) = found else {
+            return Ok(None);
+        };
+        if is_own && request.stopped {
+            return Ok(Some(held("you stopped this request")));
+        }
+        if request.generation != crate::chats::journal::workspace_generation(&workspace.connection)?
+        {
+            return Ok(Some(held(
+                "this Chat was restored from a backup; ask again from the Document",
+            )));
+        }
+        let mut excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
+        // A fact is left out of the one message the person removed it from.
+        if !is_own {
+            excluded = follow_up_exclusions(excluded, workspace.left_out(chat_id, message_id)?);
+        }
+        excluded.extend(
+            crate::chats::handover::not_passed_on(
+                &workspace.connection,
                 chat_id,
+                Some(&request.agent_id),
+            )?
+            .into_iter()
+            .filter(|id| id.starts_with(MEMORY_SECTION)),
+        );
+        let question = workspace.chat_input_text(message_id)?;
+        let chat = workspace.chat(chat_id)?;
+        let harness = chat.harness.clone();
+        // The Agent may have been set to another app since it was asked here.
+        let agent_model = match workspace.agent(&request.agent_id) {
+            Ok(agent) => {
+                let own = agent.runs_with.harness.as_str();
+                if !workspace.agent_answers_in(&chat, &agent.id, own)? {
+                    return Ok(Some(held(&chat::other_app(&harness, &agent.name, own))));
+                }
+                Some(agent.model_on(&harness))
+            }
+            Err(Error::AutomationAgentNotFound(_)) => None,
+            Err(error) => return Err(error),
+        };
+        let change = if is_own {
+            workspace.change_instruction(&request.id)?
+        } else {
+            None
+        };
+        let thread = if is_own {
+            workspace.unseen_thread(
+                &request.discussion_id,
                 &request.agent_id,
-                project.as_deref(),
-                &excluded,
-            )?;
-            let model = match agent_model {
-                Some(model) => model,
-                None => workspace.agent(&request.agent_id)?.runs_with.model,
-            };
-            Ok(Addressing::Addressed(AddressedInput {
-                participant: request.agent_id,
-                sections,
-                retire_session,
-                model: SessionModel::Own(model),
-            }))
-        })
+                Some(chat_id),
+                request.given_entry_id.as_deref(),
+                Some(&request.question_entry_id),
+            )?
+        } else {
+            None
+        };
+        let asked = Asked {
+            question: &question,
+            harness: Some(&harness),
+            excluded: &excluded,
+            change: change.as_deref(),
+            thread: thread.as_deref(),
+        };
+        let sections = if !is_own {
+            workspace.context_for_words(discussion_id, &request.agent_id, asked)
+        } else {
+            match workspace.agent_context(discussion_id, &request.agent_id, asked) {
+                Err(error) => match unreadable_source(&error) {
+                    Some(reason) => return Ok(Some(held(reason))),
+                    None => Err(error),
+                },
+                sections => sections,
+            }
+        };
+        let sections = match sections {
+            Ok(sections) => sections,
+            Err(Error::AutomationAgentNotFound(_)) => {
+                return Ok(Some(held("the Agent is no longer available")));
+            }
+            Err(error) => return Err(error),
+        };
+        if is_own && approved(&sections)? != request.approved {
+            return Ok(Some(held(
+                "what you asked about changed since you sent this; review it and send again",
+            )));
+        }
+        let project = workspace.readable_discussion_project(discussion_id)?;
+        let retire_session = workspace.session_holds_withdrawn_memory(
+            chat_id,
+            &request.agent_id,
+            project.as_deref(),
+            &excluded,
+        )?;
+        let model = match agent_model {
+            Some(model) => model,
+            None => workspace.agent(&request.agent_id)?.model_on(&harness),
+        };
+        Ok(Some(Addressing::Addressed(AddressedInput {
+            participant: Some(request.agent_id),
+            sections,
+            retire_session,
+            model: SessionModel::Own(model),
+        })))
     }
 
     /// Whether this input was sent by a request made from a discussion.
@@ -2042,6 +2218,19 @@ impl Workspace {
         let Some(request) = self.request_of_input(chat_id, message_id)? else {
             return Ok((None, Vec::new()));
         };
+        let mut sections = self.asked_again(chat_id, &request)?;
+        // Read again from the source: what changed since was never approved.
+        if approved(&sections)? != request.approved {
+            sections.clear();
+        }
+        // The change is the lead's to make.
+        let change = format!("discussion:{discussion_id}:change");
+        sections.retain(|section| section.id != change);
+        Ok((Some(request.id), sections))
+    }
+
+    /// The source material of a request, read from the source again.
+    fn asked_again(&self, chat_id: &str, request: &Stored) -> Result<Vec<ContextSection>, Error> {
         let excluded: Vec<String> = serde_json::from_str(&request.excluded)?;
         let thread = self.unseen_thread(
             &request.discussion_id,
@@ -2058,16 +2247,9 @@ impl Workspace {
             change: change.as_deref(),
             thread: thread.as_deref(),
         };
-        let mut sections = self.agent_context(&discussion_id, &request.agent_id, asked)?;
+        let mut sections = self.agent_context(&request.discussion_id, &request.agent_id, asked)?;
         sections.retain(|section| section.kind == ContextSectionKind::TaskContext);
-        // Read again from the source: what changed since was never approved.
-        if approved(&sections)? != request.approved {
-            sections.clear();
-        }
-        // The change is the lead's to make.
-        let change = format!("discussion:{discussion_id}:change");
-        sections.retain(|section| section.id != change);
-        Ok((Some(request.id), sections))
+        Ok(sections)
     }
 
     /// Resumes whose question was never saved to the Chat: sending failed, or ticketd

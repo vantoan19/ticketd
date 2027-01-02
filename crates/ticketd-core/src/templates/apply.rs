@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use crate::{
     Document, DocumentRole, Error, ProjectField, ProjectWorkflowGuideChoice, TicketTag,
-    TicketTagGroup, Workspace, tags, ticket_tag_groups, workflows, write_scope,
+    TicketTagGroup, Workspace, automations::References, tags, ticket_tag_groups, workflows,
+    write_scope,
 };
 
 use super::{Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal};
@@ -280,17 +281,9 @@ fn exists(connection: &Connection, query: &str, id: &str) -> Result<bool, Error>
         .is_some())
 }
 
-fn name_in_automation(connection: &Connection, name: &str) -> Result<bool, Error> {
-    exists(
-        connection,
-        "SELECT 1 FROM automations a, json_tree(a.definition) j
-           WHERE a.trashed = 0 AND (j.key = ?1 OR j.value = ?1) LIMIT 1",
-        name,
-    )
-}
-
 fn verify_undo(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
     let connection = &workspace.connection;
+    let automations = crate::automations::references(connection)?;
     for (id, name) in &undo.types {
         let used = connection
             .prepare_cached(
@@ -315,17 +308,21 @@ fn verify_undo(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
                 ],
                 |row| row.get::<_, bool>(0),
             )?;
-        if used || name_in_automation(connection, id)? || name_in_automation(connection, name)? {
+        if used || automations.types.contains(id) {
             return Err(in_use(name));
         }
     }
-    verify_workflows(workspace, undo)?;
+    verify_workflows(workspace, undo, &automations)?;
     verify_fields(workspace, undo)?;
-    verify_tags(workspace, undo)?;
+    verify_tags(workspace, undo, &automations)?;
     verify_instructions(workspace, undo)
 }
 
-fn verify_workflows(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
+fn verify_workflows(
+    workspace: &Workspace,
+    undo: &Undo,
+    automations: &References,
+) -> Result<(), Error> {
     if undo.workflows.is_empty() {
         return Ok(());
     }
@@ -337,11 +334,8 @@ fn verify_workflows(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .iter()
             .find(|workflow| &workflow.id == id)
             .ok_or_else(|| in_use(name))?;
-        if name_in_automation(connection, id)? {
-            return Err(in_use(name));
-        }
         for step in &workflow.steps {
-            if name_in_automation(connection, &step.id)? {
+            if automations.statuses.contains(&step.id) {
                 return Err(in_use(&step.name));
             }
         }
@@ -374,14 +368,14 @@ fn verify_fields(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .query_row(params![field.id, project, undo.history_head], |row| {
                 row.get::<_, bool>(0)
             })?;
-        if used || !current.contains(field) || name_in_automation(connection, &field.id)? {
+        if used || !current.contains(field) {
             return Err(in_use(&field.name));
         }
     }
     Ok(())
 }
 
-fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
+fn verify_tags(workspace: &Workspace, undo: &Undo, automations: &References) -> Result<(), Error> {
     if undo.tags.is_empty() {
         return Ok(());
     }
@@ -393,10 +387,7 @@ fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .tags
             .iter()
             .any(|tag| tag.group_id.as_ref() == Some(&group.id) && !added.contains(&tag.id));
-        if other_member
-            || !vocabulary.groups.contains(group)
-            || name_in_automation(connection, &group.id)?
-        {
+        if other_member || !vocabulary.groups.contains(group) {
             return Err(in_use(&group.name));
         }
     }
@@ -410,11 +401,7 @@ fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .query_row(params![tag.name, undo.history_head], |row| {
                 row.get::<_, bool>(0)
             })?;
-        if used
-            || !vocabulary.tags.contains(tag)
-            || name_in_automation(connection, &tag.name)?
-            || name_in_automation(connection, &tag.id)?
-        {
+        if used || !vocabulary.tags.contains(tag) || automations.tags.contains(&tag.name) {
             return Err(in_use(&tag.name));
         }
     }

@@ -26,6 +26,25 @@ pub(super) const MIGRATION: Migration = Migration {
     ],
 };
 
+pub(super) const INSTRUCTIONS_MIGRATION: Migration = Migration {
+    id: "ticket-types.project-instructions",
+    requires: &["workflows.project-overrides"],
+    apply: migrate_instructions,
+    tables: &[Table::exported(
+        "ticket_types",
+        "id, key, name, about, icon, color, position, description, agent_id, instructions, trashed, workflow_id, took_tags, projects, project_instructions",
+        Moves,
+    )],
+};
+
+fn migrate_instructions(connection: &Transaction<'_>) -> Result<(), Error> {
+    connection.execute_batch(
+        "ALTER TABLE ticket_types ADD COLUMN project_instructions TEXT NOT NULL DEFAULT '{}'
+             CHECK (json_valid(project_instructions) AND json_type(project_instructions) = 'object');",
+    )?;
+    Ok(())
+}
+
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
     connection.execute_batch(
         "ALTER TABLE projects ADD COLUMN typed_tickets TEXT CHECK (typed_tickets = 'types');

@@ -14,6 +14,7 @@
     "active_turn": {
       "id": "00000000-0000-4000-8000-000000000002:local-turn-1",
       "position": 3,
+      "harness": "claude-code",
       "native_turn_id": "local-turn-1",
       "state": "active",
       "detail": null,
@@ -70,7 +71,8 @@
         "position": 2,
         "native_session_id": "sess-1",
         "origin": "new",
-        "started_at": "2026-11-27T10:00:00.000Z"
+        "started_at": "2026-11-27T10:00:00.000Z",
+        "harness": "claude-code"
       }
     },
     {
@@ -78,6 +80,7 @@
       "value": {
         "id": "00000000-0000-4000-8000-000000000002:local-turn-1",
         "position": 3,
+        "harness": "claude-code",
         "native_turn_id": "local-turn-1",
         "state": "active",
         "detail": null,
@@ -342,6 +345,13 @@
           "ended_at": "2026-11-27T10:00:00.000Z"
         }
       ]
+    }
+  ],
+  "turn_harnesses": [
+    {
+      "turn_id": "00000000-0000-4000-8000-000000000002:local-turn-1",
+      "position": 3,
+      "harness": "claude-code"
     }
   ]
 }

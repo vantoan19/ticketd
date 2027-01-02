@@ -147,8 +147,10 @@ function TaskLog({
   const title = task.title || command;
   const spinning = running && !isPersistent(task);
   const ended = task.ended_at ? new Date(task.ended_at) : null;
-  const source = sourceWords(task, harness);
-  const id = outputId(task, harness);
+  // A task keeps the Harness that ran it.
+  const ranBy = task.harness_name ?? harness;
+  const source = sourceWords(task, ranBy);
+  const id = outputId(task, ranBy);
   const lines = text ? text.replace(/\n$/, "").split("\n").length : 0;
   const stop = () => {
     setStopping(true);

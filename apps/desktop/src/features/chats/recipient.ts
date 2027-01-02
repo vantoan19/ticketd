@@ -5,10 +5,14 @@ import type { ContextSection } from "@/lib/api/agent-requests";
 /** A saved Agent the composer can address. Harness sub-agents are never offered. */
 export type AgentChoice = { id: string; name: string; handle: string };
 
+type AgentInput = { message_id: string; agent_id: string; agent_name: string };
+
 /** What a Chat's composer can address, and which saved inputs were for whom. */
 export type ChatAgents = {
   choices: AgentChoice[];
-  inputs: { message_id: string; agent_id: string; agent_name: string }[];
+  inputs: AgentInput[];
+  /** In a handed-over Chat, who each input that names nobody went to. */
+  unaddressed?: AgentInput[] | undefined;
   /** Agents on another Chat app, asked in a new Chat that continues this one. */
   elsewhere?: (AgentChoice & { reason: string })[] | undefined;
   /** Who answers words with no recipient; null in an ordinary Chat. */
@@ -68,26 +72,33 @@ export type ContextAsk = {
 
 /** Who each addressed input was for, by message ID. */
 export function recipientsByMessage(agents: ChatAgents | undefined) {
-  return new Map(
-    agents?.inputs.map((input) => [
+  return byMessageId(agents?.inputs);
+}
+
+const byMessageId = (inputs: readonly AgentInput[] | undefined) =>
+  new Map(
+    inputs?.map((input) => [
       input.message_id,
       { id: input.agent_id, name: input.agent_name },
     ]),
   );
-}
 
 /**
  * {@link recipientsByMessage} carried on to the items that answered each message,
  * so a reply names who gave it. A Turn nobody sent a message for names nobody.
+ * Words that name nobody keep no recipient of their own; only their answer does.
  */
 export function addressedItems(
   items: readonly { id: string; kind: string; origin?: unknown }[],
-  byMessage: ReadonlyMap<string, { id: string; name: string }>,
+  agents: ChatAgents | undefined,
 ) {
+  const byMessage = recipientsByMessage(agents);
+  const unaddressed = byMessageId(agents?.unaddressed);
   const addressed = new Map(byMessage);
   let asked: { id: string; name: string } | undefined;
   for (const item of items) {
-    if (item.kind === "user") asked = byMessage.get(item.id);
+    if (item.kind === "user")
+      asked = byMessage.get(item.id) ?? unaddressed.get(item.id);
     else if (item.kind === "turn" && item.origin) asked = undefined;
     else if (asked) addressed.set(item.id, asked);
   }

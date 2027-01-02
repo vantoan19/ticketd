@@ -15,11 +15,12 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use ticketd_chat_host::test_hooks::ScriptedRuntimeState;
 use ticketd_chat_host::{
-    Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind, Harness,
-    HarnessAdapter, HarnessOptions, HarnessRuntime, Inspection, InteractionResponse,
-    InterruptOutcome, InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime,
-    Problem, Refusal, RespondOutcome, RuntimeEvent, RuntimeGeneration, SettingChange,
-    SettingOutcome, SteeringBehavior, Submission, SubmissionKind,
+    Capabilities, Capability, CloseOutcome, DispatchOutcome, EVENT_BUFFER, EventKind,
+    HandoverAccountNonce, HandoverAccountProbe, Harness, HarnessAdapter, HarnessOptions,
+    HarnessRuntime, HarnessUsage, Inspection, InteractionResponse, InterruptOutcome,
+    InterruptRequest, LoginState, NativeTurnId, OpenRequest, OpenedRuntime, Problem, Refusal,
+    RespondOutcome, RuntimeEvent, RuntimeGeneration, SettingChange, SettingOutcome,
+    SteeringBehavior, Submission, SubmissionKind, UsageState,
 };
 
 /// What the fake harness does with a submission after it was written.
@@ -64,6 +65,9 @@ pub struct FakeAdapter {
 #[derive(Debug)]
 struct State {
     inspection: Inspection,
+    usage_identity: Option<String>,
+    handover_account_probes: usize,
+    identity_after_handover_probe: Option<String>,
     capabilities: Capabilities,
     attachment_refusal: Option<Refusal>,
     image_input: Option<bool>,
@@ -76,12 +80,19 @@ struct State {
     submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     admitted_submit_write_holds: VecDeque<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
     prompt_refusal_holds: VecDeque<(oneshot::Sender<Refusal>, oneshot::Receiver<()>)>,
+    /// The texts sent straight to a sub-agent, once the fake accepts them.
+    sub_agent_inputs: Option<Vec<String>>,
     interrupt_outcomes: VecDeque<InterruptOutcome>,
     stop_task_outcomes: VecDeque<ticketd_chat_host::StopBackgroundTaskOutcome>,
+    stopped_sub_agents: Vec<String>,
     child_interrupt_holds: VecDeque<oneshot::Receiver<()>>,
     stop_task_holds: VecDeque<oneshot::Receiver<()>>,
     close_outcome: CloseOutcome,
+    /// What each opened session runs as a real program, if any.
+    program: Option<ProgramSpec>,
     close_holds: VecDeque<oneshot::Receiver<()>>,
+    /// What the next live program still reports while it closes.
+    closing_reports: Vec<EventKind>,
     opens: Vec<OpenRequest>,
     written: Vec<Written>,
     respond_calls: usize,
@@ -93,6 +104,27 @@ struct State {
     /// Whether the harness answers a new turn with its identity. Claude Code does not:
     /// it takes the input and names the turn only when it starts processing it.
     acknowledges_new_turn: bool,
+}
+
+/// A real program: its executable, arguments and extra environment.
+#[derive(Debug, Clone)]
+struct ProgramSpec {
+    executable: std::path::PathBuf,
+    arguments: Vec<String>,
+    environment: Vec<(String, std::ffi::OsString)>,
+}
+
+impl ProgramSpec {
+    fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.executable);
+        command
+            .args(&self.arguments)
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
 }
 
 #[derive(Debug)]
@@ -140,6 +172,10 @@ impl FakeAdapter {
             runtime_dropped: watch::channel(()).0,
             state: Arc::new(Mutex::new(State {
                 inspection,
+                usage_identity: (harness.key.as_str() == "codex")
+                    .then(|| "fake-codex-subscription".to_owned()),
+                handover_account_probes: 0,
+                identity_after_handover_probe: None,
                 capabilities,
                 attachment_refusal: None,
                 image_input: None,
@@ -152,12 +188,16 @@ impl FakeAdapter {
                 submit_write_holds: VecDeque::new(),
                 admitted_submit_write_holds: VecDeque::new(),
                 prompt_refusal_holds: VecDeque::new(),
+                sub_agent_inputs: None,
                 interrupt_outcomes: VecDeque::new(),
                 stop_task_outcomes: VecDeque::new(),
+                stopped_sub_agents: Vec::new(),
                 child_interrupt_holds: VecDeque::new(),
                 stop_task_holds: VecDeque::new(),
                 close_outcome: CloseOutcome::Confirmed { exit_code: Some(0) },
+                program: None,
                 close_holds: VecDeque::new(),
+                closing_reports: Vec::new(),
                 opens: Vec::new(),
                 written: Vec::new(),
                 respond_calls: 0,
@@ -211,6 +251,19 @@ impl FakeAdapter {
                 },
             },
         )
+    }
+
+    pub fn set_usage_identity(&self, identity: Option<&str>) {
+        self.state().usage_identity = identity.map(str::to_owned);
+    }
+
+    /// Reports the current account once, then signs in as a different one.
+    pub fn change_identity_after_handover_probe(&self, next: &str) {
+        self.state().identity_after_handover_probe = Some(next.to_owned());
+    }
+
+    pub fn handover_account_probes(&self) -> usize {
+        self.state().handover_account_probes
     }
 
     pub fn set_inspection(&self, inspection: Inspection) {
@@ -284,6 +337,16 @@ impl FakeAdapter {
         sender
     }
 
+    /// Accepts input sent straight to a sub-agent, which is refused as unsupported
+    /// otherwise. [`Self::hold_next_submit_write`] holds it at its write too.
+    pub fn accept_sub_agent_input(&self) {
+        self.state().sub_agent_inputs = Some(Vec::new());
+    }
+
+    pub fn sub_agent_inputs(&self) -> Vec<String> {
+        self.state().sub_agent_inputs.clone().unwrap_or_default()
+    }
+
     /// Waits after a Prompt holds its run's fence, before checking ownership and
     /// recording the write. The receiver reports that the boundary was reached.
     pub fn hold_next_submit_write(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -314,6 +377,11 @@ impl FakeAdapter {
         (refused, release)
     }
 
+    /// Whether a program opened by this fake is still running.
+    pub fn runtime_is_live(&self) -> bool {
+        self.state().live.is_some()
+    }
+
     /// Observes when the Host releases the last reference to a fake runtime.
     pub fn runtime_dropped(&self) -> watch::Receiver<()> {
         self.runtime_dropped.subscribe()
@@ -330,6 +398,21 @@ impl FakeAdapter {
         self.state().interrupt_outcomes.push_back(outcome);
     }
 
+    /// Every session opened from now runs this real program, which a close ends
+    /// with everything it started, as a Harness's runtime does.
+    pub fn run_program_on_open(
+        &self,
+        executable: std::path::PathBuf,
+        arguments: Vec<String>,
+        environment: Vec<(String, std::ffi::OsString)>,
+    ) {
+        self.state().program = Some(ProgramSpec {
+            executable,
+            arguments,
+            environment,
+        });
+    }
+
     pub fn set_close_outcome(&self, outcome: CloseOutcome) {
         self.state().close_outcome = outcome;
     }
@@ -339,6 +422,11 @@ impl FakeAdapter {
         let (sender, receiver) = oneshot::channel();
         self.state().close_holds.push_back(receiver);
         sender
+    }
+
+    /// What the next live program to close still reports on its way out.
+    pub fn report_while_closing(&self, kinds: impl IntoIterator<Item = EventKind>) {
+        self.state().closing_reports.extend(kinds);
     }
 
     /// The next `stop_background_task` is written, then waits for the sender before it answers.
@@ -394,6 +482,11 @@ impl FakeAdapter {
 
     /// How many answers were handed to a runtime, including ones it then refused. A
     /// real harness may not refuse a repeated answer, so the host must not send one.
+    /// The native IDs of the sub-agents each asked to stop alone.
+    pub fn stopped_sub_agents(&self) -> Vec<String> {
+        self.state().stopped_sub_agents.clone()
+    }
+
     pub fn respond_calls(&self) -> usize {
         self.state().respond_calls
     }
@@ -498,6 +591,32 @@ impl HarnessAdapter for FakeAdapter {
         self.state().inspection.clone()
     }
 
+    async fn read_usage(&self) -> HarnessUsage {
+        HarnessUsage {
+            identity: self.state().usage_identity.clone(),
+            ..HarnessUsage::empty(UsageState::NotReported)
+        }
+    }
+
+    async fn probe_handover_account(&self, nonce: HandoverAccountNonce) -> HandoverAccountProbe {
+        let mut state = self.state();
+        state.handover_account_probes += 1;
+        let login = match state.inspection {
+            Inspection::Installed { login, .. } => login,
+            _ => LoginState::Unknown,
+        };
+        let observed = HandoverAccountProbe::with_binding(
+            login,
+            state.usage_identity.clone(),
+            nonce,
+            &[state.usage_identity.as_deref()],
+        );
+        if let Some(identity) = state.identity_after_handover_probe.take() {
+            state.usage_identity = Some(identity);
+        }
+        observed
+    }
+
     async fn options(&self) -> Result<HarnessOptions, String> {
         let (options, hold) = {
             let mut state = self.state();
@@ -552,6 +671,15 @@ impl HarnessAdapter for FakeAdapter {
 
     /// Opening replaces any live runtime, whose stream then ends.
     async fn open(&self, request: OpenRequest) -> Result<OpenedRuntime, Problem> {
+        // A real program is marked as it is spawned, before the open is answered.
+        let spec = self.state().program.clone();
+        let process = spec
+            .as_ref()
+            .and_then(|spec| ticketd_chat_host::test_hooks::start_program(spec.command()).ok());
+        let program = match spec {
+            Some(_) => None,
+            None => ticketd_chat_host::test_hooks::mark_opening_program(),
+        };
         let hold = self.state().open_holds.pop_front();
         self.open_attempts.send_modify(|seen| *seen += 1);
         if let Some(hold) = hold {
@@ -559,6 +687,9 @@ impl HarnessAdapter for FakeAdapter {
         }
         let mut state = self.state();
         if let Some(problem) = state.open_failures.pop_front() {
+            if let Some(mark) = program {
+                mark.confirm_exit();
+            }
             return Err(problem);
         }
         let (sender, events) = mpsc::channel(EVENT_BUFFER);
@@ -588,6 +719,8 @@ impl HarnessAdapter for FakeAdapter {
             runtime: Arc::new(FakeRuntime {
                 generation,
                 fake: self.clone(),
+                program: Mutex::new(program),
+                process: Mutex::new(process),
             }),
             events,
             capabilities: state.capabilities.clone(),
@@ -599,6 +732,9 @@ impl HarnessAdapter for FakeAdapter {
 struct FakeRuntime {
     generation: RuntimeGeneration,
     fake: FakeAdapter,
+    /// The mark a real program would leave, until a close confirms its exit.
+    program: Mutex<Option<ticketd_core::ProgramMark>>,
+    process: Mutex<Option<ticketd_chat_host::test_hooks::FakeProgram>>,
 }
 
 impl Drop for FakeRuntime {
@@ -741,13 +877,48 @@ impl HarnessRuntime for FakeRuntime {
             .unwrap_or(InterruptOutcome::Acknowledged)
     }
 
+    async fn send_sub_agent_with_admission(
+        &self,
+        request: ticketd_chat_host::SendSubAgentRequest,
+        admission: Option<ticketd_chat_host::PromptAdmission>,
+    ) -> DispatchOutcome {
+        if self.fake.state().sub_agent_inputs.is_none() {
+            return DispatchOutcome::NotSent(Refusal::Unsupported);
+        }
+        let _prompt = match &admission {
+            Some(admission) => admission.lock().await,
+            None => None,
+        };
+        let hold = self.fake.state().submit_write_holds.pop_front();
+        if let Some((reached, permit)) = hold {
+            let _ = reached.send(());
+            let _ = permit.await;
+        }
+        if let Some(admission) = &admission
+            && let Err(refusal) = admission.check()
+        {
+            return DispatchOutcome::NotSent(refusal);
+        }
+        if let Some(inputs) = &mut self.fake.state().sub_agent_inputs {
+            inputs.push(request.text);
+        }
+        let turn = match request.kind {
+            SubmissionKind::Steer { expected_turn } => expected_turn,
+            SubmissionKind::StartTurn => NativeTurnId::new("sub-agent-turn"),
+        };
+        DispatchOutcome::Acknowledged { turn }
+    }
+
     async fn stop_sub_agent(
         &self,
         request: ticketd_chat_host::StopSubAgentRequest,
     ) -> ticketd_chat_host::StopSubAgentOutcome {
         let mut state = self.fake.state();
         match state.live_for(self.generation, request.generation) {
-            Ok(_) => ticketd_chat_host::StopSubAgentOutcome::Asked,
+            Ok(_) => {
+                state.stopped_sub_agents.push(request.sub_agent.0.clone());
+                ticketd_chat_host::StopSubAgentOutcome::Asked
+            }
             Err(_) => ticketd_chat_host::StopSubAgentOutcome::NotRunning,
         }
     }
@@ -803,22 +974,59 @@ impl HarnessRuntime for FakeRuntime {
 
     /// Closing a runtime that is no longer live reports the scripted outcome too.
     async fn close(&self) -> CloseOutcome {
-        let (outcome, hold) = {
+        let (outcome, hold, ending) = {
             let mut state = self.fake.state();
-            if state
+            let live = state
                 .live
-                .as_ref()
-                .is_some_and(|live| live.generation == self.generation)
-            {
-                state.live = None;
-            }
+                .take_if(|live| live.generation == self.generation);
+            let ending = live.map(|live| (live, std::mem::take(&mut state.closing_reports)));
             state.written.push(Written::Close(self.generation));
-            (state.close_outcome.clone(), state.close_holds.pop_front())
+            (
+                state.close_outcome.clone(),
+                state.close_holds.pop_front(),
+                ending,
+            )
         };
+        if let Some((live, reports)) = ending {
+            for kind in reports {
+                // A dropped receiver has stopped listening to this program.
+                let _ = live
+                    .events
+                    .send(RuntimeEvent {
+                        generation: live.generation,
+                        kind,
+                    })
+                    .await;
+            }
+        }
         // As with a real process: its event stream has ended before `close` returns.
         tokio::task::yield_now().await;
         if let Some(hold) = hold {
             let _ = hold.await;
+        }
+        if matches!(outcome, CloseOutcome::Confirmed { .. })
+            && let Some(mark) = self
+                .program
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+        {
+            mark.confirm_exit();
+        }
+        let process = matches!(outcome, CloseOutcome::Confirmed { .. })
+            .then(|| {
+                self.process
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+            })
+            .flatten();
+        if let Some(process) = process
+            && let Err(cause) = process.end().await
+        {
+            return CloseOutcome::Unconfirmed {
+                reason: cause.to_string(),
+            };
         }
         outcome
     }
@@ -827,5 +1035,5 @@ impl HarnessRuntime for FakeRuntime {
 #[cfg(not(test))]
 pub use ticketd_chat_host::test_hooks::{
     chat_host_before_journal_cleanup, chat_host_with_durable_pending_bytes, chat_host_with_memory,
-    chat_host_with_pending_bytes,
+    chat_host_with_memory_and_context, chat_host_with_pending_bytes,
 };

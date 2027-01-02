@@ -1053,6 +1053,7 @@ pub async fn chat_attachment_pdf(
         code: "failed",
         message: error.to_string(),
         prepared_worktree: None,
+        restart_at: None,
     })?
 }
 
@@ -1243,6 +1244,7 @@ pub fn chat_open_folder(
             code: "failed",
             message: format!("Couldn't open the folder: {error}"),
             prepared_worktree: None,
+            restart_at: None,
         })
 }
 
@@ -1316,6 +1318,7 @@ fn open_failure(path: &std::path::Path, error: &str) -> ChatFailure {
         code: "failed",
         message: format!("Couldn't open {name}. {reason}"),
         prepared_worktree: None,
+        restart_at: None,
     }
 }
 
@@ -1634,6 +1637,7 @@ fn cached_chat_close_action(bridge: &ChatBridge) -> CloseAction {
 /// on startup), following the same wakeable timer pattern as reminders.
 pub(crate) fn start_continue_timer(app: &AppHandle, startup: crate::StartupGate) {
     const WORKSPACE_WAKE_DEBOUNCE: Duration = Duration::from_millis(200);
+    const RETRY: Duration = Duration::from_secs(1);
     let chats = app.state::<ChatBridge>().chats();
     let spawned = std::thread::Builder::new()
         .name("chat-continue".into())
@@ -1646,7 +1650,9 @@ pub(crate) fn start_continue_timer(app: &AppHandle, startup: crate::StartupGate)
                     if due == Some(Duration::ZERO) {
                         let running = Arc::clone(&chats);
                         let _ = tauri::async_runtime::block_on(running.continue_due())?;
-                        chats.next_continue_due_in()
+                        // What is still due could not be taken yet, as while its
+                        // Chat is held.
+                        Ok(chats.next_continue_due_in()?.map(|due| due.max(RETRY)))
                     } else {
                         Ok(due)
                     }

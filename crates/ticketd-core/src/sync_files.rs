@@ -1007,6 +1007,11 @@ fn project_workflow_field(block: Block, name: &str) -> Option<Type> {
         {
             Some(Type::Name)
         }
+        (Block::Record(SyncKind::TicketType), name)
+            if name.strip_prefix("says_").is_some_and(is_guid) =>
+        {
+            Some(Type::Text)
+        }
         (Block::Record(SyncKind::Project), "typed_tickets") => Some(Type::Choice(&["types"])),
         _ => None,
     }
@@ -3018,10 +3023,11 @@ impl SyncRecord {
             if let Some(icon) = text(&self.fields, "icon").filter(|icon| !icon.is_empty()) {
                 crate::TicketTagGlyph::new(icon).map_err(|error| bad(error.to_string()))?;
             }
-            if ["about", "description", "instructions"]
-                .iter()
-                .any(|field| text(&self.fields, field).is_some_and(|value| value.len() > 64 * 1024))
-            {
+            if self.fields.keys().any(|field| {
+                (matches!(field.as_str(), "about" | "description" | "instructions")
+                    || field.starts_with("says_"))
+                    && text(&self.fields, field).is_some_and(|value| value.len() > 64 * 1024)
+            }) {
                 return Err(bad("ticket type text must be at most 64 KiB"));
             }
             if self.fields.iter().any(|(field, value)| {
@@ -4026,9 +4032,12 @@ fn read_record_inner(
             }
         }
         SyncKind::TicketType => {
-            let (tags, projects): (String, String) = c
-                .prepare_cached("SELECT took_tags, projects FROM ticket_types WHERE id = ?1")?
-                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let (tags, projects, says): (String, String, String) = c
+                .prepare_cached(
+                    "SELECT took_tags, projects, project_instructions
+                     FROM ticket_types WHERE id = ?1",
+                )?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
             let tags: BTreeSet<String> = serde_json::from_str(&tags)?;
             if !tags.is_empty() {
                 fields.insert("took_tags".into(), SyncValue::Set(tags));
@@ -4038,6 +4047,11 @@ fn read_record_inner(
                 overrides
                     .into_iter()
                     .map(|(project, target)| (format!("in_{project}"), SyncValue::Text(target))),
+            );
+            let says: BTreeMap<String, String> = serde_json::from_str(&says)?;
+            fields.extend(
+                says.into_iter()
+                    .map(|(project, words)| (format!("says_{project}"), SyncValue::Text(words))),
             );
         }
         SyncKind::ProjectField => {
@@ -4835,14 +4849,19 @@ impl Apply<'_> {
             }
             (SyncKind::TicketType, "color") => put(c, table, field, id, &value)?,
             (SyncKind::TicketType, "agent") => put(c, table, "agent_id", id, &value)?,
-            (SyncKind::TicketType, field) if field.starts_with("in_") => {
-                let project = &field[3..];
+            (SyncKind::TicketType, field)
+                if field.starts_with("in_") || field.starts_with("says_") =>
+            {
+                let (column, project) = match field.strip_prefix("says_") {
+                    Some(project) => ("project_instructions", project),
+                    None => ("projects", &field[3..]),
+                };
                 let path = format!("$.\"{project}\"");
-                c.prepare_cached(
-                    "UPDATE ticket_types SET projects = CASE WHEN ?3 IS NULL
-                        THEN json_remove(projects, ?2) ELSE json_set(projects, ?2, ?3) END
-                     WHERE id = ?1",
-                )?
+                c.prepare_cached(&format!(
+                    "UPDATE ticket_types SET {column} = CASE WHEN ?3 IS NULL
+                        THEN json_remove({column}, ?2) ELSE json_set({column}, ?2, ?3) END
+                     WHERE id = ?1"
+                ))?
                 .execute(params![id, path, value])?;
             }
             (SyncKind::Project, "typed_tickets") => put(c, table, field, id, &value)?,

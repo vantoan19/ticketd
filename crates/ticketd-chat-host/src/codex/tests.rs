@@ -259,10 +259,8 @@ fn options() -> Options {
     }
 }
 
-async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<OpenedRuntime, Problem>) {
-    let (mut peer, io) = pipes();
-    peer.load(fixture);
-    let request = OpenRequest {
+fn open_request(session: SessionStart) -> OpenRequest {
+    OpenRequest {
         secret: None,
         generation: GENERATION,
         chat_id: "chat-1".into(),
@@ -277,7 +275,13 @@ async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<Opened
         recorded_settings: None,
         settings: StartSettings::default(),
         design_tool: false,
-    };
+    }
+}
+
+async fn open_with(fixture: &str, session: SessionStart) -> (Peer, Result<OpenedRuntime, Problem>) {
+    let (mut peer, io) = pipes();
+    peer.load(fixture);
+    let request = open_request(session);
     let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
     (peer, opened)
 }
@@ -1611,6 +1615,198 @@ fn named_protocol(script: &str) -> String {
         r#""params":{"capabilities":{"experimentalApi":true},"clientInfo""#,
         1,
     )
+}
+
+#[test]
+fn a_workspace_only_codex_subscription_has_no_handoff_identity() {
+    let reply = serde_json::json!({
+        "account": {"type": "chatgpt", "planType": "team"},
+        "workspaceRouting": {"chatgptAccountId": "shared-workspace"},
+        "requiresOpenaiAuth": true
+    });
+    assert_eq!(
+        super::runtime::login_state(&reply),
+        crate::LoginState::SignedIn
+    );
+    assert_eq!(super::usage::handover_identity(&reply), None);
+}
+
+async fn open_handoff_during_account_update(
+    first_id: Option<&str>,
+    reread: Option<(Option<&str>, bool)>,
+) -> Result<OpenedRuntime, Problem> {
+    use crate::handover::account::{OPENING_ACCOUNT, OpeningAccount};
+
+    let account = |user_id: Option<&str>| {
+        json!({
+            "account": {"type": "chatgpt", "planType": "plus"},
+            "userId": user_id,
+            "requiresOpenaiAuth": true,
+        })
+    };
+    let approved = super::usage::handover_identity(&account(Some("approved-user"))).unwrap();
+    let handshake: Vec<_> = fixture!("handshake").lines().collect();
+    let (mut peer, io) = pipes();
+    peer.load(&handshake[..4].join("\n"));
+    let update =
+        r#"{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}"#;
+    let request = open_request(SessionStart::New);
+    let (opened, ()) = tokio::join!(
+        OPENING_ACCOUNT.scope(
+            Some(OpeningAccount::SystemCodex(approved)),
+            open_over(io, &request, options())
+        ),
+        async {
+            peer.play().await;
+            let read = peer.written().await;
+            assert_eq!(read["method"], "account/read");
+            assert_eq!(read["params"]["refreshToken"], false);
+            let reply = json!({"id": read["id"], "result": account(first_id)});
+            peer.send(&format!("{update}\n{reply}\n")).await;
+
+            let Some(read) = peer.try_written().await.unwrap() else {
+                peer.exit(0);
+                return;
+            };
+            let (second_id, second_update) =
+                reread.expect("the adapter must stop without writing again");
+            assert_eq!(read["method"], "account/read");
+            assert_eq!(read["params"]["refreshToken"], false);
+            if second_update {
+                peer.send(&format!("{update}\n")).await;
+            }
+            let reply = json!({"id": read["id"], "result": account(second_id)});
+            peer.send(&format!("{reply}\n")).await;
+
+            let Some(open) = peer.try_written().await.unwrap() else {
+                peer.exit(0);
+                return;
+            };
+            assert_eq!(open["method"], "thread/start");
+            let reply = handshake[5..]
+                .join("\n")
+                .replace(r#""id":2"#, &format!(r#""id":{}"#, open["id"]));
+            peer.load(&reply);
+            peer.play().await;
+        }
+    );
+    opened
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_codex_handoff_can_open_when_a_startup_update_keeps_the_approved_account() {
+    let opened = open_handoff_during_account_update(
+        Some("approved-user"),
+        Some((Some("approved-user"), false)),
+    )
+    .await;
+    assert!(
+        opened.is_ok(),
+        "the approved Codex account can open a thread"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_codex_handoff_stays_held_if_a_startup_update_cannot_be_verified() {
+    let approved = Some("approved-user");
+    for (name, first_id, reread) in [
+        ("first identity changed", Some("other-user"), None),
+        ("first identity missing", None, None),
+        (
+            "second identity changed",
+            approved,
+            Some((Some("other-user"), false)),
+        ),
+        ("second identity missing", approved, Some((None, false))),
+        ("second update arrived", approved, Some((approved, true))),
+    ] {
+        let Err(problem) = open_handoff_during_account_update(first_id, reread).await else {
+            panic!("{name}: the destination must not open");
+        };
+        assert_eq!(
+            problem.message,
+            crate::handover::account::ACCOUNT_CHANGED,
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_handoff_runtime_checks_the_approved_account_again_before_the_prompt() {
+    let mut usage = fixture!("usage").lines().skip(4);
+    let account_read = usage.next().unwrap();
+    let account_a = usage.next().unwrap();
+    let approved = serde_json::from_str::<serde_json::Value>(account_a).unwrap();
+    let key = super::usage::handover_identity(&approved["server"]["result"]).unwrap();
+
+    let lines: Vec<_> = fixture!("handshake").lines().collect();
+    let handshake = format!(
+        "{}\n{account_read}\n{account_a}\n{}",
+        lines[..4].join("\n"),
+        lines[4..].join("\n").replace(r#""id":2"#, r#""id":3"#),
+    );
+    use crate::handover::account::{OPENING_ACCOUNT, OpeningAccount};
+
+    let (mut peer, opened) = OPENING_ACCOUNT
+        .scope(
+            Some(OpeningAccount::SystemCodex(key)),
+            open_with(&handshake, SessionStart::New),
+        )
+        .await;
+    let mut opened = opened.unwrap();
+    let _ = seen(&mut opened.events).await;
+
+    let account_b = account_a.replace("private-account-id", "another-account");
+    let signed_out = r#"{"server":{"id":4,"result":{"account":null,"requiresOpenaiAuth":true}}}"#;
+    let second_read = |reply: &str| {
+        format!(
+            "{}\n{}",
+            account_read.replace(r#""id":2"#, r#""id":4"#),
+            reply
+        )
+    };
+    peer.load(&second_read(&account_b.replace(r#""id":2"#, r#""id":4"#)));
+    let submission = Submission {
+        submission: SubmissionId::new("handoff"),
+        generation: GENERATION,
+        kind: SubmissionKind::StartTurn,
+        text: "Approved handoff message".into(),
+        context: Vec::new(),
+        attachments: Vec::new(),
+    };
+    let (outcome, ()) = tokio::join!(opened.runtime.submit(submission.clone()), peer.play());
+    assert_eq!(
+        outcome,
+        DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged)
+    );
+    assert!(peer.try_written().await.unwrap().is_none());
+
+    // A failed recheck never removes the approval for a later attempt.
+    peer.load(&format!(
+        "{}\n{}",
+        account_read.replace(r#""id":2"#, r#""id":5"#),
+        signed_out.replace(r#""id":4"#, r#""id":5"#)
+    ));
+    let (outcome, ()) = tokio::join!(opened.runtime.submit(submission.clone()), peer.play());
+    assert_eq!(
+        outcome,
+        DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged)
+    );
+    assert!(peer.try_written().await.unwrap().is_none());
+
+    // A startup reread does not relax the last check before writing the prompt.
+    let update = r#"{"server":{"method":"account/updated","params":{"authMode":"chatgpt","planType":"plus"}}}"#;
+    peer.load(&format!(
+        "{}\n{update}\n{}",
+        account_read.replace(r#""id":2"#, r#""id":6"#),
+        account_a.replace(r#""id":2"#, r#""id":6"#)
+    ));
+    let (outcome, ()) = tokio::join!(opened.runtime.submit(submission), peer.play());
+    assert_eq!(
+        outcome,
+        DispatchOutcome::NotSent(Refusal::SystemCodexAccountChanged)
+    );
+    assert!(peer.try_written().await.unwrap().is_none());
 }
 
 #[tokio::test(start_paused = true)]
@@ -3288,6 +3484,37 @@ async fn a_taken_over_thread_is_resumed_with_its_configuration_read_first() {
         notice.as_deref(),
         Some("Model gpt-test, approval policy on-request, sandbox workspaceWrite")
     );
+}
+
+/// Codex has no mode of its own that asks: a handover to it starts with what the
+/// person's configuration says, as a New Chat does, and with nothing more.
+#[tokio::test(start_paused = true)]
+async fn a_taken_over_chat_handed_over_to_codex_gets_what_a_new_chat_gets() {
+    let (mut peer, io) = pipes();
+    peer.load(fixture!("handover_taken_over"));
+    let request = OpenRequest {
+        secret: None,
+        generation: GENERATION,
+        chat_id: "chat-1".into(),
+        working_directory: PathBuf::from("/work/chat-1"),
+        session: SessionStart::New,
+        unattended: None,
+        ticketd_cli: None,
+        codex_account: None,
+        taken_over: true,
+        isolate_memory: false,
+        scratchpad: None,
+        design_tool: false,
+        recorded_settings: None,
+        settings: StartSettings {
+            permission: Some("own".into()),
+            forget_recorded_model: true,
+            ..StartSettings::default()
+        },
+    };
+    let (opened, ()) = tokio::join!(open_over(io, &request, options()), peer.play());
+
+    assert!(opened.is_ok(), "the thread starts");
 }
 
 /// The thread of a run keeps the ticketd tool Codex was given, so the Chat the person
