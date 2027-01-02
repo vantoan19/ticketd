@@ -1,0 +1,919 @@
+//! Agents that start by themselves: every start, every "never" and every limit. The
+//! runner is scripted: it reads the moves, takes what is ready and gives each result as
+//! the Agent's Chat does.
+
+#![allow(clippy::unwrap_used, clippy::panic)] // Disposable fixtures and assertions.
+
+use tempfile::TempDir;
+use ticketd_core::{
+    AgentStart, AutomationAgentSettings, AutomationRunStatus, Behind, ChatLink, ChatLinkKind,
+    ChatObservation, ChatTurnState, NewChat, Reason, RunAction, Standing, StartStep, Status,
+    StepOutcome, StepStarted, TicketPatch, TicketTagColor, Workspace,
+};
+
+use crate::support::sync_desks::Devices;
+use crate::support::worktree_git::git;
+
+pub(crate) const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
+const LATER: &str = "2999-01-01T00:00:00.000Z";
+const FIXED: &str = "00000000-0000-4000-9000-000000000001";
+const PASSED: &str = "00000000-0000-4000-9000-000000000002";
+const CHANGES: &str = "00000000-0000-4000-9000-000000000003";
+
+/// The steps of one Workspace: Folio fixes, Iris checks, both by themselves.
+#[derive(Clone)]
+pub(crate) struct Steps {
+    pub(crate) folio: String,
+    pub(crate) iris: String,
+    pub(crate) backlog: String,
+    pub(crate) fix: String,
+    pub(crate) check: String,
+    pub(crate) done: String,
+}
+
+pub(crate) fn steps(workspace: &mut Workspace, access: &str) -> Steps {
+    let mut status = |name: &str, kind: Status| {
+        workspace
+            .add_workspace_status(name, kind, TicketTagColor::Teal, None)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == name)
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let backlog = status("Backlog", Status::Todo);
+    let fix = status("Fix it", Status::InProgress);
+    let check = status("Check it", Status::InReview);
+    let done = status("Shipped", Status::Done);
+    let mut agent = |name: &str| {
+        workspace
+            .create_automation_agent(AutomationAgentSettings {
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .id
+    };
+    let (folio, iris) = (agent("Folio"), agent("Iris"));
+    let steps = Steps {
+        folio,
+        iris,
+        backlog,
+        fix,
+        check,
+        done,
+    };
+    let to = |id: &str| serde_json::json!({"kind": "step", "id": id});
+    setup(
+        workspace,
+        "steps",
+        serde_json::json!([
+            {"kind": "save_step", "workflow": EVERYDAY, "id": steps.fix, "entries": {
+                "who": owner(&steps.folio, access),
+                "outcomes": [{"id": FIXED, "name": "Fixed", "to": to(&steps.check)}]
+            }},
+            {"kind": "save_step", "workflow": EVERYDAY, "id": steps.check, "entries": {
+                "who": owner(&steps.iris, "read"),
+                "outcomes": [
+                    {"id": PASSED, "name": "Passed", "to": to(&steps.done)},
+                    {"id": CHANGES, "name": "Changes requested", "to": to(&steps.fix)}
+                ]
+            }}
+        ]),
+    );
+    steps
+}
+
+fn owner(agent: &str, access: &str) -> serde_json::Value {
+    serde_json::json!({"kind": "agent", "agent": agent, "starts": "by_itself", "access": access})
+}
+
+fn setup(workspace: &mut Workspace, request: &str, changes: serde_json::Value) {
+    let request_body = serde_json::from_value(serde_json::json!({ "changes": changes })).unwrap();
+    workspace.change_setup(request, &request_body).unwrap();
+}
+
+pub(crate) fn move_to(workspace: &mut Workspace, ticket: &str, step: &str) {
+    workspace
+        .change_ticket(
+            ticket,
+            TicketPatch {
+                project_status: Some(step.to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn standing(workspace: &Workspace, ticket: &str) -> Standing {
+    workspace
+        .step_states(&[ticket.to_owned()])
+        .unwrap()
+        .remove(0)
+        .standing
+}
+
+fn waits(reason: Reason) -> Standing {
+    Standing::Waits { reason }
+}
+
+fn behind(behind: Behind) -> Standing {
+    Standing::InLine {
+        behind,
+        holders: Vec::new(),
+    }
+}
+
+struct Fixture {
+    temp: TempDir,
+    workspace: Workspace,
+    at: Steps,
+    turns: u32,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with("read")
+    }
+
+    fn with(access: &str) -> Self {
+        let temp = TempDir::new().unwrap();
+        let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+        let at = steps(&mut workspace, access);
+        Self {
+            temp,
+            workspace,
+            at,
+            turns: 0,
+        }
+    }
+
+    fn ticket(&mut self) -> String {
+        self.workspace
+            .create_ticket("Fix the cache")
+            .unwrap()
+            .reference
+    }
+
+    /// A ticket that has just reached Folio's step, and been read by the runner.
+    fn arrived(&mut self) -> String {
+        let ticket = self.ticket();
+        move_to(&mut self.workspace, &ticket, &self.at.fix.clone());
+        self.workspace.queue_step_arrivals().unwrap();
+        ticket
+    }
+
+    fn queue(&mut self) -> usize {
+        self.workspace.queue_step_arrivals().unwrap()
+    }
+
+    /// What the runner takes up once the five seconds are over.
+    fn take(&mut self) -> Vec<String> {
+        self.workspace
+            .start_automation_runs_at(2, Some(LATER))
+            .unwrap()
+            .into_iter()
+            .map(|run| run.id)
+            .collect()
+    }
+
+    fn standing(&self, ticket: &str) -> Standing {
+        standing(&self.workspace, ticket)
+    }
+
+    fn runs(&self, ticket: &str) -> usize {
+        self.workspace.ticket_automation_runs(ticket).unwrap().len()
+    }
+
+    fn begin(&mut self, run: &str) -> AgentStart {
+        let begun = self.workspace.advance_automation_run(run, None).unwrap();
+        let RunAction::RunAgent(start) = begun else {
+            panic!("the Agent is to be run, got {begun:?}");
+        };
+        self.turns += 1;
+        self.observe(
+            &start.chat_id,
+            ChatObservation::TurnStarted {
+                harness: None,
+                native_session_id: None,
+                turn_id: format!("turn-{}", self.turns),
+                native_turn_id: None,
+                origin: None,
+            },
+        );
+        start
+    }
+
+    fn observe(&mut self, chat: &str, observation: ChatObservation) {
+        self.workspace
+            .record_chat_observations(chat, vec![observation])
+            .unwrap();
+    }
+
+    fn as_agent(&self, start: &AgentStart) -> Workspace {
+        let path = self.temp.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(path).unwrap();
+        workspace.act_for_chat_call(&start.chat_id, None).unwrap();
+        workspace
+    }
+
+    /// Takes the run up, gives its result from its Chat and ends its turn.
+    fn work(&mut self, ticket: &str, run: &str, outcome: &str) -> AgentStart {
+        let start = self.begin(run);
+        self.as_agent(&start)
+            .finish_workflow_work(ticket, outcome, "Tried it.", None)
+            .unwrap();
+        self.workspace
+            .advance_automation_run(run, Some(StepOutcome::Completed))
+            .unwrap();
+        self.end_turn(&start);
+        start
+    }
+
+    /// Ends the turn of the Agent that was begun last.
+    fn end_turn(&mut self, start: &AgentStart) {
+        self.observe(
+            &start.chat_id,
+            ChatObservation::TurnEnded {
+                turn_id: format!("turn-{}", self.turns),
+                state: ChatTurnState::Completed,
+                detail: None,
+                problem: None,
+                problem_resets_at: None,
+                ending: None,
+            },
+        );
+    }
+
+    /// Reads the moves and takes up the one run that is ready.
+    fn next(&mut self) -> String {
+        self.queue();
+        let mut taken = self.take();
+        assert_eq!(taken.len(), 1, "one run is ready");
+        taken.remove(0)
+    }
+
+    fn start_by_hand(&mut self, ticket: &str, request: &str) -> String {
+        let visit = self
+            .workspace
+            .show_ticket(ticket)
+            .unwrap()
+            .place
+            .unwrap()
+            .visit
+            .unwrap()
+            .id;
+        let start = StartStep {
+            reference: ticket.to_owned(),
+            visit,
+            agent: None,
+        };
+        match self.workspace.start_step(request, &start).unwrap() {
+            StepStarted::Runs { run, .. } => run,
+            other => panic!("a run starts, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_step_is_off_on_a_new_computer_until_switched_on_there() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let at = steps(&mut devices.workspaces[0], "read");
+    devices.sync(0);
+    devices.sync(1);
+
+    let desk = &mut devices.workspaces[1];
+    let ticket = desk.create_ticket("Fix the cache").unwrap().reference;
+    move_to(desk, &ticket, &at.fix);
+    assert_eq!(desk.queue_step_arrivals().unwrap(), 1);
+    assert_eq!(standing(desk, &ticket), waits(Reason::OffHere));
+    assert!(
+        desk.start_automation_runs_at(2, Some(LATER))
+            .unwrap()
+            .is_empty()
+    );
+    // You moved it: nothing asks for you.
+    assert_eq!(desk.sidebar_counts().unwrap().runs_needing_you, 0);
+
+    desk.switch_steps(std::slice::from_ref(&at.fix), true)
+        .unwrap();
+    // A ticket already there stays as it is.
+    assert_eq!(desk.queue_step_arrivals().unwrap(), 0);
+    move_to(desk, &ticket, &at.backlog);
+    let other = desk.create_ticket("Another").unwrap().reference;
+    move_to(desk, &other, &at.fix);
+    desk.queue_step_arrivals().unwrap();
+    assert_eq!(standing(desk, &other), behind(Behind::Undo));
+}
+
+#[test]
+fn a_move_made_on_another_computer_starts_nobody_here() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let at = steps(&mut devices.workspaces[0], "read");
+    let ticket = devices.workspaces[0]
+        .create_ticket("Fix the cache")
+        .unwrap()
+        .reference;
+    devices.workspaces[0].queue_step_arrivals().unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    devices.workspaces[1]
+        .switch_steps(std::slice::from_ref(&at.fix), true)
+        .unwrap();
+
+    move_to(&mut devices.workspaces[0], &ticket, &at.fix);
+    devices.sync(0);
+    devices.sync(1);
+
+    assert_eq!(devices.workspaces[1].queue_step_arrivals().unwrap(), 0);
+    assert_eq!(devices.workspaces[0].queue_step_arrivals().unwrap(), 1);
+}
+
+#[test]
+fn more_access_chosen_elsewhere_switches_the_step_off_here() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let at = steps(&mut devices.workspaces[0], "read");
+    devices.sync(0);
+    devices.sync(1);
+
+    let change = |workspace: &mut Workspace, request: &str, access: &str| {
+        setup(
+            workspace,
+            request,
+            serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": at.fix,
+                "entries": {"who": owner(&at.folio, access)}}]),
+        );
+    };
+    change(&mut devices.workspaces[1], "more", "edit");
+    devices.sync(1);
+    devices.sync(0);
+
+    let studio = &mut devices.workspaces[0];
+    let on = |workspace: &Workspace| {
+        workspace
+            .step_automations()
+            .unwrap()
+            .into_iter()
+            .find(|step| step.step_id == at.fix)
+            .unwrap()
+            .on
+    };
+    assert!(!on(studio));
+    let ticket = studio.create_ticket("Fix the cache").unwrap().reference;
+    move_to(studio, &ticket, &at.fix);
+    studio.queue_step_arrivals().unwrap();
+    assert_eq!(standing(studio, &ticket), waits(Reason::OffHere));
+
+    // Less than this computer allowed is still allowed.
+    change(&mut devices.workspaces[1], "less", "read");
+    devices.sync(1);
+    devices.sync(0);
+    assert!(on(&devices.workspaces[0]));
+}
+
+#[test]
+fn a_move_starts_the_agent_after_five_seconds_and_once() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+    assert!(f.workspace.start_automation_runs(2).unwrap().is_empty());
+    assert_eq!(f.queue(), 0);
+    // ticketd was closed and opened again.
+    f.workspace = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    assert_eq!(f.queue(), 0);
+    assert_eq!(f.take().len(), 1);
+    assert_eq!(f.runs(&ticket), 1);
+}
+
+#[test]
+fn a_move_made_while_ticketd_was_closed_counts_while_the_ticket_is_still_there() {
+    let mut f = Fixture::new();
+    let (stays, left) = (f.ticket(), f.ticket());
+    let (fix, backlog) = (f.at.fix.clone(), f.at.backlog.clone());
+    move_to(&mut f.workspace, &stays, &fix);
+    move_to(&mut f.workspace, &left, &fix);
+    // Long enough that it is no Undo of the move before it.
+    std::thread::sleep(std::time::Duration::from_millis(10_100));
+    move_to(&mut f.workspace, &left, &backlog);
+
+    assert_eq!(f.queue(), 1);
+    assert_eq!(f.runs(&stays), 1);
+    assert_eq!(f.runs(&left), 0);
+}
+
+#[test]
+fn an_undone_move_starts_nobody() {
+    let mut f = Fixture::new();
+    let (fix, backlog) = (f.at.fix.clone(), f.at.backlog.clone());
+    // Taken back before the runner looked.
+    let ticket = f.ticket();
+    move_to(&mut f.workspace, &ticket, &backlog);
+    move_to(&mut f.workspace, &ticket, &fix);
+    move_to(&mut f.workspace, &ticket, &backlog);
+    assert_eq!(f.queue(), 0);
+    // Taken back while it was in line.
+    move_to(&mut f.workspace, &ticket, &fix);
+    f.queue();
+    move_to(&mut f.workspace, &ticket, &backlog);
+    f.workspace.settle_step_runs(Some(LATER)).unwrap();
+    assert!(f.take().is_empty());
+}
+
+#[test]
+fn taking_back_a_move_away_starts_nobody_again() {
+    let mut f = Fixture::new();
+    let (fix, backlog) = (f.at.fix.clone(), f.at.backlog.clone());
+    let ticket = f.ticket();
+    f.workspace
+        .switch_steps(std::slice::from_ref(&fix), false)
+        .unwrap();
+    move_to(&mut f.workspace, &ticket, &fix);
+    f.queue();
+    f.workspace
+        .switch_steps(std::slice::from_ref(&fix), true)
+        .unwrap();
+
+    move_to(&mut f.workspace, &ticket, &backlog);
+    move_to(&mut f.workspace, &ticket, &fix);
+
+    assert_eq!(f.queue(), 0);
+}
+
+#[test]
+fn an_automation_and_a_change_of_settings_start_nobody() {
+    let mut f = Fixture::new();
+    let ticket = f.ticket();
+    let mut automation = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    automation.act_for_automation().unwrap();
+    move_to(&mut automation, &ticket, &f.at.fix);
+    assert_eq!(f.queue(), 0);
+
+    let other = f.ticket();
+    move_to(&mut f.workspace, &other, &f.at.backlog.clone());
+    f.queue();
+    f.workspace
+        .delete_workspace_status(&f.at.backlog, Some(&f.at.fix), None)
+        .unwrap();
+    assert_eq!(f.queue(), 0);
+    assert_eq!(f.runs(&other), 0);
+}
+
+#[test]
+fn a_ticket_in_trash_or_an_archived_project_starts_nobody() {
+    let mut f = Fixture::new();
+    let trashed = f.ticket();
+    move_to(&mut f.workspace, &trashed, &f.at.fix.clone());
+    f.workspace.set_trashed(&trashed, true, None).unwrap();
+    let folder = f.temp.path().join("project");
+    std::fs::create_dir(&folder).unwrap();
+    let project = f
+        .workspace
+        .create_project("Project", folder.to_str().unwrap())
+        .unwrap()
+        .id;
+    let archived = f
+        .workspace
+        .create_ticket_in_project("Fix the cache", Some(&project))
+        .unwrap()
+        .reference;
+    move_to(&mut f.workspace, &archived, &f.at.fix.clone());
+    f.workspace.set_project_archived(&project, true).unwrap();
+
+    assert_eq!(f.queue(), 0);
+    assert_eq!(f.standing(&trashed), waits(Reason::Trashed));
+    assert_eq!(f.standing(&archived), waits(Reason::ProjectArchived));
+}
+
+#[test]
+fn open_blockers_hold_the_start_in_line_and_others_pass_it() {
+    let mut f = Fixture::new();
+    let blocker = f.ticket();
+    let held = f.ticket();
+    f.workspace.add_dependency(&blocker, &held, None).unwrap();
+    move_to(&mut f.workspace, &held, &f.at.fix.clone());
+    let free = f.arrived();
+
+    assert_eq!(f.take().len(), 1);
+    assert_eq!(f.standing(&held), behind(Behind::Blockers));
+    assert!(matches!(f.standing(&free), Standing::Working { .. }));
+
+    move_to(&mut f.workspace, &blocker, &f.at.done.clone());
+    assert_eq!(f.take().len(), 1);
+}
+
+#[test]
+fn a_chat_that_works_on_the_ticket_keeps_the_agent_in_line() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let id = f.workspace.show_ticket(&ticket).unwrap().id;
+    let chat = f
+        .workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: Some("Mine".into()),
+                harness: "claude-code".into(),
+                execution_folder: f.temp.path().to_str().unwrap().into(),
+                folder_managed: false,
+                links: vec![ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id,
+                }],
+            },
+        )
+        .unwrap()
+        .id;
+    f.observe(
+        &chat,
+        ChatObservation::TurnStarted {
+            harness: None,
+            native_session_id: None,
+            turn_id: "mine".into(),
+            native_turn_id: None,
+            origin: None,
+        },
+    );
+
+    assert!(f.take().is_empty());
+    assert_eq!(
+        f.standing(&ticket),
+        Standing::InLine {
+            behind: Behind::AgentAtWork,
+            holders: vec!["Mine".into()],
+        }
+    );
+
+    f.observe(
+        &chat,
+        ChatObservation::TurnEnded {
+            turn_id: "mine".into(),
+            state: ChatTurnState::Completed,
+            detail: None,
+            problem: None,
+            problem_resets_at: None,
+            ending: None,
+        },
+    );
+    assert_eq!(f.take().len(), 1);
+}
+
+#[test]
+fn two_agents_work_at_once_and_one_you_start_takes_a_place_without_waiting() {
+    let mut f = Fixture::new();
+    let tickets = [f.arrived(), f.arrived(), f.arrived()];
+    assert_eq!(f.take().len(), 2);
+    // Once the five seconds are over, it says what it waits for.
+    std::thread::sleep(std::time::Duration::from_millis(5100));
+    assert_eq!(f.standing(&tickets[2]), behind(Behind::Places));
+
+    let mine = f.ticket();
+    f.workspace
+        .switch_steps(std::slice::from_ref(&f.at.fix), false)
+        .unwrap();
+    move_to(&mut f.workspace, &mine, &f.at.fix.clone());
+    let run = f.start_by_hand(&mine, "mine");
+    assert_eq!(f.take(), vec![run]);
+}
+
+#[test]
+fn a_result_starts_the_next_agent_and_nobody_checks_their_own_work() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    f.work(&ticket, &run, "Fixed");
+
+    let check = f.next();
+    let start = f.begin(&check);
+    assert_eq!(start.agent.id, f.at.iris);
+
+    // The same Agent put at the check of its own work is not started.
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    setup(
+        &mut f.workspace,
+        "own",
+        serde_json::json!([{"kind": "save_step", "workflow": EVERYDAY, "id": f.at.check,
+            "entries": {"who": owner(&folio, "read")}}]),
+    );
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    f.work(&ticket, &run, "Fixed");
+    f.queue();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::OwnWork));
+    assert!(f.take().is_empty());
+    assert_eq!(f.workspace.sidebar_counts().unwrap().runs_needing_you, 1);
+}
+
+#[test]
+fn after_three_starts_without_you_the_ticket_waits() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    for round in 1..=3 {
+        let fix = match round {
+            1 => f.take().remove(0),
+            _ => f.next(),
+        };
+        f.work(&ticket, &fix, "Fixed");
+        let check = f.next();
+        f.work(&ticket, &check, "Changes requested");
+    }
+    f.queue();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::TooOften));
+    assert!(f.take().is_empty());
+    assert_eq!(f.workspace.sidebar_counts().unwrap().runs_needing_you, 1);
+
+    // You move it: counting begins again.
+    let (fix, backlog) = (f.at.fix.clone(), f.at.backlog.clone());
+    move_to(&mut f.workspace, &ticket, &backlog);
+    std::thread::sleep(std::time::Duration::from_millis(10_100));
+    move_to(&mut f.workspace, &ticket, &fix);
+    f.queue();
+    assert_eq!(f.standing(&ticket), behind(Behind::Undo));
+}
+
+#[test]
+fn what_an_agents_agent_creates_waits_for_you() {
+    let mut f = Fixture::new();
+    let fix = f.at.fix.clone();
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    let first = f.begin(&run);
+    let made = f
+        .as_agent(&first)
+        .create_ticket("Found on the way")
+        .unwrap()
+        .reference;
+    move_to(&mut f.as_agent(&first), &made, &fix);
+    // A ticket an Agent made starts its first Agent.
+    let run = f.next();
+    let second = f.begin(&run);
+    let further = f
+        .as_agent(&second)
+        .create_ticket("Found further on")
+        .unwrap()
+        .reference;
+    move_to(&mut f.as_agent(&second), &further, &fix);
+    f.queue();
+
+    assert_eq!(f.standing(&further), waits(Reason::MadeByAgent));
+    assert_eq!(f.runs(&ticket), 1);
+}
+
+#[test]
+fn switching_a_step_off_ends_what_is_in_line_and_leaves_the_work() {
+    let mut f = Fixture::new();
+    let working = f.arrived();
+    f.take();
+    let waiting = f.arrived();
+    let fix = f.at.fix.clone();
+
+    f.workspace
+        .switch_steps(std::slice::from_ref(&fix), false)
+        .unwrap();
+
+    assert!(matches!(f.standing(&working), Standing::Working { .. }));
+    assert_eq!(f.standing(&waiting), waits(Reason::OffHere));
+    assert!(f.take().is_empty());
+}
+
+#[test]
+fn only_the_app_switches_a_step() {
+    let mut f = Fixture::new();
+    let mut command = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    command.act_from_command_line().unwrap();
+    assert!(
+        command
+            .switch_steps(std::slice::from_ref(&f.at.fix), true)
+            .is_err()
+    );
+    assert!(
+        f.workspace
+            .switch_steps(std::slice::from_ref(&f.at.backlog), true)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_restored_backup_keeps_what_is_switched_on_here_and_starts_nothing() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let fix = f.at.fix.clone();
+    let backup = f.temp.path().join("saved.ticketd-backup");
+    f.workspace.backup(&backup).unwrap();
+    f.workspace
+        .switch_steps(std::slice::from_ref(&fix), false)
+        .unwrap();
+    let path = f.temp.path().join("workspace.sqlite3");
+    drop(f.workspace);
+
+    Workspace::restore(&path, &backup).unwrap();
+
+    let mut restored = Workspace::open(&path).unwrap();
+    assert!(
+        restored
+            .step_automations()
+            .unwrap()
+            .iter()
+            .all(|step| step.step_id != fix || !step.on)
+    );
+    assert_eq!(restored.queue_step_arrivals().unwrap(), 0);
+    assert!(
+        restored
+            .start_automation_runs_at(2, Some(LATER))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(standing(&restored, &ticket), waits(Reason::OffHere));
+}
+
+#[test]
+fn a_crash_ends_the_work_and_starts_nobody_again() {
+    let mut f = Fixture::new();
+    let ticket = f.arrived();
+    let run = f.take().remove(0);
+    f.begin(&run);
+
+    f.workspace
+        .end_running_automation_runs(&[], "ticketd was closed.")
+        .unwrap();
+
+    assert!(matches!(f.standing(&ticket), Standing::Stopped { .. }));
+    assert_eq!(f.queue(), 0);
+    assert!(f.take().is_empty());
+    assert_eq!(
+        f.workspace.automation_run(&run).unwrap().status,
+        AutomationRunStatus::NeedsAttention
+    );
+}
+
+#[test]
+fn a_held_folder_keeps_the_start_in_line_and_says_who_holds_it() {
+    let temp = TempDir::new().unwrap();
+    let mut workspace = Workspace::open(temp.path().join("workspace.sqlite3")).unwrap();
+    let source = temp.path().join("project");
+    std::fs::create_dir(&source).unwrap();
+    git(&source, &["init", "-b", "main"]);
+    git(&source, &["config", "user.name", "Fixture"]);
+    git(&source, &["config", "user.email", "fixture@example.test"]);
+    git(&source, &["config", "commit.gpgSign", "false"]);
+    git(&source, &["commit", "--allow-empty", "-m", "Project base"]);
+    let project = workspace
+        .create_project("Project", source.to_str().unwrap())
+        .unwrap()
+        .id;
+    let at = steps(&mut workspace, "edit");
+    let mut f = Fixture {
+        temp,
+        workspace,
+        at,
+        turns: 0,
+    };
+    let ticket = f
+        .workspace
+        .create_ticket_in_project("Fix the cache", Some(&project))
+        .unwrap()
+        .reference;
+    move_to(&mut f.workspace, &ticket, &f.at.fix.clone());
+    let run = f.next();
+    let start = f.begin(&run);
+    f.workspace.stop_automation_run(&run).unwrap();
+    f.end_turn(&start);
+    let worktree = f.workspace.managed_worktrees().unwrap().remove(0);
+    let claim = f
+        .workspace
+        .claim_managed_worktree_removal(worktree.id)
+        .unwrap();
+    let again = f.start_by_hand(&ticket, "again");
+    assert_eq!(f.take(), vec![again.clone()]);
+
+    assert_eq!(
+        f.workspace.advance_automation_run(&again, None).unwrap(),
+        RunAction::Ended
+    );
+
+    let Standing::InLine {
+        behind: Behind::Folder,
+        holders,
+    } = f.standing(&ticket)
+    else {
+        panic!("it waits for the folder, got {:?}", f.standing(&ticket));
+    };
+    assert_eq!(holders.len(), 1);
+    drop(claim);
+    assert_eq!(f.take(), vec![again.clone()]);
+    f.begin(&again);
+}
+
+#[test]
+fn another_computer_shows_where_the_agent_works() {
+    let mut devices = Devices::new(&["Studio", "Desk"]);
+    let at = steps(&mut devices.workspaces[0], "read");
+    let studio = &mut devices.workspaces[0];
+    let ticket = studio.create_ticket("Fix the cache").unwrap().reference;
+    move_to(studio, &ticket, &at.fix);
+    studio.queue_step_arrivals().unwrap();
+    let run = studio
+        .start_automation_runs_at(2, Some(LATER))
+        .unwrap()
+        .remove(0)
+        .id;
+    studio.advance_automation_run(&run, None).unwrap();
+    devices.sync(0);
+    devices.sync(1);
+
+    let Standing::WorkingElsewhere { computer, .. } = standing(&devices.workspaces[1], &ticket)
+    else {
+        panic!(
+            "Desk says where it works, got {:?}",
+            standing(&devices.workspaces[1], &ticket)
+        );
+    };
+    assert_eq!(computer, "Studio");
+
+    devices.workspaces[0].stop_automation_run(&run).unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    assert_eq!(
+        standing(&devices.workspaces[1], &ticket),
+        waits(Reason::OffHere)
+    );
+}
+
+#[test]
+fn the_automations_page_lists_the_same_start() {
+    let mut f = Fixture::new();
+    let (fix, check) = (f.at.fix.clone(), f.at.check.clone());
+    let listed = f.workspace.step_automations().unwrap();
+    let ids: Vec<_> = listed.iter().map(|step| step.step_id.as_str()).collect();
+    assert_eq!(ids, vec![fix.as_str(), check.as_str()]);
+    assert!(listed.iter().all(|step| step.on));
+
+    f.workspace
+        .switch_steps(std::slice::from_ref(&check), false)
+        .unwrap();
+    assert!(!f.workspace.step_automations().unwrap()[1].on);
+    assert!(f.workspace.automations_need_the_runner().unwrap());
+}
+
+#[test]
+fn a_board_of_500_tickets_is_one_read() {
+    let mut f = Fixture::new();
+    let fix = f.at.fix.clone();
+    let tickets: Vec<String> = (0..500)
+        .map(|_| {
+            let ticket = f.ticket();
+            move_to(&mut f.workspace, &ticket, &fix);
+            ticket
+        })
+        .collect();
+    f.queue();
+
+    let started = std::time::Instant::now();
+    let states = f.workspace.step_states(&tickets).unwrap();
+    let took = started.elapsed();
+
+    assert_eq!(states.len(), 500);
+    println!("step_states for 500 tickets: {took:?}");
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+}
+
+#[test]
+fn a_deleted_agent_starts_nobody_and_is_named() {
+    let mut f = Fixture::new();
+    let folio = f.at.folio.clone();
+    f.workspace.delete_automation_agent(&folio).unwrap();
+
+    let ticket = f.arrived();
+
+    assert_eq!(f.standing(&ticket), waits(Reason::AgentGone));
+    assert!(f.take().is_empty());
+}
+
+#[test]
+fn a_command_of_an_agent_holds_a_ticket_only_when_written_after_it_arrived() {
+    let mut f = Fixture::new();
+    let mut command = Workspace::open(f.temp.path().join("workspace.sqlite3")).unwrap();
+    command.act_from_command_line().unwrap();
+    let fix = f.at.fix.clone();
+
+    // What the Agent before wrote a moment ago doesn't keep the next one waiting.
+    let handed_on = f.ticket();
+    command
+        .add_activity(&handed_on, "Halfway.", Some("codex"))
+        .unwrap();
+    move_to(&mut f.workspace, &handed_on, &fix);
+    f.queue();
+    assert_eq!(f.take().len(), 1);
+
+    let taken_up = f.arrived();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    command
+        .add_activity(&taken_up, "I have this.", Some("codex"))
+        .unwrap();
+    assert_eq!(f.standing(&taken_up), behind(Behind::AgentAtWork));
+    assert!(f.take().is_empty());
+}

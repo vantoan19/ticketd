@@ -2363,6 +2363,7 @@ mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
 pub use workflow_runs::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
 pub use workflow_runs::{CheckRecord, PlaceCheck};
+pub use workflow_runs::{StepAutomation, StepOtherAutomation};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,
