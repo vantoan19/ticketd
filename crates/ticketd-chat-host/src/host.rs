@@ -1047,8 +1047,12 @@ impl ChatHost {
         let comparison = crate::step_pictures::compare_pixels(&before_png, &after_png)?;
         // The original can disappear while full-size pixels are being compared.
         let available = self.list_step_pictures(chat_id);
-        (available.iter().any(|id| id == before) && available.iter().any(|id| id == after))
-            .then_some(comparison)
+        let present = |id: &str| {
+            available.iter().any(|entry| {
+                matches!(entry, crate::StepPictureAvailability::Available(key) if key == id)
+            })
+        };
+        (present(before) && present(after)).then_some(comparison)
     }
 
     /// Live state of one Chat, without cloning the rest of the board.
