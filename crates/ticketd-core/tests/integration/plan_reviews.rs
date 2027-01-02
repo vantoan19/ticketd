@@ -20,7 +20,7 @@ const FAILED: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a08";
 const ACCEPT: &str = "5b1d4f0a-7a55-4c13-9a51-9d2f0c3f8a09";
 
 struct Desk {
-    _directory: tempfile::TempDir,
+    directory: tempfile::TempDir,
     workspace: Workspace,
     plan: String,
 }
@@ -64,10 +64,31 @@ fn desk(always_asks: bool) -> Desk {
     configure(&mut workspace, always_asks);
     let plan = workspace.create_plan("CSV export").unwrap().id;
     Desk {
-        _directory: directory,
+        directory,
         workspace,
         plan,
     }
+}
+
+#[test]
+fn an_agent_cannot_stop_a_review_from_always_asking() {
+    let desk = desk(true);
+    let request: SetupRequest = serde_json::from_value(serde_json::json!({ "changes": [
+        { "kind": "save_step", "workflow": FLOW, "id": REVIEW,
+          "entries": { "always_asks": false } }
+    ]}))
+    .unwrap();
+    let open = || Workspace::open(desk.directory.path().join("workspace.sqlite3")).unwrap();
+    let mut agent = open();
+    agent.act_for_automation().unwrap();
+
+    let refused = agent.change_setup("quiet", &request).unwrap_err();
+
+    assert!(
+        refused.to_string().contains("is a person's review"),
+        "{refused}"
+    );
+    open().change_setup("quiet-in-the-app", &request).unwrap();
 }
 
 /// A Bug of the Plan that waits at the check.
@@ -396,9 +417,9 @@ fn backup_restore_and_export_carry_the_review_and_its_switch() {
         export["plan_review_facts"].as_array().map(Vec::len),
         Some(1)
     );
-    let backup = desk._directory.path().join("backup.sqlite3");
+    let backup = desk.directory.path().join("backup.sqlite3");
     desk.workspace.backup(&backup).unwrap();
-    let path = desk._directory.path().join("restored.sqlite3");
+    let path = desk.directory.path().join("restored.sqlite3");
     Workspace::restore(&path, &backup).unwrap();
 
     let restored = Workspace::open(&path).unwrap();

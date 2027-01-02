@@ -2094,12 +2094,17 @@ fn refresh_changed_aliases(connection: &Connection, types: &[TypeWrite]) -> Resu
 }
 
 fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupAnswer, Error> {
-    // The one way a request says who works at a step.
+    // The one way a request says who works at a step, and whether a review always asks.
     for change in &request.changes {
-        if let SetupChange::SaveStep { id, entries, .. } = change
-            && let Some(who) = &entries.who
-        {
-            outcomes::guard_step_owner(connection, id.as_deref().unwrap_or_default(), who)?;
+        let SetupChange::SaveStep { id, entries, .. } = change else {
+            continue;
+        };
+        let step = id.as_deref().unwrap_or_default();
+        if let Some(who) = &entries.who {
+            outcomes::guard_step_owner(connection, step, who)?;
+        }
+        if entries.always_asks.is_some() {
+            outcomes::guard_review_steps(connection, None, &[step])?;
         }
     }
     let plan = plan_setup(connection, request)?;
