@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { FailureAlert } from "@/components/ui/failure-alert";
+import { SearchInput } from "@/components/ui/search-input";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SettingsPage } from "@/features/settings/layout/SettingsPage";
+import { sectionMeta } from "@/features/settings/settings-sections";
+import type { Project } from "@/lib/api/client";
+import { takeAskedTemplate } from "./added";
+import { useTemplateLibrary } from "./api";
+import { RouteArt } from "./RouteArt";
+import { CATEGORIES, type Template } from "./template-file";
+import { TemplatePreviewPage } from "./TemplatePreviewPage";
+import "./templates.css";
+
+const ALL = "All";
+
+export function TemplatesPage({
+  projects = [],
+}: {
+  projects?: readonly Project[];
+}) {
+  const library = useTemplateLibrary();
+  const [open, setOpen] = useState(takeAskedTemplate);
+  const [category, setCategory] = useState(ALL);
+  const [search, setSearch] = useState("");
+  const templates = library.value ?? [];
+  const chosen = templates.find(({ id }) => id === open);
+  const meta = sectionMeta("templates");
+
+  if (chosen)
+    return (
+      <TemplatePreviewPage
+        key={chosen.id}
+        template={chosen}
+        projects={projects}
+        meta={meta}
+        onBack={() => setOpen(null)}
+      />
+    );
+
+  const words = search.trim().toLowerCase();
+  const shown = templates.filter(
+    ({ data }) =>
+      (category === ALL || data.category === category) &&
+      (!words ||
+        `${data.name} ${data.for ?? ""}`.toLowerCase().includes(words)),
+  );
+
+  return (
+    <SettingsPage {...meta}>
+      <div className="tpl tpl-page">
+        {library.failure && (
+          <FailureAlert failure={library.failure} onRetry={library.retry} />
+        )}
+        <div className="tpl-tools">
+          <div className="tpl-search">
+            <SearchInput
+              fill
+              aria-label="Search templates"
+              placeholder="Search templates…"
+              value={search}
+              onValueChange={setSearch}
+            />
+          </div>
+          <div className="tpl-types">
+            <SegmentedControl
+              aria-label="Show templates for"
+              value={category}
+              onValueChange={setCategory}
+              options={[{ value: ALL, label: ALL }, ...CATEGORIES]}
+            />
+          </div>
+        </div>
+        <Covers templates={shown} onOpen={setOpen} />
+        {library.value && !shown.length && (
+          <p className="text-muted-foreground">
+            {templates.length
+              ? "No templates match."
+              : "This version of ticketd has no templates yet."}
+          </p>
+        )}
+      </div>
+    </SettingsPage>
+  );
+}
+
+function Covers({
+  templates,
+  onOpen,
+}: {
+  templates: readonly Template[];
+  onOpen: (id: string) => void;
+}) {
+  return (
+    <div className="covers">
+      {templates.map((template) => (
+        <button
+          type="button"
+          key={template.id}
+          className="cover"
+          onClick={() => onOpen(template.id)}
+        >
+          <span className="cover-art">
+            <RouteArt template={template} />
+          </span>
+          <span className="cover-name">
+            <strong>{template.data.name}</strong>
+          </span>
+          {template.data.for && <small>{template.data.for}</small>}
+        </button>
+      ))}
+    </div>
+  );
+}

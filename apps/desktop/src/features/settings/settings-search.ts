@@ -172,6 +172,12 @@ export const SETTINGS_ENTRIES: readonly SettingsEntry[] = [
     section: "ticket-types",
   },
   {
+    title: "Templates",
+    description: sectionMeta("templates").lede,
+    keywords: "ready made setup gallery kind of work example workflows agents",
+    section: "templates",
+  },
+  {
     title: "Storage",
     description: sectionMeta("files").lede,
     section: "files",

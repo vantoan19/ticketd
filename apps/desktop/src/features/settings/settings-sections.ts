@@ -11,6 +11,7 @@ import {
   HardDrive,
   Info,
   Keyboard,
+  LayoutGrid,
   ListChecks,
   Puzzle,
   Plug,
@@ -150,6 +151,13 @@ export const SETTINGS_SECTIONS = [
     group: "Workspace",
     icon: Workflow,
     job: "See statuses and fields for this Workspace or a Project.",
+  },
+  {
+    id: "templates",
+    label: "Templates",
+    group: "Workspace",
+    icon: LayoutGrid,
+    job: "Ready-made setups for different kinds of work.",
   },
   {
     id: "command-line",
