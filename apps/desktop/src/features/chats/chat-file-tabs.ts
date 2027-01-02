@@ -55,10 +55,11 @@ export function clickedFileTarget(
     target[releaseFileTab] = () => {
       void client.closeRecording(value.recording_id).catch(() => {});
     };
-  } else if (value.refresh_id) {
-    const receipt = value.refresh_id;
+  } else if (value.refresh_id || value.archive_id) {
+    const receipt = value.refresh_id ?? value.archive_id;
     target[releaseFileTab] = () => {
-      void client.closeFilePreview(chatId, receipt).catch(() => {});
+      if (receipt)
+        void client.closeFilePreview(chatId, receipt).catch(() => {});
     };
   }
   return target;

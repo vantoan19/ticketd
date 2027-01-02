@@ -8,8 +8,9 @@ use sha2::{Digest, Sha256};
 use crate::Error;
 
 use super::{
-    ChatLocalFilePreview, ChatLogPage, ChatRecording, OpenedLocalFile, ScopedPath,
-    local_preview_limit, local_unreadable, log_page, open_local, preview_local_bytes,
+    ChatArchive, ChatLocalFilePreview, ChatLogPage, ChatRecording, OpenedLocalFile, ScopedPath,
+    local_preview_extension, local_preview_limit, local_unreadable, log_page, open_local,
+    preview_local_bytes,
 };
 
 const LARGE_PREVIEW_BYTES: u64 = 1024 * 1024;
@@ -20,6 +21,7 @@ pub type RefreshableChatFilePreview = (
     ChatLocalFilePreview,
     Option<ChatFilePreviewReceipt>,
     Option<ChatRecording>,
+    Option<ChatArchive>,
 );
 
 /// Identifies the opened file and its revision without keeping open handles.
@@ -90,15 +92,15 @@ fn add_revision_time(digest: &mut Sha256, time: SystemTime) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileRevision {
-    size: u64,
+pub(super) struct FileRevision {
+    pub(super) size: u64,
     modified: SystemTime,
     #[cfg(unix)]
     changed: (i64, i64),
 }
 
 impl FileRevision {
-    fn read(file: &File) -> io::Result<Self> {
+    pub(super) fn read(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
@@ -121,6 +123,21 @@ impl FileRevision {
 }
 
 impl ChatFilePreviewReceipt {
+    pub(super) fn source_matches(&self, revision: FileRevision) -> bool {
+        self.reopen()
+            .is_ok_and(|(_, current)| current.revision == revision)
+    }
+
+    /// Resolve the same local file for a separate, explicit external action.
+    pub fn checked_original(&self) -> Option<super::CheckedChatFile> {
+        let (opened, current) = self.reopen().ok()?;
+        (current.revision == self.revision).then(|| super::CheckedChatFile {
+            root: self.scope.clone(),
+            path: self.path.clone(),
+            opened,
+        })
+    }
+
     fn capture(scope: &Path, path: &Path, opened: &OpenedLocalFile) -> io::Result<Self> {
         Ok(Self {
             scope: scope.to_owned(),
@@ -318,10 +335,11 @@ pub(super) fn preview_with_refresh(
                         opened,
                     }));
                 }
-                (recording.preview(), None, Some(recording))
+                (recording.preview(), None, Some(recording), None)
             }
             None => (
                 local_unreadable("This recording format could not be recognized."),
+                None,
                 None,
                 None,
             ),
@@ -330,21 +348,28 @@ pub(super) fn preview_with_refresh(
     let receipt = refreshable
         .then(|| ChatFilePreviewReceipt::capture(scope, path, &opened).ok())
         .flatten();
+    if local_preview_extension(path) == "zip" {
+        return Ok(match ChatArchive::open(opened, receipt) {
+            Ok(archive) => (archive.preview(), None, None, Some(archive)),
+            Err(reason) => (local_unreadable(&reason), None, None, None),
+        });
+    }
     if let Some(page) = log_page::preview(path, &opened)? {
         let receipt = receipt
             .and_then(|mut receipt| receipt.finish_log(&opened.file, &page).then_some(receipt));
-        return Ok((ChatLocalFilePreview::Log { page }, receipt, None));
+        return Ok((ChatLocalFilePreview::Log { page }, receipt, None, None));
     }
     let Some(bytes) = opened.read_bounded(local_preview_limit(path))? else {
         return Ok((
             local_unreadable("This file is too large to preview."),
             None,
             None,
+            None,
         ));
     };
     let receipt =
         receipt.and_then(|mut receipt| receipt.finish(&opened.file, &bytes).then_some(receipt));
-    Ok((preview_local_bytes(path, bytes), receipt, None))
+    Ok((preview_local_bytes(path, bytes), receipt, None, None))
 }
 
 #[cfg(test)]
@@ -362,7 +387,8 @@ mod tests {
             )
         };
         std::fs::write(&path, html("before")).unwrap();
-        let (_, receipt, _) = preview_local_chat_file_with_refresh(folder.path(), &path).unwrap();
+        let (_, receipt, _, _) =
+            preview_local_chat_file_with_refresh(folder.path(), &path).unwrap();
         let mut receipt = receipt.unwrap();
         std::fs::write(&path, html("after!")).unwrap();
         // Model a filesystem that reports the same revision metadata for both writes.

@@ -18,7 +18,7 @@ mod artifact_preview;
 pub(crate) mod authorization;
 mod snapshot_stamp;
 mod standalone;
-mod zip_bundle;
+pub(crate) mod zip_bundle;
 pub use artifact_preview::{ArtifactAttemptHtmlSession, ArtifactHtmlSession};
 use standalone::StandaloneHtml;
 use zip_bundle::{BAD_ZIP, CHANGED_ZIP, LiveZipBundle, ZipBundle};
