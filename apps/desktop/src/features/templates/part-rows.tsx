@@ -3,6 +3,7 @@ import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { FIELD_ICONS } from "@/features/tickets/field-look";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import type { FieldType } from "@/lib/api/client";
+import { Chips } from "./PartChips";
 import type { TemplateData } from "./template-file";
 
 export type PartRow = {
@@ -33,25 +34,6 @@ const FIELD_KINDS: Record<string, string> = {
   link: "Link",
   checkbox: "Checkbox",
 };
-
-function Chips({
-  entries,
-}: {
-  entries: readonly (readonly [string, string | undefined])[];
-}) {
-  return (
-    <span className="tpl-chips tpl-row-chips">
-      {entries.map(([name, color]) => (
-        <span key={name} className="tpl-chip">
-          <span className="tpl-chip-mark" aria-hidden="true">
-            <i data-color={color} />
-          </span>
-          {name}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 export function typeRows({ types }: TemplateData): PartRow[] {
   return types.map((type) => ({

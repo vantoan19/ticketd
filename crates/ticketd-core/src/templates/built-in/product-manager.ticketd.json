@@ -72,7 +72,7 @@
       "agent": "Sol",
       "starts": "automatic",
       "access": "read",
-      "says": "Write the problem as one real case, the evidence, a rough solution, its risks and what is left out. Fit it to the time it is worth. List the tickets that would build it, each small enough to check."
+      "says": "Write the problem as one real case, the evidence, a rough solution, its risks and what is left out. Fit it to the time it is worth. Keep it under 300 words, and name messages by ticket instead of quoting them all. List the tickets that would build it, each small enough to check."
      },
      "on": {
       "Shaped": "Checking the evidence"
@@ -90,7 +90,7 @@
       "agent": "Ida",
       "starts": "automatic",
       "access": "read",
-      "says": "Trace each claim to the feedback or data it rests on. Mark what is a guess."
+      "says": "Trace each claim to the feedback or data it rests on. Report only what is wrong or a guess, in a few lines."
      },
      "only_outcomes": true,
      "on": {

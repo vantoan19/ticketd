@@ -120,8 +120,8 @@
      "who": {
       "agent": "Folio",
       "starts": "automatic",
-      "access": "check",
-      "says": "Reproduce this Bug on the reported build. Capture the steps and the expected behavior."
+      "access": "edit",
+      "says": "Reproduce this Bug on the reported build. Write the smallest test that fails because of it, and leave the fix for the next step."
      },
      "on": {
       "Reproduced": "Ready for Agent"
@@ -164,7 +164,7 @@
       "agent": "Iris",
       "starts": "automatic",
       "access": "check",
-      "says": "Compare the change with the report. Verify the regression test and link evidence for the reported commit."
+      "says": "Compare the change with the report. See the regression test fail without the fix. If anything you found would stop you accepting it, choose Changes requested."
      },
      "only_outcomes": true,
      "on": {
