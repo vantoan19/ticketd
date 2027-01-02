@@ -754,6 +754,7 @@ pub(super) fn at_work_on(connection: &Connection, run: &str) -> Result<Vec<Strin
 /// The Agents at work on this computer, at a step or in an Automation: what fills the
 /// places.
 pub(super) fn at_work_here(connection: &Connection) -> Result<Vec<String>, Error> {
+    // Named twice so that SQLite takes the index of the open runs.
     Ok(connection
         .prepare_cached(
             "SELECT COALESCE(owner_name, 'Agent') FROM automation_runs
