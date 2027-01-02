@@ -45,6 +45,8 @@ import { formatProgress, formatSize } from "./format-size";
 import { openBlocked, restoreQuarantinedFile } from "./preview-actions";
 import type { Preview } from "./use-attachment-preview";
 import type { MediaPlacing } from "@/features/discussions/media-player";
+import type { OnSelectionComment } from "@/features/chats/SelectionComments";
+import { WordsReview, type WordSelection } from "./WordsReview";
 
 const ManagedFileView = lazyView(() =>
   import("@/features/chats/ChatFileStage").then(
@@ -145,6 +147,7 @@ export function PreviewStage({
   imageControls,
   narrowPicture = false,
   pictureOverlay,
+  selectionReview,
   pdfPlacing,
   htmlPlacing,
   htmlInset,
@@ -172,6 +175,14 @@ export function PreviewStage({
   imageControls?: ReactNode;
   /** Pins drawn over a picture. */
   pictureOverlay?: ReactNode;
+  selectionReview?:
+    | {
+        locator: string;
+        onComment: OnSelectionComment;
+        onWordComment: (page: number | null, words: WordSelection) => void;
+        readHtmlWords: () => Promise<string>;
+      }
+    | undefined;
   /** A discussion's places on PDF pages and in HTML reports. */
   pdfPlacing?: PdfPlacing | undefined;
   htmlPlacing?: HtmlPlacing | undefined;
@@ -537,6 +548,8 @@ export function PreviewStage({
         workspace={preview.workspace}
         id={file.id}
         title={file.original_filename}
+        expectedLocator={selectionReview?.locator}
+        onSelectionComment={selectionReview?.onComment}
       />
     );
   } else if (info?.status === "invalid_html")
@@ -558,6 +571,8 @@ export function PreviewStage({
         capturePosition={capturePdfPosition}
         readingPosition={pdfReadingPosition}
         placing={pdfPlacing}
+        expectedLocator={selectionReview?.locator}
+        onWordComment={selectionReview?.onWordComment}
       />
     );
   } else if (
@@ -566,20 +581,30 @@ export function PreviewStage({
   ) {
     reportShown = htmlPreviewActive;
     body = htmlPreviewActive && (
-      <HtmlStage
-        workspace={preview.workspace}
-        file={file}
-        attempt={preview.attempt}
-        onRetry={preview.retry}
-        onEscape={onHtmlEscape}
-        onBundlePages={preview.recordBundle}
-        onArchiveFallback={(result) =>
-          setArchiveFallback({ previewKey, result })
-        }
-        commands={htmlStageCommands}
-        placing={htmlPlacing}
-        inset={htmlInset}
-      />
+      <>
+        {info.html && selectionReview && (
+          <WordsReview
+            key={selectionReview.locator}
+            label={`Words in ${file.display_name}`}
+            read={selectionReview.readHtmlWords}
+            onComment={(words) => selectionReview.onWordComment(null, words)}
+          />
+        )}
+        <HtmlStage
+          workspace={preview.workspace}
+          file={file}
+          attempt={preview.attempt}
+          onRetry={preview.retry}
+          onEscape={onHtmlEscape}
+          onBundlePages={preview.recordBundle}
+          onArchiveFallback={(result) =>
+            setArchiveFallback({ previewKey, result })
+          }
+          commands={htmlStageCommands}
+          placing={htmlPlacing}
+          inset={htmlInset}
+        />
+      </>
     );
   } else if (file && drawnFromSvg(preview)) {
     // An SVG is a picture, drawn as an image (never as a document).

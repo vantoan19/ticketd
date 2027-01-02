@@ -28,6 +28,7 @@ import {
 } from "./client";
 import { createMockChatClient } from "./mock-client";
 import { clearQuoteDrafts, quoteDraft } from "./quotes";
+import { revalidateSelectionComments } from "./selection-comment-anchors";
 import {
   createOwnerTabsRegistry,
   pickedFileTab,
@@ -2341,5 +2342,121 @@ test.each(["html", "docx"])(
         }),
       }),
     ]);
+  },
+);
+
+test.each(["csv", "docx"])(
+  "a managed %s selection stays bound to the viewed File revision",
+  async (extension) => {
+    const csv = extension === "csv";
+    const filename = `orders.${extension}`;
+    const file = {
+      id: "managed-order",
+      kind: "local_snapshot" as const,
+      locator: "checked/first",
+      display_name: filename,
+      original_filename: filename,
+      size_bytes: 48,
+    };
+    const facts = {
+      attachment: file,
+      status: "unsupported" as const,
+      media_type: null,
+      message: null,
+      can_open: true,
+      usage: { total: 0, entries: [], legacy_drafts_pending: false },
+    };
+    vi.spyOn(attachments, "workspaceId").mockResolvedValue("managed-workspace");
+    const preview = vi.spyOn(attachments, "preview").mockResolvedValue(facts);
+    vi.spyOn(syncReview, "availability").mockResolvedValue([
+      { id: file.id, state: "downloaded", progress: null },
+    ]);
+    const invoke = vi.fn(
+      async (command) => {
+        if (command !== "attachment_file_view") return null;
+        return {
+          view: csv
+            ? { kind: "csv", text: "Name,Price\nOranges,4" }
+            : {
+                kind: "word",
+                page: {
+                  pictures: [],
+                  blocks: [
+                    {
+                      kind: "paragraph",
+                      heading: 1,
+                      content: [{ kind: "text", text: "Order details" }],
+                    },
+                  ],
+                },
+              },
+        };
+      },
+    );
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    show(
+      {
+        kind: "attachment",
+        key: file.id,
+        title: filename,
+        target: { id: file.id },
+        preview: true,
+      },
+      {},
+    );
+    const user = userEvent.setup();
+    const label = csv ? "Comment on B2" : "Comment on selected words";
+    if (csv) {
+      (await screen.findByRole("gridcell", { name: "A1, Name" })).focus();
+      await user.keyboard("{ArrowRight}{ArrowDown}");
+    } else {
+      await user.click(await screen.findByRole("button", { name: "Select words" }));
+      const words = screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: `Words in ${filename}`,
+      });
+      words.setSelectionRange(0, 5);
+      fireEvent.select(words);
+    }
+    await user.click(screen.getByRole("button", { name: label }));
+    await user.type(screen.getByRole("textbox", { name: label }), "Please check");
+    await user.keyboard("{Enter}");
+    expect(invoke).toHaveBeenCalledWith(
+      "attachment_file_view",
+      {
+        workspace: "managed-workspace",
+        id: file.id,
+        drive: false,
+        expectedLocator: file.locator,
+      },
+      undefined,
+    );
+    const quotes = quoteDraft("current-chat");
+    expect(quotes).toEqual([
+      expect.objectContaining({
+        text: "Please check",
+        selection: expect.objectContaining({
+          source: {
+            kind: "managed",
+            workspace: "managed-workspace",
+            id: file.id,
+            name: filename,
+            revision: file.locator,
+          },
+          location: csv
+            ? { kind: "cells", sheet: "orders", range: "B2" }
+            : { kind: "words", page: null, start: 0, end: 5 },
+        }),
+      }),
+    ]);
+    const client = createMockChatClient();
+    await revalidateSelectionComments(client, "current-chat", quotes);
+    preview.mockResolvedValue({
+      ...facts,
+      attachment: { ...file, locator: "checked/second" },
+    });
+    await expect(
+      revalidateSelectionComments(client, "current-chat", quotes),
+    ).rejects.toThrow("The original file changed or is unavailable");
+    expect(quoteDraft("current-chat")).toBe(quotes);
   },
 );

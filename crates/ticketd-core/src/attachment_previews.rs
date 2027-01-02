@@ -490,6 +490,35 @@ impl Workspace {
         self.attachment_content(id)
     }
 
+    fn preview_attachment_at(
+        &self,
+        workspace: &str,
+        id: &str,
+        expected_locator: Option<&str>,
+    ) -> Result<Attachment, Error> {
+        let attachment = self.preview_attachment(workspace, id)?;
+        if expected_locator.is_some_and(|expected| attachment.locator != expected) {
+            return Err(Error::Attachment(
+                "The file changed. Open it and add the comment again, or remove the comment."
+                    .into(),
+            ));
+        }
+        Ok(attachment)
+    }
+
+    /// A saved selection refers to the current, still accessible local File revision.
+    pub fn check_attachment_selection_revision(
+        &self,
+        workspace: &str,
+        id: &str,
+        revision: &str,
+    ) -> Result<(), Error> {
+        let attachment = self.preview_attachment_at(workspace, id, Some(revision))?;
+        open_snapshot(&self.connection, &attachment)
+            .map(|_| ())
+            .map_err(|failure| Error::Attachment(failure.message))
+    }
+
     pub fn attachment_preview(
         &self,
         workspace: &str,
@@ -841,8 +870,9 @@ impl Workspace {
         workspace: &str,
         id: &str,
         entry: Option<(&str, &str)>,
+        expected_locator: Option<&str>,
     ) -> Result<AttachmentFileView, Error> {
-        let attachment = self.preview_attachment(workspace, id)?;
+        let attachment = self.preview_attachment_at(workspace, id, expected_locator)?;
         let (_, file) = open_snapshot(&self.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         let name = Path::new(&attachment.original_filename);
@@ -866,7 +896,16 @@ impl Workspace {
     /// the checked snapshot (never a path), only a file that starts like a PDF, and only up
     /// to `PDF_PREVIEW_BYTES`.
     pub fn attachment_pdf(&self, workspace: &str, id: &str) -> Result<Vec<u8>, Error> {
-        let attachment = self.preview_attachment(workspace, id)?;
+        self.attachment_pdf_at(workspace, id, None)
+    }
+
+    pub fn attachment_pdf_at(
+        &self,
+        workspace: &str,
+        id: &str,
+        expected_locator: Option<&str>,
+    ) -> Result<Vec<u8>, Error> {
+        let attachment = self.preview_attachment_at(workspace, id, expected_locator)?;
         let (_, file) = open_snapshot(&self.connection, &attachment)
             .map_err(|failure| Error::Attachment(failure.message))?;
         if file.metadata()?.len() > PDF_PREVIEW_BYTES {
