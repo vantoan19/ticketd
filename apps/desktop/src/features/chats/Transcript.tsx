@@ -2617,6 +2617,12 @@ const TurnView = memo(function TurnView({
     ? filesId
     : laterSeen(seenByEnd, filesId);
   const showWorkRows = !summaryOnly && open;
+  const showSubAgentResults =
+    Boolean(turn.ended && turn.final) &&
+    turn.rows.some((row) => row.kind === "sub_agent") &&
+    !turn.rows.some(
+      (row) => row.kind === "sub_agent" && row.item.status === "running",
+    );
   const unreadRow =
     arrival && showWorkRows
       ? visibleRows.find((row) =>
@@ -2823,7 +2829,11 @@ const TurnView = memo(function TurnView({
       );
     if (run.kind !== "sub-agents") return inner;
     return (
-      <SubAgentGroup key={rows[0]!.key} rows={rows}>
+      <SubAgentGroup
+        key={rows[0]!.key}
+        rows={rows}
+        screenshots={showSubAgentResults ? "hidden" : "inline"}
+      >
         {inner}
       </SubAgentGroup>
     );
@@ -3098,6 +3108,9 @@ const TurnView = memo(function TurnView({
           chatId={chatId}
           source={turn.screenshots}
         />
+      )}
+      {showSubAgentResults && (
+        <SubAgentGroup key={chatId} rows={turn.rows} screenshots="result" />
       )}
       {!resultsBeforeWork && resultCard}
       {outsideChanges && <ConnectorReceipt {...outsideChanges} />}
