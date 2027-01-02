@@ -1,7 +1,10 @@
 //! Preview and apply a template through the ordinary Workspace setup operations.
 mod apply;
 mod file;
+mod library;
 mod plan;
+mod private;
+mod save;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +13,10 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, SetupPreview, Workspace, workflows::outcomes};
 
 pub use file::{MAX_TEMPLATE_BYTES, Template, TemplateError};
+pub(crate) use library::STORAGE;
+pub use library::SavedTemplate;
+pub use private::{PrivateKind, PrivateText};
+pub use save::{TemplateFrom, TemplateSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
