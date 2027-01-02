@@ -7,10 +7,10 @@ use std::path::PathBuf;
 
 use tempfile::TempDir;
 use ticketd_core::{
-    AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter, EvidenceInput,
-    EvidenceKind, Reason, RunAction, Standing, StartStep, StartedBy, Status, StepOutcome,
-    StepStarted, TakeWorkflowOutcome, Template, TemplateChoice, TicketPatch, TicketTagColor,
-    Workspace,
+    AgentChanges, AgentStart, AutomationAgentSettings, AutomationRunStatus, ChatListFilter,
+    EvidenceInput, EvidenceKind, Reason, RunAction, RunsWith, Standing, StartStep, StartedBy,
+    Status, StepOutcome, StepStarted, TakeWorkflowOutcome, Template, TemplateChoice, TicketPatch,
+    TicketTagColor, Workspace,
 };
 
 use crate::support::worktree_git::git;
@@ -676,4 +676,39 @@ fn the_chat_of_a_step_stays_when_its_run_is_removed_after_90_days() {
     assert!(f.workspace.automation_run(&run).is_err());
     let chats = f.workspace.list_chats(ChatListFilter::Active).unwrap();
     assert!(chats.iter().any(|chat| chat.id == start.chat_id));
+}
+
+#[test]
+fn an_agent_set_to_an_app_you_drive_never_runs_alone_at_a_step() {
+    let mut f = Fixture::new("read");
+    f.workspace
+        .update_agent(
+            &f.agent,
+            AgentChanges {
+                runs_with: Some(RunsWith {
+                    harness: "antigravity".parse().unwrap(),
+                    model: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let states = f
+        .workspace
+        .step_states_with(std::slice::from_ref(&f.ticket), &|app| app != "antigravity")
+        .unwrap();
+    assert_eq!(
+        states[0].standing,
+        Standing::Waits {
+            reason: Reason::AppMissing {
+                app: "antigravity".into()
+            }
+        }
+    );
+    let request = f.request();
+    assert!(matches!(
+        f.workspace.start_step("start", &request).unwrap(),
+        StepStarted::YoursToDrive { .. }
+    ));
 }
