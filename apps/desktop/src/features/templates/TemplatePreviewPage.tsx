@@ -232,7 +232,7 @@ const ABOUT: Record<string, string> = {
   fields: "What you see about a ticket at a glance.",
   tags: "Words to sort tickets by.",
   instructions: "What Agents read before they work.",
-  agents: "Who does the work. This version of ticketd does not add them yet.",
+  agents: "They can only read at first. You allow more for each workflow.",
 };
 
 function PartSheet({
