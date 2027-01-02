@@ -417,6 +417,10 @@ pub(crate) fn weigh(
 }
 
 impl Weighed {
+    pub(crate) fn counts(&self) -> bool {
+        self.record.counts
+    }
+
     /// Puts the check on the update and the move that gave the result.
     pub(crate) fn record_on_move(
         &self,

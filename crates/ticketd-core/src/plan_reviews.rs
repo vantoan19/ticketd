@@ -591,6 +591,7 @@ pub(crate) fn past_review(
     connection: &Connection,
     ticket: &Ticket,
     agent: Option<&str>,
+    check_counts: Option<bool>,
     destination: &mut StatusChoice,
 ) -> Result<(), Error> {
     let (Some(plan), Some(place)) = (&ticket.plan_id, &ticket.place) else {
@@ -616,8 +617,13 @@ pub(crate) fn past_review(
         .visit
         .as_ref()
         .map_or("", |visit| visit.since.as_str());
+    // The check's own record knows what it saw; without one, the visit's start does.
+    let counts = match check_counts {
+        Some(counts) => counts,
+        None => passed_check_counts(connection, &ticket.id, since)?,
+    };
     if let Some(accept) = forward(&ways).next()
-        && passed_check_counts(connection, &ticket.id, since)?
+        && counts
     {
         *destination = accept.to.clone();
     }

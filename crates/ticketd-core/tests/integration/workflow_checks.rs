@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 use ticketd_core::{
     AgentStart, ArtifactOwner, ArtifactPin, ArtifactSource, ArtifactType, AutomationAgentSettings,
-    ChatObservation, EvidenceInput, EvidenceKind, NewArtifact, NewArtifactMember, PlaceCheck,
-    Reason, RunAction, Standing, StartStep, Status, StepStarted, StepState, TicketPatch,
-    TicketTagColor, Workspace,
+    ChatLink, ChatLinkKind, ChatObservation, ChatSessionOrigin, EvidenceInput, EvidenceKind,
+    NewArtifact, NewArtifactMember, NewChat, PlaceCheck, PlanReviewChange, Reason, RunAction,
+    Standing, StartStep, Status, StepStarted, StepState, TakeWorkflowOutcome, TicketPatch,
+    TicketTagColor, Workspace, WriteRequest,
 };
 
 const EVERYDAY: &str = "00000000-0000-4000-8000-000000000001";
@@ -453,10 +454,137 @@ fn a_newer_file_or_artifact_version_makes_a_check_out_of_date() {
 }
 
 #[test]
+fn a_check_that_goes_on_after_your_answer_counts_what_is_linked_by_then() {
+    let mut f = Fixture::new(false);
+    f.fixed();
+    let (check, fix, iris) = (f.check.clone(), f.fix.clone(), f.iris.clone());
+    let setup = f.workspace.workflows(None).unwrap();
+    let mut steps = setup.iter().flat_map(|workflow| &workflow.steps);
+    let review = &steps.find(|step| step.name == "Your review").unwrap().id;
+    let request = serde_json::from_value(serde_json::json!({ "changes": [{
+        "kind": "save_step", "workflow": EVERYDAY, "id": check,
+        "entries": {"outcomes": [
+            {"id": "00000000-0000-4000-9000-000000000002", "name": "Passed",
+                "to": {"kind": "step", "id": review}},
+            {"id": "00000000-0000-4000-9000-000000000003", "name": "Changes requested",
+                "to": {"kind": "step", "id": fix}},
+            {"id": "00000000-0000-4000-9000-000000000006", "name": "Missing info",
+                "to": {"kind": "needs_info"}}
+        ]}
+    }]}))
+    .unwrap();
+    f.workspace.change_setup("may-ask", &request).unwrap();
+    let ticket = f.workspace.show_ticket(&f.ticket).unwrap();
+    // A Chat the person drives makes the check.
+    let chat = f
+        .workspace
+        .create_chat(
+            None,
+            NewChat {
+                title: None,
+                harness: "claude-code".into(),
+                execution_folder: f.temp.path().display().to_string(),
+                folder_managed: false,
+                links: vec![ChatLink {
+                    kind: ChatLinkKind::Ticket,
+                    id: ticket.id.clone(),
+                }],
+            },
+        )
+        .unwrap()
+        .id;
+    let visit = f.request(None).visit;
+    f.workspace
+        .begin_ticket_start_with_visit("begin", &chat, &ticket.id, &iris, Some(&visit))
+        .unwrap();
+    f.workspace
+        .record_chat_observations(
+            &chat,
+            vec![
+                ChatObservation::SessionIdentified {
+                    native_session_id: "session".into(),
+                    origin: ChatSessionOrigin::New,
+                    harness: None,
+                    turns: Vec::new(),
+                },
+                ChatObservation::TurnStarted {
+                    harness: None,
+                    native_session_id: None,
+                    turn_id: "turn".into(),
+                    native_turn_id: None,
+                    origin: None,
+                },
+            ],
+        )
+        .unwrap();
+    let finish = |f: &Fixture, outcome: &str, brief: &str| {
+        let path = f.temp.path().join("workspace.sqlite3");
+        let mut workspace = Workspace::open(path).unwrap();
+        workspace.act_for_chat_call(&chat, None).unwrap();
+        workspace
+            .finish_workflow_work(&f.ticket, outcome, brief, None)
+            .unwrap();
+    };
+    finish(&f, "Missing info", "Which version is it?");
+    f.link_commit(SECOND);
+    let place = f.workspace.show_ticket(&f.ticket).unwrap().place.unwrap();
+    f.workspace
+        .write(
+            Some("answer"),
+            WriteRequest::DecideStep {
+                reference: f.ticket.clone(),
+                decision: TakeWorkflowOutcome {
+                    visit: Some(place.visit.unwrap().id),
+                    outcome: None,
+                    words: Some("The one I just linked.".into()),
+                    basis: place.decision_basis,
+                },
+                duplicate: None,
+            },
+        )
+        .unwrap();
+    f.workspace
+        .queue_review_handoff(&f.ticket, "answer")
+        .unwrap();
+
+    finish(&f, "Passed", "Tried the new one.");
+
+    assert_eq!(f.step(), "Your review");
+    let check = f.check_here().unwrap();
+    assert!(check.passed && !check.outdated, "{check:?}");
+}
+
+#[test]
 fn a_check_in_a_folder_without_git_says_that_ticketd_cannot_compare() {
     let mut f = Fixture::with(false, "check", Some("plain"));
     f.move_to(&f.check.clone());
 
     assert!(f.state().unchecked);
     assert!(!Fixture::new(false).state().unchecked);
+}
+
+#[test]
+fn the_proof_of_a_check_does_not_bring_a_plan_reviewed_once_back_to_you() {
+    let mut f = Fixture::new(false);
+    let plan = f.workspace.create_plan("Caching").unwrap().id;
+    f.workspace.set_plan(&f.ticket, Some(&plan), None).unwrap();
+    f.workspace
+        .change_plan_review(
+            "once",
+            &plan,
+            PlanReviewChange::Choose {
+                once: true,
+                agent: None,
+            },
+        )
+        .unwrap();
+    f.fixed();
+    let iris = f.running(None);
+    f.as_agent(&iris.1)
+        .add_evidence(&f.ticket, commit(FIRST))
+        .unwrap();
+
+    f.finish(&iris, "Passed").unwrap();
+
+    assert_eq!(f.step(), "Checked");
 }

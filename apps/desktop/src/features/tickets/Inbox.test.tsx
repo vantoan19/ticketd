@@ -90,6 +90,7 @@ let pendingTags: {
   title: string;
 }[] = [];
 let attachmentTags: string[] = [];
+let needsInfo: object[] = [];
 const calls: { command: string; args: Record<string, unknown> }[] = [];
 
 function defaultReminders(): ReminderStateFixture[] {
@@ -175,6 +176,7 @@ vi.mock("@tauri-apps/api/core", () => ({
         entries: store,
         reviews: reviewStates,
         reminders: reminderStates ?? defaultReminders(),
+        needs_info: needsInfo,
       };
     }
     if (command === "inbox") {
@@ -205,6 +207,7 @@ beforeEach(() => {
   calls.length = 0;
   pendingTags = [];
   attachmentTags = [];
+  needsInfo = [];
   reviewStates = [];
   reminderStates = null;
   historyByRef = {};
@@ -2464,4 +2467,26 @@ test("a step of your own that is no review says where it is and offers no answer
     expect(screen.queryByRole("menuitem", { name })).toBeNull();
     expect(screen.queryByRole("button", { name })).toBeNull();
   }
+});
+
+test("a question says who asks and opens its ticket to be answered", async () => {
+  needsInfo = [
+    {
+      id: "asked",
+      reference: "T-KQ9",
+      title: "Missing file name",
+      visit: "waiting",
+      since: "2026-12-01T09:00:00Z",
+      question: "Which version of Windows is it?",
+      asked_by: "Tess",
+    },
+  ];
+  const select = vi.fn();
+  render(<Inbox revision={0} select={select} onBrowse={vi.fn()} />);
+  const row = await screen.findByRole("button", {
+    name: /T-KQ9.*Missing file name/,
+  });
+  expect(row.textContent).toContain("Tess: Which version of Windows is it?");
+  fireEvent.click(screen.getByRole("button", { name: "Answer T-KQ9" }));
+  expect(select).toHaveBeenCalledWith("T-KQ9");
 });
