@@ -1457,7 +1457,6 @@ pub fn chat_close_recording(bridge: State<'_, ChatBridge>, recording_id: String)
 #[tauri::command]
 pub fn chat_open_file(
     window: tauri::WebviewWindow,
-    app: AppHandle,
     bridge: State<'_, ChatBridge>,
     chat_id: String,
     path: String,
@@ -1482,6 +1481,7 @@ pub fn chat_open_file(
         || crate::chats::runs_when_opened(&file)
             .map_err(|error| open_failure(path, &error.to_string()))?;
     file.revalidate()?;
+    let app = window.app_handle();
     if reveal {
         return app
             .opener()
