@@ -522,11 +522,16 @@ fn each_cleanup_receipt_checkpoint_keeps_the_checkout_whole_or_gone() {
             ))
             .unwrap();
         let expected = git(&fixture.checkout.path, &["rev-parse", "HEAD"]);
+        let tracked = fixture.checkout.path.join("tracked");
+        let saved_bytes = fs::read(&tracked).unwrap();
         fixture
             .workspace
             .tidy_storage(Utc::now() + Duration::days(8))
             .unwrap();
         assert_eq!(fixture.checkout.path.is_dir(), before_git);
+        if before_git {
+            assert_eq!(fs::read(&tracked).unwrap(), saved_bytes);
+        }
         checkpoint
             .execute_batch("DROP TRIGGER crash_checkpoint")
             .unwrap();
@@ -543,8 +548,8 @@ fn each_cleanup_receipt_checkpoint_keeps_the_checkout_whole_or_gone() {
             expected
         );
         assert_eq!(
-            fs::read_to_string(restored.path.join("tracked")).unwrap(),
-            "saved\n"
+            fs::read(restored.path.join("tracked")).unwrap(),
+            saved_bytes
         );
     }
 }

@@ -2309,11 +2309,11 @@ pub use templates::{
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,
-    ProjectTypeChoice, ProjectWorkflowEdit, ReviewedTicketsAnswer, ReviewedTicketsRequest,
-    SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone, StatusChoice, StepEntries,
-    TagConversionChoice, TagConversionDecision, TagConversionOffer, TagConversionPreview,
-    TagConversionRow, TakeWorkflowOutcome, TicketDestination, TicketPlace, TicketType,
-    TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, VisitChange, Workflow,
+    ProjectTypeChoice, ProjectWorkflowEdit, ResolvedWorkflowOutcome, ReviewedTicketsAnswer,
+    ReviewedTicketsRequest, SetupAnswer, SetupChange, SetupPreview, SetupRequest, SetupUndone,
+    StatusChoice, StepEntries, TagConversionChoice, TagConversionDecision, TagConversionOffer,
+    TagConversionPreview, TagConversionRow, TakeWorkflowOutcome, TicketDestination, TicketPlace,
+    TicketType, TicketTypeName, TicketTypeRef, TypeEntries, UndoneTickets, VisitChange, Workflow,
     WorkflowCounts, WorkflowDecision, WorkflowDuplicateDecision, WorkflowFollow, WorkflowOutcome,
     WorkflowOutcomeTarget, WorkflowRef, WorkflowResultOrigin, WorkflowSetup, WorkflowStep,
     WorkflowVisit, WorkflowWay,

@@ -12,6 +12,7 @@ import { CheckCheck, FileText, Paperclip } from "lucide-react";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { StatusLineRegion } from "@/components/ui/status-line";
 import { client, type Project, type Ticket } from "@/lib/api/client";
+import { WorkflowNavigation } from "@/features/workflow/navigation";
 import { TicketMoveProvider } from "@/features/workflow/TicketMoveReview";
 import { ticketTypesClient } from "@/lib/api/ticket-types";
 import type { Plan } from "@/lib/api/plans";
@@ -400,4 +401,40 @@ test("the Agent row shows an assigned Agent, and an unassigned ticket offers it 
   vi.useRealTimers();
   expect(screen.getByRole("button", { name: "Agent: Empty" })).toBeTruthy();
   expect(screen.getByRole("dialog", { name: "Agent" })).toBeTruthy();
+});
+
+test("a ticket opens the current step in its resolved workflow and Project", () => {
+  const open = vi.fn();
+  const ticket = makeTicket({
+    project_id: "p1",
+    place: {
+      workflow: { id: "bugs", name: "Bug Fixing" },
+      step: {
+        id: "fix",
+        name: "Fixing",
+        kind: "In progress",
+        color: "teal",
+        default: true,
+        start: false,
+      },
+      ticket_type: null,
+    },
+  });
+  render(
+    <TestOpenTicket ticket={ticket}>
+      <WorkflowNavigation.Provider value={open}>
+        <TicketContextLine
+          projects={projects}
+          plans={plans}
+          work={makeWork(ticket)}
+          select={vi.fn()}
+          onOpenSubtickets={vi.fn()}
+        />
+      </WorkflowNavigation.Provider>
+    </TestOpenTicket>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Bug Fixing" }));
+  expect(open).toHaveBeenCalledWith({
+    destination: { id: "bugs", step: "fix", projectId: "p1" },
+  });
 });
