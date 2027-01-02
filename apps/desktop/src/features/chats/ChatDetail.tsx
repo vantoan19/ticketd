@@ -4906,10 +4906,14 @@ export const ChatDetail = memo(function ChatDetail({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [windowInspectorEscapeActive]);
+  const lastPictureStep = useRef(pictureStep);
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
-    if (row === null && !from) return;
+    const jumpingToPictureStep = lastPictureStep.current !== pictureStep;
+    lastPictureStep.current = pictureStep;
+    // The transcript focuses the requested Step before this layout effect runs.
+    if (jumpingToPictureStep || (row === null && !from)) return;
     const region = layout.current;
     const opener =
       row &&
@@ -4923,7 +4927,7 @@ export const ChatDetail = memo(function ChatDetail({
     (opener || region?.querySelector<HTMLElement>("#chat-heading"))?.focus({
       preventScroll: true,
     });
-  }, [from]);
+  }, [from, pictureStep]);
   const actionsOf = useMemo<TranscriptActions>(
     () => ({
       saveAsDocument: () => {},
