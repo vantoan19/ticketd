@@ -183,8 +183,13 @@ fn live(connection: &Connection, ticket: &str) -> Result<Option<Ticket>, Error> 
     }
 }
 
+/// A closed step has no holder either, but nothing waits there.
 fn nobody(place: &TicketPlace) -> bool {
     matches!(place.step.who, Some(StepWho::Nobody))
+        && matches!(
+            place.step.kind,
+            Status::Todo | Status::InProgress | Status::InReview
+        )
 }
 
 /// The one way on of a step that belongs to nobody.
@@ -388,6 +393,7 @@ pub(crate) fn guard_waiting(
         .prepare_cached(
             "SELECT s.name FROM project_statuses s JOIN workflow_steps w ON w.status_id = s.id
               WHERE s.id = ?2 AND json_extract(w.who, '$.kind') = 'nobody'
+                AND s.kind IN ('Todo', 'In progress', 'In review')
                 AND NOT EXISTS(SELECT 1 FROM dependencies d JOIN tickets b ON b.id = d.blocker_id
                      WHERE d.dependent_id = ?1 AND b.trashed = 0
                        AND b.status NOT IN ('Done', 'Canceled', 'Duplicate'))",

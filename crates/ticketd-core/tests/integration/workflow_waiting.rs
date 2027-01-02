@@ -68,7 +68,10 @@ fn steps(workspace: &mut Workspace, starts: &str) -> Steps {
         }},
         {"kind": "save_step", "workflow": EVERYDAY, "id": retest, "entries": {
             "who": agent,
-            "outcomes": [{"id": UNBLOCKED, "name": "Passed", "to": to(&done)}]
+            "outcomes": [
+                {"id": UNBLOCKED, "name": "Passed", "to": to(&done)},
+                {"id": FOUND, "name": "Bug found", "to": to(&waiting)}
+            ]
         }}
     ]}))
     .unwrap();
@@ -108,12 +111,12 @@ fn set(workspace: &mut Workspace, ticket: &str, patch: TicketPatch) {
 }
 
 fn at(workspace: &Workspace, ticket: &str) -> String {
+    // A status with nothing set up has no place in a workflow.
     workspace
         .show_ticket(ticket)
         .unwrap()
-        .place
+        .project_status
         .unwrap()
-        .step
         .id
 }
 
