@@ -1340,6 +1340,8 @@ fn report_over_two_branches(first: &str, second: &str) -> (Desk, RunAction) {
     git(&source, &["config", "user.name", "Fixture"]);
     git(&source, &["config", "user.email", "fixture@example.test"]);
     git(&source, &["config", "commit.gpgSign", "false"]);
+    // Git on Windows would otherwise check files out with other line ends.
+    git(&source, &["config", "core.autocrlf", "false"]);
     git(&source, &["commit", "--allow-empty", "-m", "Project base"]);
     let project = desk
         .workspace
