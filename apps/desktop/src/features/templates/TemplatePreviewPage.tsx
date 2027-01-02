@@ -19,6 +19,7 @@ import { FailureAlert } from "@/components/ui/failure-alert";
 import { plural } from "@/lib/format";
 import { useWrote } from "@/lib/workspace-reads/use-wrote";
 import { forgetAdded, recallAdded } from "./added";
+import { MoreTemplates } from "./MoreTemplates";
 import { templatesClient, type TemplatePart } from "./api";
 import { PARTS } from "./choice";
 import { countParts, workflowOf, type Template } from "./template-file";
@@ -33,11 +34,15 @@ export function TemplatePreviewPage({
   projects,
   meta,
   onBack,
+  others = [],
+  onOpen,
 }: {
   template: Template;
   projects: readonly Project[];
   meta: SettingsPageMeta;
   onBack: () => void;
+  others?: readonly Template[];
+  onOpen?: (id: string) => void;
 }) {
   const [view, setView] = useState<View>("how");
   const [type, setType] = useState(template.data.types[0]?.name);
@@ -132,6 +137,7 @@ export function TemplatePreviewPage({
                 <div className="tpl-window-bar">
                   <div className="tpl-types">
                     <SegmentedControl
+                      variant="section"
                       aria-label="Ticket type"
                       value={type ?? ""}
                       onValueChange={setType}
@@ -139,7 +145,7 @@ export function TemplatePreviewPage({
                         value: kind.name,
                         label: kind.name,
                         icon: (
-                          <span aria-hidden="true">
+                          <span aria-hidden="true" className="flex">
                             <TicketTypeMark
                               type={{
                                 id: kind.name,
@@ -236,6 +242,9 @@ export function TemplatePreviewPage({
             </p>
           </nav>
         </div>
+        {onOpen && (
+          <MoreTemplates of={template} templates={others} onOpen={onOpen} />
+        )}
       </div>
       {using && (
         <UseDialog
@@ -254,13 +263,13 @@ export function TemplatePreviewPage({
 }
 
 const ICONS: Record<View, DesktopIconName> = {
-  how: "Network",
-  result: "CircleCheck",
-  types: "Layers",
+  how: "Route",
+  result: "FileCheck",
+  types: "Shapes",
   workflows: "Workflow",
-  fields: "Settings2",
+  fields: "SlidersHorizontal",
   tags: "Tag",
-  instructions: "FileText",
+  instructions: "BookOpenText",
   agents: "Bot",
   examples: "FileText",
 };
