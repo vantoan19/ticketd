@@ -11,7 +11,7 @@ const PAD = 24;
 export const MIN_GRAPH_ZOOM = 0.75;
 
 /** Put each side arc in the first lane that is free for the length of its path. */
-function laneFor(
+export function laneFor(
   lanes: Array<Array<[number, number]>>,
   from: number,
   to: number,

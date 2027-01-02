@@ -51,9 +51,14 @@ type Places = {
 /** Where a Plan reviewed once stands: its report, or your answer to it. */
 export function PlanReviewCard({
   planId,
+  first,
   ...places
-}: { planId: string } & Places) {
-  const review = useRead(planReviewRead, planId).value;
+}: {
+  planId: string;
+  /** What came with the Plan: it stands until the review's own read answers. */
+  first?: PlanReview | undefined;
+} & Places) {
+  const review = useRead(planReviewRead, planId).value ?? first;
   // Nothing to show, and so nothing more to read, for a Plan reviewed ticket by ticket.
   if (!review || (!review.once && !review.accepted)) return null;
   return <ReviewState key={planId} review={review} {...places} />;
