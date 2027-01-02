@@ -205,7 +205,10 @@ fn an_agent_that_reads_is_sent_the_step_in_a_chat_of_its_own() {
     let (_, start) = f.running();
 
     let message = Fixture::message(&start);
-    assert!(message.starts_with("You work at \"Check the fix\" in "), "{message}");
+    assert!(
+        message.starts_with("You work at \"Check the fix\" in "),
+        "{message}"
+    );
     let words = [
         "Try the fix on a slow network.",
         &format!("ticketd show {}", f.ticket),
@@ -243,7 +246,10 @@ fn an_agent_that_edits_gets_the_tickets_own_folder_and_longer_limits() {
     assert_ne!(folder, f.temp.path().join("project"));
     let branch = format!("ticketd/{}", f.ticket.to_lowercase());
     let message = Fixture::message(&start);
-    assert!(message.contains(&format!("branch {branch}, commit ")), "{message}");
+    assert!(
+        message.contains(&format!("branch {branch}, commit ")),
+        "{message}"
+    );
     assert!(message.contains("You may edit files and run commands in this folder."));
     let tools = &start.agent.settings.tools;
     assert!(tools.edit_files && tools.run_commands && tools.any_command);

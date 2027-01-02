@@ -3662,3 +3662,133 @@ async fn automation_chat_follows_the_same_autonomous_linking_rules() {
     );
     assert!(!links.iter().any(|link| link.id == member.id));
 }
+
+/// A ticket at a step of a Codex Agent that reads, which the person has started and
+/// whose five seconds of Undo are over.
+#[allow(clippy::unwrap_used, clippy::panic)] // Setup that fails fails the test.
+fn start_at_a_step(f: &Fixture) -> (Ticket, String) {
+    let mut core = f.core();
+    let mut status = |name: &str, kind: ticketd_core::Status| {
+        core.add_workspace_status(name, kind, ticketd_core::TicketTagColor::Teal, None)
+            .unwrap()
+            .statuses
+            .into_iter()
+            .find(|status| status.name == name)
+            .unwrap()
+            .id
+            .unwrap()
+    };
+    let step = status("Check the fix", ticketd_core::Status::InReview);
+    let agent = core
+        .create_automation_agent(AutomationAgentSettings {
+            name: "Folio".into(),
+            harness: AgentHarness::Codex,
+            ..Default::default()
+        })
+        .unwrap()
+        .id;
+    let request = serde_json::from_value(serde_json::json!({ "changes": [{
+        "kind": "save_step", "workflow": "00000000-0000-4000-8000-000000000001", "id": step,
+        "entries": {
+            "who": {"kind": "agent", "agent": agent, "starts": "by_hand", "access": "read"}
+        }
+    }]}))
+    .unwrap();
+    core.change_setup("agent-step", &request).unwrap();
+    let ticket = core.create_ticket("Fix login").unwrap();
+    let ticket = core
+        .change_ticket(
+            &ticket.reference,
+            ticketd_core::TicketPatch {
+                project_status: Some(step),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let visit = ticket.place.clone().unwrap().visit.unwrap().id;
+    let started = core
+        .start_step(
+            "start",
+            &ticketd_core::StartStep {
+                reference: ticket.reference.clone(),
+                visit,
+                agent: None,
+            },
+        )
+        .unwrap();
+    let ticketd_core::StepStarted::Runs { run, .. } = started else {
+        panic!("a run starts, got {started:?}");
+    };
+    // The database's clock decides when it is due, which no paused test clock moves.
+    std::thread::sleep(Duration::from_millis(5100));
+    (ticket, run)
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_at_a_step_is_asked_once_for_its_result_in_the_same_chat() {
+    let f = Fixture::new();
+    let (ticket, run) = start_at_a_step(&f);
+    f.tick().await;
+
+    let said = written(&f);
+    assert!(
+        said[0].starts_with("submit: You work at \"Check the fix\" in "),
+        "{said:?}"
+    );
+    assert_eq!(f.listed_chats().len(), 1);
+
+    f.end_turn(TurnOutcome::Completed).await;
+    let said = written(&f);
+    assert!(
+        said.iter()
+            .any(|said| said.starts_with("submit: You have not given a result yet.")),
+        "{said:?}"
+    );
+    assert_eq!(f.listed_chats().len(), 1);
+
+    f.fake
+        .emit(EventKind::TurnEnded {
+            turn: NativeTurnId::new("turn-2"),
+            outcome: TurnOutcome::Completed,
+            submissions: Vec::new(),
+        })
+        .await;
+    settle().await;
+
+    let run = f.core().automation_run(&run).unwrap();
+    assert_eq!(run.status, AutomationRunStatus::NeedsAttention);
+    assert_eq!(
+        run.reason.as_deref(),
+        Some("Folio stopped before a result.")
+    );
+    assert_eq!(
+        f.core()
+            .show_ticket(&ticket.reference)
+            .unwrap()
+            .place
+            .unwrap()
+            .step
+            .name,
+        "Check the fix"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn writing_in_the_chat_of_a_step_takes_its_agent_over() {
+    let f = Fixture::new();
+    let (ticket, run) = start_at_a_step(&f);
+    f.tick().await;
+    let chat = f.listed_chats().remove(0);
+
+    f.reply(&chat, "Only check Safari").await;
+
+    assert_eq!(
+        f.core().automation_run(&run).unwrap().status,
+        AutomationRunStatus::TakenOver
+    );
+    let states = f.core().step_states(&[ticket.reference]).unwrap();
+    assert!(matches!(
+        states[0].standing,
+        ticketd_core::Standing::Working { driven: true, .. }
+    ));
+}
