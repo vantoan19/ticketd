@@ -2127,7 +2127,9 @@ test("a ZIP opens a member in place and Tab focus returns to the member from the
       previewLocalFile: async () => ({
         kind: "archive",
         archive_id: archiveId,
-        entries: [{ path: "folder/report.txt", size: 19 }],
+        entries: [
+          { path: "folder/report.txt", size: 19, modified_date: "2026-12-07" },
+        ],
       }),
       previewArchiveEntry,
     },
@@ -2135,6 +2137,7 @@ test("a ZIP opens a member in place and Tab focus returns to the member from the
   const member = await screen.findByRole("button", {
     name: /folder\/report.txt/,
   });
+  expect(member.querySelector("time")?.dateTime).toBe("2026-12-07");
   await userEvent.click(member);
   expect(await screen.findByText("The archived report")).toBeTruthy();
   expect(previewArchiveEntry).toHaveBeenCalledExactlyOnceWith(

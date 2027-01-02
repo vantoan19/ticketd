@@ -19,14 +19,20 @@ const CHANGED: &str = "The ZIP archive changed or moved. Open it again.";
 pub struct ZipPreviewEntry {
     path: String,
     size: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modified_date: Option<String>,
 }
 
 pub(super) fn listing(directory: &ZipBundle) -> Vec<ZipPreviewEntry> {
     directory
         .entries()
-        .map(|(path, size)| ZipPreviewEntry {
+        .map(|(path, size, date)| ZipPreviewEntry {
             path: path.into(),
             size,
+            // ZIP dates are local calendar dates with no reliable time zone.
+            modified_date: date
+                .filter(zip::DateTime::is_valid)
+                .map(|date| format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())),
         })
         .collect()
 }
@@ -134,7 +140,12 @@ mod tests {
     fn zip(path: &str) -> Vec<u8> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         writer
-            .start_file(path, zip::write::SimpleFileOptions::default())
+            .start_file(
+                path,
+                zip::write::SimpleFileOptions::default().last_modified_time(
+                    zip::DateTime::from_date_and_time(2026, 12, 7, 10, 30, 0).unwrap(),
+                ),
+            )
             .unwrap();
         writer.write_all(b"Checked archive member").unwrap();
         writer.finish().unwrap().into_inner()
@@ -143,6 +154,12 @@ mod tests {
     #[test]
     fn a_zip_names_members_and_reads_only_a_checked_entry() {
         let bytes = zip("folder/report.txt");
+        assert_eq!(
+            read_zip_listing(&bytes).unwrap()[0]
+                .modified_date
+                .as_deref(),
+            Some("2026-12-07")
+        );
         assert_eq!(
             read_zip_listing(&bytes).unwrap()[0].path,
             "folder/report.txt"

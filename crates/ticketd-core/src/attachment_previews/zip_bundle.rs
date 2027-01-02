@@ -332,10 +332,10 @@ impl ZipBundle {
         Ok(AttachmentHtmlEntry { bytes, media_type })
     }
 
-    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, u64)> {
+    pub(crate) fn entries(&self) -> impl Iterator<Item = (&str, u64, Option<zip::DateTime>)> {
         self.files
             .iter()
-            .map(|(path, entry)| (path.as_str(), entry.size()))
+            .map(|(path, entry)| (path.as_str(), entry.size(), entry.last_modified()))
     }
 
     pub(crate) fn read_entry(
