@@ -26,6 +26,12 @@ const reasonSchema = lazySchema(() =>
     g.object({ kind: g.literal("own_work") }),
     g.object({ kind: g.literal("outdated") }),
     g.object({ kind: g.literal("app_missing"), app: g.string() }),
+    g.object({ kind: g.literal("off_here") }),
+    g.object({ kind: g.literal("too_often") }),
+    g.object({ kind: g.literal("made_by_agent") }),
+    g.object({ kind: g.literal("trashed") }),
+    g.object({ kind: g.literal("project_archived") }),
+    g.object({ kind: g.literal("folder_held"), chats: g.array(g.string()) }),
   ]),
 );
 
@@ -37,7 +43,16 @@ const standingSchema = lazySchema(() =>
       since: g.string(),
       driven: g.boolean(),
     }),
-    g.object({ kind: g.literal("in_line"), behind: g.literal("undo") }),
+    g.object({
+      kind: g.literal("in_line"),
+      behind: g.enum(["undo", "places", "blockers", "agent_at_work", "folder"]),
+      holders: g.array(g.string()).optional(),
+    }),
+    g.object({
+      kind: g.literal("working_elsewhere"),
+      computer: g.string(),
+      since: g.string(),
+    }),
     g.object({ kind: g.literal("waits"), reason: reasonSchema }),
     g.object({
       kind: g.literal("stopped"),

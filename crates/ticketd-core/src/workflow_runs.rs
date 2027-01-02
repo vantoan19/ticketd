@@ -2,12 +2,15 @@
 
 mod check;
 mod folder;
+mod start;
 mod step;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 pub use check::{CheckRecord, PlaceCheck};
 pub(crate) use check::{of_visit as check_of_visit, weigh as weigh_check};
+pub(crate) use start::{STEP_STARTS, blocked_sql, follow_choice, note_born, note_stopped, retain};
+pub use start::{StepAutomation, StepOtherAutomation};
 pub(crate) use step::is_step_run;
 pub use step::{Behind, DrivenStep, Reason, Standing, StartStep, StepStarted, StepState};
 

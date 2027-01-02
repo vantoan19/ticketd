@@ -494,7 +494,8 @@ impl Runner {
 fn queue(workspace: &mut Workspace) -> Result<(), Error> {
     let matched = workspace.queue_automation_runs().map(drop);
     let scheduled = workspace.queue_scheduled_automation_runs(None).map(drop);
-    matched.and(scheduled)
+    let arrived = workspace.queue_step_arrivals().map(drop);
+    matched.and(scheduled).and(arrived)
 }
 /// `text` trimmed and ending as a sentence: a full stop is added unless it already
 /// ends with one, a question or exclamation mark, or a closing quote after one.
