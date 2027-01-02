@@ -299,16 +299,45 @@ pub async fn attachment_text_first_line(
     .map_err(BridgeFailure::from)?
 }
 
+#[tauri::command]
+pub fn attachment_file_view(
+    workspace: String,
+    id: String,
+    drive: bool,
+    entry: Option<String>,
+    revision: Option<String>,
+    expected_locator: Option<String>,
+) -> Result<ticketd_core::AttachmentFileView, BridgeFailure> {
+    let entry = match (entry.as_deref(), revision.as_deref()) {
+        (Some(entry), Some(revision)) => Some((entry, revision)),
+        (None, None) => None,
+        _ => return Err("Open the ZIP archive before opening its entries.".into()),
+    };
+    let work = open_workspace()?;
+    if drive && expected_locator.is_none() {
+        let provider = ticketd_core::drive::GoogleDriveCopies::new(
+            &ticketd_core::drive::PlatformCredentialStore,
+            crate::sync_commands::shared_google_transport(),
+        );
+        return work
+            .drive_file_view(&workspace, &id, &provider, entry)
+            .map_err(BridgeFailure::from);
+    }
+    work.attachment_file_view(&workspace, &id, entry, expected_locator.as_deref())
+        .map_err(BridgeFailure::from)
+}
+
 /// The bytes of a stored PDF, for the viewer to render page by page. They cross as one
 /// raw binary response (not JSON), read through the checked snapshot and capped by core.
 #[tauri::command]
 pub async fn attachment_pdf(
     workspace: String,
     id: String,
+    expected_locator: Option<String>,
 ) -> Result<tauri::ipc::Response, BridgeFailure> {
     blocking(move || {
         open_workspace()
-            .and_then(|w| w.attachment_pdf(&workspace, &id))
+            .and_then(|w| w.attachment_pdf_at(&workspace, &id, expected_locator.as_deref()))
             .map(tauri::ipc::Response::new)
             .map_err(BridgeFailure::from)
     })
@@ -1053,6 +1082,7 @@ command_family![
     attachment_uri: blocking,
     resolve_attachment_uri: blocking,
     attachment_preview,
+    attachment_file_view: blocking,
     attachment_history: blocking,
     merge_attachment: blocking,
     undo_attachment_merge: blocking,

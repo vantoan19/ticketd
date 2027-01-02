@@ -103,6 +103,9 @@ export function Composer({
   autoFocus = false,
   framed = true,
   allowEmptySubmit = false,
+  hasLineComments = false,
+  hasQuotes = hasLineComments,
+  pictureComments = false,
   retryRef,
   attachments: initialAttachments = NO_ATTACHMENTS,
   draft: sharedDraft,
@@ -114,6 +117,9 @@ export function Composer({
   framed?: boolean;
   /** Allows submitting when external kept attachments satisfy the message even if text is empty. */
   allowEmptySubmit?: boolean;
+  hasLineComments?: boolean;
+  hasQuotes?: boolean;
+  pictureComments?: boolean;
   /** Repeats the refused action with the current draft, including Queue. */
   retryRef?: Ref<() => void>;
   placeholder: string;
@@ -297,12 +303,16 @@ export function Composer({
     commentsWait &&
     !addressed &&
     !answeringQuestion &&
+    !hasQuotes &&
     items.length === 0 &&
     plain({ queueEdits, notes, recipient, skipped, tokens });
-  const own = controls(text, items.length > 0 || comments);
+  const lineComments = hasLineComments && !answeringQuestion;
+  const hasContent = items.length > 0 || comments || lineComments;
+  const hasInput = text.trim() !== "" || hasContent;
+  const own = controls(text, hasContent);
   // A new Chat does not wait for this one's turn: Send only, never Queue or Steer.
   const available: ComposerControls = continuing
-    ? { send: "send", enabled: text.trim() !== "" || items.length > 0 }
+    ? { send: "send", enabled: hasInput }
     : addressed
       ? own
       : addressedControls(
@@ -311,15 +321,28 @@ export function Composer({
           answeringQuestion ? undefined : turnRecipient,
           !unavailable,
         );
+  const explicitSend: ComposerControls =
+    pictureComments && !answeringQuestion
+      ? {
+          send: "send",
+          enabled:
+            available.enabled &&
+            (available.send !== "queue" || Boolean(available.steers)),
+          ...(available.send === "queue" &&
+            !available.steers && {
+              effect: "Send the picture comments after this turn ends.",
+            }),
+        }
+      : available;
   const state =
     waiting || transfer !== null
       ? {
-          ...available,
+          ...explicitSend,
           enabled: false,
-          ...(available.queues !== undefined && { queues: false }),
-          ...(available.steers !== undefined && { steers: false }),
+          ...(explicitSend.queues !== undefined && { queues: false }),
+          ...(explicitSend.steers !== undefined && { steers: false }),
         }
-      : available;
+      : explicitSend;
   const primary = state.send === "queue" ? onQueue : onSend;
   const submit = (action: Submit | undefined) => {
     const current = draft.snapshot();
@@ -339,6 +362,7 @@ export function Composer({
       !addressed &&
       !selected.length &&
       !answeringQuestion &&
+      !hasQuotes &&
       action === primary &&
       plain(current)
         ? takerOf(draft)
@@ -349,7 +373,11 @@ export function Composer({
       receivingClipboardFiles ||
       current.items.length !== selected.length ||
       (answeringQuestion && (action !== onSend || current.items.length > 0)) ||
-      (!allowEmptySubmit && !(comments && take) && !message && !selected.length)
+      (!allowEmptySubmit &&
+        !message &&
+        !selected.length &&
+        !lineComments &&
+        !(comments && take))
     )
       return;
     const links = linksOf(
@@ -400,7 +428,6 @@ export function Composer({
     )
       submit(onSend);
   });
-  const hasInput = text.trim() !== "" || items.length > 0 || comments;
   const replaceQueueWithStop =
     Boolean(onStop) && state.send === "queue" && !hasInput;
   const submitQueue = () => {
@@ -529,8 +556,7 @@ export function Composer({
               if (!state.steers) return;
               // Comments alone are nothing to steer with.
               if (state.enabled && !(comments && !text.trim())) submit(onSend);
-              else if (text.trim() === "" && items.length === 0)
-                onSteerHead?.();
+              else if (!hasInput || (comments && !text.trim())) onSteerHead?.();
             } else if (steerShortcut && state.queues !== undefined)
               submitQueue();
             else if (state.enabled) submit(primary);

@@ -1111,6 +1111,7 @@ async fn a_view_follows_numbered_changes_in_ticketd_terms_and_answers_only_live_
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Run cargo test".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -1303,6 +1304,7 @@ async fn a_decided_approval_folds_into_the_step_it_answered_and_no_other() {
         owner: None,
         item: Some(NativeItemId::new("cmd-1")),
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "rm -rf node_modules".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -6716,19 +6718,20 @@ fn a_program_or_script_is_shown_in_its_folder_instead_of_run() {
     let file = |name: &str| {
         let path = dir.path().join(name);
         std::fs::write(&path, "echo hi").unwrap();
-        path
+        file_in(dir.path(), name).unwrap()
     };
-    assert!(!runs_when_opened(&file("limiter.ts")));
-    assert!(!runs_when_opened(&file("notes.md")));
-    assert!(runs_when_opened(&file("deploy.command")));
-    assert!(runs_when_opened(&file("setup.sh")));
-    assert!(runs_when_opened(&file("install.BAT")));
+    assert!(!runs_when_opened(&file("limiter.ts")).unwrap());
+    assert!(!runs_when_opened(&file("notes.md")).unwrap());
+    assert!(runs_when_opened(&file("deploy.command")).unwrap());
+    assert!(runs_when_opened(&file("setup.sh")).unwrap());
+    assert!(runs_when_opened(&file("install.BAT")).unwrap());
+    assert!(runs_when_opened(&file("shortcut.lnk")).unwrap());
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let check = file("check");
-        std::fs::set_permissions(&check, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(runs_when_opened(&check));
+        std::fs::set_permissions(check.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(runs_when_opened(&check).unwrap());
     }
 }
 
@@ -7051,6 +7054,7 @@ async fn a_long_turn_keeps_previews_and_full_reads_through_a_late_approval_and_r
             owner: None,
             item: Some(NativeItemId::new("long-command-0")),
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "Search the file".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7627,6 +7631,7 @@ async fn a_request_waiting_on_the_person_is_the_agents_approval() {
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7697,6 +7702,7 @@ async fn a_sub_agents_approval_is_its_own_entry_on_the_ticket_before_it_writes_a
         owner: Some(NativeSubAgentId::new("sa-tests")),
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7742,6 +7748,7 @@ async fn the_chats_list_row_names_the_sub_agent_that_asks_for_approval() {
         owner: Some(NativeSubAgentId::new("sa-tests")),
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "npm test -- rate-limit".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7768,6 +7775,7 @@ impl Fixture {
             owner: Some(NativeSubAgentId::new(sub_agent)),
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "npm test -- rate-limit".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -7940,6 +7948,7 @@ async fn a_handoff_approval_after_finish_stays_on_the_latest_explicit_ticket() {
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: command.to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -9365,6 +9374,677 @@ async fn set_sub_agent_ticket_link_updates_sub_agent_link_digest_for_completed_s
 }
 
 #[tokio::test]
+async fn an_explicit_chat_preview_reads_scratch_content_without_an_observation() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let outside = tempfile::tempdir().unwrap();
+    let file = outside.path().join("scratch.txt");
+    std::fs::write(&file, "scratch content").unwrap();
+    let path = file.to_str().unwrap();
+    let before = serde_json::to_value(f.core().chat_snapshot(&id, 100).unwrap()).unwrap();
+
+    assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
+    assert!(f.chats.preview_local_file(&id, path).is_err());
+    let preview = f
+        .chats
+        .preview_clicked_file(&id, path, |_| panic!("a local file needs no consent"))
+        .unwrap()
+        .unwrap();
+    let preview = serde_json::to_value(preview).unwrap();
+    assert_eq!(preview["kind"], "text");
+    assert_eq!(preview["text"], "scratch content");
+    assert_eq!(
+        serde_json::to_value(f.core().chat_snapshot(&id, 100).unwrap()).unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn a_recording_can_only_open_its_checked_original_while_its_own_tab_is_active() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("demo.wav");
+    std::fs::write(&path, b"RIFF\0\0\0\0WAVEfmt ").unwrap();
+    let preview = f
+        .chats
+        .preview_clicked_file(&chat, path.to_str().unwrap(), |_| false)
+        .unwrap()
+        .unwrap();
+    let preview = serde_json::to_value(preview).unwrap();
+    let id = preview["recording_id"].as_str().unwrap();
+    assert!(f.chats.recording_original(&chat, id).is_err());
+    f.chats
+        .open_recording(&chat, id, "http://tauri.localhost".into())
+        .unwrap();
+    assert!(f.chats.recording_original(&other, id).is_err());
+    let original = f.chats.recording_original(&chat, id).unwrap();
+    assert_eq!(original.path().file_name(), path.file_name());
+    original.revalidate().unwrap();
+    f.chats.close_recording(id);
+    assert!(f.chats.recording_original(&chat, id).is_err());
+
+    let retry = f
+        .chats
+        .preview_clicked_file(&chat, path.to_str().unwrap(), |_| false)
+        .unwrap()
+        .unwrap();
+    let retry = serde_json::to_value(retry).unwrap();
+    let id = retry["recording_id"].as_str().unwrap();
+    assert!(
+        f.chats
+            .start_recording(&chat, id, |_| Err(
+                std::io::ErrorKind::AddrNotAvailable.into()
+            ))
+            .is_err()
+    );
+    f.chats
+        .recording_original(&chat, id)
+        .unwrap()
+        .revalidate()
+        .unwrap();
+    assert!(f.chats.recording_original(&other, id).is_err());
+    f.chats.close_recording(id);
+    assert!(f.chats.recording_original(&chat, id).is_err());
+
+    let picked = f
+        .chats
+        .pick_file_with_player(
+            "main",
+            || Some(path.clone()),
+            |_| true,
+            |_| Err(std::io::ErrorKind::AddrNotAvailable.into()),
+        )
+        .unwrap()
+        .unwrap();
+    let picked = serde_json::to_value(picked).unwrap();
+    assert_eq!(picked["view"]["kind"], "unreadable");
+    let receipt = picked["external_id"].as_str().unwrap();
+    assert!(
+        f.chats
+            .picked_file_original("other", receipt, |_| false)
+            .is_err()
+    );
+    f.chats
+        .picked_file_original("main", receipt, |_| false)
+        .unwrap()
+        .revalidate()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_picked_fallback_is_bound_to_its_window_and_original() {
+    let f = Fixture::new().await;
+    let path = f.dir.path().join("legacy.doc");
+    std::fs::write(&path, b"old format").unwrap();
+    let pick = || {
+        let picked = f
+            .chats
+            .pick_file_preview(
+                "main",
+                "http://tauri.localhost".into(),
+                || Some(path.clone()),
+                |_| false,
+            )
+            .unwrap()
+            .unwrap();
+        let response = serde_json::to_value(picked).unwrap();
+        assert_eq!(response["view"]["kind"], "unreadable");
+        response["external_id"].as_str().unwrap().to_owned()
+    };
+
+    let receipt = pick();
+    assert!(
+        f.chats
+            .picked_file_original("another-window", &receipt, |_| false)
+            .is_err()
+    );
+    let original = f
+        .chats
+        .picked_file_original("main", &receipt, |_| false)
+        .unwrap();
+    assert_eq!(original.path(), path);
+    original.revalidate().unwrap();
+    drop(original);
+    f.chats.close_file_preview("", &receipt);
+    assert!(
+        f.chats
+            .picked_file_original("main", &receipt, |_| false)
+            .is_err()
+    );
+
+    let receipt = pick();
+    std::fs::rename(&path, f.dir.path().join("moved.doc")).unwrap();
+    std::fs::write(&path, b"old format").unwrap();
+    assert!(
+        f.chats
+            .picked_file_original("main", &receipt, |_| false)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn chat_comment_revision_is_scoped_and_survives_a_fresh_read() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let folder = f.dir.path().join("comments");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("notes.txt");
+    std::fs::write(&path, "before").unwrap();
+    let clicked = |path: &Path| {
+        serde_json::to_value(
+            f.chats
+                .preview_clicked_file(&id, path.to_str().unwrap(), |_| false)
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let fresh = || {
+        serde_json::to_value(
+            f.chats
+                .preview_local_file(&id, "comments/notes.txt")
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let original = clicked(&path);
+    let reread = fresh();
+    assert!(original["revision"].is_string());
+    assert_eq!(original["revision"], reread["revision"]);
+    assert_ne!(original["refresh_id"], reread["refresh_id"]);
+
+    std::fs::rename(&path, folder.join("moved.txt")).unwrap();
+    std::fs::write(&path, "before").unwrap();
+    assert_ne!(original["revision"], fresh()["revision"]);
+
+    let outside = tempfile::tempdir().unwrap();
+    let scratch = outside.path().join("notes.txt");
+    std::fs::write(&scratch, "scratch").unwrap();
+    assert!(clicked(&scratch)["revision"].is_string());
+}
+
+#[tokio::test]
+async fn a_table_comment_checks_the_exact_working_file_revision() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("prices.csv");
+    std::fs::write(&path, "Item,Price\nPears,8").unwrap();
+    let name = path.to_str().unwrap();
+    let preview = serde_json::to_value(
+        f.chats
+            .preview_clicked_file(&chat, name, |_| false)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let revision = preview["revision"].as_str().unwrap();
+    let count = lock(&f.chats.restore_state).file_previews.len();
+
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_ok()
+    );
+    assert!(
+        f.chats
+            .check_file_comment_revision(&other, name, revision)
+            .is_err()
+    );
+    assert_eq!(lock(&f.chats.restore_state).file_previews.len(), count);
+
+    std::fs::write(&path, "Item,Price\nPears,9").unwrap();
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_err()
+    );
+
+    f.chats
+        .close_file_preview(&chat, preview["refresh_id"].as_str().unwrap());
+    assert!(
+        f.chats
+            .check_file_comment_revision(&chat, name, revision)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn chat_comment_verification_does_not_allocate_a_preview_or_renew_outside_access() {
+    use ticketd_core::chat_line_comments::LineComment;
+
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let inside = "notes.txt";
+    let scratch = tempfile::tempdir().unwrap();
+    let outside = scratch.path().join("scratch.txt");
+    let text = "first\r\nsecond\rthird\n";
+    std::fs::write(f.dir.path().join(inside), text).unwrap();
+    std::fs::write(&outside, text).unwrap();
+    let outside = outside.to_str().unwrap();
+    let local_preview =
+        serde_json::to_value(f.chats.preview_local_file(&chat, inside).unwrap()).unwrap();
+    let outside_preview = serde_json::to_value(
+        f.chats
+            .preview_clicked_file(&chat, outside, |_| false)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let comment = |path: &str, preview: &serde_json::Value| -> LineComment {
+        serde_json::from_value(json!({
+            "lineText": "third",
+            "recipient": null,
+            "location": {
+                "source": { "kind": "file", "path": path },
+                "path": path,
+                "revision": preview["revision"],
+                "line": 3,
+                "side": "new"
+            }
+        }))
+        .unwrap()
+    };
+    f.chats
+        .close_file_preview(&chat, local_preview["refresh_id"].as_str().unwrap());
+    let count = lock(&f.chats.restore_state).file_previews.len();
+    for _ in 0..2 {
+        let comments = [
+            comment(inside, &local_preview),
+            comment(outside, &outside_preview),
+        ];
+        assert_eq!(
+            f.chats
+                .validate_line_comments(&chat, &comments, None)
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(lock(&f.chats.restore_state).file_previews.len(), count);
+    assert!(
+        f.chats
+            .validate_line_comments(&other, &[comment(outside, &outside_preview)], None)
+            .is_err()
+    );
+    assert!(
+        f.chats
+            .validate_line_comments(
+                &chat,
+                &[comment(outside, &outside_preview)],
+                Some("other-recipient".into())
+            )
+            .unwrap_err()
+            .message
+            .contains("different recipient")
+    );
+    f.chats
+        .close_file_preview(&chat, outside_preview["refresh_id"].as_str().unwrap());
+    assert!(
+        f.chats
+            .validate_line_comments(&chat, &[comment(outside, &outside_preview)], None)
+            .is_err()
+    );
+    std::fs::write(f.dir.path().join(inside), "first\r\nsecond\rfourth\n").unwrap();
+    assert!(
+        f.chats
+            .validate_line_comments(&chat, &[comment(inside, &local_preview)], None)
+            .unwrap_err()
+            .message
+            .contains("changed")
+    );
+}
+
+#[tokio::test]
+async fn chat_comment_changed_after_preflight_refuses_send_and_queue() {
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    f.wait_for_turn(&chat, ChatTurnState::Active).await;
+    assert!(f.core().chat_queue(&chat).unwrap().is_empty());
+    let name = "notes.txt";
+    let path = f.dir.path().join(name);
+    std::fs::write(&path, "first\nsecond\n").unwrap();
+    let preview = serde_json::to_value(f.chats.preview_local_file(&chat, name).unwrap()).unwrap();
+    let anchor = json!({
+        "lineText": "second",
+        "recipient": null,
+        "location": {
+            "source": { "kind": "file", "path": name },
+            "path": name,
+            "revision": preview["revision"],
+            "line": 2,
+            "side": "new"
+        }
+    });
+    let comments = [serde_json::from_value(anchor.clone()).unwrap()];
+    f.chats
+        .validate_line_comments(&chat, &comments, None)
+        .unwrap();
+    std::fs::write(&path, "first\nchanged\n").unwrap();
+
+    for (mode, action) in [(SendMode::Auto, "send"), (SendMode::Queue, "queue")] {
+        let guard = serde_json::from_value(json!({
+            "action": action, "recipient": null, "lines": [anchor.clone()],
+            "selections": [], "pictures": []
+        }))
+        .unwrap();
+        let error = f
+            .chats
+            .send_sharing(
+                &chat,
+                "Please check line 2.",
+                mode,
+                &[],
+                Vec::new(),
+                None,
+                None,
+                &[],
+                &[],
+                Some(guard),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "comment_changed");
+        assert!(error.message.contains("changed"));
+    }
+    let workspace = f.chats.workspace().unwrap();
+    assert!(workspace.chat_queue(&chat).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn chat_file_refresh_detects_in_place_edits_and_keeps_the_original_receipt() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let file = f.dir.path().join("notes.txt");
+    std::fs::write(&file, "before").unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    assert_eq!(preview["kind"], "text");
+    assert_eq!(preview["text"], "before");
+    assert_eq!(preview["size"], 6);
+    assert!(preview["modified_ms"].is_u64());
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
+
+    std::fs::write(&file, "after!").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let refreshed = f
+        .chats
+        .reread_file(&id, receipt, None, Some(0))
+        .unwrap()
+        .unwrap();
+    let refreshed = serde_json::to_value(refreshed).unwrap();
+    assert_eq!(refreshed["text"], "after!");
+    assert_eq!(refreshed["size"], preview["size"]);
+    assert_eq!(refreshed["modified_ms"], preview["modified_ms"]);
+    assert_eq!(refreshed["refresh_id"], preview["refresh_id"]);
+    assert_eq!(refreshed["refresh_version"], 1);
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(1))
+            .unwrap()
+            .is_none()
+    );
+    let resynced = f
+        .chats
+        .reread_file(&id, receipt, None, Some(0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(serde_json::to_value(resynced).unwrap(), refreshed);
+}
+
+#[tokio::test]
+async fn chat_file_refresh_does_not_evict_other_open_previews() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let file = f.dir.path().join("changes.txt");
+    std::fs::write(f.dir.path().join("notes.txt"), "notes").unwrap();
+    std::fs::write(&file, "original").unwrap();
+    let notes =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let original =
+        serde_json::to_value(f.chats.preview_local_file(&id, "changes.txt").unwrap()).unwrap();
+    let notes_id = notes["refresh_id"].as_str().unwrap();
+    let changes_id = original["refresh_id"].as_str().unwrap();
+    for version in 0..130 {
+        std::fs::write(&file, format!("edit {version}")).unwrap();
+        let edit = f
+            .chats
+            .reread_file(&id, changes_id, None, Some(version))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(edit).unwrap()["refresh_id"],
+            changes_id
+        );
+    }
+    assert!(
+        f.chats
+            .reread_file(&id, notes_id, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
+    f.chats.close_file_preview(&id, changes_id);
+    assert_eq!(
+        f.chats
+            .reread_file(&id, changes_id, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+}
+
+#[tokio::test]
+async fn archived_chat_log_pages_are_revision_checked_without_polling() {
+    use std::io::Write;
+
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let path = f.dir.path().join("archive.log");
+    std::fs::write(&path, "archived line\n".repeat(450_000)).unwrap();
+    let live =
+        serde_json::to_value(f.chats.preview_local_file(&id, "archive.log").unwrap()).unwrap();
+    f.core().set_chat_archived(&id, true).unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "archive.log").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    let start = preview["start"].as_u64().unwrap();
+    assert_eq!(preview["refresh_paused"], true);
+    let earlier = f
+        .chats
+        .reread_file(&id, receipt, Some(start), Some(0))
+        .unwrap()
+        .unwrap();
+    let earlier = serde_json::to_value(earlier).unwrap();
+    assert_eq!(earlier["start"], 0);
+    assert_eq!(earlier["total_bytes"], preview["total_bytes"]);
+    let modified = path.metadata().unwrap().modified().unwrap();
+    let mut writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    writer.write_all(b"X").unwrap();
+    writer.set_modified(modified).unwrap();
+    drop(writer);
+    assert_eq!(
+        f.chats
+            .reread_file(
+                &id,
+                live["refresh_id"].as_str().unwrap(),
+                Some(start),
+                Some(0)
+            )
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(b"appended\n")
+        .unwrap();
+    assert!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "log_changed"
+    );
+
+    f.core().set_chat_archived(&id, false).unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, Some(start), Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, Some(0))
+            .unwrap_err()
+            .code,
+        "gone"
+    );
+}
+
+#[tokio::test]
+async fn chat_file_refresh_rejects_missing_and_replaced_scratch_files() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let outside = tempfile::tempdir().unwrap();
+    for replaced in [false, true] {
+        let file = outside.path().join("scratch.txt");
+        std::fs::write(&file, "original").unwrap();
+        let preview = f
+            .chats
+            .preview_clicked_file(&id, file.to_str().unwrap(), |_| {
+                panic!("a local file needs no consent")
+            })
+            .unwrap()
+            .unwrap();
+        let preview = serde_json::to_value(preview).unwrap();
+        let receipt = preview["refresh_id"].as_str().unwrap();
+        std::fs::rename(&file, outside.path().join(format!("moved-{replaced}.txt"))).unwrap();
+        if replaced {
+            std::fs::write(&file, "replacement").unwrap();
+        }
+        assert_eq!(
+            f.chats
+                .reread_file(&id, receipt, None, None)
+                .unwrap_err()
+                .code,
+            if replaced { "replaced" } else { "gone" }
+        );
+        assert_eq!(
+            f.chats
+                .reread_file(&id, receipt, None, None)
+                .unwrap_err()
+                .code,
+            "stale"
+        );
+    }
+}
+
+#[tokio::test]
+async fn chat_file_refresh_is_bound_to_the_chat_folder_and_workspace_generation() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let other_id = f.chat().await;
+    std::fs::write(f.dir.path().join("notes.txt"), "notes").unwrap();
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&other_id, receipt, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+    let outside = tempfile::tempdir().unwrap();
+    f.core()
+        .set_chat_execution_folder(&id, outside.path().to_str().unwrap(), false)
+        .unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+
+    f.core()
+        .set_chat_execution_folder(&id, f.dir.path().to_str().unwrap(), false)
+        .unwrap();
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+    let preview =
+        serde_json::to_value(f.chats.preview_local_file(&id, "notes.txt").unwrap()).unwrap();
+    let receipt = preview["refresh_id"].as_str().unwrap();
+    lock(&f.chats.restore_state).generation += 1;
+    assert_eq!(
+        f.chats
+            .reread_file(&id, receipt, None, None)
+            .unwrap_err()
+            .code,
+        "stale"
+    );
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn an_explicit_chat_preview_rechecks_its_workspace_after_consent() {
+    let f = Fixture::new().await;
+    let id = f.chat().await;
+    let path = r"\\file-server.invalid\share\scratch.txt";
+    assert_eq!(f.chats.has_local_file(&id, path).unwrap(), json!("ask"));
+    assert!(
+        f.chats
+            .preview_clicked_file(&id, path, |_| false)
+            .unwrap()
+            .is_none()
+    );
+    let error = f.chats.preview_clicked_file(&id, path, |request| {
+        assert!(matches!(request, ticketd_core::ClickedChatFileConsent::Network(target) if target == Path::new(path)));
+        lock(&f.chats.restore_state).generation += 1;
+        true
+    }).unwrap_err();
+    assert!(error.message.contains(RESTORING_WORKSPACE), "{error:?}");
+}
+
+#[tokio::test]
 async fn a_chat_reads_only_bounded_passive_images_inside_its_folder() {
     let f = Fixture::new().await;
     let id = f.chat().await;
@@ -9442,6 +10122,7 @@ async fn a_chat_reads_structured_diffs_for_its_literal_worktree_paths() {
         serde_json::to_value(relative).unwrap(),
         json!({
             "path": "file.txt", "binary": false,
+            "revision": absolute.revision.expect("editable diff carries its revision"),
             "hunks": [{"old_start": 1, "old_count": 2, "new_start": 1, "new_count": 2,
                 "lines": [{"kind": "context", "text": "same"}, {"kind": "remove", "text": "old"}, {"kind": "add", "text": "new"}]}]
         })
@@ -10085,6 +10766,7 @@ async fn seed_archived_approval(f: &Fixture, request_id: &str, description: &str
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: description.to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -10355,6 +11037,7 @@ async fn list_attention_refreshes_linked_ticket_status_and_preserves_project_and
         owner: None,
         item: None,
         kind: InteractionKind::Approval {
+            proposed_edits: None,
             description: "Run checks".to_owned(),
             reason: None,
             decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],
@@ -11327,9 +12010,9 @@ async fn an_agent_on_another_app_answers_in_one_new_chat_that_continues_this_one
         notes: Vec::new(),
     };
 
-    let created = f.chats.continue_with(send.clone()).await.unwrap();
+    let created = f.chats.continue_with(send.clone(), None).await.unwrap();
     settle().await;
-    let again = f.chats.continue_with(send).await.unwrap();
+    let again = f.chats.continue_with(send, None).await.unwrap();
     settle().await;
 
     assert_eq!(created.send_error, None);
@@ -12517,6 +13200,356 @@ async fn today_second_agent_gets_its_own_git_worktree_or_a_warning_in_a_shared_f
             assert!(second.notice.unwrap().contains("sharing this folder"));
         }
     }
+}
+
+#[tokio::test]
+async fn ticket_commit_changes_are_bound_to_the_evidence_owner() {
+    use std::{fs, process::Command};
+    use ticketd_core::{EvidenceInput, EvidenceKind, TicketPatch};
+
+    let fixture = Fixture::new().await;
+    let folder = fixture.dir.path().join("commit-checkout");
+    fs::create_dir(&folder).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&folder)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init"]);
+    fs::write(folder.join("receipt.txt"), "committed version\n").unwrap();
+    git(&["add", "receipt.txt"]);
+    git(&["commit", "-m", "Evidence"]);
+    let sha = git(&["rev-parse", "HEAD"]);
+    fs::write(folder.join("receipt.txt"), "working copy\n").unwrap();
+
+    let mut workspace = fixture.core();
+    let project = workspace
+        .create_project("Commit Project", &folder.to_string_lossy())
+        .unwrap();
+    let ticket = workspace.create_ticket("Open its commit").unwrap();
+    let other = workspace.create_ticket("Unrelated ticket").unwrap();
+    workspace
+        .change_ticket(
+            &ticket.reference,
+            TicketPatch {
+                project_id: Some(Some(project.id)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let evidence = workspace
+        .add_evidence(
+            &ticket.reference,
+            EvidenceInput {
+                kind: EvidenceKind::Commit,
+                name: "Receipt".into(),
+                value: sha.trim().into(),
+                editing_agent: None,
+            },
+        )
+        .unwrap();
+    let result = fixture
+        .chats
+        .ticket_commit_changes(&ticket.id, &evidence.id)
+        .unwrap();
+    let changes = serde_json::to_value(result).unwrap();
+    let from_reference = fixture
+        .chats
+        .ticket_commit_changes(&ticket.reference, &evidence.id)
+        .unwrap();
+    assert_eq!(changes, serde_json::to_value(from_reference).unwrap());
+    assert_eq!(
+        changes["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind":"add", "text":"committed version"},
+        ])
+    );
+    assert!(
+        fixture
+            .chats
+            .ticket_commit_changes(&other.id, &evidence.id)
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn turn_changes_comparison_keeps_large_text_and_reports_moves_and_pictures() {
+    let fixture = Fixture::new().await;
+    let folder = fixture.dir.path().join("changes-repo");
+    std::fs::create_dir(&folder).unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&folder)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let bitmap = |color| {
+        let mut bytes = [0_u8; 58];
+        bytes[..2].copy_from_slice(b"BM");
+        for (offset, value) in [
+            (2, 58),
+            (10, 54),
+            (14, 40),
+            (18, 1),
+            (22, 1),
+            (26, 1),
+            (28, 24),
+            (54, color),
+        ] {
+            bytes[offset] = value;
+        }
+        bytes
+    };
+    let write = |path: &str, bytes: &[u8]| std::fs::write(folder.join(path), bytes).unwrap();
+    git(&["init"]);
+    write("before.txt", b"Move this file intact.\n");
+    write("deleted.txt", b"Remove this file.\n");
+    write("logo.bmp", &bitmap(20));
+    write("package-lock.json", b"{}\n");
+    git(&["add", "."]);
+    git(&["commit", "-m", "Baseline"]);
+    std::fs::rename(folder.join("before.txt"), folder.join("after.txt")).unwrap();
+    std::fs::remove_file(folder.join("deleted.txt")).unwrap();
+    write("logo.bmp", &bitmap(70));
+    write("package-lock.json", b"{\"lockfileVersion\": 3}\n");
+    write("font.woff2", b"wOF2\0");
+    std::fs::create_dir(folder.join("dist")).unwrap();
+    write("dist/bundle.js", b"export {};\n");
+    let large = (1..=10_000)
+        .map(|line| format!("Row {line}\n"))
+        .collect::<String>();
+    write("large.txt", large.as_bytes());
+    for number in 1..=41 {
+        write(&format!("small-{number:02}.txt"), b"A small change.\n");
+    }
+
+    let mut input = fixture.input("Compare the files");
+    input.folder = Some(folder.to_string_lossy().into_owned());
+    let chat = fixture.chats.create(input).await.unwrap().chat_id;
+    let result = fixture
+        .chats
+        .turn_changes(&chat, None, Some("uncommitted"))
+        .unwrap();
+    let json = serde_json::to_value(result).unwrap();
+    let files = json["files"].as_array().unwrap();
+    assert_eq!(files.len(), 48);
+    assert_eq!(json["incomplete"], false);
+    let file = |path: &str| files.iter().find(|record| record["path"] == path).unwrap();
+    let moved = file("after.txt");
+    assert_eq!(moved["from"], "before.txt");
+    assert!(
+        moved["paths"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("before.txt"))
+    );
+    assert_eq!(file("deleted.txt")["change"], "deleted");
+    let pictures = &file("logo.bmp")["pictures"];
+    let before = pictures["before"].as_str().unwrap();
+    let after = pictures["after"].as_str().unwrap();
+    assert!(before.starts_with("data:image/bmp;base64,"));
+    assert!(after.starts_with("data:image/bmp;base64,"));
+    assert_ne!(before, after);
+    let lines = file("large.txt")["diffs"][0]["hunks"][0]["lines"]
+        .as_array()
+        .unwrap();
+    assert_eq!(lines.len(), 10_000);
+    assert_eq!(lines[9999]["text"], "Row 10000");
+    assert_eq!(files[45]["fold_reason"], "generated");
+    assert_eq!(files[46]["fold_reason"], "font");
+    assert_eq!(files[47]["fold_reason"], "lock_file");
+}
+
+#[tokio::test]
+async fn turn_changes_uses_recorded_edits_without_opening_paths() {
+    use ticketd_core::{ChatObservation, ChatToolState};
+    let fixture = Fixture::new().await;
+    let chat = fixture.chat().await;
+    fixture.wait_for_turn(&chat, ChatTurnState::Active).await;
+    let other_chat = fixture.chat().await;
+    let mut workspace = fixture.core();
+    let turn = workspace.chat_latest_turn(&chat).unwrap().unwrap();
+    let tool = |id: &str, input: serde_json::Value, state| ChatObservation::Tool {
+        tool_id: id.to_owned(),
+        turn_id: Some(turn.id.clone()),
+        owner: ChatOwner::Main,
+        name: "Step".to_owned(),
+        input: input.to_string(),
+        state,
+        output: None,
+    };
+    let patch = |id, path, diff, state| {
+        tool(
+            id,
+            json!({
+                "type": "fileChange", "changes": [{"path": path, "kind": {"type": "update"}, "diff": diff}]
+            }),
+            state,
+        )
+    };
+    std::fs::write(fixture.dir.path().join("file.txt"), "later work\n").unwrap();
+    workspace
+        .record_chat_observations(
+            &chat,
+            vec![
+                patch(
+                    "first",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-before\n+one\n",
+                    ChatToolState::Running,
+                ),
+                patch(
+                    "first",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-before\n+one\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "second",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-one\n+two\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "third",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-two\n+after\n",
+                    ChatToolState::Completed,
+                ),
+                patch(
+                    "failed",
+                    "file.txt",
+                    "@@ -1 +1 @@\n-after\n+refused\n",
+                    ChatToolState::Failed,
+                ),
+                patch(
+                    "outside",
+                    "../missing-outside.txt",
+                    "@@ -3 +3 @@\n-outside before\n+outside after\n",
+                    ChatToolState::Completed,
+                ),
+                tool(
+                    "check",
+                    json!({"type": "commandExecution", "command": "npm test"}),
+                    ChatToolState::Completed,
+                ),
+            ],
+        )
+        .unwrap();
+
+    let result = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), None)
+        .unwrap();
+    let changes = serde_json::to_value(result).unwrap();
+    assert_eq!(changes["files"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        changes["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind": "remove", "text": "before"},
+            {"kind": "add", "text": "after"},
+        ])
+    );
+    assert_eq!(changes["files"][0]["incomplete"], false);
+    assert_eq!(changes["files"][1]["path"], "../missing-outside.txt");
+    assert_eq!(
+        changes["files"][1]["diffs"][0]["hunks"][0]["lines"][1]["text"],
+        "outside after"
+    );
+    assert_eq!(changes["commands"], json!(["npm test"]));
+    assert_eq!(
+        changes["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|choice| choice["label"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["This Turn", "Whole Chat"]
+    );
+    let whole = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), Some("chat"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(whole).unwrap()["files"],
+        changes["files"]
+    );
+    assert!(
+        fixture
+            .chats
+            .turn_changes(&other_chat, Some("third"), None)
+            .is_err()
+    );
+
+    workspace.record_chat_observations(&chat, vec![
+        ChatObservation::TurnEnded {
+            turn_id: turn.id.clone(), state: ChatTurnState::Completed, detail: None,
+            problem: None, problem_resets_at: None, ending: None,
+        },
+        ChatObservation::TurnStarted {
+            turn_id: "later-turn".into(), native_turn_id: None, origin: None,
+            harness: None, native_session_id: None,
+        },
+        ChatObservation::Tool {
+            tool_id: "later-edit".into(), turn_id: Some("later-turn".into()), owner: ChatOwner::Main,
+            name: "Step".into(), input: json!({
+                "type": "fileChange",
+                "changes": [{"path": "./file.txt", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-after\n+newest\n"}]
+            }).to_string(),
+            state: ChatToolState::Completed, output: None,
+        },
+    ]).unwrap();
+    let earlier = fixture
+        .chats
+        .turn_changes(&chat, Some("third"), None)
+        .unwrap();
+    let earlier = serde_json::to_value(earlier).unwrap();
+    assert_eq!(earlier["files"][0]["changed_again"], true);
+    assert_eq!(
+        earlier["files"][1]["changed_again"],
+        serde_json::Value::Null
+    );
+    let whole = fixture
+        .chats
+        .turn_changes(&chat, None, Some("chat"))
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(whole).unwrap()["files"][0]["diffs"][0]["hunks"][0]["lines"],
+        json!([
+            {"kind": "remove", "text": "before"},
+            {"kind": "add", "text": "newest"},
+        ])
+    );
 }
 
 /// Editing a message goes back to where it was answered: that Harness and account, without

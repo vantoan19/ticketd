@@ -1,0 +1,136 @@
+.chat-compare-controls {
+  display: flex;
+  padding: 2px;
+  background: var(--segmented-track);
+  border-radius: var(--radius);
+}
+
+.chat-compare-controls .ui-button {
+  min-width: 56px;
+  height: 24px;
+}
+
+.chat-compare-controls .ui-button[aria-pressed="true"] {
+  background: var(--segmented-thumb);
+  box-shadow: var(--shadow-segmented-thumb);
+}
+
+.chat-compare-stack {
+  display: grid;
+  gap: 16px;
+  min-height: 100%;
+  padding: 16px 16px 72px;
+  align-content: start;
+}
+
+.chat-compare-stack figure {
+  margin: 0;
+}
+
+.chat-compared-image {
+  position: relative;
+  margin-top: 4px;
+}
+
+.chat-compared-image img {
+  display: block;
+  width: 100%;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-border-base);
+}
+
+.chat-picture-change {
+  position: absolute;
+  border-radius: var(--radius-card);
+  outline: 1px solid var(--foreground);
+  box-shadow: 0 0 0 2px var(--background);
+  pointer-events: none;
+}
+
+.chat-turn-screenshots {
+  container-type: inline-size;
+}
+
+/* Keep the lazy preview observable without leaving an empty card or divider. */
+[data-chat-results]:has(> .chat-turn-screenshots:only-child:empty) {
+  position: absolute;
+  width: 100%;
+  visibility: hidden;
+}
+
+[data-chat-results] > .chat-turn-screenshots:empty + * {
+  border-block-start: 0;
+}
+
+.chat-turn-screenshots section > p {
+  padding: 0 14px 8px;
+}
+
+.chat-turn-screenshots section > p:first-child {
+  padding-top: 8px;
+}
+
+.chat-turn-screenshot-switch,
+.chat-turn-screenshot-grid {
+  background: var(--recessed);
+}
+
+.chat-turn-screenshot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 14px 8px;
+}
+
+.chat-turn-screenshot:only-child {
+  grid-column: 1 / -1;
+}
+
+.chat-turn-screenshot {
+  margin: 0;
+  min-width: 0;
+}
+
+.chat-turn-screenshot figcaption {
+  margin-top: 4px;
+}
+
+.chat-turn-screenshot > .chat-step-picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+}
+
+.chat-turn-screenshot img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.chat-turn-screenshot-switch {
+  display: none;
+}
+
+@container (width < 420px) {
+  .chat-turn-screenshots .chat-result-meta > span:not(:last-child) {
+    display: none;
+  }
+
+  .chat-turn-screenshot-switch {
+    display: flex;
+    gap: 4px;
+    padding: 8px 14px 0;
+  }
+
+  .chat-turn-screenshot-grid {
+    grid-template-columns: minmax(0, 1fr);
+    padding-top: 8px;
+  }
+
+  .chat-turn-screenshot-grid[data-selected="before"] > :last-child,
+  .chat-turn-screenshot-grid[data-selected="after"] > :first-child,
+  .chat-turn-screenshot-grid:not([data-selected]) > :not(:last-child) {
+    display: none;
+  }
+}

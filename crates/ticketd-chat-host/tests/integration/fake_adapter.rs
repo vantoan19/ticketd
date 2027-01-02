@@ -185,6 +185,7 @@ async fn a_sub_agents_request_lives_as_long_as_its_asker_not_the_turn_it_arrived
             owner: Some(child.clone()),
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "cargo test".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow],

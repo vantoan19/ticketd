@@ -600,6 +600,7 @@ async fn a_harness_that_asks_for_approval_anyway_is_stopped_instead_of_waited_on
             owner: None,
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "rm -rf build".into(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],

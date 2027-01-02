@@ -10136,6 +10136,7 @@ mod tests {
                     native_id: "child".to_owned(),
                 },
                 kind: InteractionKind::Approval {
+                    proposed_edits: None,
                     description: "cargo test".to_owned(),
                     reason: None,
                     decisions: vec![ApprovalDecision::Allow],
@@ -10174,6 +10175,7 @@ mod tests {
             owner: None,
             item: None,
             kind: InteractionKind::Approval {
+                proposed_edits: None,
                 description: "cargo test".to_owned(),
                 reason: None,
                 decisions: vec![ApprovalDecision::Allow],
@@ -10342,6 +10344,7 @@ mod tests {
                         native_id: "child".to_owned(),
                     },
                     kind: InteractionKind::Approval {
+                        proposed_edits: None,
                         description: "cargo test".to_owned(),
                         reason: None,
                         decisions: vec![ApprovalDecision::Allow],

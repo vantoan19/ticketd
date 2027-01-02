@@ -10,6 +10,7 @@ import { ImageStage } from "./ImageStage";
 import type { Size } from "./image-layout";
 import { PreviewLoading } from "./PreviewState";
 import type { StageKeys } from "./PdfStage";
+import { svgImageSource } from "./svg-image-source";
 
 /** An SVG is read whole, so a larger one stays source text (the picture limit). */
 export const SVG_LIMIT = 5 * 1024 * 1024;
@@ -33,8 +34,10 @@ export function SvgStage({
   scrollerRef,
   keysRef,
   overlay,
+  controls,
 }: StageSource<string> & {
   overlay?: React.ReactNode;
+  controls?: React.ReactNode;
   attempt: number;
   onRetry: () => void;
   onError: () => void;
@@ -55,7 +58,7 @@ export function SvgStage({
         if (active)
           setLoaded({
             key,
-            url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(source)}`,
+            url: svgImageSource(source),
           });
       },
       (reason: unknown) => {
@@ -83,6 +86,7 @@ export function SvgStage({
       scrollerRef={scrollerRef}
       keysRef={keysRef}
       overlay={overlay}
+      controls={controls}
     />
   );
 }

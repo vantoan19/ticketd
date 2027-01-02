@@ -20,6 +20,7 @@ mod managed;
 #[cfg(test)]
 mod managed_tests;
 mod mapping;
+mod pictures;
 mod report;
 mod runtime;
 pub(crate) mod steps;
@@ -69,6 +70,7 @@ pub struct CodexAdapter {
     home: Option<PathBuf>,
     locator: Arc<Locator>,
     warm: Arc<warm::WarmPool>,
+    pictures: crate::step_pictures::Pictures,
 }
 
 impl Default for CodexAdapter {
@@ -80,6 +82,7 @@ impl Default for CodexAdapter {
             home: None,
             locator: Locator::shared(),
             warm: warm::WarmPool::default_arc(),
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 }
@@ -98,6 +101,7 @@ impl CodexAdapter {
             home: None,
             locator: Arc::new(Locator::in_memory()),
             warm: warm::WarmPool::default_arc(),
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 
@@ -1044,6 +1048,14 @@ fn too_old(reported: &str) -> Option<Problem> {
 
 #[async_trait]
 impl HarnessAdapter for CodexAdapter {
+    fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.pictures.read(chat_id, id, original)
+    }
+
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
+        self.pictures.available(chat_id)
+    }
+
     fn harness(&self) -> Harness {
         &ticketd_core::harnesses::CODEX
     }
@@ -1513,6 +1525,7 @@ impl HarnessAdapter for CodexAdapter {
             &request,
             Options {
                 profile,
+                pictures: self.pictures.clone(),
                 ..Options::default()
             },
         )
@@ -1539,36 +1552,33 @@ impl HarnessAdapter for CodexAdapter {
 /// The real Codex runtime over scripted pipes, for `crate::host_script`.
 #[cfg(test)]
 pub(crate) fn scripted() -> crate::host_script::Runtime {
-    crate::host_script::Runtime {
-        real: std::sync::Arc::new(CodexAdapter::new()),
-        capabilities: discovery::capabilities(None),
-        open: |io, request| Box::pin(open_scripted(io, request, false)),
-    }
+    scripted_with_reconciliation(false)
 }
 
 /// As [`scripted`], with the list requests of background-task reconciliation on: the
 /// fixture plays them.
 #[cfg(test)]
 pub(crate) fn scripted_reconciling() -> crate::host_script::Runtime {
-    crate::host_script::Runtime {
-        real: std::sync::Arc::new(CodexAdapter::new()),
-        capabilities: discovery::capabilities(None),
-        open: |io, request| Box::pin(open_scripted(io, request, true)),
-    }
+    scripted_with_reconciliation(true)
 }
 
 #[cfg(test)]
-async fn open_scripted(
-    io: crate::stdio::Io,
-    request: crate::OpenRequest,
-    reconcile: bool,
-) -> Result<crate::OpenedRuntime, crate::Problem> {
-    // As the adapter's own tests: the handshake fixtures play no list requests.
+fn scripted_with_reconciliation(reconcile_terminals: bool) -> crate::host_script::Runtime {
+    let real = Arc::new(CodexAdapter::new());
+    // The handshake fixtures play no settings requests.
     let options = Options {
         client_version: "0.0.0-test".to_owned(),
         list_settings: false,
-        reconcile_terminals: reconcile,
+        reconcile_terminals,
+        pictures: real.pictures.clone(),
         ..Options::default()
     };
-    runtime::open_over(io, &request, options).await
+    crate::host_script::Runtime {
+        real,
+        capabilities: discovery::capabilities(None),
+        open: Box::new(move |io, request| {
+            let options = options.clone();
+            Box::pin(async move { runtime::open_over(io, &request, options).await })
+        }),
+    }
 }

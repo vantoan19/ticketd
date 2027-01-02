@@ -38,6 +38,173 @@ fn new_chat() -> NewChat {
     }
 }
 
+#[test]
+fn deliberate_preview_can_read_an_outside_file_that_passive_routes_refuse() {
+    use std::path::Path;
+    use ticketd_core::ChatLocalFilePreview;
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("work");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("stall.ts"), "const answer = 42;").unwrap();
+    std::fs::write(folder.join("chart.svg"), "<svg><path/></svg>").unwrap();
+    std::fs::write(directory.path().join("private.txt"), "outside").unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                execution_folder: folder.to_string_lossy().into_owned(),
+                ..new_chat()
+            },
+        )
+        .unwrap();
+
+    let scratch = directory.path().join("private.txt");
+    assert_eq!(
+        ticketd_core::preview_clicked_chat_file(&folder, &scratch, |_| {
+            panic!("an ordinary local file needs no consent")
+        })
+        .unwrap(),
+        Some(ChatLocalFilePreview::Text {
+            text: "outside".into()
+        })
+    );
+    assert!(!workspace.chat_has_local_file(&chat.id, &scratch).unwrap());
+    assert!(workspace.chat_read_local_image(&chat.id, &scratch).is_err());
+    assert!(
+        workspace
+            .chat_preview_local_file(&chat.id, &scratch)
+            .is_err()
+    );
+
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap(),
+        ChatLocalFilePreview::Text {
+            text: "const answer = 42;".into()
+        }
+    );
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("chart.svg"))
+            .unwrap(),
+        ChatLocalFilePreview::Svg {
+            text: "<svg><path/></svg>".into()
+        }
+    );
+    assert!(
+        workspace
+            .chat_has_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap()
+    );
+    std::fs::remove_file(folder.join("stall.ts")).unwrap();
+    assert!(
+        !workspace
+            .chat_has_local_file(&chat.id, Path::new("stall.ts"))
+            .unwrap()
+    );
+    for denied in [
+        "../private.txt",
+        "missing.txt",
+        ".",
+        "//other/share/file.txt",
+    ] {
+        assert!(
+            workspace
+                .chat_preview_local_file(&chat.id, Path::new(denied))
+                .is_err()
+        );
+    }
+    #[cfg(windows)]
+    for denied in [
+        "NUL.txt",
+        "stall.ts:AlternateStream",
+        r"\\.\C:\stall.ts",
+        r"\\?\UNC\other\share\file.txt",
+    ] {
+        assert!(
+            !workspace
+                .chat_has_local_file(&chat.id, Path::new(denied))
+                .unwrap()
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            directory.path().join("private.txt"),
+            folder.join("link.txt"),
+        )
+        .unwrap();
+        assert!(
+            !workspace
+                .chat_has_local_file(&chat.id, Path::new("link.txt"))
+                .unwrap()
+        );
+    }
+}
+
+#[test]
+fn an_external_chat_open_keeps_the_checked_file_and_rejects_a_replacement() {
+    use std::path::Path;
+    use ticketd_core::checked_chat_file;
+
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let path = folder.join("file.txt");
+    std::fs::write(&path, "original").unwrap();
+    let file = checked_chat_file(&folder, Path::new("file.txt")).unwrap();
+    file.revalidate().unwrap();
+    let rename = std::fs::rename(&path, directory.path().join("previous.txt"));
+    #[cfg(unix)]
+    {
+        rename.unwrap();
+        std::fs::write(&path, "replacement").unwrap();
+        assert!(file.revalidate().is_err());
+    }
+    #[cfg(windows)]
+    {
+        assert!(
+            rename.is_err(),
+            "Windows must keep the verified path in place during dispatch."
+        );
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "original");
+        assert!(std::fs::rename(&folder, directory.path().join("moved")).is_err());
+        drop(file);
+        std::fs::rename(&folder, directory.path().join("moved")).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_folder_on_a_separately_mounted_local_filesystem_can_preview_files() {
+    use std::path::Path;
+    use ticketd_core::ChatLocalFilePreview;
+    let directory = tempfile::tempdir_in("/dev/shm").unwrap();
+    let path = directory.path().join("file.txt");
+    std::fs::write(&path, "from the local tmpfs").unwrap();
+    let mut workspace = Workspace::open(directory.path().join("workspace.sqlite3")).unwrap();
+    let chat = workspace
+        .create_chat(
+            None,
+            NewChat {
+                execution_folder: directory.path().to_string_lossy().into_owned(),
+                ..new_chat()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        workspace
+            .chat_preview_local_file(&chat.id, Path::new("file.txt"))
+            .unwrap(),
+        ChatLocalFilePreview::Text {
+            text: "from the local tmpfs".into()
+        }
+    );
+}
+
 // Clippy only exempts #[test] functions from the unwrap lint, not their helpers.
 #[allow(clippy::unwrap_used)]
 fn workspace_with_chat(dir: &tempfile::TempDir) -> (Workspace, Chat) {
@@ -7086,6 +7253,40 @@ fn review_regressions_patch_plan_restraint_summary_batch_and_sub_agent_ownership
 }
 
 #[test]
+fn a_sent_csv_previews_the_saved_bytes_after_the_original_changes() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview, ChatLocalFilePreview};
+
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("roadmap.csv");
+    let original_text = "Milestone,Status\nDraft,Ready\n";
+    std::fs::write(&original, original_text).unwrap();
+    let (mut workspace, chat) = workspace_with_chat(&dir);
+    let encoded = STANDARD.encode(std::fs::read(&original).unwrap());
+    let snapshot = ChatAttachmentContent::from_data_url(
+        "roadmap.csv",
+        &format!("data:text/csv;base64,{encoded}"),
+        1024,
+    )
+    .unwrap();
+    let message = workspace
+        .save_chat_input_with_attachments(None, &chat.id, "Roadmap", &[snapshot])
+        .unwrap();
+    std::fs::write(&original, "Milestone,Status\nReview,Blocked\n").unwrap();
+    let id = &message.attachments[0].id;
+    assert_eq!(
+        workspace.chat_attachment_preview(&chat.id, id).unwrap(),
+        ChatAttachmentPreview::View {
+            view: ChatLocalFilePreview::Csv {
+                text: original_text.into()
+            },
+        },
+    );
+    let other = workspace.create_chat(None, new_chat()).unwrap();
+    assert!(workspace.chat_attachment_preview(&other.id, id).is_err());
+}
+
+#[test]
 fn a_chat_previews_only_svg_documents_as_images() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use ticketd_core::{ChatAttachmentContent, ChatAttachmentPreview};
@@ -7197,6 +7398,109 @@ fn a_chat_diff_reports_changes_in_non_utf8_text_as_binary() {
         .unwrap();
     assert!(diff.binary);
     assert!(diff.hunks.is_empty());
+}
+
+#[test]
+fn a_git_comparison_keeps_committed_lines_separate_from_the_scoped_worktree() {
+    use std::{fs, process::Command};
+    use ticketd_core::{ChatGitComparison, GitComparisonScope};
+
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir.path())
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgSign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["init", "-b", "main"]);
+    let scoped = dir.path().join("scoped");
+    fs::create_dir(&scoped).unwrap();
+    fs::write(scoped.join("edit.txt"), "original\n").unwrap();
+    fs::write(scoped.join("same.txt"), "same\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Base"]);
+    git(&["switch", "-c", "work"]);
+    fs::write(scoped.join("edit.txt"), "in commit\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside commit\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Change both"]);
+    let oid = git(&["rev-parse", "HEAD"]);
+    fs::write(scoped.join("edit.txt"), "current disk\n").unwrap();
+    fs::write(scoped.join("same.txt"), "same\r\n").unwrap();
+    fs::write(scoped.join("added.txt"), "untracked\n").unwrap();
+    fs::write(dir.path().join("outside.txt"), "outside disk\n").unwrap();
+    // Any filter invocation should fail the comparison. It must use its local-file reader.
+    git(&["config", "filter.block.clean", "exit 13"]);
+    git(&["config", "filter.block.required", "true"]);
+    fs::write(dir.path().join(".gitattributes"), "*.txt filter=block\n").unwrap();
+
+    let repo = ChatGitComparison::open(&scoped).unwrap().unwrap();
+    let lines = |file: &ticketd_core::ChatFileDiff| {
+        file.hunks[0]
+            .lines
+            .iter()
+            .map(|line| line.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let commit = repo.read(GitComparisonScope::Commit(oid.trim())).unwrap();
+    assert_eq!(commit.files.len(), 1);
+    assert_eq!(commit.files[0].path, "edit.txt");
+    assert_eq!(
+        lines(commit.files[0].diff.as_ref().unwrap()),
+        ["original", "in commit"]
+    );
+    let branch = repo.read(GitComparisonScope::Branch).unwrap();
+    assert_eq!(branch.files.len(), 1);
+    assert_eq!(
+        lines(branch.files[0].diff.as_ref().unwrap()),
+        ["original", "in commit"]
+    );
+    let work = repo.read(GitComparisonScope::Uncommitted).unwrap();
+    assert_eq!(
+        work.files
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        ["added.txt", "edit.txt"]
+    );
+    assert_eq!(lines(work.files[0].diff.as_ref().unwrap()), ["untracked"]);
+    assert_eq!(
+        lines(work.files[1].diff.as_ref().unwrap()),
+        ["in commit", "current disk"]
+    );
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path().join("outside.txt"), scoped.join("link.txt"))
+            .unwrap();
+        let repo = ChatGitComparison::open(&scoped).unwrap().unwrap();
+        let work = repo.read(GitComparisonScope::Uncommitted).unwrap();
+        let link = work
+            .files
+            .iter()
+            .find(|file| file.path == "link.txt")
+            .unwrap();
+        assert!(link.diff.is_none());
+    }
+    assert!(
+        repo.read(GitComparisonScope::Commit("--output=outside.txt"))
+            .is_err()
+    );
 }
 
 #[test]

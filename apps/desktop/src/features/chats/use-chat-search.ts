@@ -15,6 +15,7 @@ import {
   chatMatchRanges,
   findChatMatches,
   moveMatch,
+  STEP_TOOL_SEARCH_PREFIX,
   type ChatSearchMatch,
 } from "./chat-transcript-tools";
 import { useTranscriptDetail } from "./transcript-detail";
@@ -161,46 +162,71 @@ export function useChatSearchMarks(
     jump?.(element, rect),
   );
   useLayoutEffect(() => {
-    if (!root.current || !selected || !query.trim()) {
+    const content = root.current;
+    if (!content || !selected || !query.trim()) {
       jumped.current = undefined;
       return;
     }
-    const all: Range[] = [];
-    let activeRange: Range | undefined;
-    let target: HTMLElement | undefined;
-    for (const label of root.current.querySelectorAll<HTMLElement>(
-      "[data-chat-search]",
-    )) {
-      const ranges = chatMatchRanges(label, query);
-      all.push(...ranges);
-      if (label.dataset.chatSearch === selected.anchor) {
-        target = label;
-        activeRange = ranges[selected.occurrence];
+    const mark = () => {
+      const all: Range[] = [];
+      let activeRange: Range | undefined;
+      let target: HTMLElement | undefined;
+      for (const label of content.querySelectorAll<HTMLElement>(
+        "[data-chat-search]",
+      )) {
+        const ranges = chatMatchRanges(label, query);
+        all.push(...ranges);
+        if (label.dataset.chatSearch === selected.anchor) {
+          target = label;
+          activeRange = ranges[selected.occurrence];
+        }
       }
-    }
-    const removeOther = highlight("chat-search-match", all);
-    const removeActive = highlight(
-      "chat-search-current",
-      activeRange ? [activeRange] : [],
-    );
-    if (target && !removeActive) target.dataset.chatActiveMatch = "";
-    if (
-      target &&
-      (jumped.current?.query !== query ||
-        jumped.current.element !== target ||
-        jumped.current.occurrence !== selected.occurrence)
-    ) {
-      jumped.current = {
-        element: target,
-        query,
-        occurrence: selected.occurrence,
+      const removeOther = highlight("chat-search-match", all);
+      const removeActive = highlight(
+        "chat-search-current",
+        activeRange ? [activeRange] : [],
+      );
+      if (target && !removeActive) target.dataset.chatActiveMatch = "";
+      if (
+        target &&
+        (jumped.current?.query !== query ||
+          jumped.current.element !== target ||
+          jumped.current.occurrence !== selected.occurrence)
+      ) {
+        jumped.current = {
+          element: target,
+          query,
+          occurrence: selected.occurrence,
+        };
+        jumpTo(target, activeRange?.getBoundingClientRect?.());
+      }
+      return () => {
+        removeOther?.();
+        removeActive?.();
+        if (target) delete target.dataset.chatActiveMatch;
       };
-      jumpTo(target, activeRange?.getBoundingClientRect?.());
-    }
+    };
+    let removeMarks = mark();
+    if (!selected.anchor.startsWith(STEP_TOOL_SEARCH_PREFIX))
+      return removeMarks;
+
+    // The selected detail can be closed and remounted by its own disclosure.
+    const stepAnchor = selected.anchor.slice(STEP_TOOL_SEARCH_PREFIX.length);
+    const disclosure = Array.from(
+      content.querySelectorAll<HTMLElement>("[data-step-row][aria-expanded]"),
+    ).find((button) => button.dataset.chatSearch === stepAnchor);
+    if (!disclosure) return removeMarks;
+    const observer = new MutationObserver(() => {
+      removeMarks();
+      removeMarks = mark();
+    });
+    observer.observe(disclosure, {
+      attributes: true,
+      attributeFilter: ["aria-expanded"],
+    });
     return () => {
-      removeOther?.();
-      removeActive?.();
-      if (target) delete target.dataset.chatActiveMatch;
+      observer.disconnect();
+      removeMarks();
     };
   }, [parts, query, root, selected]);
   return selected;

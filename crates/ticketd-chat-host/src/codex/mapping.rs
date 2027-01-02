@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use ticketd_core::ChatFileDiff;
 use tokio::time::Instant;
 
 use crate::json_rpc::{Reply, RpcError};
@@ -24,7 +25,7 @@ pub(super) use background::Tracker;
 pub(super) use children::child_input_acknowledged;
 
 use super::report::{REOPEN_WITH, Reports};
-use super::steps::tool_detail;
+use super::steps::{proposed_edits, tool_detail};
 
 /// Live tool output kept between a command's start and its authoritative completion.
 const MAX_LIVE_TOOL_OUTPUT_BYTES: usize = 64 * 1024;
@@ -42,7 +43,6 @@ const IGNORED_NOTIFICATIONS: &[&str] = &[
     "hook/completed",
     "hook/started",
     "item/fileChange/outputDelta",
-    "item/fileChange/patchUpdated",
     "item/mcpToolCall/progress",
     // A new summary part is seen by its first delta; raw reasoning text is not shown.
     "item/reasoning/summaryPartAdded",
@@ -131,6 +131,7 @@ struct ToolProgress {
     output: String,
     tail_start: usize,
     input: Option<ProviderDetail>,
+    proposed_edits: Option<Vec<ChatFileDiff>>,
     last_emitted: Option<Instant>,
     dirty: bool,
 }
@@ -143,9 +144,17 @@ impl ToolProgress {
             output: String::new(),
             tail_start: 0,
             input,
+            proposed_edits: None,
             last_emitted: None,
             dirty: false,
         }
+    }
+
+    fn with_file_proposal(mut self, kind: &str, item: &Value) -> Self {
+        if kind == "fileChange" && item["status"] == "inProgress" {
+            self.proposed_edits = Some(proposed_edits(&item["changes"]));
+        }
+        self
     }
 
     fn flush_due(&self, now: Instant) -> Option<Instant> {
@@ -204,6 +213,7 @@ pub(super) struct Session {
     reports_direct_input_metadata: bool,
     /// Background terminals: commands with a process, the tasks they became.
     pub(super) background: Tracker,
+    pub(super) pictures: Option<crate::step_pictures::SessionPictures>,
 }
 
 impl Session {
@@ -224,6 +234,7 @@ impl Session {
         self.children.clear();
         self.direct_input_threads.clear();
         self.background.clear();
+        self.pictures = None;
     }
 
     /// The earliest moment a coalesced live tool snapshot becomes due, or `None`
@@ -454,6 +465,13 @@ impl Session {
     // -- notifications ------------------------------------------------------------
 
     pub fn notification(&mut self, method: &str, params: &Value) -> Vec<EventKind> {
+        if method == "item/fileChange/patchUpdated" {
+            if let Some(progress) = self.file_approval_item(params) {
+                // A streamed snapshot can be partial. Only an item start supplies a complete proposal.
+                progress.proposed_edits = None;
+            }
+            return Vec::new();
+        }
         if method == "thread/started"
             && let Some(thread) = params.get("thread")
             && let Some(id) = text(thread, &["id"])
@@ -476,8 +494,13 @@ impl Session {
             "turn/completed" => params
                 .get("turn")
                 .and_then(|turn| self.turn_completed(turn)),
-            "item/started" => self.item(params, false),
-            "item/completed" => self.item(params, true),
+            "item/started" | "item/completed" => {
+                // A malformed item has no Step identity and may contain picture payloads.
+                Some(
+                    self.item(params, method == "item/completed")
+                        .unwrap_or_default(),
+                )
+            }
             "item/agentMessage/delta" => delta(params).map(|(turn, item, text)| {
                 vec![EventKind::TextDelta {
                     turn,
@@ -844,8 +867,7 @@ impl Session {
         }
         let cut_off = self.runtime.interrupted(&turn);
         let status = item_status(item, completed, cut_off);
-        let output = item_output(item);
-        let detail = item_detail(kind, item);
+        let (output, detail) = tool_evidence(item, kind, status, completed, self.pictures.as_ref());
         if completed {
             self.tools.remove(id);
         } else {
@@ -853,7 +875,8 @@ impl Session {
                 turn.clone(),
                 title.clone(),
                 (kind == "commandExecution").then(|| detail.clone()),
-            );
+            )
+            .with_file_proposal(kind, item);
             self.tools.insert(id.to_owned(), progress);
         }
         EventKind::ToolUpdated {
@@ -884,6 +907,18 @@ impl Session {
     }
 
     // -- requests from the harness ------------------------------------------------
+
+    fn file_approval_item(&mut self, params: &Value) -> Option<&mut ToolProgress> {
+        let thread = text(params, &["threadId"])?;
+        let turn = text(params, &["turnId"])?;
+        let item = text(params, &["itemId"])?;
+        let progress = if self.thread() == Some(thread) {
+            self.tools.get_mut(item)?
+        } else {
+            self.child_tool_progress(thread, item)?
+        };
+        (progress.turn.0 == turn).then_some(progress)
+    }
 
     /// Registers a request from the harness. The second value is a frame to write
     /// back at once, used to refuse requests no person can answer through ticketd.
@@ -929,11 +964,16 @@ impl Session {
             }
             "item/fileChange/requestApproval" => {
                 let decisions = offered_decisions(params);
+                let edits = self
+                    .file_approval_item(params)
+                    .and_then(|progress| progress.proposed_edits.clone())
+                    .unwrap_or_default();
                 (
                     RequestKind::Approval {
                         decisions: decisions.clone(),
                     },
-                    InteractionKind::approval(None, reason, "Apply file changes", decisions),
+                    InteractionKind::approval(None, reason, "Apply file changes", decisions)
+                        .with_proposed_edits(edits),
                 )
             }
             "item/permissions/requestApproval" => (
@@ -1142,17 +1182,51 @@ fn item_output(item: &Value) -> Option<String> {
     text(item, &["aggregatedOutput"])
         .or_else(|| text(item, &["error", "message"]))
         // What a dynamic tool (ticketd's own) returned.
-        .or_else(|| item["contentItems"][0]["text"].as_str())
+        .or_else(|| {
+            let content = &item["contentItems"][0];
+            (content["type"] == "inputText")
+                .then(|| content["text"].as_str())
+                .flatten()
+        })
         .map(str::to_owned)
+        .or_else(|| {
+            let output = item["result"]["content"]
+                .as_array()?
+                .iter()
+                .filter(|entry| entry["type"] == "text")
+                .filter_map(|entry| text(entry, &["text"]))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (!output.is_empty()).then_some(output)
+        })
 }
 
-/// What an item did, as stored for its Step. The output travels apart from it.
-fn item_detail(kind: &str, item: &Value) -> ProviderDetail {
+/// A Step's output and stored detail. Only the adapter can add preview metadata.
+fn tool_evidence(
+    item: &Value,
+    kind: &str,
+    status: ToolStatus,
+    completed: bool,
+    cache: Option<&crate::step_pictures::SessionPictures>,
+) -> (Option<String>, ProviderDetail) {
+    let applied = status == ToolStatus::Succeeded;
+    if let Some(evidence) = super::pictures::evidence(item, kind, completed && applied, cache) {
+        return evidence;
+    }
     let mut rest = item.clone();
     if let Some(fields) = rest.as_object_mut() {
         fields.remove("aggregatedOutput");
+        fields.remove(crate::step_pictures::DETAIL_FIELD);
+        // MCP results can have binary resources or arbitrary structured data even
+        // when they do not contain a supported inline picture.
+        if kind == "mcpToolCall" {
+            fields.remove("result");
+        }
+        if kind == "dynamicToolCall" {
+            fields.remove("contentItems");
+        }
     }
-    tool_detail(kind, &rest)
+    (item_output(item), tool_detail(kind, &rest, applied))
 }
 
 /// Adds the live output of a command to what is kept of it, bounded, and says what the
@@ -1244,7 +1318,7 @@ fn tool_title(kind: &str, item: &Value) -> Option<String> {
         }
         "dynamicToolCall" | "collabAgentToolCall" => field("tool").to_owned(),
         "webSearch" => format!("Web search: {}", field("query")),
-        "imageView" => format!("View image {}", field("path")),
+        "imageView" => "View image".to_owned(),
         "imageGeneration" => "Generate image".to_owned(),
         _ => return None,
     })

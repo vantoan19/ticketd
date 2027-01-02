@@ -33,6 +33,8 @@ use crate::folder_probe::Branch;
 use crate::handover_view::{self, HandoverName, HandoverParty, HandoverState, HandoverUnconfirmed};
 use ticketd_chat_host::{ApprovalOptionKind, step_kind};
 
+mod tool_words;
+
 pub fn harness_name(id: &str) -> &str {
     ticketd_core::harnesses::descriptor(id).map_or(id, |descriptor| descriptor.name)
 }
@@ -184,6 +186,15 @@ pub struct Step {
     #[cfg_attr(test, ts(optional))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub omitted_files: Option<OmittedFilesView>,
+    #[cfg_attr(
+        test,
+        ts(
+            type = "Array<{ id: string; kind: 'screenshot' | 'opened_image' | 'generated_image' | 'tool_image'; width: number | null; height: number | null; source: 'inline' | 'verified_file' | 'unverified_file'; capture?: { viewport?: { width: number; height: number }; captured_at_ms?: number; theme?: 'light' | 'dark' } }>",
+            optional
+        )
+    )]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pictures: Option<Vec<ticketd_chat_host::StepPicture>>,
     /// The command without its shell wrappers, for a command step.
     pub command: Option<String>,
     #[cfg_attr(test, ts(optional))]
@@ -556,6 +567,9 @@ pub enum Item {
         #[cfg_attr(test, ts(optional))]
         #[serde(skip_serializing_if = "Option::is_none")]
         connector_approval: Option<Box<ConnectorApprovalView>>,
+        #[cfg_attr(test, ts(optional))]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        proposed_edits: Option<Vec<ticketd_core::ChatFileDiff>>,
     },
     Marker {
         id: String,
@@ -2012,14 +2026,7 @@ impl Tracker {
     /// The run of `native_id` that a record at `position` of the Chat's history belongs
     /// to: the latest run followed live that began before it, or the first.
     fn run_at(&self, native_id: &str, position: i64) -> Option<&ChatSubAgentRun> {
-        let mut runs = self
-            .sub_agent(native_id)?
-            .runs
-            .iter()
-            .filter(|run| !run.terminal_only);
-        runs.clone()
-            .rfind(|run| run.position <= position)
-            .or_else(|| runs.next())
+        self.sub_agent(native_id)?.run_at(position)
     }
 
     /// Whether `tool` is the call that started a sub-agent, whose row tells it. A launch
@@ -3141,6 +3148,13 @@ fn request(interaction: &ChatInteraction, live: &ChatLive, harness: &str, steps:
             None => interaction.reason.clone().filter(|reason| !reason.is_empty()),
         },
         connector_approval: connector.map(|approval| Box::new(approval.into())),
+        proposed_edits: match asked.map(|request| &request.kind) {
+            Some(
+                InteractionKind::Approval { proposed_edits, .. }
+                | InteractionKind::NativeApproval { proposed_edits, .. },
+            ) if pending => proposed_edits.clone(),
+            _ => None,
+        },
         options,
         free_text,
         parts,
@@ -3380,6 +3394,13 @@ fn steps_while(
         target: tool.name.clone(),
         targets: vec![target(&tool.name)],
         omitted_files: None,
+        pictures: [
+            ticketd_core::harnesses::CLAUDE_CODE.key.as_str(),
+            ticketd_core::harnesses::CODEX.key.as_str(),
+        ]
+        .contains(&chat.harness.as_str())
+        .then(|| ticketd_chat_host::read_step_pictures(&tool.input))
+        .filter(|pictures| !pictures.is_empty()),
         command: None,
         description: None,
         exit_code: None,
@@ -3449,6 +3470,15 @@ fn steps_while(
             targets: Vec::new(),
             result: record.why.clone(),
             ticketd: Some(vec![chat_ticketd::connector_call(record, connector_change)]),
+            ..base
+        }];
+    }
+    if let Some(words) = tool_words::tool_words(tool, harness, state) {
+        let output = words.answer.as_deref().map(output_tail).map(str::to_owned);
+        return vec![Step {
+            target: words.name,
+            description: Some(words.label),
+            output,
             ..base
         }];
     }
@@ -4309,10 +4339,17 @@ pub(crate) fn main_agent_model(live: &ChatLive) -> Option<String> {
 /// What a running Step is doing in a few words ("Running npm test -- rate-limit"), for a
 /// line that says what an agent does now.
 pub(crate) fn running_words(tool: &ChatTool, harness: &str, chat: &Chat) -> Option<String> {
+    step_headline(tool, harness, chat, true)
+}
+
+fn step_headline(tool: &ChatTool, harness: &str, chat: &Chat, active: bool) -> Option<String> {
     const LIMIT: usize = 60;
-    let step = steps_while(tool, harness, chat, None, true)
+    let step = steps_while(tool, harness, chat, None, active)
         .into_iter()
         .next()?;
+    if let Some(description) = step.description.as_deref().and_then(first_line_of) {
+        return Some(cut_at_word(&description, LIMIT));
+    }
     if step.ticketd.is_some() {
         return Some(cut_at_word(&step.target, LIMIT));
     }
@@ -4323,16 +4360,22 @@ pub(crate) fn running_words(tool: &ChatTool, harness: &str, chat: &Chat) -> Opti
         .filter(|what| !what.is_empty())
         .unwrap_or_else(|| step.target.clone());
     let what = cut_at_word(first_line_of(&what).as_deref().unwrap_or(&what), LIMIT);
-    Some(match step.kind {
-        "run" => format!("Running {what}"),
-        "read" => format!("Reading {what}"),
-        "search" => format!("Searching {what}"),
-        "edit" => format!("Editing {what}"),
-        "create" => format!("Creating {what}"),
-        "delete" => format!("Deleting {what}"),
-        "web" => format!("Browsing {what}"),
-        _ => format!("Using {what}"),
-    })
+    let (running, done, otherwise) = match step.kind {
+        "run" => ("Running", "Ran", "Run"),
+        "read" => ("Reading", "Read", "Read"),
+        "search" => ("Searching for", "Searched for", "Search for"),
+        "edit" => ("Editing", "Edited", "Edit"),
+        "create" => ("Creating", "Created", "Create"),
+        "delete" => ("Deleting", "Deleted", "Delete"),
+        "web" => ("Browsing", "Browsed", "Browse"),
+        _ => ("Using", "Used", "Use"),
+    };
+    let verb = match step.state {
+        "running" => running,
+        "done" => done,
+        _ => otherwise,
+    };
+    Some(format!("{verb} {what}"))
 }
 
 /// The Harness a sub-agent ran in: the one of the Turn its first run began in.
@@ -5167,6 +5210,61 @@ fn quota_ready(chat: &Chat, tracker: &Tracker, problem: Option<&Problem>, now: i
     })
 }
 
+fn current_work(chat: &Chat, tracker: &Tracker) -> Option<String> {
+    let active = chat.active_turn.as_ref().map(|turn| turn.id.as_str());
+    let plan_step = active.and_then(|id| {
+        tracker
+            .reports
+            .values()
+            .filter(|tool| tool.turn_id.as_deref() == Some(id))
+            .filter_map(|tool| Some((tool.position, chat_reports::plan_record(tool)?)))
+            .max_by_key(|(position, _)| *position)?
+            .1
+            .steps
+            .into_iter()
+            .find(|step| step.status == ticketd_chat_host::PlanStepStatus::InProgress)
+    });
+    if let Some(step) = plan_step {
+        return Some(step.active_label.unwrap_or(step.text));
+    }
+    let main_steps = || {
+        tracker
+            .turn_tools
+            .values()
+            .map(|kept| &kept.tool)
+            .filter(|tool| {
+                tool.name != CONTEXT_RECORD_NAME
+                    && tool.name != AGENT_CHANGES_RECORD_NAME
+                    && matches!(tool.owner, ChatOwner::Main)
+                    && !tracker.starts_sub_agent(tool, chat)
+            })
+    };
+    let harness =
+        |tool: &ChatTool| tracker.harness_at(tool.turn_id.as_deref(), tool.position, chat);
+    if let Some(tool) = main_steps()
+        .filter(|tool| {
+            active.is_some_and(|id| tool.turn_id.as_deref() == Some(id))
+                && tool.state == ChatToolState::Running
+        })
+        .max_by_key(|tool| tool.position)
+    {
+        return running_words(tool, harness(tool), chat);
+    }
+    let working = tracker
+        .sub_agents
+        .iter()
+        .filter_map(ChatSubAgent::latest)
+        .filter(|run| run.state == ChatSubAgentState::Running)
+        .count();
+    match working {
+        0 => main_steps()
+            .max_by_key(|tool| tool.position)
+            .and_then(|tool| step_headline(tool, harness(tool), chat, false)),
+        1 => Some("1 sub-agent working".to_owned()),
+        _ => Some(format!("{working} sub-agents working")),
+    }
+}
+
 pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroundings) -> Summary {
     let first_change = tracker.first_change();
     let activity = activity(live, tracker);
@@ -5243,19 +5341,7 @@ pub fn summary(chat: &Chat, live: &ChatLive, tracker: &Tracker, around: &Surroun
         Some(TurnEnding::StoppedByTicketd(_)) => Some("quit"),
         _ => None,
     };
-    let current_step = chat.active_turn.as_ref().and_then(|turn| {
-        tracker
-            .turn_tools
-            .values()
-            .map(|kept| &kept.tool)
-            .filter(|tool| {
-                tool.state == ChatToolState::Running
-                    && tool.turn_id.as_deref() == Some(turn.id.as_str())
-                    && !tracker.starts_sub_agent(tool, chat)
-            })
-            .max_by_key(|tool| tool.position)
-            .and_then(|tool| running_words(tool, tracker.turn_harness(turn, chat), chat))
-    });
+    let current_step = current_work(chat, tracker);
     let today_answer = tracker.last_turn.as_ref().and_then(|turn| {
         if chat.archived
             || chat.trashed
@@ -5462,7 +5548,7 @@ mod tests {
         ChatInteractionKind, ChatInteractionState, ChatLive, ChatProblem, ChatProblemKind,
         ChatTool, ChatToolState, ChatTurn, ChatTurnState, Item, OlderSteps, Queued, Step,
         Surroundings, Tracker, background_task_stoppable, background_task_views, chat_state, items,
-        opening, request, steps,
+        opening, request, steps, summary,
     };
     use serde_json::json;
     use ticketd_chat_host::Activity;
@@ -5878,6 +5964,63 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_chat_summary_selects_current_work_before_the_latest_step() {
+        let chat = chat(Some("turn"));
+        let live = ChatLive::idle();
+        let around = Surroundings::default();
+        let recorded = |state| {
+            ChatItem::Tool(tool(
+                "playwright.browser_click",
+                r#"{"type":"mcpToolCall","arguments":{"element":"Pay €98.00"}}"#,
+                state,
+                None,
+            ))
+        };
+        let plan = |status: &str| {
+            ChatItem::Tool(ChatTool {
+                id: "plan".to_owned(),
+                ..tool(
+                    ticketd_chat_host::records::PLAN_RECORD_NAME,
+                    &json!({"steps":[{"text":"Verify checkout","status":status}]}).to_string(),
+                    ChatToolState::Completed,
+                    None,
+                )
+            })
+        };
+        let workers = [sub_agent_record(
+            "worker",
+            None,
+            json!({}),
+            vec![sub_agent_run("worker", 1, 1, ChatSubAgentState::Running)],
+        )];
+        let running = recorded(ChatToolState::Running);
+        let done = recorded(ChatToolState::Completed);
+        let checks = [
+            (
+                vec![running.clone(), plan("in_progress")],
+                &workers[..],
+                "Verify checkout",
+            ),
+            (
+                vec![running, plan("completed")],
+                &workers[..],
+                "Clicking Pay €98.00",
+            ),
+            (vec![done.clone()], &workers[..], "1 sub-agent working"),
+            (vec![done], &[][..], "Clicked Pay €98.00"),
+        ];
+        for (records, workers, expected) in checks {
+            let tracker = Tracker::from_snapshot(&records, workers);
+            assert_eq!(
+                summary(&chat, &live, &tracker, &around)
+                    .current_step
+                    .as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
     fn one(tool: &ChatTool) -> Step {
         let mut rows = steps(tool, "codex", &chat(None), Some("/Users/me"));
         assert_eq!(rows.len(), 1, "one row");
@@ -6186,6 +6329,32 @@ mod tests {
                 ["“Launch checklist”", "in", "Development"],
             );
         }
+    }
+
+    #[test]
+    fn codex_step_pictures_project_only_safe_metadata() {
+        let id = "00000000-0000-4000-8000-000000000001";
+        let input = json!({
+            "type": "imageView",
+            "ticketd_step_pictures": [{
+                "id": id,
+                "kind": "opened_image",
+                "width": null,
+                "height": null,
+                "source": "unverified_file"
+            }]
+        });
+        let tool = tool(
+            "View image",
+            &input.to_string(),
+            ChatToolState::Completed,
+            None,
+        );
+        let projected = steps(&tool, "codex", &chat(None), None);
+        let projected = serde_json::to_value(&projected[0]).unwrap();
+        assert_eq!(projected["pictures"], input["ticketd_step_pictures"]);
+        assert_eq!(projected["kind"], "other");
+        assert_eq!(projected["targets"][0]["text"], "View image");
     }
 
     #[test]
@@ -6793,6 +6962,7 @@ mod tests {
             kind: InteractionKind::NativeApproval {
                 description: "Print a fixture".to_owned(),
                 reason: Some(reason.to_owned()),
+                proposed_edits: None,
                 options: vec![
                     ApprovalOption {
                         id: "allow".to_owned(),
@@ -6831,6 +7001,7 @@ mod tests {
         let view = item(&approval, &chat, &live, None, &tracker).unwrap();
         let json = serde_json::to_value(view).unwrap();
         assert_eq!(json["reason"], reason);
+        assert!(json.get("proposed_edits").is_none());
         assert_eq!(
             json["options"],
             json!([
@@ -6841,6 +7012,20 @@ mod tests {
                 {"id": "option-93", "label": "Skip every time", "approval_scope": "deny_always"},
             ])
         );
+        let InteractionKind::NativeApproval { proposed_edits, .. } = &mut live.interactions[0].kind
+        else {
+            panic!("a native approval");
+        };
+        *proposed_edits = Some(
+            ticketd_core::recorded_diffs(
+                "sample.txt",
+                &[ticketd_core::ChatPatch::Added("new contents".to_owned())],
+            )
+            .0,
+        );
+        let view = item(&approval, &chat, &live, None, &tracker).unwrap();
+        let json = serde_json::to_value(view).unwrap();
+        assert_eq!(json["proposed_edits"][0]["path"], "sample.txt");
     }
 
     #[test]
@@ -7149,7 +7334,7 @@ mod tests {
         let client = include_str!("../../src/features/chats/client.ts");
         let transcript = include_str!("../../src/features/chats/model.ts");
         let list = client
-            .split("reason: z.enum([")
+            .split(" reason: z.enum([")
             .nth(1)
             .and_then(|rest| rest.split("]),").next())
             .expect("the marker reasons in client.ts");
@@ -9088,6 +9273,7 @@ mod tests {
             interactions: vec![ticketd_chat_host::LiveInteraction {
                 interaction_id: "approve".into(),
                 kind: ticketd_chat_host::InteractionKind::Approval {
+                    proposed_edits: None,
                     description: "ls".into(),
                     reason: None,
                     decisions: vec![ApprovalDecision::Allow],
@@ -10394,6 +10580,7 @@ mod tests {
             interactions: vec![ticketd_chat_host::LiveInteraction {
                 interaction_id: request.id.clone(),
                 kind: ticketd_chat_host::InteractionKind::Approval {
+                    proposed_edits: None,
                     description: request.prompt.clone(),
                     reason: None,
                     decisions: vec![ApprovalDecision::Allow, ApprovalDecision::Deny],

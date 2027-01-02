@@ -2,7 +2,10 @@ use crate::command_dispatch::blocking;
 use std::{sync::Mutex, time::Duration};
 
 use tauri::{AppHandle, Emitter, Manager, State};
-use ticketd_core::{GithubPullRequest, GithubPullRequestRead, GithubPullRequestWatch};
+use ticketd_core::{
+    GithubPullRequest, GithubPullRequestRead, GithubPullRequestWatch, PullRequestChanges,
+    PullRequestChangesSource,
+};
 
 use crate::{BridgeFailure, open_workspace, wake};
 
@@ -172,9 +175,20 @@ pub(crate) async fn ticket_pull_requests(
     Ok(watches)
 }
 
+#[tauri::command]
+fn pull_request_changes(
+    source: PullRequestChangesSource,
+    request: GithubPullRequest,
+    commit: Option<String>,
+) -> Result<PullRequestChanges, BridgeFailure> {
+    let review = open_workspace()?.prepare_pull_request_changes(source, request)?;
+    Ok(review.read(commit.as_deref())?)
+}
+
 command_family![
     ticket_pull_request_attention: blocking,
     classify_github_pull_request,
     ticket_pull_requests,
+    pull_request_changes: blocking,
     set_foreground_pull_request_ticket,
 ];

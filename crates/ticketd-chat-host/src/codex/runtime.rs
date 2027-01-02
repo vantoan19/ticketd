@@ -49,6 +49,7 @@ pub(super) struct Options {
     /// `mapping::background`).
     pub reconcile_terminals: bool,
     pub profile: Option<ProfileBinding>,
+    pub pictures: crate::step_pictures::Pictures,
 }
 
 impl Default for Options {
@@ -60,6 +61,7 @@ impl Default for Options {
             list_settings: true,
             reconcile_terminals: true,
             profile: None,
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 }
@@ -702,7 +704,18 @@ pub(super) async fn open_over(
 ) -> Result<OpenedRuntime, Problem> {
     let (connection, events) = AppServer::start(io, request.generation, options);
     {
-        let reports = &mut connection.rpc.state().peer.session.reports;
+        let mut state = connection.rpc.state();
+        let session = &mut state.peer.session;
+        if request.unattended.is_none() {
+            session.pictures = Some(
+                connection
+                    .options
+                    .pictures
+                    .session(request.chat_id.clone())
+                    .in_folder(request.working_directory.clone()),
+            );
+        }
+        let reports = &mut session.reports;
         // New Chat's picks go out with the first turn, as a later change would.
         reports.overrides = Overrides {
             model: request.settings.model.clone(),

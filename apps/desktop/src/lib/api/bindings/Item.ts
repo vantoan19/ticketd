@@ -2,6 +2,7 @@
 import type { Call } from "./Call";
 import type { ChatAgentChange } from "./ChatAgentChange";
 import type { ChatAttachment } from "./ChatAttachment";
+import type { ChatFileDiff } from "./ChatFileDiff";
 import type { ChatMessageNote } from "./ChatMessageNote";
 import type { ChatStep } from "./ChatStep";
 import type { ConnectorApprovalView } from "./ConnectorApprovalView";
@@ -128,7 +129,7 @@ folder?: string,
 /**
  * A command that only calls ticketd, as sentences after the title.
  */
-ticketd: Array<Call> | null, connector_approval?: ConnectorApprovalView, } | { "kind": "marker", id: string, at: string, reason: string, message: string | null,
+ticketd: Array<Call> | null, connector_approval?: ConnectorApprovalView, proposed_edits?: Array<ChatFileDiff>, } | { "kind": "marker", id: string, at: string, reason: string, message: string | null,
 /**
  * Set for the marker that ends a turn.
  */

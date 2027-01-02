@@ -8,25 +8,38 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(super) struct LinuxMounts {
+pub(crate) struct LinuxMounts {
     entries: Vec<Mount>,
 }
 
 struct Mount {
+    id: u64,
     device: Vec<u8>,
     root: PathBuf,
     point: PathBuf,
+    filesystem: Vec<u8>,
 }
 
 impl LinuxMounts {
-    pub(super) fn read() -> io::Result<Self> {
+    pub(crate) fn read() -> io::Result<Self> {
         let file = fs::read("/proc/self/mountinfo")?;
+        Self::parse(&file)
+    }
+
+    pub(crate) fn parse(file: &[u8]) -> io::Result<Self> {
         let entries = file
             .split(|&byte| byte == b'\n')
             .filter(|line| !line.is_empty())
             .map(Mount::read)
             .collect::<io::Result<Vec<_>>>()?;
         Ok(Self { entries })
+    }
+
+    pub(crate) fn containing(&self, path: &Path) -> impl Iterator<Item = (&Path, &[u8], u64)> {
+        self.entries
+            .iter()
+            .filter(move |entry| path.starts_with(&entry.point))
+            .map(|entry| (entry.point.as_path(), entry.filesystem.as_slice(), entry.id))
     }
 
     pub(super) fn aliases_inside(&self, folder: &Path, checkout: &Path) -> bool {
@@ -74,17 +87,29 @@ impl Mount {
                 "could not read worktree mount ancestry",
             )
         };
-        let mut fields = line.split(|&byte| byte == b' ').skip(2);
+        let mut fields = line.split(|&byte| byte == b' ');
+        let id = fields
+            .next()
+            .and_then(|value| std::str::from_utf8(value).ok())
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(invalid)?;
+        fields.next().ok_or_else(invalid)?;
         let device = fields
             .next()
             .filter(|device| device.contains(&b':'))
             .ok_or_else(invalid)?;
         let root = decode_path(fields.next().ok_or_else(invalid)?).ok_or_else(invalid)?;
         let point = decode_path(fields.next().ok_or_else(invalid)?).ok_or_else(invalid)?;
+        let filesystem = fields
+            .find(|field| *field == b"-")
+            .and_then(|_| fields.next())
+            .ok_or_else(invalid)?;
         Ok(Self {
+            id,
             device: device.to_vec(),
             root,
             point,
+            filesystem: filesystem.to_vec(),
         })
     }
 }

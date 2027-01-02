@@ -29,7 +29,7 @@ use crate::{
     SteeringBehavior, UsageState,
 };
 
-pub(crate) use steps::read_steps;
+pub(crate) use steps::{read_patches, read_steps};
 
 pub(crate) const MINIMUM_VERSION: (u64, u64, u64) = (1, 5, 2);
 pub(super) const DISABLE_AUTO_UPDATE: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
@@ -47,7 +47,7 @@ pub(crate) fn make_adapter(
     let locator = resources.locator.clone().unwrap_or_else(Locator::shared);
     Ok(Arc::new(Antigravity {
         locator,
-        models_cache: Mutex::default(),
+        ..Antigravity::default()
     }))
 }
 
@@ -67,6 +67,7 @@ struct ModelsCache {
 struct Antigravity {
     locator: Arc<Locator>,
     models_cache: Mutex<ModelsCache>,
+    pictures: crate::step_pictures::Pictures,
 }
 
 impl Default for Antigravity {
@@ -74,6 +75,7 @@ impl Default for Antigravity {
         Self {
             locator: Locator::shared(),
             models_cache: Mutex::default(),
+            pictures: crate::step_pictures::Pictures::default(),
         }
     }
 }
@@ -531,7 +533,16 @@ impl HarnessAdapter for Antigravity {
                 format!("Could not start Antigravity: {error}"),
             )
         })?;
-        runtime::open(io, request, permission).await
+        let pictures = self.pictures.session(request.chat_id.clone());
+        runtime::open_with_pictures(io, request, permission, pictures).await
+    }
+
+    fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.pictures.read(chat_id, id, original)
+    }
+
+    fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
+        self.pictures.available(chat_id)
     }
 }
 
@@ -541,12 +552,14 @@ pub(crate) fn scripted() -> crate::host_script::Runtime {
     crate::host_script::Runtime {
         real: Arc::new(Antigravity::default()),
         capabilities: capabilities(),
-        open: |io, request| {
+        open: Box::new(|io, request| {
             Box::pin(async move {
                 let permission = opening_permission(&request);
-                runtime::open(io, request, permission).await
+                let pictures =
+                    crate::step_pictures::Pictures::default().session(request.chat_id.clone());
+                runtime::open_with_pictures(io, request, permission, pictures).await
             })
-        },
+        }),
     }
 }
 

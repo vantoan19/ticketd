@@ -164,22 +164,25 @@
   box-shadow: var(--shadow-border);
   border-radius: var(--radius);
 }
-.markdown-code-block :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
+  :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
   color: var(--syntax-keyword);
 }
-.markdown-code-block :is(.hljs-title, .hljs-function) {
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
+  :is(.hljs-title, .hljs-function) {
   color: var(--syntax-title);
 }
-.markdown-code-block :is(.hljs-string, .hljs-attr) {
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
+  :is(.hljs-string, .hljs-attr) {
   color: var(--syntax-string);
 }
-.markdown-code-block .hljs-number {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-number {
   color: var(--syntax-number);
 }
-.markdown-code-block .hljs-comment {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-comment {
   color: var(--syntax-comment);
 }
-.markdown-code-block .hljs-literal {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-literal {
   color: var(--syntax-keyword-diff);
 }
 .markdown-block-toolbar {

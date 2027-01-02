@@ -208,6 +208,65 @@ fn a_bounded_patch_keeps_the_actions_for_files_it_could_not_keep() {
 }
 
 #[test]
+fn a_move_without_recorded_text_is_distinct_from_an_explicitly_empty_diff() {
+    let mut item = json!({
+        "type": "fileChange",
+        "changes": [{
+            "path": "old.ts",
+            "kind": {"type": "update", "move_path": "new.ts"},
+            "ticketd_lines": {"added": 1, "removed": 1}
+        }]
+    });
+    for expected_missing in [true, false] {
+        if !expected_missing {
+            item["changes"][0]["diff"] = json!("");
+        }
+        let patches = super::steps::read_patches(&item.to_string());
+        let [patch] = patches.as_slice() else {
+            panic!("expected the move to be preserved");
+        };
+        assert!(
+            matches!(&patch.change, ticketd_core::ChatPatch::Renamed { to, .. } if to == "new.ts")
+        );
+        let (views, incomplete) =
+            ticketd_core::recorded_diffs("new.ts", std::slice::from_ref(&patch.change));
+        assert_eq!(incomplete, expected_missing);
+        assert_eq!(views.is_empty(), expected_missing);
+    }
+}
+
+#[test]
+fn a_completed_codex_edit_retains_its_patch_beyond_the_step_detail_budget() {
+    let patch = format!(
+        "@@ -1 +1 @@\n-before\n+{}\n\\ No newline at end of file\n",
+        "x".repeat(20_000)
+    );
+    let item = |status| {
+        json!({"turnId": "turn_1", "item": {
+            "type": "fileChange", "id": "patch", "status": status,
+            "changes": [{"path": "/work/edit.txt", "kind": {"type": "update"}, "diff": patch}],
+        }})
+    };
+    let mut session = Session::default();
+    session.notification("item/started", &item("inProgress"));
+    let events = session.notification("item/completed", &item("completed"));
+    let detail = events
+        .iter()
+        .find_map(|event| match event {
+            EventKind::ToolUpdated {
+                status: crate::ToolStatus::Succeeded,
+                detail,
+                ..
+            } => detail.as_ref(),
+            _ => None,
+        })
+        .expect("completed Step");
+    let evidence = super::steps::read_patches(detail.payload());
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].change, ticketd_core::ChatPatch::Unified(patch));
+}
+
+#[test]
 fn a_legacy_patch_reports_omissions_only_when_the_saved_inventory_is_partial() {
     use crate::{FileTargets, LineCounts, OmittedFiles, StepAction, ToolEvidence, read_tool_steps};
     use ticketd_core::ChatToolState;
@@ -5494,4 +5553,57 @@ async fn probe_options_and_skills_enforce_overall_check_timeout() {
         peer2.exit(0);
     });
     assert!(skills.unwrap_err().contains("too long"));
+}
+
+#[test]
+fn approval_preview_uses_only_the_matching_codex_file_item() {
+    use super::mapping::Call;
+    use crate::InteractionKind;
+    let mut session = Session::default();
+    session.reply(
+        &Call::OpenThread,
+        &Ok(json!({"thread": {"id": "main"}})),
+        false,
+    );
+    for (thread, proposed) in [("main", "main proposal"), ("child", "child proposal")] {
+        session.notification(
+            "item/started",
+            &json!({"threadId": thread, "turnId": "one", "item": {
+                "type": "fileChange", "id": "edit", "status": "inProgress",
+                "changes": [{"path": "notes.txt", "kind": {"type": "add"}, "diff": proposed}]
+            }}),
+        );
+    }
+    for (id, thread, turn, expected) in [
+        (1, "child", "one", Some("child proposal")),
+        (2, "main", "other", None),
+        (3, "main", "one", Some("main proposal")),
+    ] {
+        let (events, answer) = session.server_request(
+            &json!(id),
+            "item/fileChange/requestApproval",
+            &json!({"threadId": thread, "turnId": turn, "itemId": "edit"}),
+        );
+        assert!(answer.is_none());
+        let Some(EventKind::InteractionRequested(request)) = events.last() else {
+            panic!("expected an approval");
+        };
+        let InteractionKind::Approval {
+            proposed_edits: Some(edits),
+            ..
+        } = &request.kind
+        else {
+            panic!("expected a file edit approval");
+        };
+        assert_eq!(
+            edits
+                .first()
+                .map(|edit| edit.hunks[0].lines[0].text.as_str()),
+            expected,
+        );
+        assert_eq!(
+            request.owner.as_ref().map(|agent| agent.0.as_str()),
+            (thread == "child").then_some(thread)
+        );
+    }
 }

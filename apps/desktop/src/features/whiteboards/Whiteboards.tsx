@@ -17,6 +17,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { AttachmentOpenInPane } from "@/features/attachments/attachment-place";
 import { useNativeFileDrop } from "@/features/attachments/use-native-file-drop";
 import { attachments, type CaptureSource } from "@/lib/api/attachments";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -1153,7 +1154,7 @@ function Page({
     });
   };
   const renamed = renaming?.board === boardId ? renaming : null;
-  return (
+  const workspace = (
     <div
       ref={frameRef}
       className="main-object-workspace"
@@ -1587,6 +1588,11 @@ function Page({
       {tabs.panel}
       {work.editor}
     </div>
+  );
+  return (
+    <AttachmentOpenInPane value={active ? tabs.openAttachment : null}>
+      {workspace}
+    </AttachmentOpenInPane>
   );
 }
 

@@ -289,13 +289,22 @@ pub use credit::{
     ChatPlannedWrite, ChatPlannedWriteKind, ChatWriteCredit, TicketWriteCredits, TicketWritingAgent,
 };
 pub(crate) mod addressing;
-mod files;
+pub(crate) mod files;
+pub mod line_comments;
+pub(crate) use files::{local_preview_limit, preview_local_bytes};
 mod turn_harness;
 pub use turn_harness::TurnHarnesses;
 mod receipt;
+pub mod turn_changes;
+pub mod turn_screenshots;
 pub use files::{
-    ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind, ChatFilePatch,
-    ChatPatch,
+    ChatArchive, ChatDiffHunk, ChatDiffLine, ChatDiffLineKind, ChatFileDiff, ChatFileDiffKind,
+    ChatFilePatch, ChatFilePreviewReceipt, ChatFileRefreshError, ChatGitComparison,
+    ChatLocalFilePreview, ChatPatch, ChatRecording, CheckedChatFile, ClickedChatFileConsent,
+    GitChanges, GitComparisonScope, PickedLocalFilePreview, RefreshableChatFilePreview,
+    ZipPreviewEntry, chat_file_comment_revision, checked_chat_file, preview_clicked_chat_file,
+    preview_clicked_chat_file_with_refresh, preview_heic, preview_local_chat_file_with_refresh,
+    preview_picked_file, read_zip_entry, read_zip_listing, recorded_diffs,
 };
 pub(crate) use receipt::{record_note_write, register_receipt_timestamp, writer};
 
@@ -8037,6 +8046,74 @@ impl Workspace {
                 params![chat_id, turn_id, report.owner.column(), report.id],
                 tool_from_row,
             )?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Recorded Steps from the same participant and Turn, in application order.
+    pub fn chat_turn_steps(
+        &self,
+        chat_id: &str,
+        source: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let Some(turn_id) = &source.turn_id else {
+            return Ok(vec![source.clone()]);
+        };
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND turn_id = ?2 AND sub_agent_id IS ?3
+               AND position >= COALESCE((SELECT position FROM chat_turns WHERE id = ?2), 0)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map(
+                params![chat_id, turn_id, source.owner.column()],
+                tool_from_row,
+            )?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The Steps belonging to this screenshot's Turn or sub-agent run.
+    pub fn chat_turn_screenshot_steps(
+        &self,
+        chat_id: &str,
+        source: &ChatTool,
+    ) -> Result<Vec<ChatTool>, Error> {
+        let ChatOwner::SubAgent { native_id } = &source.owner else {
+            return self.chat_turn_steps(chat_id, source);
+        };
+        let Some(agent) = self.chat_sub_agent(chat_id, native_id)? else {
+            return Ok(vec![source.clone()]);
+        };
+        let Some(run) = agent.run_at(source.position) else {
+            return Ok(vec![source.clone()]);
+        };
+        let mut runs = agent.runs.iter().filter(|run| !run.terminal_only);
+        let first = runs.next().map(|run| run.position);
+        let start = (first != Some(run.position)).then_some(run.position);
+        let end = runs
+            .find(|next| next.position > run.position)
+            .map(|next| next.position);
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1 AND sub_agent_id = ?2
+               AND (?3 IS NULL OR position >= ?3) AND (?4 IS NULL OR position < ?4)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map(params![chat_id, native_id, start, end], tool_from_row)?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The Chat's ordered Step evidence, without the potentially large command output.
+    pub fn chat_comparison_steps(&self, chat_id: &str) -> Result<Vec<ChatTool>, Error> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT id, position, turn_id, name, input, state, NULL, 0, started_at, sub_agent_id
+             FROM chat_tools WHERE chat_id = ?1
+               AND position >= COALESCE((SELECT position FROM chat_turns WHERE id = turn_id), 0)
+             ORDER BY position",
+        )?;
+        Ok(statement
+            .query_map([chat_id], tool_from_row)?
             .collect::<Result<_, _>>()?)
     }
 

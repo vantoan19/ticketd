@@ -98,6 +98,31 @@ export type GithubPullRequestReview = Infer<typeof reviewSchema>;
 export type GithubPullRequestChecks = Infer<typeof checksSchema>;
 export type GithubPullRequestRead = "cached" | "if_stale" | "refresh";
 
+export function githubPullRequestLink(key: GithubPullRequestKey) {
+  if (
+    key.repository.length > 140 ||
+    !/^[a-z0-9_.-]+\/[a-z0-9_.-]+$/i.test(key.repository) ||
+    key.repository.split("/").some((part) => part === "." || part === "..") ||
+    !Number.isInteger(key.number) ||
+    key.number < 1 ||
+    key.number > 0xffffffff
+  )
+    return null;
+  return `https://github.com/${key.repository}/pull/${key.number}`;
+}
+
+export function githubPullRequestFromLink(
+  href: string,
+): GithubPullRequestKey | null {
+  const match =
+    /^https:\/\/github\.com\/([a-z0-9_.-]+\/[a-z0-9_.-]+)\/pull\/([1-9]\d*)\/?(?:[?#].*)?$/i.exec(
+      href,
+    );
+  if (!match) return null;
+  const key = { repository: match[1]!.toLowerCase(), number: Number(match[2]) };
+  return githubPullRequestLink(key) ? key : null;
+}
+
 export async function classifyGithubPullRequest(value: string) {
   return githubPullRequestSchema
     .nullable()

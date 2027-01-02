@@ -4,7 +4,7 @@
 //! Requests are validated here and carried out by the core and the host; this module
 //! decides nothing about dispatch. It has no Tauri dependency so it can be tested with
 //! the fake adapter; `chat_commands` exposes it over the bridge.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
@@ -46,6 +46,9 @@ mod handover;
 mod held;
 mod replies;
 pub(crate) use advice::tend_advice;
+mod file_previews;
+pub(crate) use file_previews::{ChatFilePreview, PickedFilePreview};
+pub(crate) use file_previews::{CommentSendAction, CommentSendGuard};
 mod design_answerers;
 pub use design_answerers::DesignAnswerersView;
 mod participation;
@@ -159,7 +162,7 @@ impl ChatFailure {
     }
 }
 
-fn failed(message: impl Into<String>) -> ChatFailure {
+pub(super) fn failed(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "failed",
         message: message.into(),
@@ -171,6 +174,15 @@ fn failed(message: impl Into<String>) -> ChatFailure {
 fn stale(message: impl Into<String>) -> ChatFailure {
     ChatFailure {
         code: "stale",
+        message: message.into(),
+        prepared_worktree: None,
+        restart_at: None,
+    }
+}
+
+fn comment_changed(message: impl Into<String>) -> ChatFailure {
+    ChatFailure {
+        code: "comment_changed",
         message: message.into(),
         prepared_worktree: None,
         restart_at: None,
@@ -2142,6 +2154,10 @@ struct RowHistory {
 struct RestoreState {
     replacing: bool,
     generation: u64,
+    file_previews: VecDeque<file_previews::FilePreviewReceipt>,
+    picked_file_receipts: VecDeque<file_previews::PickedFileReceipt>,
+    archive_previews: VecDeque<file_previews::ArchivePreview>,
+    recordings: Vec<file_previews::RecordingPreview>,
 }
 
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -2726,7 +2742,14 @@ impl Chats {
                     blocked.reason,
                 )
             })?;
-            lock(&chats.restore_state).generation += 1;
+            {
+                let mut restore = lock(&chats.restore_state);
+                restore.generation += 1;
+                restore.file_previews.clear();
+                restore.picked_file_receipts.clear();
+                restore.recordings.clear();
+                restore.archive_previews.clear();
+            }
             let restored = tokio::task::spawn_blocking(move || replace(backup))
                 .await
                 .map_err(|error| error.to_string())?;
@@ -4555,6 +4578,7 @@ impl Chats {
                 chat_id: earlier_chat_id,
                 agent_id,
                 excluded,
+                ..
             }) => workspace.begin_chat_follow_up(
                 first,
                 chat_id,
@@ -4909,6 +4933,20 @@ impl Chats {
         let first_for_create = first.clone();
         let today_for_create = today.clone();
         let (chat, attachments, message, folder_error) = blocking(move || -> Outcome<_> {
+            if let Some(participation::Follows::Chat {
+                chat_id,
+                agent_id,
+                comment_guard: Some(guard),
+                ..
+            }) = &follows
+            {
+                chats.validate_comment_send(
+                    chat_id,
+                    CommentSendAction::Continue,
+                    Some(agent_id),
+                    guard,
+                )?;
+            }
             let bindings = PostCreateBindings {
                 first: &first_for_create,
                 home,
@@ -6597,6 +6635,7 @@ impl Chats {
             recipient,
             excluded,
             &[],
+            None,
         )
         .await
     }
@@ -6615,7 +6654,12 @@ impl Chats {
         recipient: Option<&str>,
         excluded: &[String],
         notes: &[String],
+        comment_guard: Option<CommentSendGuard>,
     ) -> Outcome<()> {
+        let action = match mode {
+            SendMode::Auto => CommentSendAction::Send,
+            SendMode::Queue | SendMode::AfterTurn => CommentSendAction::Queue,
+        };
         let prepared = recipient.is_some() || !excluded.is_empty() || !notes.is_empty();
         let links: Vec<_> = links.iter().cloned().map(ChatLink::from).collect();
         if let Some(edit) = queue_edit {
@@ -6640,6 +6684,18 @@ impl Chats {
                 // Core checks that limit in the transaction for a new edit.
                 let attachments =
                     Self::decode_message_attachments(&text_owned, files, MAX_BACKUP_FILE_BYTES)?;
+                if let Some(guard) = &comment_guard
+                    && !chats
+                        .workspace()?
+                        .chat_queue_edit_saved(&chat_id_owned, &command_id_for_task)?
+                {
+                    chats.validate_comment_send(
+                        &chat_id_owned,
+                        action,
+                        recipient_owned.as_deref(),
+                        guard,
+                    )?;
+                }
                 let mut workspace = chats.workspace()?;
                 if prepared {
                     workspace.prepare_chat_input(
@@ -6691,7 +6747,7 @@ impl Chats {
             return Ok(());
         }
 
-        if files.is_empty() && !prepared && links.is_empty() {
+        if files.is_empty() && !prepared && links.is_empty() && comment_guard.is_none() {
             return self.send(chat_id, text, mode).await;
         }
         let chats = Arc::clone(self);
@@ -6702,18 +6758,26 @@ impl Chats {
         let notes_owned = notes.to_vec();
         let (host, attachments, command_id) = blocking(move || -> Outcome<_> {
             let host = chats.host()?;
-            if files.is_empty() && !prepared {
+            if files.is_empty() && !prepared && comment_guard.is_none() {
                 let attachments = Self::decode_message_attachments(&text_owned, files, 0)?;
                 return Ok((host, attachments, None));
             }
-            let mut workspace = chats.workspace()?;
             let limit = if files.is_empty() {
                 0
             } else {
-                workspace.attachment_upload_limit()?
+                chats.workspace()?.attachment_upload_limit()?
             };
             let attachments = Self::decode_message_attachments(&text_owned, files, limit)?;
+            if let Some(guard) = &comment_guard {
+                chats.validate_comment_send(
+                    &chat_id_owned,
+                    action,
+                    recipient_owned.as_deref(),
+                    guard,
+                )?;
+            }
             let command_id = if prepared {
+                let mut workspace = chats.workspace()?;
                 let command_id = uuid::Uuid::new_v4().to_string();
                 workspace.prepare_chat_input(
                     &command_id,
@@ -6755,6 +6819,17 @@ impl Chats {
         id: &str,
     ) -> Outcome<ticketd_core::ChatAttachmentPreview> {
         Ok(self.workspace()?.chat_attachment_preview(chat_id, id)?)
+    }
+
+    pub fn attachment_zip_entry(
+        &self,
+        chat_id: &str,
+        id: &str,
+        path: &str,
+    ) -> Outcome<ticketd_core::ChatLocalFilePreview> {
+        Ok(self
+            .workspace()?
+            .chat_attachment_zip_entry(chat_id, id, path)?)
     }
 
     pub fn attachment_pdf(&self, chat_id: &str, id: &str) -> Outcome<Vec<u8>> {
@@ -7060,13 +7135,26 @@ impl Chats {
         chat_id: &str,
         sub_agent: &str,
         text: &str,
+        comment_guard: Option<CommentSendGuard>,
     ) -> Outcome<()> {
         text_argument(text, "The message")?;
-        Ok(self
-            .host_async()
-            .await?
-            .send_sub_agent(chat_id, sub_agent, text)
-            .await?)
+        let host = self.host_async().await?;
+        if let Some(guard) = comment_guard {
+            let chats = Arc::clone(self);
+            let chat_id = chat_id.to_owned();
+            let sub_agent = sub_agent.to_owned();
+            blocking(move || {
+                chats.validate_comment_send(
+                    &chat_id,
+                    CommentSendAction::SubAgent,
+                    Some(&sub_agent),
+                    &guard,
+                )
+            })
+            .await
+            .map_err(|error| failed(error.to_string()))??;
+        }
+        Ok(host.send_sub_agent(chat_id, sub_agent, text).await?)
     }
 
     /// The Chat's task `task_id` (`BackgroundTaskView::id`) and its harness.
@@ -8034,93 +8122,242 @@ impl Chats {
         Ok(workspace.chat_file_diff(chat_id, Path::new(path), &patches)?)
     }
 
+    pub fn turn_changes(
+        &self,
+        chat_id: &str,
+        tool_id: Option<&str>,
+        scope: Option<&str>,
+    ) -> Outcome<crate::chat_reports::TurnChangesView> {
+        let workspace = self.workspace()?;
+        let chat = workspace.chat(chat_id)?;
+        let steps = workspace.chat_comparison_steps(chat_id)?;
+        drop(workspace);
+        Ok(crate::chat_reports::comparison(
+            &chat, &steps, tool_id, scope,
+        )?)
+    }
+
+    pub fn ticket_commit_changes(
+        &self,
+        ticket_id: &str,
+        evidence_id: &str,
+    ) -> Outcome<crate::chat_reports::TurnChangesView> {
+        use ticketd_core::{ChatGitComparison, GitComparisonScope};
+        let workspace = self.workspace()?;
+        let reference = workspace.ticket_reference_of(ticket_id)?;
+        let ticket = workspace.show_ticket(reference.as_deref().unwrap_or(ticket_id))?;
+        let evidence = workspace
+            .ticket_evidence(&ticket.reference, evidence_id)?
+            .filter(|item| item.kind == ticketd_core::EvidenceKind::Commit)
+            .ok_or_else(|| {
+                ticketd_core::Error::Chat("This commit is no longer on the ticket.".into())
+            })?;
+        let mut folders = workspace
+            .chats_linked_to(&ticketd_core::ChatLink {
+                kind: ticketd_core::ChatLinkKind::Ticket,
+                id: ticket.id,
+            })?
+            .into_iter()
+            .filter(|chat| !chat.trashed)
+            .map(|chat| chat.execution_folder)
+            .collect::<Vec<_>>();
+        if let Some(id) = &ticket.project_id {
+            let project = workspace.show_project(id)?;
+            folders.extend(project.paths);
+        }
+        drop(workspace);
+        let mut seen = std::collections::HashSet::new();
+        for folder in folders {
+            if !seen.insert(folder.clone()) {
+                continue;
+            }
+            if let Some(git) = ChatGitComparison::open(Path::new(&folder))?
+                && let Some(oid) = git.resolve_commit(evidence.value.trim())?
+            {
+                return Ok(crate::chat_reports::from_git(
+                    git.read(GitComparisonScope::Commit(&oid))?,
+                    &folder,
+                ));
+            }
+        }
+        Err(ticketd_core::Error::Chat(
+            "This commit is unavailable in the ticket's local checkouts.".into(),
+        )
+        .into())
+    }
+
     pub fn read_local_image(&self, chat_id: &str, path: &str) -> Outcome<String> {
         Ok(self
             .workspace()?
             .chat_read_local_image(chat_id, Path::new(path))?)
     }
 
+    pub fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Outcome<Vec<u8>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(Vec::new());
+        };
+        let (host, generation) = host?;
+        let bytes = host
+            .read_step_picture(chat_id, id, original)
+            .unwrap_or_default();
+        self.check_restore_generation(generation)?;
+        Ok(bytes)
+    }
+
+    pub fn list_step_pictures(
+        &self,
+        chat_id: &str,
+    ) -> Outcome<Vec<ticketd_chat_host::StepPictureAvailability>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(Vec::new());
+        };
+        let (host, generation) = host?;
+        let ids = host.list_step_pictures(chat_id);
+        self.check_restore_generation(generation)?;
+        Ok(ids)
+    }
+
+    pub fn has_local_file(&self, chat_id: &str, path: &str) -> Outcome<serde_json::Value> {
+        Ok(
+            match self
+                .workspace()?
+                .chat_local_file_presence(chat_id, Path::new(path))?
+            {
+                Some(present) => serde_json::Value::Bool(present),
+                None => "ask".into(),
+            },
+        )
+    }
+
+    pub fn turn_screenshots(
+        &self,
+        chat_id: &str,
+        step_id: &str,
+    ) -> Outcome<Option<ticketd_chat_host::TurnScreenshotView>> {
+        let workspace = self.workspace()?;
+        let chat = workspace.chat(chat_id)?;
+        let Some(ChatItem::Tool(source)) = workspace.chat_history_item(chat_id, step_id)? else {
+            return Ok(None);
+        };
+        let steps = workspace.chat_turn_screenshot_steps(chat_id, &source)?;
+        Ok(ticketd_chat_host::read_turn_screenshots(
+            &chat.harness,
+            &chat.execution_folder,
+            &steps,
+        ))
+    }
+
+    pub fn compare_step_pictures(
+        &self,
+        chat_id: &str,
+        step_id: &str,
+        before: &str,
+        after: &str,
+    ) -> Outcome<Option<ticketd_chat_host::PictureComparison>> {
+        let Some(host) = self.started_host_with_generation() else {
+            return Ok(None);
+        };
+        let (host, generation) = host?;
+        if !self
+            .turn_screenshots(chat_id, step_id)?
+            .is_some_and(|report| {
+                report
+                    .before
+                    .as_ref()
+                    .is_some_and(|picture| picture.id == before)
+                    && report.after.id == after
+            })
+        {
+            return Ok(None);
+        }
+        self.check_restore_generation(generation)?;
+        let comparison = host.compare_step_pictures(chat_id, before, after);
+        self.check_restore_generation(generation)?;
+        Ok(comparison)
+    }
+
     /// A file in the Chat's folder, for the system to open: one a step named
     /// (relative to the folder) or one a turn reported changing (absolute). A path
     /// that resolves outside the folder, through `..` or a link, is refused; a file
     /// that is no longer there fails as `gone`.
-    pub fn file_in_folder(&self, chat_id: &str, path: &str) -> Outcome<PathBuf> {
+    pub fn file_in_folder(
+        &self,
+        chat_id: &str,
+        path: &str,
+    ) -> Outcome<ticketd_core::CheckedChatFile> {
         let chat = self.workspace()?.chat(chat_id)?;
         file_in(Path::new(&chat.execution_folder), path)
     }
 }
 
 /// Extensions the system runs, rather than shows, when such a file is opened.
-const RUNNABLE: [&str; 17] = [
+const RUNNABLE: &[&str] = &[
     "app",
     "applescript",
     "bat",
     "cmd",
     "com",
     "command",
+    "cpl",
+    "desktop",
     "exe",
+    "hta",
     "jar",
+    "js",
+    "jse",
+    "lnk",
+    "msc",
     "msi",
+    "msp",
+    "pif",
     "pkg",
     "ps1",
     "py",
     "rb",
     "scpt",
+    "scr",
     "sh",
     "tool",
+    "url",
     "vbs",
+    "webloc",
+    "wsf",
 ];
 
 /// Opening the file would run it: a program or script. Such a file is shown in its
 /// folder instead, so a click on a file name never starts something.
-pub fn runs_when_opened(path: &Path) -> bool {
-    let named = path
+pub fn runs_when_opened(file: &ticketd_core::CheckedChatFile) -> std::io::Result<bool> {
+    let named = file
+        .path()
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| RUNNABLE.contains(&extension.to_ascii_lowercase().as_str()));
-    #[cfg(unix)]
-    let executable = {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
-    };
-    #[cfg(not(unix))]
-    let executable = false;
-    named || executable
+    Ok(named || file.is_executable()?)
 }
 
-/// `path` inside `folder`, resolved through links.
-fn file_in(folder: &Path, path: &str) -> Outcome<PathBuf> {
-    let outside = || failed("that file is outside the Chat's folder");
-    let candidate = folder.join(path);
-    let name = candidate.file_name().map_or_else(
-        || path.to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    );
-    let gone = || ChatFailure {
-        code: "gone",
-        message: format!("{name} is no longer in this folder."),
-        prepared_worktree: None,
-        restart_at: None,
-    };
-    if let (Ok(root), Ok(file)) = (folder.canonicalize(), candidate.canonicalize()) {
-        if !file.starts_with(&root) {
-            return Err(outside());
-        }
-        return if file.is_file() {
-            Ok(file)
-        } else {
-            Err(gone())
+/// An ordinary local path inside the Chat's folder.
+fn file_in(folder: &Path, path: &str) -> Outcome<ticketd_core::CheckedChatFile> {
+    ticketd_core::checked_chat_file(folder, Path::new(path))
+        .map_err(|error| local_file_failure(path, error))
+}
+
+fn local_file_failure(path: &str, error: ticketd_core::Error) -> ChatFailure {
+    if matches!(&error, ticketd_core::Error::Directory(io) if io.kind() == std::io::ErrorKind::NotFound)
+    {
+        return ChatFailure {
+            code: "gone",
+            message: format!(
+                "{} is no longer in this folder.",
+                Path::new(path)
+                    .file_name()
+                    .unwrap_or_else(|| path.as_ref())
+                    .to_string_lossy()
+            ),
+            prepared_worktree: None,
+            restart_at: None,
         };
     }
-    // Nothing is there to resolve: refuse what names a place outside the folder
-    // as written, and call the rest gone.
-    let climbs = Path::new(path)
-        .components()
-        .any(|part| matches!(part, std::path::Component::ParentDir));
-    if climbs || !candidate.starts_with(folder) {
-        return Err(outside());
-    }
-    Err(gone())
+    error.into()
 }
 
 fn inbox_overview(workspace: &Workspace, rows: &[Summary]) -> Outcome<Overview> {

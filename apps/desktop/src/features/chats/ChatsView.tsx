@@ -253,6 +253,8 @@ const rowFocusTarget = (anchor: HTMLElement) =>
   anchor.querySelector<HTMLButtonElement>(".chat-row");
 
 /** An agent's step changes its own Chat's row; the others are kept. */
+const CHAT_WORK_INTERVAL_MS = 15_000;
+
 const ChatRow = memo(function ChatRow({
   chat,
   identity,
@@ -285,12 +287,33 @@ const ChatRow = memo(function ChatRow({
     }
     return resets * 1000 > now ? rowStatus(chat, now).word : null;
   });
+  const [currentWork, setCurrentWork] = useState(chat.current_step);
+  const workChangedAt = useRef<number | null>(null);
+  useEffect(() => {
+    const latest = chat.current_step;
+    if (latest === currentWork) {
+      workChangedAt.current ??= performance.now();
+      return;
+    }
+    const elapsed = performance.now() - (workChangedAt.current ?? 0);
+    const timer = setTimeout(
+      () => {
+        workChangedAt.current = performance.now();
+        setCurrentWork(latest);
+      },
+      Math.max(0, CHAT_WORK_INTERVAL_MS - elapsed),
+    );
+    return () => clearTimeout(timer);
+  }, [chat.current_step, currentWork]);
   const displayStatus = useMemo(
     () =>
       limitStatus !== null
         ? { ...chat.status, word: limitStatus, detail: null }
-        : rowStatus(chat, Number.POSITIVE_INFINITY),
-    [chat, limitStatus],
+        : rowStatus(
+            { ...chat, current_step: currentWork },
+            Number.POSITIVE_INFINITY,
+          ),
+    [chat, currentWork, limitStatus],
   );
   const row = useRef<HTMLButtonElement>(null);
   const open = () => onOpen(chat.id);
@@ -375,7 +398,13 @@ const ChatRow = memo(function ChatRow({
                 {timeText}
               </span>
               <span className="chat-row-sub">
-                <ChatStatus status={displayStatus} spinner />
+                <ChatStatus
+                  status={displayStatus}
+                  spinner
+                  showCurrentStep={Boolean(
+                    currentWork && displayStatus.detail === currentWork,
+                  )}
+                />
                 <QuietTasks chat={chat} />
                 <RowContext chat={chat} />
               </span>

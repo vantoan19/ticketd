@@ -170,7 +170,24 @@ pub(crate) const SCRATCH_WINDOW_COMMANDS: &[&str] = &[
 pub(crate) fn window_may_call(label: &str, command: &str) -> bool {
     if matches!(
         command,
-        "source_extension_pending"
+        "chat_has_local_file"
+            | "chat_preview_local_file"
+            | "chat_validate_line_comments"
+            | "chat_check_file_comment_revision"
+            | "chat_preview_clicked_file"
+            | "pick_file_preview"
+            | "chat_attachment_zip_entry"
+            | "chat_refresh_file"
+            | "chat_close_file_preview"
+            | "chat_preview_archive_entry"
+            | "chat_open_recording"
+            | "chat_close_recording"
+            | "chat_open_file"
+            | "chat_read_local_image"
+            | "chat_file_diff"
+            | "chat_turn_changes"
+            | "ticket_commit_changes"
+            | "source_extension_pending"
             | "source_extension_prepare"
             | "source_extension_add"
             | "source_extension_cancel"
@@ -398,6 +415,39 @@ mod tests {
     }
 
     #[test]
+    fn a_clicked_file_preview_is_main_window_only() {
+        let command = "chat_preview_clicked_file";
+        assert!(window_may_call("main", command));
+        for label in [
+            "quick-capture",
+            "scratch-browser-2",
+            "browser-tab-1",
+            "html-preview",
+        ] {
+            assert!(!window_may_call(label, command));
+        }
+    }
+
+    #[test]
+    fn chat_file_refresh_is_main_window_only() {
+        for label in [
+            "quick-capture",
+            "scratch-browser-2",
+            "browser-tab-1",
+            "html-preview",
+        ] {
+            assert!(!window_may_call(label, "chat_refresh_file"));
+            assert!(!window_may_call(label, "chat_close_file_preview"));
+            assert!(!window_may_call(label, "chat_validate_line_comments"));
+            assert!(!window_may_call(label, "chat_check_file_comment_revision"));
+        }
+        assert!(window_may_call("main", "chat_refresh_file"));
+        assert!(window_may_call("main", "chat_close_file_preview"));
+        assert!(window_may_call("main", "chat_validate_line_comments"));
+        assert!(window_may_call("main", "chat_check_file_comment_revision"));
+    }
+
+    #[test]
     fn window_may_call_limits_scratch_windows() {
         assert!(!window_may_call("scratch-browser-2", "create_ticket"));
         assert!(!window_may_call(
@@ -407,6 +457,15 @@ mod tests {
         assert!(window_may_call("scratch-browser-2", "browser_navigate"));
         assert!(window_may_call("main", "create_ticket"));
         assert!(window_may_call("quick-capture", "create_ticket"));
+    }
+
+    #[test]
+    fn only_the_main_window_can_read_comparisons() {
+        for command in ["chat_turn_changes", "ticket_commit_changes"] {
+            assert!(window_may_call("main", command));
+            assert!(!window_may_call("quick-capture", command));
+            assert!(!window_may_call("scratch-browser-2", command));
+        }
     }
 
     #[test]

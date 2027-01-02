@@ -4,6 +4,7 @@ import {
   serviceName,
 } from "@/features/chats/connector-steps";
 import type { TurnRow, ViewStep } from "@/features/chats/model";
+import { retryWords } from "@/features/chats/turn-checks";
 
 const CONTEXT_INJECTION_PATTERN =
   /context[_\s-]?inject(?:ion|ed|ing)?|inject(?:ed|ing)\s+(?:workspace\s+|harness\s+|system\s+)?context|frozen\s+workflow\s+guide/i;
@@ -119,9 +120,8 @@ export function stretchWords(
     changed.set(id, reference);
   };
   let failed = 0;
-  const problems = connectorProblemCounts(
-    rows.flatMap((row) => (row.kind === "step" ? [row.step] : [])),
-  );
+  const steps = rows.flatMap((row) => (row.kind === "step" ? [row.step] : []));
+  const problems = connectorProblemCounts(steps);
   let thought = false;
   let planned = false;
   for (const row of rows) {
@@ -145,7 +145,7 @@ export function stretchWords(
       const named = (step.targets ?? []).map((target) => target.text);
       // A step with no target still counts once.
       const ids = named.length ? named : [row.key];
-      if (step.state === "failed" && !connectorProblem(step))
+      if (step.state === "failed" && !step.retry && !connectorProblem(step))
         failed += step.kind === "run" ? 1 : ids.length;
       const connector = step.ticketd?.[0]?.connector;
       if (connector) {
@@ -278,6 +278,10 @@ export function stretchWords(
       : (shown[0] ?? (thought ? "thought" : planned ? "planned" : "worked"));
   const more = clauses.length > 3 ? ` · ${clauses.length - 3} more` : "";
   const sentence = joined.charAt(0).toUpperCase() + joined.slice(1);
-  const outcomes = [...problems, ...(failed ? [`${failed} failed`] : [])];
+  const outcomes = [
+    ...problems,
+    ...retryWords(steps),
+    ...(failed ? [`${failed} failed`] : []),
+  ];
   return [`${sentence}${more}`, ...outcomes].join(" · ");
 }

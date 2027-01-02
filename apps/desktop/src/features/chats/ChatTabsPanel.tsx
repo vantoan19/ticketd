@@ -19,10 +19,7 @@ import {
 import { OutOfSight } from "@/lib/back-layers";
 import { OverlayBoundary } from "@/components/ui/overlay-boundary";
 import { TooltipLayer } from "@/components/ui/tooltip";
-import {
-  ReviewBatchBar,
-  type BesideTicketProps,
-} from "@/features/chats/ChatArtifactInspector";
+import { type BesideTicketProps } from "@/features/chats/ChatArtifactInspector";
 import { ChatFileStage } from "@/features/chats/ChatFileStage";
 import {
   FloatingComposerPill,
@@ -38,11 +35,6 @@ import {
   useChatMenuActions,
 } from "@/features/chats/chat-menu-actions";
 import { useChatClient, type ChatSnapshot } from "@/features/chats/client";
-import {
-  clearReviewComments,
-  formatDiffReviewMessage,
-  useDiffReviewComments,
-} from "@/features/chats/diff-review-drafts";
 import { draftOf } from "@/features/chats/drafts";
 import { openArtifactTab } from "@/features/artifacts/chat/open-artifact-tab";
 import { BesideChatContext } from "@/features/artifacts/design/comments/beside";
@@ -80,6 +72,7 @@ import {
   useOwnerTabsRuntime,
   type OwnerTabsRuntimeOptions,
 } from "@/features/tabs/owner-tabs-runtime";
+import { ChatPictureGallery } from "./ChatPictureGallery";
 
 const TICKET_TAB_KEY = "__ticket__";
 
@@ -103,10 +96,13 @@ function tabIcon(
 ) {
   switch (tab.kind) {
     case "diff":
+    case "turn-changes":
+    case "pull-request":
       return <DesktopIcon name="FileDiff" size={15} />;
     case "new-design":
       return <DesignTabIcon />;
     case "image":
+    case "pictures":
       return <DesktopIcon name="Image" size={15} />;
     case "output":
     case "background-task":
@@ -125,6 +121,7 @@ function tabIcon(
       if (tab.recordKind === "plan")
         return <DesktopIcon name="Layers" size={15} />;
       return <DesktopIcon name="FileText" size={15} />;
+    case "file":
     case "attachment":
     case "sent":
     case "document":
@@ -153,7 +150,7 @@ function toChatRecordTarget(
 }
 
 function diskPathForTab(tab: OwnerTab, folder?: string): string | undefined {
-  if (tab.kind === "diff" || tab.kind === "image") {
+  if (tab.kind === "file" || tab.kind === "diff" || tab.kind === "image") {
     return folder ? absolutePath(folder, tab.path) : tab.path;
   }
   return undefined;
@@ -179,6 +176,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   onToggleExpand,
   onCloseTab = store.close,
   onShowReviewDraft,
+  onShowPictureStep,
+  onLoadEarlier,
+  loadingEarlier,
   besideTicket,
   allowFloatingComposer = false,
   canReview: canReviewProp,
@@ -204,7 +204,11 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   onToggleExpand: () => void;
   onCloseTab?: (key: string) => void;
   onShowReviewDraft?: (() => void) | undefined;
+  onShowPictureStep?:
+    ((step: string, owner: string | null) => void) | undefined;
   besideTicket?: BesideTicketProps | undefined;
+  onLoadEarlier?: (() => void) | undefined;
+  loadingEarlier?: boolean | undefined;
   allowFloatingComposer?: boolean | undefined;
   canReview?: boolean | undefined;
   composerBridge?: InspectorComposerBridgeStore | undefined;
@@ -216,7 +220,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
   emptyState?: ReactNode | undefined;
 }) {
   const client = useChatClient();
-  const menuActions = useChatMenuActions();
+  const menuActions = useChatMenuActions(snapshot.chat.id);
   const mainTabs = useOptionalMainObjectTabs();
   const recordContext = mainTabs?.extensions.recordContext;
   const { chat } = snapshot;
@@ -269,8 +273,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
 
   const canReview =
     canReviewProp ?? (chat.has_composer && chat.retention !== "trashed");
-  const reviewComments = useDiffReviewComments(canReview ? chat.id : undefined);
-  const hasReviewBar = canReview && reviewComments.length > 0;
   const showFloatingComposer =
     expanded && allowFloatingComposer && Boolean(composerBridge);
 
@@ -393,7 +395,9 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
       : undefined;
 
   const showGitInspector =
-    open && activeKey !== TICKET_TAB_KEY && activeFileTab?.kind === "diff";
+    open &&
+    activeKey !== TICKET_TAB_KEY &&
+    (activeFileTab?.kind === "diff" || activeFileTab?.kind === "turn-changes");
 
   const gitRefreshToken = useMemo(() => {
     if (!showGitInspector) return "";
@@ -465,18 +469,7 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
     focusChatFilePreview(stageRef.current);
   }, [open, hidden, activeFileTab, tabState.selectionVersion]);
 
-  const handleSendReview = () => {
-    const formatted = formatDiffReviewMessage(reviewComments);
-    if (!formatted) return;
-    const draft = draftOf(client, chat.id);
-    const current = draft.snapshot();
-    const trimmedBefore = current.text.trimEnd();
-    const nextText = trimmedBefore
-      ? `${trimmedBefore}\n\n${formatted}`
-      : formatted;
-    const nextTokens = trimmedBefore ? current.tokens : [];
-    if (!draft.setText(nextText, nextTokens)) return;
-    clearReviewComments(chat.id);
+  const showDraft = () => {
     if (onShowReviewDraft) {
       onShowReviewDraft();
       return;
@@ -607,11 +600,14 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                     isTabActive ? "flex min-h-0 flex-1 flex-col" : "hidden"
                   }
                   data-tab-stage-active={isTabActive ? "" : undefined}
+                  tabIndex={-1}
                   hidden={!isTabActive}
                   aria-hidden={!isTabActive || undefined}
                   inert={!isTabActive || undefined}
                   {...(tab.kind !== "sent" &&
-                    tab.kind !== "image" && {
+                    tab.kind !== "image" &&
+                    tab.kind !== "pictures" &&
+                    tab.kind !== "file" && {
                       role: "region",
                       "aria-label": tab.title,
                     })}
@@ -693,12 +689,34 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                           />
                         </Suspense>
                       </BesideChatContext>
+                    ) : tab.kind === "pictures" ? (
+                      <ChatPictureGallery
+                        chatId={chat.id}
+                        items={snapshot.items}
+                        requested={tab.pictureId}
+                        pair={tab.pair}
+                        request={tab.jumpId}
+                        active={isTabActive}
+                        links={chat.links}
+                        onLoadEarlier={
+                          snapshot.earlier ? onLoadEarlier : undefined
+                        }
+                        loadingEarlier={loadingEarlier}
+                        onShowInChat={onShowPictureStep}
+                        canReview={canReview}
+                        onShowDraft={showDraft}
+                      />
                     ) : (
                       <ChatFileStage
                         chatId={chat.id}
+                        folder={chat.folder.path}
+                        harnessId={chat.harness.id}
                         tab={tab}
                         active={isTabActive}
+                        working={chat.activity === "working"}
                         canReview={canReview}
+                        onShowDraft={showDraft}
+                        items={snapshot.items}
                       />
                     )}
                   </OutOfSight>
@@ -714,15 +732,6 @@ export const ChatTabsPanel = memo(function ChatTabsPanel({
                   bridgeStore={composerBridge}
                 />
               </OverlayBoundary>
-            </div>
-          )}
-          {hasReviewBar && (
-            <div className="inspect-footer">
-              <ReviewBatchBar
-                count={reviewComments.length}
-                onClear={() => clearReviewComments(chat.id)}
-                onSend={handleSendReview}
-              />
             </div>
           )}
         </div>

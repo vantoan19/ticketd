@@ -58,6 +58,7 @@ import {
   type TicketAgentInput,
 } from "@/features/chats/ticket-agents";
 import { plainText } from "@/features/documents/graph-text";
+import { count } from "@/features/chats/stretch";
 import {
   captureChatAttachment,
   type ChatAttachmentInput,
@@ -842,19 +843,36 @@ export function createMockChatClient(
     const marker = items.at(-1)?.kind === "marker" ? last("marker") : undefined;
     const ticket = chat.links.find((link) => link.kind === "ticket");
     const active = last("turn");
+    const plan = last("plan");
+    const activePlanStep =
+      active?.outcome === "active" && plan?.turn_id === active.turn_id
+        ? plan.steps.find((step) => step.status === "in_progress")
+        : undefined;
+    const steps = items.flatMap((item) =>
+      item.kind === "steps" && !item.owner
+        ? item.steps.map((step) => ({ step, turn: item.turn_id }))
+        : [],
+    );
     const runningStep =
       active?.outcome === "active"
-        ? items
-            .flatMap((item) =>
-              item.kind === "steps" &&
-              !item.owner &&
-              item.turn_id === active.turn_id
-                ? item.steps
-                : [],
+        ? steps
+            .filter(
+              ({ step, turn }) =>
+                step.state === "running" && turn === active.turn_id,
             )
-            .filter((step) => step.state === "running")
-            .at(-1)
+            .at(-1)?.step
         : undefined;
+    const working = chat.sub_agents.filter(
+      (agent) => agent.status === "running",
+    ).length;
+    const lastStep = steps.at(-1)?.step;
+    const currentWork = activePlanStep
+      ? activePlanStep.active_label || activePlanStep.text
+      : runningStep
+        ? stepWords(runningStep).label
+        : working
+          ? `${count(working, "sub-agent")} working`
+          : lastStep && stepWords(lastStep).label;
     const status = marked.has(chat.id)
       ? { ...mockStatus({ ...chat, unseen: false }, items), unseen: true }
       : mockStatus(chat, items);
@@ -889,7 +907,7 @@ export function createMockChatClient(
       activity: chat.activity,
       ...(status.rank === "question" &&
         chat.handover && { handoff_waits: true }),
-      ...(runningStep && { current_step: stepWords(runningStep).label }),
+      ...(currentWork && { current_step: currentWork }),
       ...(chat.problem?.kind === "usage_limit" &&
         chat.problem.resets_at != null && {
           limit_resets_at: chat.problem.resets_at,
@@ -1831,10 +1849,42 @@ export function createMockChatClient(
         new ChatError("failed", "A native file drop is unavailable."),
       ),
     attachmentPreview: async () => ({ kind: "unsupported" }),
+    readStepPicture: async () => new Uint8Array(),
+    turnScreenshots: async () => null,
+    compareStepPictures: async () => null,
+    listStepPictures: async (chatId) =>
+      (chats.get(chatId)?.items ?? []).flatMap((item) =>
+        item.kind === "steps"
+          ? item.steps.flatMap((step) =>
+              (step.pictures ?? [])
+                .filter(({ width, height }) => width && height)
+                .map(({ id }) => id),
+            )
+          : [],
+      ),
     readLocalImage: async () => {
       throw new ChatError("gone", "The image could not be found.");
     },
+    hasLocalFile: async () => false,
+    previewLocalFile: async () => ({ kind: "unsupported" }),
+    checkFileCommentRevision: async () => {},
+    validateLineComments: async (_id, _comments, recipient) =>
+      recipient ?? null,
+    previewArchiveEntry: async () => ({ kind: "unsupported" }),
+    refreshFile: async () => null,
+    closeFilePreview: async () => {},
+    openRecording: async () => {
+      throw new Error("Recording preview is unavailable.");
+    },
+    closeRecording: async () => {},
+    previewClickedFile: async () => ({ kind: "unsupported" }),
     fileDiff: async (_id, path) => ({ path, binary: false, hunks: [] }),
+    turnChanges: async () => ({ files: [], commands: [], incomplete: false }),
+    ticketCommitChanges: async () => ({
+      files: [],
+      commands: [],
+      incomplete: false,
+    }),
     async exportAttachment() {},
     queue: (id, text, links = [], files, edit) =>
       saveDraft(queue, id, text, links, files, edit),

@@ -1849,11 +1849,28 @@ fn replying_in_the_chat_of_a_completed_run_makes_it_an_ordinary_chat_of_a_comple
 
 #[test]
 fn a_chat_that_was_taken_over_is_kept_when_its_run_is_removed_after_90_days() {
-    let (_dir, mut workspace) = workspace();
-    let automation = triage(&mut workspace);
+    let (dir, mut workspace) = workspace();
+    let scratch = dir.path().join("scratch");
+    std::fs::create_dir(&scratch).unwrap();
+    let automation = automation_on(&mut workspace, Vec::new(), |agent| {
+        vec![step(
+            "triage",
+            StepAction::RunAgent {
+                agent_id: Some(agent.into()),
+                execution_folder: Some(scratch.to_string_lossy().into_owned()),
+                on_failure: None,
+            },
+        )]
+    });
     let (run, chat) = needing_attention(&mut workspace);
     workspace.take_over_automation_run(&chat, true).unwrap();
     let (dismissed, owned) = needing_attention(&mut workspace);
+    let original = scratch.join("agent-output.png");
+    assert_eq!(
+        std::path::Path::new(&workspace.chat(&owned).unwrap().execution_folder),
+        scratch
+    );
+    std::fs::write(&original, b"original agent output").unwrap();
     workspace.dismiss_automation_run(&dismissed.id).unwrap();
     let created = chrono::DateTime::parse_from_rfc3339(&dismissed.created_at).unwrap();
 
@@ -1866,6 +1883,7 @@ fn a_chat_that_was_taken_over_is_kept_when_its_run_is_removed_after_90_days() {
     assert_eq!(workspace.chat(&chat).unwrap().id, chat);
     assert_eq!(listed_chats(&workspace), [chat]);
     assert!(workspace.chat(&owned).is_err());
+    assert_eq!(std::fs::read(&original).unwrap(), b"original agent output");
     // Nothing is left pointing at a run that is gone.
     assert_eq!(workspace.inbox(10, 0).unwrap(), []);
     assert_eq!(needing_you(&workspace), 0);

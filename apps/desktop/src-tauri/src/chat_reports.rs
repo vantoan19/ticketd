@@ -61,21 +61,7 @@ pub enum Report {
     },
 }
 
-pub(crate) fn absolute(path: &str, folder: &str) -> String {
-    if path.starts_with(['/', '\\']) || path.get(1..2) == Some(":") || folder.is_empty() {
-        path.to_owned()
-    } else if folder.starts_with(r"\\?\") {
-        // Verbatim Windows paths require backslashes. Preserve path components
-        // for the Chat filesystem checks rather than normalizing traversals.
-        format!(
-            "{}\\{}",
-            folder.trim_end_matches(['/', '\\']),
-            path.replace('/', "\\")
-        )
-    } else {
-        format!("{}/{path}", folder.trim_end_matches(['/', '\\']))
-    }
-}
+pub(crate) use ticketd_core::chat_changes::absolute;
 
 /// The report `tool` keeps, when it is one of the host's turn records.
 pub fn report(
@@ -170,6 +156,9 @@ fn report_of(
             .collect(),
     })
 }
+
+mod turn_changes;
+pub use turn_changes::{TurnChangesView, comparison, from_git};
 
 /// Whether a stored tool is one of the host's turn records, whose display depends on
 /// whether its turn is still running.
