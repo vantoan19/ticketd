@@ -479,7 +479,11 @@ export function TodayAttention({
             const turn = chat?.status.attention_turn ?? answered?.turn;
             perform(held, {
               message:
-                reviewIds.length === 1
+                reviewIds.length &&
+                held.kind === "review" &&
+                held.entries.some(({ to_value }) => to_value !== "In review")
+                  ? "Dismissed. The ticket stays where it is"
+                  : reviewIds.length === 1
                   ? "Dismissed. The ticket stays In review"
                   : reviewIds.length
                     ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`

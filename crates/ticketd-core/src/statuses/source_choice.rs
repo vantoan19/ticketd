@@ -833,7 +833,31 @@ pub(super) fn preview_copy_removal(
     })
 }
 
-pub(super) fn copy_for_edit(connection: &Connection, project: &str) -> Result<(), Error> {
+/// Only a person changes a Project's choice away from statuses that hold a review,
+/// its own or those of the types it uses.
+fn guard_reviews(connection: &Connection, project: &str, agent: Option<&str>) -> Result<(), Error> {
+    if crate::workflows::outcomes::person_decides(connection, agent)? {
+        return Ok(());
+    }
+    let mut steps = scope_rows(connection, project, project_source(connection, project)?)?;
+    let types = connection
+        .prepare("SELECT id FROM ticket_types WHERE trashed = 0")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for type_id in types {
+        let owner = owner_for_type(connection, Some(project), Some(&type_id))?;
+        steps.extend(rows(connection, owner.as_deref())?);
+    }
+    let ids: Vec<_> = steps.iter().map(|row| row.id.as_str()).collect();
+    crate::workflows::outcomes::guard_review_steps(connection, agent, &ids)
+}
+
+pub(super) fn copy_for_edit(
+    connection: &Connection,
+    project: &str,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    guard_reviews(connection, project, agent)?;
     let transition = transition(connection, project, ProjectStatusSource::Private)?;
     apply(connection, transition, false)?;
     Ok(())
@@ -863,6 +887,9 @@ impl Workspace {
             if &transition.preview != expected {
                 return Ok(ProjectStatusSourceOutcome::Changed(transition.preview));
             }
+            if transition.preview.from != transition.preview.to {
+                guard_reviews(scope, project, None)?;
+            }
             Ok(ProjectStatusSourceOutcome::Applied(apply(
                 scope, transition, true,
             )?))
@@ -888,6 +915,7 @@ impl Workspace {
                         .into(),
                 ));
             }
+            guard_reviews(scope, project, None)?;
             let current_rows = scope_rows(scope, project, change.preview.to)?;
             let tickets = tickets(scope, project, &current_rows)?;
             if let Some(before_copy) = &receipt.before_copy {

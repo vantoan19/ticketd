@@ -242,6 +242,112 @@ pub(crate) fn guard_review(
     Ok(())
 }
 
+/// A change to the statuses may not alter where a person reviews, unless a person
+/// makes it: editing, removing or replacing such a step would pass the review.
+pub(crate) fn guard_review_steps(
+    connection: &Connection,
+    agent: Option<&str>,
+    steps: &[&str],
+) -> Result<(), Error> {
+    if person_decides(connection, agent)? {
+        return Ok(());
+    }
+    let review: Option<String> = connection
+        .prepare_cached(
+            "SELECT s.name FROM json_each(?1) j JOIN project_statuses s ON s.id = j.value
+              WHERE s.kind = 'In review' AND s.trashed = 0
+                AND EXISTS (SELECT 1 FROM workflow_outcomes rules
+                 WHERE rules.status_id = s.id AND rules.outcomes <> '[]')
+                AND NOT EXISTS (SELECT 1 FROM workflow_steps st WHERE st.status_id = s.id
+                    AND json_extract(st.who, '$.kind') IN ('holder', 'agent', 'nobody'))
+              LIMIT 1",
+        )?
+        .query_row([serde_json::to_string(steps)?], |row| row.get(0))
+        .optional()?;
+    match review {
+        Some(name) => Err(Error::ProjectStatus(format!(
+            "{name} is a person's review. A person decides what changes there, in ticketd."
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn stored(connection: &Connection, step: &str) -> Result<(Vec<WorkflowOutcome>, bool), Error> {
+    let found = connection
+        .prepare_cached(
+            "SELECT outcomes, only_outcomes FROM workflow_outcomes WHERE status_id = ?1",
+        )?
+        .query_row([step], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        })
+        .optional()?;
+    match found {
+        Some((raw, only)) => Ok((deserialize(Some(raw))?, only)),
+        None => Ok((Vec::new(), false)),
+    }
+}
+
+/// `outcomes` of `step` once those that led to `from` lead to `to`. One that would
+/// lead to its own step goes.
+fn leading_to(
+    step: &str,
+    outcomes: &[WorkflowOutcome],
+    from: &str,
+    to: &str,
+) -> Vec<WorkflowOutcome> {
+    outcomes
+        .iter()
+        .cloned()
+        .filter_map(|mut outcome| {
+            if let WorkflowOutcomeTarget::Step { id } = &mut outcome.to
+                && id == from
+            {
+                if step == to {
+                    return None;
+                }
+                *id = to.to_owned();
+            }
+            Some(outcome)
+        })
+        .collect()
+}
+
+/// Send the outcomes of `steps` that led to `from` on to `to`. Returns what each
+/// changed step had, for [`restore_targets`].
+pub(crate) fn retarget(
+    connection: &Connection,
+    steps: &[&str],
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, Vec<WorkflowOutcome>)>, Error> {
+    let mut changed = Vec::new();
+    for &step in steps {
+        let (before, only_outcomes) = stored(connection, step)?;
+        let after = leading_to(step, &before, from, to);
+        if after != before {
+            store(connection, step, &after, only_outcomes)?;
+            changed.push((step.to_owned(), before));
+        }
+    }
+    Ok(changed)
+}
+
+/// Undo [`retarget`] for each step whose outcomes nobody changed since.
+pub(crate) fn restore_targets(
+    connection: &Connection,
+    changed: &[(String, Vec<WorkflowOutcome>)],
+    from: &str,
+    to: &str,
+) -> Result<(), Error> {
+    for (step, before) in changed {
+        let (current, only_outcomes) = stored(connection, step)?;
+        if current == leading_to(step, before, from, to) {
+            store(connection, step, before, only_outcomes)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct WireOutcome {
