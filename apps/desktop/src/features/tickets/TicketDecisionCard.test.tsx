@@ -2365,6 +2365,10 @@ test("the Next group pauses a ticket and Answer returns it to the given step", a
   const form = within(
     await screen.findByRole("region", { name: "Waits for your answer" }),
   );
+  // Whoever asked goes on with the answer.
+  expect(
+    await form.findByText("Goes back to Needs triage, where codex goes on"),
+  ).toBeTruthy();
   fireEvent.change(form.getByRole("textbox", { name: "Your answer" }), {
     target: { value: "Windows 11, with short names too." },
   });

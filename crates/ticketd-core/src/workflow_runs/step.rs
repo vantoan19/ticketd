@@ -689,7 +689,7 @@ fn pick_up(connection: &Connection, run_id: &str) -> Result<(), Error> {
                 }),
                 ..Default::default()
             },
-            Mode::FinishWorkflowWork,
+            Mode::FinishWorkflowWork { check_counts: None },
         )?;
         let after = read_ticket(scope, &ticket.reference)?;
         if let Some(visit) = after.place.and_then(|place| place.visit) {
