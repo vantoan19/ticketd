@@ -44,6 +44,13 @@ function TicketMoveDialog({
 }) {
   const workflows = useWorkflowSetup().value?.workflows;
   const [moves, setMoves] = useState<StatusMoves>({});
+  const nameOf = (id: string) =>
+    workflows?.find((workflow) => workflow.id === id)?.name;
+  const [first, ...rest] = review.answer.mappings;
+  const shared =
+    first && rest.every((row) => row.workflow_id === first.workflow_id)
+      ? nameOf(first.workflow_id)
+      : undefined;
   return (
     <DialogShell
       open
@@ -51,7 +58,12 @@ function TicketMoveDialog({
         if (!open) controller.cancel();
       }}
       title={review.move.title}
-      description="Choose the new status for each group of tickets."
+      size="sm"
+      description={
+        shared
+          ? `Where each ticket goes in ${shared}`
+          : "Choose the new status for each group of tickets."
+      }
       primaryLabel={review.move.label}
       blockedReason={null}
       busy={controller.busy}
@@ -71,9 +83,8 @@ function TicketMoveDialog({
         onChange={(key, status) =>
           setMoves((previous) => ({ ...previous, [key]: status }))
         }
-        workflowName={(id) =>
-          workflows?.find((workflow) => workflow.id === id)?.name
-        }
+        workflowName={nameOf}
+        sharedDestination={!!shared}
       />
     </DialogShell>
   );

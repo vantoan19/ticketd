@@ -5,6 +5,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { DesktopIcon } from "@/components/ui/desktop-icon";
 import type { MappingGroup, StatusMoves } from "@/lib/api/workflow-contract";
 import { plural } from "@/lib/format";
 import { ColorIcon } from "./StepPanels";
@@ -14,11 +15,14 @@ export function StatusMappingRows({
   moves,
   onChange,
   workflowName,
+  sharedDestination = false,
 }: {
   mappings: readonly MappingGroup[];
   moves: StatusMoves;
   onChange: (key: string, status: string) => void;
   workflowName?: (id: string) => string | undefined;
+  /** The owner already names the one workflow every row goes to. */
+  sharedDestination?: boolean;
 }) {
   if (!mappings.length) return null;
   return (
@@ -31,11 +35,12 @@ export function StatusMappingRows({
               <span className="wf-mapping-source">
                 <ColorIcon item={source} />
                 <span>{source.name}</span>
-                <span className="text-muted-foreground">
-                  {plural(count, "ticket")}
-                  {destination && ` · ${destination}`}
-                </span>
               </span>
+              <span className="wf-mapping-count">
+                {plural(count, "ticket")}
+                {destination && !sharedDestination && ` · ${destination}`}
+              </span>
+              <DesktopIcon name="ArrowRight" size={14} />
               <Select
                 value={moves[key] ?? suggested.id}
                 onValueChange={(next) => onChange(key, next)}
