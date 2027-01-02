@@ -2,6 +2,7 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
+import { ChatRequestsContext } from "@/features/chats/chat-contexts";
 import { ChatClientContext } from "@/features/chats/client";
 import { createMockChatClient } from "@/features/chats/mock-client";
 import type { StepState } from "@/lib/api/steps";
@@ -83,11 +84,22 @@ function Shown() {
   ) : null;
 }
 
+const requestChat = vi.fn();
 const show = () =>
   render(
     <TestReads>
       <ChatClientContext value={createMockChatClient()}>
-        <Shown />
+        <ChatRequestsContext
+          value={{
+            requestChat,
+            openRequest: null,
+            chatRequest: null,
+            replaceWorkspace: () => {},
+            workspaceGeneration: 0,
+          }}
+        >
+          <Shown />
+        </ChatRequestsContext>
       </ChatClientContext>
     </TestReads>,
   );
@@ -144,4 +156,30 @@ test("an answer for an earlier visit of the step shows nothing", async () => {
   show();
   await waitFor(() => expect(calls("step_states")).toHaveLength(1));
   expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("an app a person drives opens its Chat beside the ticket", async () => {
+  answer(
+    { kind: "waits", reason: { kind: "you_start" } },
+    { run: null, chat_id: null },
+  );
+  const answers = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (command: string, args) =>
+    command === "start_step"
+      ? { kind: "yours_to_drive", agent: "iris", chat_id: "chat-2" }
+      : answers(command, args),
+  );
+  show();
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Start Iris" }),
+  );
+  await waitFor(() =>
+    expect(requestChat).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "open",
+        chatId: "chat-2",
+        beside: true,
+      }),
+    ),
+  );
 });

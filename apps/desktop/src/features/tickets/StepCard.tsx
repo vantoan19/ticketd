@@ -277,6 +277,10 @@ export function StepCard({
               <span aria-hidden="true">· </span>
               {working && step.chat_id ? (
                 <ChatDoing chatId={step.chat_id} fallback={words.line} />
+              ) : step.standing.kind === "waits" &&
+                step.standing.reason.kind === "you_start" ? (
+                // The button beside it says the rest.
+                words.state
               ) : (
                 words.line
               )}

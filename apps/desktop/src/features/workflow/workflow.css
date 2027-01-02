@@ -1545,11 +1545,12 @@
 }
 
 /* Who works at a step: a short label beside each choice. */
+/* Label above its choice, as the panel's other fields: beside it, the longest
+   access choice is cut off in the app's panel. */
 .wf-who-row {
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
 }
 .wf-who-choice {
   display: flex;
@@ -1580,7 +1581,8 @@
 .wf-who-stuck > :first-child {
   margin-block-start: 5px;
 }
-[data-management-pane] .flow-panel-section .wf-who-stuck .ui-button {
+/* The settings page pads every button; this one is a word in a sentence. */
+.wf-who .wf-who-stuck .ui-button.ui-button {
   min-height: 0;
   height: auto;
   padding: 0;

@@ -53,7 +53,7 @@ function blocked(
     kind: "start",
     label: again === "retry" ? "Start again" : `Start ${agent}`,
   };
-  const state = again === "retry" ? "Stopped" : "Not started";
+  const state = again === "retry" ? "Interrupted" : "Not started";
   switch (reason.kind) {
     case "you_start":
       if (names.appMissing)
@@ -141,7 +141,7 @@ export function stepWords(
           ? "Stopped before a result."
           : standing.text;
       return {
-        state: "Stopped",
+        state: "Interrupted",
         line: names.appMissing
           ? `${notSetUp(names)} The ticket stays at ${step}.`
           : `${said} The ticket stays at ${step}.`,
