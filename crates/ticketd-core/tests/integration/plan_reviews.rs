@@ -102,14 +102,6 @@ fn an_agent_cannot_stop_a_review_from_always_asking() {
     open().change_setup("quiet-in-the-app", &request).unwrap();
 }
 
-fn set_status(workspace: &mut Workspace, ticket: &str, status: Status) {
-    let patch = TicketPatch {
-        status: Some(status),
-        ..Default::default()
-    };
-    workspace.change_ticket(ticket, patch).unwrap();
-}
-
 /// A Bug of the Plan that waits at the check.
 fn at_check(desk: &mut Desk, title: &str) -> String {
     let reference = desk
@@ -846,10 +838,15 @@ fn the_report_starts_however_the_last_open_ticket_stops_being_open() {
     type Close = fn(&mut Workspace, &str);
     let ways: [(&str, Close); 4] = [
         ("canceled", |workspace, ticket| {
-            set_status(workspace, ticket, Status::Canceled)
+            let patch = TicketPatch {
+                status: Some(Status::Canceled),
+                ..Default::default()
+            };
+            workspace.change_ticket(ticket, patch).unwrap();
         }),
         ("duplicate", |workspace, ticket| {
-            set_status(workspace, ticket, Status::Duplicate)
+            let original = workspace.create_ticket("Said before").unwrap().reference;
+            workspace.mark_duplicate(ticket, &original, None).unwrap();
         }),
         ("trashed", |workspace, ticket| {
             workspace.set_trashed(ticket, true, None).unwrap();
