@@ -200,7 +200,8 @@ export function FloatingComposerPill({
           chatFailure(reason, name, retry, {
             readable:
               reason instanceof LineCommentSendError ||
-              (reason instanceof ChatError && reason.code === "comment_changed"),
+              (reason instanceof ChatError &&
+                reason.code === "comment_changed"),
           }),
         );
         throw reason;
@@ -218,14 +219,15 @@ export function FloatingComposerPill({
       recipient?: string,
     ): Promise<SaveResult> => {
       const submittedRecipient = draft.snapshot().recipient?.id;
-      const { attachments, verifiedRecipient, commentGuard } = await prepareCommentSend(
-        client,
-        chat.id,
-        quotes,
-        action,
-        recipient,
-        attachmentsToSend,
-      );
+      const { attachments, verifiedRecipient, commentGuard } =
+        await prepareCommentSend(
+          client,
+          chat.id,
+          quotes,
+          action,
+          recipient,
+          attachmentsToSend,
+        );
       if (!draft.belongsToWorkspace()) return "keep_draft";
       requireCurrentCommentDraft(
         chat.id,

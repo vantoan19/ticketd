@@ -19,7 +19,8 @@ export const isTestPath = (path: string) =>
 
 export const appliedFileStep = (step: Step) =>
   (step.kind === "edit" || step.kind === "create" || step.kind === "delete") &&
-  (step.state ?? "done") === "done" && !step.exit_code;
+  (step.state ?? "done") === "done" &&
+  !step.exit_code;
 
 export function changedPaths(step: Step): string[] {
   if (!appliedFileStep(step)) return [];
@@ -100,10 +101,7 @@ export function stepRetries(items: readonly TranscriptItem[]) {
       const step = item.steps[i]!;
       const state = checkStatus(step);
       if (state !== "Failed" && state !== "Passed") continue;
-      if (
-        changedPaths(step).some(isTestPath)
-      )
-        testRevision += 1;
+      if (changedPaths(step).some(isTestPath)) testRevision += 1;
       const key = attemptKey(step, item.owner);
       if (!key) continue;
       const next = later.get(key);
