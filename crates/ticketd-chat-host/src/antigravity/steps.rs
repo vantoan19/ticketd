@@ -489,7 +489,9 @@ impl Tool {
             let next_files: Vec<_> = reported
                 .iter()
                 .filter_map(|part| match part {
-                    acp::ToolCallContent::Diff(diff) => Some(file_change(diff, completed)),
+                    acp::ToolCallContent::Diff(diff) => {
+                        Some(file_change(diff, status != acp::ToolCallStatus::Pending))
+                    }
                     _ => None,
                 })
                 .collect();
@@ -767,12 +769,11 @@ impl Tool {
         if native.kind == acp::ToolKind::Edit {
             let input = native.raw_input.get_or_insert_with(|| json!({}));
             input[ALL_FILES_ADDED] = json!(all_files_added);
-            if all_files_added {
-                let added = self
-                    .files
-                    .iter()
-                    .filter_map(|file| file.added_lines)
-                    .fold(0, u32::saturating_add);
+            if all_files_added
+                && let Some(added) = self.files.iter().try_fold(0u32, |total, file| {
+                    file.added_lines.map(|count| total.saturating_add(count))
+                })
+            {
                 input[ADDED_LINES] = json!(added);
             }
         }
@@ -935,7 +936,7 @@ fn diffs(tool: &acp::ToolCall) -> impl Iterator<Item = &acp::Diff> {
     })
 }
 
-fn file_change(diff: &acp::Diff, completed: bool) -> FileChange {
+fn file_change(diff: &acp::Diff, count_lines: bool) -> FileChange {
     let created = diff.old_text.is_none();
     FileChange {
         path: diff.path.to_string_lossy().into_owned(),
@@ -944,7 +945,7 @@ fn file_change(diff: &acp::Diff, completed: bool) -> FileChange {
         } else {
             FileChangeKind::Modified
         },
-        added_lines: (created && completed)
+        added_lines: (created && count_lines)
             .then(|| u32::try_from(diff.new_text.lines().count()).unwrap_or(u32::MAX)),
         removed_lines: created.then_some(0),
         confirmed: false,
