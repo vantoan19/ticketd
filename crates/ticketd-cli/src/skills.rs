@@ -92,6 +92,11 @@ const GUIDES: &[Guide] = &[
         content: include_str!("../skill-data/today.md"),
     },
     Guide {
+        name: "template",
+        description: "Write a template's file and save it as a draft",
+        content: include_str!("../skill-data/template.md"),
+    },
+    Guide {
         name: "chat",
         description: "Linked records, optional work tracking, and reporting in ticketd Chats",
         content: include_str!("../skill-data/chat.md"),

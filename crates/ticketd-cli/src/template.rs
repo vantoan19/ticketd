@@ -280,6 +280,9 @@ fn draft(
             let template = read_draft(&file)?;
             let mut workspace = open_current()?;
             workspace.act_from_command_line()?;
+            if let Some(chat) = chat {
+                workspace.act_for_chat_call(chat, origin.call_id.as_deref())?;
+            }
             let id = match (id, chat) {
                 (Some(id), _) => Some(id),
                 (None, Some(chat)) => workspace.chat_template_draft(chat)?.map(|draft| draft.id),

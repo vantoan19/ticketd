@@ -12,7 +12,8 @@ use super::{Template, TemplateMissing, refusal};
 
 pub(crate) const STORAGE: Storage = Storage {
     baseline: &[],
-    migrations: &[Migration {
+    migrations: &[
+        Migration {
         id: "templates.saved",
         requires: &[],
         apply: migrate,
@@ -21,7 +22,9 @@ pub(crate) const STORAGE: Storage = Storage {
             "your templates and drafts stay on this computer; their file is what travels",
             Moves,
         )],
-    }],
+        },
+        super::builder::MIGRATION,
+    ],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -44,11 +47,13 @@ pub struct SavedTemplate {
     pub revision: i64,
     pub updated_at: String,
     pub template: Template,
+    /// The draft as it was before the changes its Chat made and nobody decided on.
+    pub before: Option<Template>,
     /// What a draft still needs before it is a finished template.
     pub missing: Vec<TemplateMissing>,
 }
 
-const COLUMNS: &str = "id, draft, chat_id, revision, updated_at, body";
+const COLUMNS: &str = "id, draft, chat_id, revision, updated_at, body, before_chat";
 
 fn row(row: &Row<'_>) -> rusqlite::Result<SavedTemplate> {
     let body: String = row.get(5)?;
@@ -58,9 +63,20 @@ fn row(row: &Row<'_>) -> rusqlite::Result<SavedTemplate> {
     } else {
         Template::read
     };
-    let template = read(body.as_bytes()).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(error))
-    })?;
+    let unreadable = |column| {
+        move |error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }
+    };
+    let template = read(body.as_bytes()).map_err(unreadable(5))?;
+    let before = row
+        .get::<_, Option<String>>(6)?
+        .map(|body| Template::read_draft(body.as_bytes()).map_err(unreadable(6)))
+        .transpose()?;
     Ok(SavedTemplate {
         id: row.get(0)?,
         draft,
@@ -73,6 +89,7 @@ fn row(row: &Row<'_>) -> rusqlite::Result<SavedTemplate> {
             Vec::new()
         },
         template,
+        before,
     })
 }
 
@@ -153,38 +170,72 @@ impl Workspace {
         template: &Template,
     ) -> Result<SavedTemplate, Error> {
         let body = template.write()?;
+        self.in_immediate_write(|workspace| workspace.write_draft(draft, chat, &body))
+    }
+
+    /// A person's save from the builder's window: the draft, and what it is still
+    /// compared with. `None` once every change of the Chat is decided.
+    pub fn review_template_draft(
+        &mut self,
+        draft: (&str, i64),
+        template: &Template,
+        before: Option<&Template>,
+    ) -> Result<SavedTemplate, Error> {
+        let body = template.write()?;
+        let before = before.map(Template::write).transpose()?;
         self.in_immediate_write(|workspace| {
-            let id = match draft {
-                None => {
-                    let id = Uuid::new_v4().to_string();
-                    workspace.connection.execute(
-                        &format!(
-                            "INSERT INTO saved_templates (id, body, draft, chat_id, revision, updated_at)
-                             VALUES (?1, ?2, 1, ?3, 1, {NOW})"
-                        ),
-                        params![id, body, chat],
-                    )?;
-                    id
-                }
-                Some((id, revision)) => {
-                    let saved = workspace.connection.execute(
-                        &format!(
-                            "UPDATE saved_templates SET body = ?3, revision = revision + 1,
-                                 updated_at = {NOW}
-                             WHERE id = ?1 AND revision = ?2 AND draft"
-                        ),
-                        params![id, revision, body],
-                    )?;
-                    if saved == 0 {
-                        return Err(refusal(
-                            "The draft changed since you read it. Read it again, then make your change.",
-                        ));
-                    }
-                    id.to_owned()
-                }
-            };
-            workspace.saved_template(&id)
+            let saved = workspace.write_draft(Some(draft), None, &body)?;
+            workspace.connection.execute(
+                "UPDATE saved_templates SET before_chat = ?2 WHERE id = ?1",
+                params![saved.id, before],
+            )?;
+            workspace.saved_template(&saved.id)
         })
+    }
+
+    fn write_draft(
+        &mut self,
+        draft: Option<(&str, i64)>,
+        chat: Option<&str>,
+        body: &str,
+    ) -> Result<SavedTemplate, Error> {
+        // The Chat the connection acts for counts, whatever the caller says.
+        let acting = super::builder::acting_builder(&self.connection)?;
+        let chat = acting.as_deref().or(chat);
+        super::builder::check_save(&self.connection, chat, draft.map(|(id, _)| id))?;
+        let id = match draft {
+            None => {
+                let id = Uuid::new_v4().to_string();
+                self.connection.execute(
+                    &format!(
+                        "INSERT INTO saved_templates (id, body, draft, chat_id, revision, updated_at)
+                         VALUES (?1, ?2, 1, ?3, 1, {NOW})"
+                    ),
+                    params![id, body, chat],
+                )?;
+                id
+            }
+            Some((id, revision)) => {
+                // A Chat's save keeps what was there before its first change.
+                let saved = self.connection.execute(
+                    &format!(
+                        "UPDATE saved_templates SET
+                             before_chat = CASE WHEN ?4 THEN coalesce(before_chat, body)
+                                 ELSE before_chat END,
+                             body = ?3, revision = revision + 1, updated_at = {NOW}
+                         WHERE id = ?1 AND revision = ?2 AND draft"
+                    ),
+                    params![id, revision, body, chat.is_some()],
+                )?;
+                if saved == 0 {
+                    return Err(refusal(
+                        "The draft changed since you read it. Read it again, then make your change.",
+                    ));
+                }
+                id.to_owned()
+            }
+        };
+        self.saved_template(&id)
     }
 
     /// Removes one of your templates or drafts. A file you shared stays where it is.
