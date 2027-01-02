@@ -1,7 +1,12 @@
 //! Finds the links, folders, addresses and keys that perhaps only a template's maker should
 //! have, and takes out the ones nobody asked to keep.
 
-use std::{collections::BTreeSet, fmt, ops::Range, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    ops::Range,
+    sync::LazyLock,
+};
 
 use regex::Regex;
 use serde::{
@@ -330,12 +335,23 @@ impl Template {
     /// The template with every private text left out, except those in `keep`.
     pub fn without_private(&self, keep: &BTreeSet<String>) -> Result<Self, TemplateError> {
         let mut json = self.as_json()?;
+        // Two names stay two names, and one name stays the same everywhere.
+        let mut names = BTreeMap::<String, String>::new();
         walk(&mut json, "", false, &mut |text, _, running| {
-            let left_out = if running { "[left out]" } else { "left-out" };
             for found in scan(text).into_iter().rev() {
-                if !keep.contains(&found.text) {
-                    text.replace_range(found.range, left_out);
+                if keep.contains(&found.text) {
+                    continue;
                 }
+                if running {
+                    text.replace_range(found.range, "[left out]");
+                    continue;
+                }
+                let number = names.len() + 1;
+                let name = names.entry(found.text).or_insert_with(|| match number {
+                    1 => "left-out".to_owned(),
+                    _ => format!("left-out-{number}"),
+                });
+                text.replace_range(found.range, name);
             }
         });
         let bytes =

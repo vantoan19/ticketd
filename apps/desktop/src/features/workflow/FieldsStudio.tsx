@@ -200,7 +200,9 @@ export function FieldsStudio({
     })),
     ...(typeGroup
       ? (vocabulary?.tags ?? [])
-          .filter(({ group_id }) => group_id === typeGroup.id)
+          .filter(
+            (tag) => tag.group_id === typeGroup.id && !tag.converted_to_type,
+          )
           .map((tag) => ({
             value: tag.name,
             name: tag.name,

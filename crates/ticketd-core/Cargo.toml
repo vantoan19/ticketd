@@ -29,7 +29,8 @@ jsonschema = { version = "=0.68.0", default-features = false }
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 # raw_value reads a Design's list entry by entry, each with its line.
-serde_json = { version = "1", features = ["raw_value"] }
+# `preserve_order`: a template's options keep the order of its file, whoever links this crate.
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 serde_path_to_error = "0.1"
 schemars = "1.2.3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "rt-multi-thread", "sync", "time"] }

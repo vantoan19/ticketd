@@ -440,3 +440,21 @@ fn a_project_template_takes_that_projects_words_for_a_type() {
     assert!(words(TemplateSource::Project(project)));
     assert!(!words(TemplateSource::Everything));
 }
+
+#[test]
+fn two_private_names_in_one_field_stay_two() {
+    let file = json!({
+        "ticketd": "template", "format": 1, "name": "Servers", "version": 1, "author": "Mika",
+        "types": [{ "name": "Bug", "fields": ["Server"] }],
+        "fields": [{ "name": "Server", "type": "single",
+            "options": { "10.0.0.12": "red", "10.0.0.13": "neutral" } }]
+    });
+    let template = Template::read(file.to_string().as_bytes()).unwrap();
+    let cleaned = template.without_private(&BTreeSet::new()).unwrap();
+    let written: Value = serde_json::from_str(&cleaned.write().unwrap()).unwrap();
+    let options = written["fields"][0]["options"].as_object().unwrap();
+    assert_eq!(
+        options.keys().collect::<Vec<_>>(),
+        ["left-out", "left-out-2"]
+    );
+}

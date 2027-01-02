@@ -2659,3 +2659,75 @@ test("a workflow whose Agents still wait offers the yes, and no second way to sw
   expect(await screen.findByText("Let the Agents start")).toBeTruthy();
   expect(screen.queryByText("No Agent starts by itself here.")).toBeNull();
 });
+
+test("steps that already have their access are only switched on, with no change to the workflow", async () => {
+  const user = userEvent.setup();
+  const fixing = {
+    id: "bugs",
+    name: "Bug Fixing",
+    about: "",
+    project_id: null,
+    copy_of: null,
+    steps: [
+      {
+        id: "fixing",
+        name: "Fixing",
+        kind: "In progress",
+        color: "neutral",
+        default: true,
+        start: true,
+        who: {
+          kind: "agent",
+          agent: "folio",
+          starts: "by_itself",
+          access: "edit",
+        },
+        outcomes: [],
+        tickets: 0,
+      },
+    ],
+  };
+  bridge.answer = (command) => {
+    if (command === "workspace_statuses") return statuses;
+    if (command === "workflow_setup")
+      return { ticket_types: [], workflows: [fixing], follows: [] };
+    if (command === "workflow_counts") return { ticket_types: {}, steps: {} };
+    if (command === "agents_questions") return [];
+    if (command === "step_automations")
+      return [
+        {
+          step_id: "fixing",
+          step: "Fixing",
+          workflow_id: "bugs",
+          workflow: "Bug Fixing",
+          agent: "folio",
+          access: "edit",
+          on: false,
+          others: [],
+        },
+      ];
+    return undefined;
+  };
+  render(
+    <TestReads>
+      <StatusLineRegion>
+        <SettingsWorkflow projects={[]} />
+      </StatusLineRegion>
+    </TestReads>,
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Open Bug Fixing" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Switch them on…" }),
+  );
+  await user.click(
+    await screen.findByRole("button", { name: "Allow and switch on" }),
+  );
+  await waitFor(() =>
+    expect(bridge.calls.filter(([name]) => name === "switch_steps")).toEqual([
+      ["switch_steps", { steps: ["fixing"], on: true }],
+    ]),
+  );
+  expect(bridge.calls.some(([name]) => name === "change_setup")).toBe(false);
+});
