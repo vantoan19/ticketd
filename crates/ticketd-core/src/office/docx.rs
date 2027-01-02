@@ -71,7 +71,7 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<WordPage, Unreadable> {
     };
     let mut blocks = Vec::new();
     let mut previous_list = None;
-    for node in &body.children {
+    for node in contents(body) {
         match node.name.as_str() {
             "p" => {
                 let content = reader.inlines(node)?;
@@ -98,11 +98,11 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<WordPage, Unreadable> {
             }
             "tbl" => {
                 let mut rows = Vec::new();
-                for row in node.all("tr") {
+                for row in contents(node).filter(|child| child.name == "tr") {
                     let mut cells = Vec::new();
-                    for cell in row.all("tc") {
+                    for cell in contents(row).filter(|child| child.name == "tc") {
                         let mut content = Vec::new();
-                        for paragraph in cell.all("p") {
+                        for paragraph in contents(cell).filter(|child| child.name == "p") {
                             if !content.is_empty() {
                                 content.push(newline());
                             }
@@ -121,6 +121,24 @@ pub(super) fn read(bytes: Vec<u8>) -> Result<WordPage, Unreadable> {
     Ok(WordPage {
         blocks,
         pictures: reader.pictures,
+    })
+}
+
+// Content controls can wrap blocks, table rows and inline runs. Never include their metadata.
+fn contents(node: &Node) -> impl Iterator<Item = &Node> {
+    let mut pending: Vec<_> = node.children.iter().rev().collect();
+    std::iter::from_fn(move || {
+        loop {
+            let child = pending.pop()?;
+            let wrapped = match child.name.as_str() {
+                "sdt" => child.child("sdtContent"),
+                "AlternateContent" => child.child("Choice").or_else(|| child.child("Fallback")),
+                _ => return Some(child),
+            };
+            if let Some(wrapped) = wrapped {
+                pending.extend(wrapped.children.iter().rev());
+            }
+        }
     })
 }
 
@@ -253,7 +271,7 @@ impl WordReader {
                 }
             }
             "p" | "r" | "hyperlink" | "smartTag" | "ins" | "fldSimple" => {
-                for child in &node.children {
+                for child in contents(node) {
                     self.collect(child, content)?;
                 }
             }
@@ -306,14 +324,14 @@ mod tests {
         let parts = [
             (
                 DOCUMENT,
-                r#"<w:document xmlns:w="word" xmlns:r="relationships"><w:body>
+                r#"<w:document xmlns:w="word" xmlns:r="relationships"><w:body><w:sdt><w:sdtPr><w:t>Hidden control properties</w:t></w:sdtPr><w:sdtContent>
                 <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Field report</w:t></w:r></w:p>
                 <w:p><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>Read</w:t></w:r></w:p>
                 <w:p><w:pPr><w:numPr><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>Verify</w:t></w:r></w:p>
-                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Inventory</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                <w:tbl><w:tr><w:tc><w:p><w:sdt><w:sdtContent><w:r><w:t>Inventory</w:t></w:r></w:sdtContent></w:sdt></w:p></w:tc></w:tr></w:tbl>
                 <w:p><w:r><w:drawing><inline><docPr descr="Synthetic photo"/><graphic><graphicData><pic><blipFill><blip r:embed="local"/></blipFill></pic></graphicData></graphic></inline></w:drawing></w:r></w:p>
                 <w:p><w:r><w:drawing><inline><graphic><graphicData><pic><blipFill><blip r:embed="remote"/></blipFill></pic></graphicData></graphic></inline></w:drawing></w:r><w:hyperlink r:id="external"><w:r><w:t>Visible words</w:t></w:r></w:hyperlink></w:p>
-                <w:altChunk r:id="external"/></w:body></w:document>"#,
+                <w:altChunk r:id="external"/></w:sdtContent></w:sdt></w:body></w:document>"#,
             ),
             (
                 "word/styles.xml",

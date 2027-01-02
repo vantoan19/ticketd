@@ -16,7 +16,13 @@ function history(
 ) {
   const key = (name: string) => {
     const full = withoutVerbatim(absolutePath(folder, name));
-    return /^[a-z]:[\\/]/i.test(full) ? full.replaceAll("\\", "/") : full;
+    const normalized = /^[a-z]:[\\/]/i.test(full)
+      ? full.replaceAll("\\", "/")
+      : full;
+    return normalized
+      .split("/")
+      .filter((part) => part !== ".")
+      .join("/");
   };
   const selected = key(path);
   const samePath = (candidate: string) => key(candidate) === selected;

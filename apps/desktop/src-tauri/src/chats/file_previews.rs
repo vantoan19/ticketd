@@ -28,7 +28,7 @@ pub(super) struct RecordingPreview {
     opened: Instant,
     source: Option<ChatRecording>,
     original: Option<std::sync::Arc<ticketd_core::CheckedChatFile>>,
-    listener: Option<RecordingListener>,
+    _listener: Option<RecordingListener>,
 }
 
 #[derive(Clone)]
@@ -153,7 +153,7 @@ impl Chats {
             });
         let recording_id = if let Some(recording) = recording {
             restore.recordings.retain(|entry| {
-                entry.listener.is_some() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
+                entry.source.is_none() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
             });
             if restore.recordings.len() == MAX_RECORDINGS {
                 return Err(failed(
@@ -168,7 +168,7 @@ impl Chats {
                 opened: Instant::now(),
                 original: recording.original(),
                 source: Some(recording),
-                listener: None,
+                _listener: None,
             });
             Some(id.simple().to_string())
         } else {
@@ -242,6 +242,17 @@ impl Chats {
         recording_id: &str,
         origin: String,
     ) -> Outcome<String> {
+        self.start_recording(chat_id, recording_id, |source| {
+            RecordingListener::start(source, origin)
+        })
+    }
+
+    pub(super) fn start_recording(
+        &self,
+        chat_id: &str,
+        recording_id: &str,
+        start: impl FnOnce(ChatRecording) -> std::io::Result<(String, RecordingListener)>,
+    ) -> Outcome<String> {
         let expired = || stale("This recording preview expired. Open the file again.");
         let id = Uuid::parse_str(recording_id).map_err(|_| expired())?;
         let generation = lock(&self.restore_state).generation;
@@ -261,9 +272,9 @@ impl Chats {
             })
             .ok_or_else(expired)?;
         let source = entry.source.take().ok_or_else(expired)?;
-        let (url, listener) = RecordingListener::start(source, origin)
-            .map_err(|_| failed("Could not start the recording player."))?;
-        entry.listener = Some(listener);
+        let (url, listener) =
+            start(source).map_err(|_| failed("Could not start the recording player."))?;
+        entry._listener = Some(listener);
         Ok(url)
     }
 
@@ -287,7 +298,8 @@ impl Chats {
                 entry.id == id
                     && entry.chat_id == chat_id
                     && entry.folder == chat.execution_folder
-                    && entry.listener.is_some()
+                    // A failed listener still leaves the checked original in the open tab.
+                    && entry.source.is_none()
             })
             .and_then(|entry| entry.original.clone())
             .ok_or_else(unavailable)
@@ -377,7 +389,7 @@ impl Chats {
         }
         let (recording_id, recording_url) = if let Some(recording) = recording {
             restore.recordings.retain(|entry| {
-                entry.listener.is_some() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
+                entry.source.is_none() || entry.opened.elapsed() < RECORDING_OPEN_TIMEOUT
             });
             if restore.recordings.len() == MAX_RECORDINGS {
                 return Err(failed(
@@ -394,7 +406,7 @@ impl Chats {
                 opened: Instant::now(),
                 source: None,
                 original: None,
-                listener: Some(listener),
+                _listener: Some(listener),
             });
             (Some(id.simple().to_string()), Some(url))
         } else {

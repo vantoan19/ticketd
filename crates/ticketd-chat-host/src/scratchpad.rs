@@ -101,9 +101,9 @@ fn ensure_in(root: &Path, chat_id: &str, workspace: &str) -> io::Result<PathBuf>
 /// Makes `path`, or checks that what is there is a real folder of this user that
 /// nobody else can read. Windows keeps the user's temporary folder private.
 fn private_folder(path: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
     match builder.create(path) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
         _ => {}
