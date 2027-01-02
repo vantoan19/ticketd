@@ -1,4 +1,4 @@
-import { useLayoutEffect, type CSSProperties } from "react";
+import { useLayoutEffect, type CSSProperties, type ReactNode } from "react";
 import { useNearViewport } from "@/features/attachments/use-near-viewport";
 import { diffWords } from "@/features/sync-review/text-diff";
 import { plural } from "@/lib/format";
@@ -20,6 +20,10 @@ type LineReview = {
   comments: NonNullable<ReturnType<typeof useLineCommentRows>>;
 };
 type Row = { left: NumberedLine | undefined; right?: NumberedLine | undefined };
+type HighlightLine = (
+  text: string,
+  renderText?: (text: string) => ReactNode,
+) => ReactNode;
 
 function changeGroups(hunk: Hunk, columns: boolean) {
   const groups: { context: boolean; rows: Row[] }[] = [];
@@ -76,31 +80,58 @@ function changeGroups(hunk: Hunk, columns: boolean) {
   return groups;
 }
 
+function lineContent({ line, peer }: NumberedLine, highlight?: HighlightLine) {
+  if (!peer) return highlight ? highlight(line.text) : line.text;
+  const parts =
+    line.kind === "remove"
+      ? diffWords(line.text, peer.text).before
+      : diffWords(peer.text, line.text).after;
+  let partIndex = 0;
+  let partOffset = 0;
+  // Walk the word diff as the syntax renderer visits each leaf in source order.
+  const renderText = (text: string) => {
+    const pieces: ReactNode[] = [];
+    let offset = 0;
+    while (offset < text.length) {
+      const part = parts[partIndex];
+      if (!part) return [...pieces, text.slice(offset)];
+      const end = Math.min(text.length, offset + part.text.length - partOffset);
+      const piece = text.slice(offset, end);
+      pieces.push(part.changed ? <mark key={partIndex}>{piece}</mark> : piece);
+      partOffset += end - offset;
+      offset = end;
+      if (partOffset === part.text.length) {
+        partIndex++;
+        partOffset = 0;
+      }
+    }
+    return pieces;
+  };
+  return highlight ? highlight(line.text, renderText) : renderText(line.text);
+}
+
 function LineCell({
   row,
   showLineNumbers,
+  highlight,
   review,
 }: {
   row: NumberedLine | undefined;
   showLineNumbers: boolean;
+  highlight?: HighlightLine | undefined;
   review?: LineReview | undefined;
 }) {
   if (!row) return <div className="bg-(--recessed)" aria-hidden />;
-  const { line, number, peer, side } = row;
+  const { line, number, side } = row;
   const anchor = review && {
     ...review.location,
     line: number,
     text: line.text,
     side,
   };
-  const parts = !peer
-    ? undefined
-    : line.kind === "remove"
-      ? diffWords(line.text, peer.text).before
-      : diffWords(peer.text, line.text).after;
   return (
     <div className="min-w-0">
-      <div className="diff-line-row" data-kind={line.kind}>
+      <div className="diff-line-row turn-change-row" data-kind={line.kind}>
         {review && anchor && review.comments.action(anchor)}
         {showLineNumbers && (
           <span
@@ -110,26 +141,14 @@ function LineCell({
             {number}
           </span>
         )}
-        <code
-          className="block min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap data-[kind=add]:first-letter:text-icon-positive data-[kind=remove]:first-letter:text-(--error-foreground)"
+        <span
+          className="w-2 shrink-0 self-start select-none data-[kind=add]:text-icon-positive data-[kind=remove]:text-(--error-foreground)"
           data-kind={line.kind}
         >
-          {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : " "}
-          {parts
-            ? parts.map((part, index) =>
-                part.changed ? (
-                  <mark
-                    key={index}
-                    data-kind={line.kind}
-                    className="text-current data-[kind=add]:bg-(--tag-green-tint) data-[kind=remove]:bg-(--error-surface)"
-                  >
-                    {part.text}
-                  </mark>
-                ) : (
-                  part.text
-                ),
-              )
-            : line.text}
+          {line.kind === "add" ? "+" : line.kind === "remove" ? "−" : null}
+        </span>
+        <code className="turn-change-code block min-w-0 flex-1 font-mono wrap-anywhere whitespace-pre-wrap">
+          {lineContent(row, highlight)}
           {line.no_newline && (
             <span className="block text-muted-foreground">
               No newline at end of file
@@ -150,11 +169,13 @@ function ChangeChunk({
   rows,
   columns,
   showLineNumbers,
+  highlight,
   review,
 }: {
   rows: Row[];
   columns: boolean;
   showLineNumbers: boolean;
+  highlight?: HighlightLine | undefined;
   review?: LineReview | undefined;
 }) {
   const [ref, near] = useNearViewport<HTMLDivElement>("pane");
@@ -189,11 +210,13 @@ function ChangeChunk({
               <LineCell
                 row={left}
                 showLineNumbers={showLineNumbers}
+                highlight={highlight}
                 review={review}
               />
               <LineCell
                 row={right}
                 showLineNumbers={showLineNumbers}
+                highlight={highlight}
                 review={review}
               />
             </div>
@@ -202,6 +225,7 @@ function ChangeChunk({
               key={index}
               row={left}
               showLineNumbers={showLineNumbers}
+              highlight={highlight}
               review={review}
             />
           ),
@@ -214,11 +238,13 @@ export function TurnChangeLines({
   hunk,
   columns,
   showLineNumbers,
+  highlight,
   review,
 }: {
   hunk: Hunk;
   columns: boolean;
   showLineNumbers: boolean;
+  highlight?: HighlightLine | undefined;
   review?: LineReview | undefined;
 }) {
   const lastNumber = Math.max(
@@ -239,12 +265,13 @@ export function TurnChangeLines({
                 rows={group.rows.slice(start, start + ROWS_PER_CHUNK)}
                 columns={columns}
                 showLineNumbers={showLineNumbers}
+                highlight={highlight}
                 review={review}
               />
             );
           },
         );
-        return group.context ? (
+        return group.context && group.rows.length > 1 ? (
           <details key={index} className="group">
             <summary className="flex cursor-pointer items-center gap-1 px-3 py-1 font-sans text-(length:--text-caption) text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
               <ChevronRight

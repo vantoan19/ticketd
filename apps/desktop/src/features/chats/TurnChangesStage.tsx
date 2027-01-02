@@ -16,6 +16,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
+import { languageOf } from "@/features/markdown/code-language";
+import {
+  highlightedCode,
+  useSyntaxHighlighting,
+} from "@/features/markdown/use-syntax-highlighting";
 import { ChevronDown, ChevronRight, File } from "@/lib/icons";
 import { commandMayHaveChangedFiles } from "./chat-git";
 import { PathText } from "./FileName";
@@ -126,6 +131,7 @@ export function TurnChangesStage({
   const [wide, setWide] = useState(false);
   const [preferColumns, setPreferColumns] = useState(true);
   const columns = wide && preferColumns;
+  const highlighter = useSyntaxHighlighting(changes.files.length > 0);
   const stageId = useId();
   const counts = useMemo(
     () => comparisonCounts(changes.files),
@@ -402,6 +408,19 @@ export function TurnChangesStage({
                             hunk={hunk}
                             columns={columns && !change && !diff.change}
                             showLineNumbers={showLineNumbers}
+                            highlight={(text, renderText) => {
+                              const language = languageOf(diff.path);
+                              // Keep syntax work bounded even when one line is enormous.
+                              return highlightedCode(
+                                text.length <= 2_000 &&
+                                  highlighter?.registered(language)
+                                  ? highlighter
+                                  : undefined,
+                                language,
+                                text,
+                                renderText,
+                              );
+                            }}
                             review={
                               comments && diff.revision
                                 ? {

@@ -164,23 +164,25 @@
   box-shadow: var(--shadow-border);
   border-radius: var(--radius);
 }
-:is(.markdown-code-block, .attachment-text)
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
   :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) {
   color: var(--syntax-keyword);
 }
-:is(.markdown-code-block, .attachment-text) :is(.hljs-title, .hljs-function) {
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
+  :is(.hljs-title, .hljs-function) {
   color: var(--syntax-title);
 }
-:is(.markdown-code-block, .attachment-text) :is(.hljs-string, .hljs-attr) {
+:is(.markdown-code-block, .attachment-text, .turn-change-code)
+  :is(.hljs-string, .hljs-attr) {
   color: var(--syntax-string);
 }
-:is(.markdown-code-block, .attachment-text) .hljs-number {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-number {
   color: var(--syntax-number);
 }
-:is(.markdown-code-block, .attachment-text) .hljs-comment {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-comment {
   color: var(--syntax-comment);
 }
-:is(.markdown-code-block, .attachment-text) .hljs-literal {
+:is(.markdown-code-block, .attachment-text, .turn-change-code) .hljs-literal {
   color: var(--syntax-keyword-diff);
 }
 .markdown-block-toolbar {

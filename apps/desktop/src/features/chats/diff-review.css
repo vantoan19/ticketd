@@ -34,6 +34,18 @@
   min-width: 100%;
 }
 
+.turn-change-code mark {
+  color: inherit;
+}
+
+.turn-change-row[data-kind="add"] mark {
+  background: color-mix(in srgb, var(--tag-green-mark) 16%, transparent);
+}
+
+.turn-change-row[data-kind="remove"] mark {
+  background: color-mix(in srgb, var(--tag-red-mark) 16%, transparent);
+}
+
 .chat-file-stage[data-surface] {
   flex: 0 1 auto;
   margin: 4px 16px 12px;

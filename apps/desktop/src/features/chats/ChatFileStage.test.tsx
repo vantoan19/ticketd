@@ -388,7 +388,7 @@ test("the Changes file count jumps to a file without changing its fold", async (
   ).toBe("false");
 });
 
-test("Turn Changes focuses the requested file and unfolds captured context", async () => {
+test("Turn Changes shows one context line and unfolds longer captured context", async () => {
   const turnChanges = vi.fn<ChatClient["turnChanges"]>().mockResolvedValue({
     files: [
       {
@@ -404,13 +404,15 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
             hunks: [
               {
                 old_start: 1,
-                old_count: 2,
+                old_count: 4,
                 new_start: 1,
-                new_count: 2,
+                new_count: 4,
                 lines: [
                   { kind: "context", text: "context before the edit" },
-                  { kind: "remove", text: "return before();" },
-                  { kind: "add", text: "return after();" },
+                  { kind: "remove", text: 'return "before";' },
+                  { kind: "add", text: 'return "after";' },
+                  { kind: "context", text: "first trailing line" },
+                  { kind: "context", text: "second trailing line" },
                 ],
               },
             ],
@@ -449,14 +451,23 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
   expect(
     screen.queryByText("A command may have changed more files."),
   ).toBeNull();
-  expect(screen.getByText("before();").tagName).toBe("MARK");
-  expect(screen.getByText("after();").tagName).toBe("MARK");
-  const toggle = screen.getByText("1 unchanged line");
+  for (const text of ['"before"', '"after"']) {
+    const word = await screen.findByText(text);
+    expect(word.tagName).toBe("MARK");
+    expect(word.closest(".hljs-string")).toBeTruthy();
+    expect(word.closest("code")?.textContent).toBe(`return ${text};`);
+  }
+  const context = screen.getByText("context before the edit");
+  expect(context.closest("details")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Comment on line 1" }),
+  ).toBeTruthy();
+  const toggle = screen.getByText("2 unchanged lines");
   const disclosure = toggle.closest("details");
   expect(disclosure?.open).toBe(false);
   fireEvent.click(toggle);
   expect(disclosure?.open).toBe(true);
-  expect(screen.getByText("context before the edit")).toBeTruthy();
+  expect(screen.getByText("second trailing line")).toBeTruthy();
   const removedLine = screen.getByRole("button", {
     name: "Comment on line 2 (before)",
   });
@@ -472,7 +483,7 @@ test("Turn Changes focuses the requested file and unfolds captured context", asy
     expect.objectContaining({
       source: "src/edited.ts:2 (before)",
       text: "Keep the cleanup.",
-      code: expect.objectContaining({ lineText: "return before();" }),
+      code: expect.objectContaining({ lineText: 'return "before";' }),
     }),
   ]);
 });
@@ -606,7 +617,7 @@ test("a 48-file comparison renders only nearby lines of a 10,000-line change", a
   );
   const first = await screen.findByRole("heading", { name: "file-0.txt" });
   const last = screen.getByRole("heading", { name: "file-47.txt" });
-  expect(screen.queryByText("+file 0, line 1")).toBeNull();
+  expect(screen.queryByText("file 0, line 1")).toBeNull();
   const section = first.closest("section");
   const firstFile = [...observations.entries()].filter(([element]) =>
     section?.contains(element),
@@ -627,20 +638,20 @@ test("a 48-file comparison renders only nearby lines of a 10,000-line change", a
       {} as IntersectionObserver,
     );
   act(() => enter(start, true));
-  expect(screen.getByText("+file 0, line 1")).toBeTruthy();
+  expect(screen.getByText("file 0, line 1")).toBeTruthy();
   const label = "Comment on line 1";
   fireEvent.click(screen.getByRole("button", { name: label }));
   fireEvent.change(screen.getByRole("textbox", { name: label }), {
     target: { value: "Keep this draft while I scroll." },
   });
-  expect(screen.queryByText("+file 0, line 10000")).toBeNull();
-  expect(screen.queryByText("+file 47, line 1")).toBeNull();
+  expect(screen.queryByText("file 0, line 10000")).toBeNull();
+  expect(screen.queryByText("file 47, line 1")).toBeNull();
   act(() => {
     enter(start, false);
     enter(end, true);
   });
-  expect(screen.queryByText("+file 0, line 1")).toBeNull();
-  expect(screen.getByText("+file 0, line 10000")).toBeTruthy();
+  expect(screen.queryByText("file 0, line 1")).toBeNull();
+  expect(screen.getByText("file 0, line 10000")).toBeTruthy();
   expect(last).toBeTruthy();
   act(() => enter(start, true));
   expect(

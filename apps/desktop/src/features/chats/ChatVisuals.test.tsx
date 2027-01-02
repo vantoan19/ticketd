@@ -791,7 +791,7 @@ test("a bounded patch shows omitted paths and qualifies its line counts", async 
   });
   await waitFor(() => expect(document.activeElement).toBe(target));
   expect(
-    within(panel).getByText("+recorded patch line", { selector: "code" }),
+    within(panel).getByText("recorded patch line", { selector: "code" }),
   ).toBeTruthy();
   expect(
     within(panel).getByText("Some file paths were not recorded."),
