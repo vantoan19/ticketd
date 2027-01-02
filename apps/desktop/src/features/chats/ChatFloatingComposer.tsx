@@ -206,11 +206,16 @@ export function FloatingComposerPill({
       attachmentsToSend?: ChatAttachmentInput[],
       recipient?: string,
     ): Promise<SaveResult> => {
+      const submittedRecipient = draft.snapshot().recipient?.id;
       const verifiedRecipient = quotes.some((quote) => quote.code)
         ? await revalidateLineComments(client, chat.id, quotes, recipient)
         : undefined;
       if (!draft.belongsToWorkspace()) return "keep_draft";
-      requireCurrentCommentDraft(chat.id, quotes);
+      requireCurrentCommentDraft(
+        chat.id,
+        quotes,
+        draft.snapshot().recipient?.id === submittedRecipient,
+      );
       const outgoingText = quotedMessage(quotes, text);
       const outgoingLinks = [...linksToSend, ...quoteLinks(quotes)];
       if (verifiedRecipient) {

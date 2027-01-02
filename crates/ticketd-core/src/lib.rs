@@ -436,6 +436,7 @@ pub use chats::artifacts::{
 pub use chats::journal::{
     ChatJournal, ChatJournalCutoff, JournaledChatBatch, SettledChatJournalCutoff,
 };
+pub use chats::line_comments as chat_line_comments;
 pub use chats::turn_changes as chat_changes;
 pub use chats::{
     AGENT_CHANGES_RECORD_NAME, AppliedChatObservations, BACKGROUND_TASK_OUTPUT_LIMIT,

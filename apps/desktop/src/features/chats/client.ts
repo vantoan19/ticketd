@@ -13,6 +13,7 @@ import {
 import type { ContinueChatInput } from "@/lib/api/bindings/ContinueChatInput";
 import type { StartTicketInput } from "@/lib/api/bindings/StartTicketInput";
 import type { ChatAgents, ContextAsk } from "@/features/chats/recipient";
+import type { LineCommentAnchor } from "./comment-anchors";
 import type { ContextSection } from "@/lib/api/agent-requests";
 import type { Call as WireCall } from "@/lib/api/bindings/Call";
 import type { ChatStep as WireStep } from "@/lib/api/bindings/ChatStep";
@@ -2192,6 +2193,11 @@ export interface ChatClient {
   listStepPictures(chatId: string): Promise<string[]>;
   hasLocalFile(id: string, path: string): Promise<boolean | "ask">;
   previewLocalFile(id: string, path: string): Promise<LocalFilePreview>;
+  validateLineComments(
+    chatId: string,
+    comments: LineCommentAnchor[],
+    recipient?: string,
+  ): Promise<string | null>;
   previewArchiveEntry(
     id: string,
     archiveId: string,

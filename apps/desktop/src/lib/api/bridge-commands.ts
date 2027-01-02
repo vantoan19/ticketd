@@ -251,6 +251,7 @@ export type BridgeCommand =
   | "chat_suggestions"
   | "chat_ticket_agents"
   | "chat_turn_changes"
+  | "chat_validate_line_comments"
   | "chat_worktree_branch_choices"
   | "chat_worktree_folders"
   | "check_cli"

@@ -9443,7 +9443,93 @@ async fn chat_comment_revision_is_scoped_and_survives_a_fresh_read() {
     let outside = tempfile::tempdir().unwrap();
     let scratch = outside.path().join("notes.txt");
     std::fs::write(&scratch, "scratch").unwrap();
-    assert!(clicked(&scratch)["revision"].is_null());
+    assert!(clicked(&scratch)["revision"].is_string());
+}
+
+#[tokio::test]
+async fn chat_comment_verification_does_not_allocate_a_preview_or_renew_outside_access() {
+    use ticketd_core::chat_line_comments::LineComment;
+
+    let f = Fixture::new().await;
+    let chat = f.chat().await;
+    let other = f.chat().await;
+    let inside = "notes.txt";
+    let scratch = tempfile::tempdir().unwrap();
+    let outside = scratch.path().join("scratch.txt");
+    let text = "first\r\nsecond\rthird\n";
+    std::fs::write(f.dir.path().join(inside), text).unwrap();
+    std::fs::write(&outside, text).unwrap();
+    let outside = outside.to_str().unwrap();
+    let local_preview =
+        serde_json::to_value(f.chats.preview_local_file(&chat, inside).unwrap()).unwrap();
+    let outside_preview = serde_json::to_value(
+        f.chats
+            .preview_clicked_file(&chat, outside, |_| false)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    let comment = |path: &str, preview: &serde_json::Value| -> LineComment {
+        serde_json::from_value(json!({
+            "lineText": "third",
+            "recipient": null,
+            "location": {
+                "source": { "kind": "file", "path": path },
+                "path": path,
+                "revision": preview["revision"],
+                "line": 3,
+                "side": "new"
+            }
+        }))
+        .unwrap()
+    };
+    f.chats
+        .close_file_preview(&chat, local_preview["refresh_id"].as_str().unwrap());
+    let count = lock(&f.chats.restore_state).file_previews.len();
+    for _ in 0..2 {
+        let comments = [
+            comment(inside, &local_preview),
+            comment(outside, &outside_preview),
+        ];
+        assert_eq!(
+            f.chats
+                .validate_line_comments(&chat, &comments, None)
+                .unwrap(),
+            None
+        );
+    }
+    assert_eq!(lock(&f.chats.restore_state).file_previews.len(), count);
+    assert!(
+        f.chats
+            .validate_line_comments(&other, &[comment(outside, &outside_preview)], None)
+            .is_err()
+    );
+    assert!(
+        f.chats
+            .validate_line_comments(
+                &chat,
+                &[comment(outside, &outside_preview)],
+                Some("other-recipient".into())
+            )
+            .unwrap_err()
+            .message
+            .contains("different recipient")
+    );
+    f.chats
+        .close_file_preview(&chat, outside_preview["refresh_id"].as_str().unwrap());
+    assert!(
+        f.chats
+            .validate_line_comments(&chat, &[comment(outside, &outside_preview)], None)
+            .is_err()
+    );
+    std::fs::write(f.dir.path().join(inside), "first\r\nsecond\rfourth\n").unwrap();
+    assert!(
+        f.chats
+            .validate_line_comments(&chat, &[comment(inside, &local_preview)], None)
+            .unwrap_err()
+            .message
+            .contains("changed")
+    );
 }
 
 #[tokio::test]

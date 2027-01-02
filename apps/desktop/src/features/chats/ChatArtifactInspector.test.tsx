@@ -17,6 +17,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  ChatError,
   type ChatFileDiff,
   ChatClientContext,
   type TranscriptItem,
@@ -1640,14 +1641,14 @@ test.each([
     await user.type(edit, "Handle pragma errors.");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await user.clear(composer);
-    const read = vi.mocked(client.fileDiff);
-    const previous = read.getMockImplementation()!;
-    read.mockImplementation(async (chatId, path, toolId) => {
-      const diff = await previous(chatId, path, toolId);
-      return path.endsWith("storage.rs")
-        ? { ...diff, revision: "edited elsewhere" }
-        : diff;
-    });
+    const verify = vi
+      .spyOn(client, "validateLineComments")
+      .mockRejectedValueOnce(
+        new ChatError(
+          "failed",
+          "The source for the comment on src/storage.rs:2 changed. Reopen it and add the comment again, or remove the comment.",
+        ),
+      );
     await user.click(screen.getByRole("button", { name: "Send" }));
     await screen.findByText(
       /source for the comment on src\/storage\.rs:2 changed/i,
@@ -1655,9 +1656,28 @@ test.each([
     expect(sendSpy).not.toHaveBeenCalled();
     expect(screen.getByText("Handle pragma errors.")).toBeTruthy();
     expect(screen.getByText("Document workspace invariant.")).toBeTruthy();
-    read.mockImplementation(previous);
     await user.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1));
+    expect(verify).toHaveBeenLastCalledWith(
+      chat.chat.id,
+      [
+        expect.objectContaining({
+          location: expect.objectContaining({
+            path: "src/storage.rs",
+            line: 2,
+          }),
+          lineText: "  // updated src/storage.rs",
+        }),
+        expect.objectContaining({
+          location: expect.objectContaining({
+            path: "src/workspace.rs",
+            line: 1,
+          }),
+          lineText: "fn main() {",
+        }),
+      ],
+      undefined,
+    );
     expect(sendSpy.mock.calls[0]?.[1]).toBe(
       [
         "> From src/storage.rs:2:",
