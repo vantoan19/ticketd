@@ -2303,7 +2303,7 @@ pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
-    TemplatePart, TemplatePreview, TemplateWriter, UsedTemplate,
+    TemplatePart, TemplatePreview, TemplateUndone, TemplateWriter, UsedTemplate,
 };
 
 mod workflows;

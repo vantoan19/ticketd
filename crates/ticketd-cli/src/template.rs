@@ -127,7 +127,7 @@ fn open_current() -> Result<Workspace, Box<dyn std::error::Error>> {
         Some(path) => ticketd_core::workspace_file(path)?,
         None => ticketd_core::default_workspace_file()?,
     };
-    if workspace.format_version != Some(workspace.supported_format_version) {
+    if workspace.format_version != Some(ticketd_core::FORMAT_VERSION) {
         return Err(
             "Open this Workspace in the current ticketd app before using templates.".into(),
         );
@@ -162,6 +162,7 @@ pub(crate) fn run(
             let template = read_template(&file)?;
             let choice = selection.choice()?;
             let mut workspace = open_current()?;
+            workspace.act_from_command_line()?;
             let id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
             let result = retry::on_workspace_lock(Some(&id), "apply template", || {
                 workspace.use_template_as(&id, &template, &choice, &basis, writer)
@@ -183,11 +184,12 @@ pub(crate) fn run(
         Command::Undo { id, request_id } => {
             writer.require_person()?;
             let mut workspace = open_current()?;
+            workspace.act_from_command_line()?;
             let request_id = request_id.unwrap_or_else(|| Uuid::new_v4().to_string());
-            retry::on_workspace_lock(Some(&request_id), "undo template", || {
+            let undone = retry::on_workspace_lock(Some(&request_id), "undo template", || {
                 workspace.undo_template_as(&request_id, &id, writer)
             })?;
-            output::write_json(output, &serde_json::json!({ "undone": id })).map_err(Into::into)
+            output::write_json(output, &undone).map_err(Into::into)
         }
     }
 }

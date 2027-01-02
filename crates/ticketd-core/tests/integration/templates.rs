@@ -205,6 +205,10 @@ fn all_template_parts_use_existing_setup_and_undo_together() {
             .is_empty()
     );
 
+    // Reading the guide and creating an ordinary ticket leave the setup unused.
+    workspace.open_document(&guide.id).unwrap();
+    workspace.create_ticket("Unrelated work").unwrap();
+
     workspace.undo_template("undo", &used).unwrap();
     workspace.undo_template("undo", &used).unwrap();
     assert!(workspace.active_workflow_guide().unwrap().is_none());
@@ -253,7 +257,9 @@ fn preview_checks_field_rename_partial_setup_and_stale_basis() {
         .insert("Severity".into(), "Priority".into());
     choice.without.insert(TemplatePart::Workflows);
     let preview = workspace.preview_template(&template, &choice).unwrap();
-    workspace.create_ticket("Change after preview").unwrap();
+    workspace
+        .add_workspace_field("Priority", FieldType::Single, true, &[], None)
+        .unwrap();
     assert!(matches!(
         workspace
             .use_template("stale", &template, &choice, &preview.basis)
@@ -261,6 +267,7 @@ fn preview_checks_field_rename_partial_setup_and_stale_basis() {
         TemplateApply::Review(_)
     ));
     assert!(workspace.ticket_type("Bug").is_err());
+    workspace.delete_workspace_field("Priority").unwrap();
     apply(&mut workspace, &template, &choice, "added");
     assert!(workspace.ticket_type("Bug").unwrap().workflow_id.is_none());
     let fields = workspace.workspace_fields().unwrap();
@@ -284,49 +291,48 @@ fn preview_checks_field_rename_partial_setup_and_stale_basis() {
 }
 
 #[test]
-fn failure_during_the_last_template_write_rolls_back_previous_parts() {
+fn failures_at_each_template_storage_stage_leave_the_workspace_unchanged() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&path).unwrap();
     let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
     let choice = TemplateChoice::default();
     let other = rusqlite::Connection::open(path).unwrap();
-    other
-        .execute_batch(
-            "CREATE TRIGGER refuse_template_document BEFORE INSERT ON documents
-         BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
-        )
-        .unwrap();
-    let preview = workspace.preview_template(&template, &choice).unwrap();
     let before = workspace.change_token().unwrap();
-    assert!(
-        workspace
-            .use_template("failed", &template, &choice, &preview.basis)
-            .unwrap_err()
-            .to_string()
-            .contains("simulated failure")
-    );
-    assert_eq!(workspace.change_token().unwrap(), before);
-    assert!(workspace.ticket_type("Bug").is_err());
-    assert!(
-        workspace
-            .workspace_fields()
-            .unwrap()
-            .iter()
-            .all(|field| field.name != "Severity")
-    );
-    assert!(
-        workspace
-            .ticket_tag_vocabulary()
-            .unwrap()
-            .tags
-            .iter()
-            .all(|tag| tag.name != "quality")
-    );
-    other
-        .execute_batch("DROP TRIGGER refuse_template_document")
-        .unwrap();
-    apply(&mut workspace, &template, &choice, "failed");
+    let exported = workspace.export().unwrap();
+    for table in [
+        "workflows",
+        "project_statuses",
+        "ticket_types",
+        "ticket_fields",
+        "ticket_field_options",
+        "ticket_tag_groups",
+        "tags",
+        "documents",
+        "request_outcomes",
+    ] {
+        other
+            .execute_batch(&format!(
+                "CREATE TRIGGER refuse_template_record BEFORE INSERT ON {table}
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+            ))
+            .unwrap();
+        let preview = workspace.preview_template(&template, &choice).unwrap();
+        let result = workspace.use_template("interrupted", &template, &choice, &preview.basis);
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("simulated failure"),
+            "{table}"
+        );
+        assert_eq!(workspace.change_token().unwrap(), before, "{table}");
+        assert_eq!(workspace.export().unwrap(), exported, "{table}");
+        other
+            .execute_batch("DROP TRIGGER refuse_template_record")
+            .unwrap();
+    }
+    apply(&mut workspace, &template, &choice, "interrupted");
 }
 
 #[test]
@@ -497,4 +503,388 @@ fn a_synced_template_is_ordinary_setup_on_the_receiving_workspace() {
         Some("How to review")
     );
     assert!(receiver.undo_template("remote-undo", &id).is_err());
+    devices.workspaces[0]
+        .undo_template("author-undo", &id)
+        .unwrap();
+    devices.sync(0);
+    devices.sync(1);
+    let receiver = &devices.workspaces[1];
+    let vocabulary = receiver.ticket_tag_vocabulary().unwrap();
+    assert!(vocabulary.groups.iter().all(|group| group.name != "Team"));
+    let residue = vocabulary
+        .tags
+        .iter()
+        .find(|tag| tag.name == "quality")
+        .unwrap();
+    assert!(residue.group_id.is_none());
+    assert_eq!(residue.usage_count, 0);
+    assert!(
+        devices.workspaces[0]
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .tags
+            .iter()
+            .all(|tag| tag.name != "quality")
+    );
+
+    assert!(receiver.ticket_type("Bug").is_err());
+    assert!(
+        receiver
+            .workspace_fields()
+            .unwrap()
+            .iter()
+            .all(|field| field.name != "Severity")
+    );
+    assert!(receiver.active_workflow_guide().unwrap().is_none());
+
+    let receiver = &mut devices.workspaces[1];
+    let ticket = receiver.create_ticket("Local use after sync").unwrap();
+    let tagged = receiver.add_tag(&ticket.reference, "quality").unwrap();
+    assert_eq!(tagged.tags, ["quality"]);
+}
+
+#[test]
+fn template_files_refuse_unknown_agent_settings_and_invalid_workflow_shapes() {
+    let mut data: serde_json::Value = serde_json::from_str(DATA).unwrap();
+    data["workflows"][0]["steps"][0]["who"] = serde_json::json!({
+        "agent": "Reader", "starts": "automatic", "access": "edit", "command": "unused"
+    });
+    let invalid = |data: &serde_json::Value| {
+        Template::read(&serde_json::to_vec(data).unwrap())
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(invalid(&data).contains("workflows[0].steps[0].who.command"));
+    data["workflows"][0]["steps"][0]["who"]
+        .as_object_mut()
+        .unwrap()
+        .remove("command");
+    data["workflows"][0]["steps"][2]["kind"] = "In progress".into();
+    assert!(invalid(&data).contains("needs a Done step"));
+    data["workflows"][0]["steps"] = serde_json::Value::Array(vec![
+        serde_json::json!({
+            "name": "Duplicate name", "kind": "In progress"
+        });
+        51
+    ]);
+    assert!(invalid(&data).contains("at most 50 steps"));
+}
+
+#[test]
+fn a_template_leaves_external_ticket_closure_with_its_source() {
+    use crate::support::fake_source::{FakeSource, issue};
+    use ticketd_core::{
+        Status, TicketPatch,
+        source::{Engine, RefreshOptions},
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let initial = Template::read(
+        br#"{
+        "ticketd":"template","format":1,"name":"Bug type","version":1,"author":"A",
+        "types":[{"name":"Bug"}]
+    }"#,
+    )
+    .unwrap();
+    let mut choice = TemplateChoice::default();
+    apply(&mut workspace, &initial, &choice, "initial");
+    let fake = FakeSource::default();
+    let remote = issue(1, "External bug");
+    {
+        let mut store = fake.0.lock().unwrap();
+        store.matching.push(1);
+        store.issues.insert(1, remote);
+    }
+    let mut engine = Engine::new();
+    engine.register_source(Box::new(fake.clone())).unwrap();
+    let config = serde_json::json!({"repositories":["o/r"]});
+    workspace
+        .save_source(&engine, "fake", config.as_object().unwrap())
+        .unwrap();
+    workspace
+        .refresh_sources(
+            &engine,
+            &RefreshOptions {
+                ticket: None,
+                now: None,
+            },
+        )
+        .unwrap();
+    let external = workspace
+        .change_ticket(
+            "T-KQ1",
+            TicketPatch {
+                ticket_type: Some(Some("Bug".into())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let calls = fake.0.lock().unwrap().connection_calls;
+    choice.take.insert("Bug".into());
+    let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
+    apply(&mut workspace, &template, &choice, "take");
+    let current = workspace.show_ticket(&external.reference).unwrap();
+    assert_eq!(current.source, external.source);
+    assert_eq!(current.status, Status::Todo);
+    assert_eq!(current.place.unwrap().step.name, "Triage");
+    assert_eq!(fake.0.lock().unwrap().connection_calls, calls);
+    assert!(
+        workspace
+            .change_ticket(
+                &external.reference,
+                TicketPatch {
+                    status: Some(Status::Done),
+                    ..Default::default()
+                }
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn template_setup_survives_workspace_backup_and_restore() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let file = folder.path().join("backup.ticketd");
+    let destination = folder.path().join("restored.sqlite3");
+    let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
+    let choice = TemplateChoice::default();
+    apply(&mut workspace, &template, &choice, "apply");
+    workspace.backup(&file).unwrap();
+    Workspace::restore(&destination, &file).unwrap();
+    let restored = Workspace::open(&destination).unwrap();
+    assert_eq!(
+        restored.ticket_type("Bug").unwrap().description,
+        "Describe the issue."
+    );
+    assert!(
+        restored
+            .preview_template(&template, &choice)
+            .unwrap()
+            .added
+            .is_empty()
+    );
+}
+
+#[test]
+fn undo_refuses_tickets_field_values_options_and_project_exclusions_using_template_parts() {
+    use ticketd_core::{TicketPatch, TicketTagColor};
+
+    for (change, expected) in [
+        ("typed ticket", "Bug"),
+        ("ticket tag", "quality"),
+        ("field value", "Severity"),
+        ("field option", "Severity"),
+        ("project exclusion", "Severity"),
+        ("tag color", "quality"),
+        ("workflow name", "QA"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+        let project = workspace
+            .create_project("Studio", folder.path().to_str().unwrap())
+            .unwrap();
+        let template = Template::read(ALL_PARTS.as_bytes()).unwrap();
+        let used = apply(
+            &mut workspace,
+            &template,
+            &TemplateChoice::default(),
+            "added",
+        );
+        let severity = workspace
+            .workspace_fields()
+            .unwrap()
+            .into_iter()
+            .find(|field| field.name == "Severity")
+            .unwrap();
+        match change {
+            "typed ticket" => {
+                workspace
+                    .create_ticket_with_patch(
+                        "Bug found",
+                        None,
+                        None,
+                        TicketPatch {
+                            ticket_type: Some(Some("Bug".into())),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+            }
+            "ticket tag" => {
+                let ticket = workspace.create_ticket("Tagged").unwrap();
+                workspace.add_tag(&ticket.reference, "quality").unwrap();
+            }
+            "field value" => {
+                // Give only the value, so no created type is itself in use.
+                let field_file = ALL_PARTS.replace("\"fields\":[\"Severity\"],", "");
+                let folder = tempfile::tempdir().unwrap();
+                let mut field_workspace =
+                    Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+                let template = Template::read(field_file.as_bytes()).unwrap();
+                let id = apply(
+                    &mut field_workspace,
+                    &template,
+                    &TemplateChoice::default(),
+                    "only-field-use",
+                );
+                let ticket = field_workspace
+                    .create_ticket_with_patch(
+                        "With severity",
+                        None,
+                        None,
+                        TicketPatch {
+                            fields: [("Severity".into(), serde_json::json!("High"))].into(),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                field_workspace
+                    .change_ticket(
+                        &ticket.reference,
+                        TicketPatch {
+                            fields: [("Severity".into(), serde_json::Value::Null)].into(),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                assert!(
+                    field_workspace
+                        .undo_template("undo", &id)
+                        .unwrap_err()
+                        .to_string()
+                        .contains(expected)
+                );
+                continue;
+            }
+            "field option" => {
+                workspace
+                    .edit_workspace_field_option(&severity.id, "High", Some("Urgent"), None)
+                    .unwrap();
+            }
+            "project exclusion" => {
+                workspace
+                    .delete_project_field(&project.id, &severity.id)
+                    .unwrap();
+            }
+            "tag color" => {
+                let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+                let quality = vocabulary
+                    .tags
+                    .iter()
+                    .find(|tag| tag.name == "quality")
+                    .unwrap();
+                workspace
+                    .update_ticket_tag_color(&quality.id, TicketTagColor::Red)
+                    .unwrap();
+            }
+            "workflow name" => {
+                let id = workspace.ticket_type("Bug").unwrap().workflow_id.unwrap();
+                let setup = ticketd_core::SetupRequest {
+                    changes: vec![ticketd_core::SetupChange::SaveWorkflow {
+                        id: Some(id),
+                        from: None,
+                        name: Some("Renamed".into()),
+                        about: None,
+                    }],
+                    basis: None,
+                    moves: Default::default(),
+                };
+                workspace.change_setup("renamed", &setup).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        let token = workspace.change_token().unwrap();
+        let error = workspace
+            .undo_template("undo", &used)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(expected) || (expected == "QA" && error.contains("Renamed")),
+            "{change}: {error}"
+        );
+        assert_eq!(workspace.change_token().unwrap(), token);
+        assert!(workspace.active_workflow_guide().unwrap().is_some());
+    }
+}
+
+#[test]
+fn template_undo_clears_new_memberships_and_keeps_an_independent_same_named_tag() {
+    use crate::support::sync_desks::Devices;
+    use ticketd_core::TicketTagColor;
+
+    let mut devices = Devices::new(&["Author", "Receiver", "Fresh"]);
+    let author = &mut devices.workspaces[0];
+    let group = author
+        .create_ticket_tag_group("Team", &["release".into()])
+        .unwrap();
+    let release = author
+        .ticket_tag_vocabulary()
+        .unwrap()
+        .tags
+        .into_iter()
+        .find(|tag| tag.name == "release")
+        .unwrap();
+    author
+        .update_ticket_tag_color(&release.id, TicketTagColor::Purple)
+        .unwrap();
+
+    let template = Template::read(
+        br#"{
+        "ticketd":"template","format":1,"name":"Tags","version":1,"author":"A",
+        "tags":[{"name":"release","color":"red","one_of":"Team"},
+                {"name":"quality","color":"green","one_of":"Team"},
+                {"name":"later","color":"orange"}]
+    }"#,
+    )
+    .unwrap();
+    let choice = TemplateChoice::default();
+    let preview = author.preview_template(&template, &choice).unwrap();
+    assert!(preview.existing.iter().any(|part| part.name == "release"));
+    assert_eq!(preview.notices.len(), 1);
+    let id = apply(author, &template, &choice, "apply");
+    devices.sync(0);
+    devices.sync(1);
+    let receiver = &devices.workspaces[1];
+    assert_eq!(
+        receiver
+            .ticket_tag_vocabulary()
+            .unwrap()
+            .tags
+            .iter()
+            .find(|tag| tag.name == "quality")
+            .unwrap()
+            .group_id
+            .as_ref(),
+        Some(&group.id)
+    );
+
+    let undone = devices.workspaces[0].undo_template("undo", &id).unwrap();
+    assert_eq!(undone.notices, preview.notices);
+    devices.sync(0);
+    devices.sync(1);
+    devices.sync(2);
+    let vocabulary = devices.workspaces[0].ticket_tag_vocabulary().unwrap();
+    assert_eq!(
+        vocabulary.tags,
+        [ticketd_core::TicketTag {
+            color: TicketTagColor::Purple,
+            ..release
+        }]
+    );
+    for workspace in &devices.workspaces[1..] {
+        let vocabulary = workspace.ticket_tag_vocabulary().unwrap();
+        let kept = vocabulary
+            .tags
+            .iter()
+            .find(|tag| tag.name == "release")
+            .unwrap();
+        assert_eq!(kept.group_id.as_ref(), Some(&group.id));
+        assert_eq!(kept.color, TicketTagColor::Purple);
+        for name in ["quality", "later"] {
+            let appearance = vocabulary.tags.iter().find(|tag| tag.name == name).unwrap();
+            assert!(appearance.group_id.is_none());
+            assert_eq!(appearance.usage_count, 0);
+        }
+    }
 }

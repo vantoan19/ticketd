@@ -1974,24 +1974,21 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
     {
         return Ok(SetupAnswer::Review(plan.preview));
     }
-    write_setup_plan(connection, plan, &request.moves)
+    write_setup_plan(connection, plan, &request.moves).map(SetupAnswer::Applied)
 }
 
 pub(crate) fn write_template_setup(
     connection: &Connection,
     plan: SetupPlan,
 ) -> Result<AppliedSetup, Error> {
-    match write_setup_plan(connection, plan, &BTreeMap::new())? {
-        SetupAnswer::Applied(applied) => Ok(applied),
-        SetupAnswer::Review(_) => Err(validation("review the template again")),
-    }
+    write_setup_plan(connection, plan, &BTreeMap::new())
 }
 
 fn write_setup_plan(
     connection: &Connection,
     plan: SetupPlan,
     choices: &BTreeMap<String, String>,
-) -> Result<SetupAnswer, Error> {
+) -> Result<AppliedSetup, Error> {
     let SetupPlan {
         preview,
         types,
@@ -2113,11 +2110,11 @@ fn write_setup_plan(
                 kept_tags,
             },
         )?;
-        Ok(SetupAnswer::Applied(AppliedSetup {
+        Ok(AppliedSetup {
             change,
             setup: setup(connection)?,
             affected_tickets: preview.affected_tickets,
-        }))
+        })
     })
 }
 

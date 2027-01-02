@@ -681,6 +681,8 @@ pub(crate) fn remove_unused_template_tag(
     connection: &Connection,
     tag: &TicketTag,
 ) -> Result<(), Error> {
+    // Record a regular layout change before removing the local vocabulary row.
+    crate::ticket_tag_moves::set_group(connection, &tag.id, None)?;
     connection.execute(
         "DELETE FROM ticket_tag_definitions WHERE id = ?1",
         [&tag.id],

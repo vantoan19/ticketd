@@ -426,7 +426,7 @@ impl TemplateWorkflow {
 /// A template must stand on its own. A formatted reference would depend on a
 /// private Workspace record, while a command or URL shown in code stays literal.
 fn portable(path: &str, text: &str) -> Result<(), TemplateError> {
-    if !text.contains("ticketd") && !text.contains('&') {
+    if !text.to_ascii_lowercase().contains("ticketd") && !text.contains('&') {
         return Ok(());
     }
     let private_reference = Parser::new_ext(text, Options::ENABLE_TABLES).any(|event| {
@@ -557,6 +557,16 @@ impl Template {
             portable(
                 &format!("agents[{index}].instructions"),
                 &agent.instructions,
+            )?;
+        }
+        for (index, example) in self.examples.iter().enumerate() {
+            portable_texts(
+                &format!("examples[{index}]"),
+                [
+                    ("ask", example.ask.as_deref()),
+                    ("says", example.says.as_deref()),
+                    ("result", example.result.as_deref()),
+                ],
             )?;
         }
         for (index, workflow) in self.workflows.iter().enumerate() {

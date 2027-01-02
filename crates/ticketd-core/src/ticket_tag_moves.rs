@@ -593,7 +593,11 @@ fn set_scope(
     Ok(())
 }
 
-fn set_group(connection: &Connection, id: &str, group_id: Option<&str>) -> Result<(), Error> {
+pub(crate) fn set_group(
+    connection: &Connection,
+    id: &str,
+    group_id: Option<&str>,
+) -> Result<(), Error> {
     connection
         .prepare_cached("UPDATE ticket_tag_definitions SET group_id = ?1 WHERE id = ?2")?
         .execute(params![group_id, id])?;

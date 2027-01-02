@@ -38,6 +38,12 @@ One transaction covers the setup, including whether a ticket moves. Sync,
 backup and export see ordinary Workspace records in their existing formats.
 Apply and Undo receipts stay local. A stale review leads to a fresh preview.
 
+Tag group changes sync as ordinary layout updates. The tag appearance format
+has no deletion marker, so a desktop that received an appearance can still
+show the tag name under Other tags after Undo elsewhere. Treating a detached
+tag as deleted would erase an independently created tag or choice on another
+desktop. Preview, apply and Undo report this boundary when relevant.
+
 An importer with separate writes would duplicate setup and ownership rules.
 Keeping a file and pointing tickets into it would make changes to the file affect
 setup already in use. Copying ordinary records gives each Workspace its own

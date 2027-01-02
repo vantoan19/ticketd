@@ -59,6 +59,8 @@ pub struct TemplatePreview {
     pub unavailable: Vec<TemplateEntry>,
     pub conflicts: Vec<TemplateEntry>,
     pub omitted: BTreeSet<TemplatePart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     pub setup: Option<SetupPreview>,
     pub examples: Vec<serde_json::Value>,
 }
@@ -73,8 +75,20 @@ pub enum TemplateApply {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsedTemplate {
     pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     pub preview: TemplatePreview,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemplateUndone {
+    pub undone: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
+}
+
+/// Ordinary tag appearance files describe a named tag without an absence marker.
+const TAG_SYNC_NOTICE: &str = "Undo removes unused added tags here. If their appearances have synced, another Workspace can still show those tag names among Other tags.";
 
 fn refusal(message: impl Into<String>) -> Error {
     Error::Template(message.into())
@@ -142,7 +156,7 @@ impl Workspace {
         apply::use_template(self, request_id, template, choice, basis)
     }
 
-    pub fn undo_template(&mut self, request_id: &str, used: &str) -> Result<(), Error> {
+    pub fn undo_template(&mut self, request_id: &str, used: &str) -> Result<TemplateUndone, Error> {
         self.undo_template_as(request_id, used, TemplateWriter::default())
     }
 
@@ -151,7 +165,7 @@ impl Workspace {
         request_id: &str,
         used: &str,
         writer: TemplateWriter<'_>,
-    ) -> Result<(), Error> {
+    ) -> Result<TemplateUndone, Error> {
         self.check_template_writer(writer)?;
         apply::undo_template(self, request_id, used)
     }

@@ -102,6 +102,21 @@ fn template_person_adds_exact_preview_and_agents_can_only_preview() {
     assert_eq!(review["added"], json!([]));
     assert_eq!(review["existing"].as_array().unwrap().len(), 2);
 
+    let same = success(
+        cli(&workspace_path)
+            .args([
+                "template",
+                "apply",
+                file,
+                "--basis",
+                review["basis"].as_str().unwrap(),
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(same["message"], "All available parts are already there.");
+    assert!(same["id"].is_null());
+
     let id = applied["id"].as_str().unwrap();
     let denied = cli(&workspace_path)
         .env(CHAT_ID_VARIABLE, "synthetic-chat")
@@ -110,15 +125,14 @@ fn template_person_adds_exact_preview_and_agents_can_only_preview() {
         .unwrap();
     assert_eq!(denied.status.code(), Some(1));
     assert!(workspace.ticket_type("Bug").is_ok());
-    assert_eq!(
-        success(
-            cli(&workspace_path)
-                .args(["template", "undo", id])
-                .output()
-                .unwrap()
-        ),
-        json!({"undone": id})
+    let undone = success(
+        cli(&workspace_path)
+            .args(["template", "undo", id])
+            .output()
+            .unwrap(),
     );
+    assert_eq!(undone["undone"], id);
+    assert_eq!(undone["notices"], preview["notices"]);
     assert!(workspace.ticket_type("Bug").is_err());
 }
 

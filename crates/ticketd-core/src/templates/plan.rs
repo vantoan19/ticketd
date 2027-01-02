@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    Template, TemplateChoice, TemplateEntry, TemplatePart, TemplatePreview,
+    TAG_SYNC_NOTICE, Template, TemplateChoice, TemplateEntry, TemplatePart, TemplatePreview,
     file::{
         TemplateExample, TemplateField, TemplateInstruction, TemplatePerson, TemplateTag,
         TemplateWho,
@@ -374,7 +374,11 @@ impl Planner<'_> {
         Ok(active)
     }
 
-    fn fields(&mut self, active: &BTreeMap<String, bool>) -> Result<Vec<Field>, Error> {
+    fn fields(
+        &mut self,
+        active: &BTreeMap<String, bool>,
+        setup: &WorkflowSetup,
+    ) -> Result<Vec<Field>, Error> {
         if !self.has(TemplatePart::Fields) {
             return Ok(Vec::new());
         }
@@ -399,17 +403,14 @@ impl Planner<'_> {
                 .types
                 .iter()
                 .filter(|kind| kind.fields.iter().any(|name| name_key(name) == key));
-            let mut any = false;
+            let has_type = requesting.clone().next().is_some();
             let types = requesting
-                .filter_map(|kind| {
-                    any = true;
-                    active
-                        .get(&name_key(&kind.name))
-                        .is_some_and(|active| *active)
-                        .then(|| kind.name.clone())
-                })
+                .filter(|kind| active.get(&name_key(&kind.name)) == Some(&true))
+                .map(|kind| kind.name.clone())
                 .collect::<Vec<_>>();
-            if any && types.is_empty() && self.has(TemplatePart::Types) {
+            let kept_setup = has_type && types.is_empty() && self.has(TemplatePart::Types);
+            let existing = exact(all_fields.iter(), name, |field| &field.name)?;
+            if kept_setup && existing.is_none_or(|field| field.kind != named.kind) {
                 note(
                     &mut self.unavailable,
                     TemplatePart::Fields,
@@ -427,7 +428,7 @@ impl Planner<'_> {
                 );
                 continue;
             }
-            if let Some(field) = exact(all_fields.iter(), name, |field| &field.name)? {
+            if let Some(field) = existing {
                 if field.kind != named.kind {
                     note(
                         &mut self.conflicts,
@@ -446,6 +447,30 @@ impl Planner<'_> {
                         name,
                         serde_json::to_value(field)?,
                     );
+                    if !field.types.is_empty() {
+                        for kind in &types {
+                            let known = setup
+                                .ticket_types
+                                .iter()
+                                .find(|existing| name_key(&existing.name) == name_key(kind));
+                            if !known.is_some_and(|existing| {
+                                field.types.contains(&existing.id)
+                                    || existing
+                                        .took_tags
+                                        .iter()
+                                        .any(|tag| field.types.contains(tag))
+                            }) {
+                                note(
+                                    &mut self.unavailable,
+                                    TemplatePart::Fields,
+                                    name,
+                                    format!(
+                                        "The existing field keeps its placement, which omits {kind:?}."
+                                    ),
+                                );
+                            }
+                        }
+                    }
                 }
                 continue;
             }
@@ -541,7 +566,20 @@ impl Planner<'_> {
         }
         let titles = instruction_titles(&self.workspace.connection)?;
         let guide = self.workspace.effective_workflow_guide(self.scope)?;
+        let has_trashed_guide: bool = match self.scope {
+            Some(project) => self.workspace.connection.query_row(
+                "SELECT trashed_workflow_guide_id IS NOT NULL FROM projects WHERE id = ?1",
+                [project],
+                |row| row.get(0),
+            )?,
+            None => self.workspace.connection.query_row(
+                "SELECT trashed_guide_id IS NOT NULL FROM workspace_instructions",
+                [],
+                |row| row.get(0),
+            )?,
+        };
         let can_select = guide.guide.is_none()
+            && !has_trashed_guide
             && !matches!(guide.source, EffectiveGuideSource::ProjectNone { .. });
         let mut selected = false;
         let mut instructions = Vec::new();
@@ -657,7 +695,7 @@ pub(super) fn build(
     let configuration = workspace.workflow_setup()?;
     let workflow_ids = planner.workflows(&configuration)?;
     let types = planner.types(&configuration, &workflow_ids)?;
-    let fields = planner.fields(&types)?;
+    let fields = planner.fields(&types, &configuration)?;
     let tags = planner.tags()?;
     let instructions = planner.instructions()?;
     planner.report_refs();
@@ -675,6 +713,17 @@ pub(super) fn build(
             scope,
         )?)
     };
+    let notices = if tags.iter().any(|tag| {
+        tag.group.is_some()
+            || tag
+                .named
+                .color
+                .is_some_and(|color| color != crate::TicketTagColor::Neutral)
+    }) {
+        vec![TAG_SYNC_NOTICE.into()]
+    } else {
+        Vec::new()
+    };
     let mut preview = TemplatePreview {
         name: template.name.clone(),
         basis: String::new(),
@@ -684,6 +733,7 @@ pub(super) fn build(
         unavailable: planner.unavailable,
         conflicts: planner.conflicts,
         omitted: choice.without.clone(),
+        notices,
         setup: setup.as_ref().map(|setup| setup.preview.clone()),
         examples: if !choice.without.contains(&TemplatePart::Examples) {
             example_view(&template.examples)?
@@ -691,7 +741,8 @@ pub(super) fn build(
             Vec::new()
         },
     };
-    let reviewed = serde_json::to_vec(&(template, choice, &preview, workspace.change_token()?))?;
+    let workspace_id = crate::embedded_attachments::workspace_id(&workspace.connection)?;
+    let reviewed = serde_json::to_vec(&(workspace_id, template, choice, &preview))?;
     preview.basis = format!("{seed}.{:x}", Sha256::digest(reviewed));
     Ok(Plan {
         preview,

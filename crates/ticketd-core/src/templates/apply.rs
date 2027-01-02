@@ -9,7 +9,7 @@ use crate::{
     TicketTagGroup, Workspace, tags, ticket_tag_groups, workflows, write_scope,
 };
 
-use super::{Template, TemplateApply, TemplateChoice, UsedTemplate, plan, refusal};
+use super::{Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal};
 
 const APPLY: &str = "use_template";
 const UNDO: &str = "undo_template";
@@ -68,6 +68,9 @@ pub(super) fn use_template(
         let (preview, undo) = apply_plan(workspace, plan)?;
         let result = TemplateApply::Applied(UsedTemplate {
             id: undo.as_ref().map(|_| request_id.into()),
+            message: undo
+                .is_none()
+                .then(|| "All available parts are already there.".into()),
             preview,
         });
         let receipt = Receipt { result, undo };
@@ -110,6 +113,7 @@ fn apply_plan(
         undo.fields.push(write_field(workspace, project, field)?);
     }
     let mut groups = BTreeMap::<String, String>::new();
+    let mut added_tags = BTreeSet::new();
     for tag in plan.tags {
         let name = &tag.name;
         let id = if let Some(group) = tag.group {
@@ -139,10 +143,18 @@ fn apply_plan(
         if let Some(color) = tag.named.color {
             workspace.update_ticket_tag_color(&id, color)?;
         }
-        undo.tags.push(
-            tag_snapshot(workspace, &id)?
-                .ok_or_else(|| refusal(format!("Tag {name:?} disappeared")))?,
-        );
+        added_tags.insert(id);
+    }
+    if !added_tags.is_empty() {
+        undo.tags = workspace
+            .ticket_tag_vocabulary()?
+            .tags
+            .into_iter()
+            .filter(|tag| added_tags.contains(&tag.id))
+            .collect();
+        if undo.tags.len() != added_tags.len() {
+            return Err(refusal("An added tag disappeared"));
+        }
     }
     for instruction in plan.instructions {
         let document = workspace.create_document_with_role(
@@ -216,25 +228,17 @@ fn write_field(
         .ok_or_else(|| refusal("The added field disappeared"))
 }
 
-fn tag_snapshot(workspace: &Workspace, id: &str) -> Result<Option<TicketTag>, Error> {
-    Ok(workspace
-        .ticket_tag_vocabulary()?
-        .tags
-        .into_iter()
-        .find(|tag| tag.id == id))
-}
-
 pub(super) fn undo_template(
     workspace: &mut Workspace,
     request_id: &str,
     used: &str,
-) -> Result<(), Error> {
+) -> Result<TemplateUndone, Error> {
     check_request(request_id)?;
     let request = serde_json::to_string(&(UNDO, used))?;
     workspace.in_immediate_write(|workspace| {
         let connection = &workspace.connection;
-        if write_scope::replay_outcome::<()>(connection, request_id, &request)?.is_some() {
-            return Ok(());
+        if let Some(saved) = write_scope::replay_outcome(connection, request_id, &request)? {
+            return Ok(saved);
         }
         crate::upload_destination::reject_reserved_request(connection, request_id)?;
         let Some((original, answer)) = write_scope::request_outcome(connection, used)? else {
@@ -245,12 +249,20 @@ pub(super) fn undo_template(
             return Err(refusal("No applied template has that ID"));
         }
         let receipt: Receipt = serde_json::from_str(&answer)?;
+        let TemplateApply::Applied(applied) = receipt.result else {
+            return Err(refusal("No applied template has that ID"));
+        };
         let undo = receipt
             .undo
             .ok_or_else(|| refusal("This template added no parts"))?;
         verify_undo(workspace, &undo)?;
         remove_parts(workspace, undo)?;
-        write_scope::save_outcome(&workspace.connection, request_id, &request, &())
+        let result = TemplateUndone {
+            undone: used.into(),
+            notices: applied.preview.notices,
+        };
+        write_scope::save_outcome(&workspace.connection, request_id, &request, &result)?;
+        Ok(result)
     })
 }
 
@@ -355,9 +367,13 @@ fn verify_fields(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .prepare_cached(
                 "SELECT EXISTS(SELECT 1 FROM ticket_field_values WHERE field_id = ?1)
                  OR EXISTS(SELECT 1 FROM project_fields
-                    WHERE field_id = ?1 AND project_id IS NOT ?2)",
+                    WHERE field_id = ?1 AND project_id IS NOT ?2)
+                 OR EXISTS(SELECT 1 FROM ticket_history
+                    WHERE number > ?3 AND kind = 'field:' || ?1)",
             )?
-            .query_row(params![field.id, project], |row| row.get::<_, bool>(0))?;
+            .query_row(params![field.id, project, undo.history_head], |row| {
+                row.get::<_, bool>(0)
+            })?;
         if used || !current.contains(field) || name_in_automation(connection, &field.id)? {
             return Err(in_use(&field.name));
         }
