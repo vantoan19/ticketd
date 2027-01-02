@@ -801,8 +801,8 @@ fn ticket_assignment(connection: &Connection, id: &str) -> Result<Assignment, Er
 
 type PausedAutomations = Vec<(String, crate::AutomationDefinition)>;
 
-struct SetupPlan {
-    preview: SetupPreview,
+pub(crate) struct SetupPlan {
+    pub(crate) preview: SetupPreview,
     types: Vec<TypeWrite>,
     tickets: Vec<placement::Move>,
     fields: Vec<FieldPlacement>,
@@ -910,7 +910,27 @@ fn apply_copy_edits(
 }
 
 fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPlan, Error> {
-    if request.changes.is_empty() || request.changes.len() > 100 {
+    plan_setup_in(connection, request, None)
+}
+
+struct TemplateSetup<'a> {
+    project: Option<&'a str>,
+}
+
+pub(crate) fn plan_template_setup(
+    connection: &Connection,
+    request: &SetupRequest,
+    project: Option<&str>,
+) -> Result<SetupPlan, Error> {
+    plan_setup_in(connection, request, Some(TemplateSetup { project }))
+}
+
+fn plan_setup_in(
+    connection: &Connection,
+    request: &SetupRequest,
+    template: Option<TemplateSetup<'_>>,
+) -> Result<SetupPlan, Error> {
+    if request.changes.is_empty() || (template.is_none() && request.changes.len() > 100) {
         return Err(validation("supply 1 to 100 setup changes"));
     }
     let before: BTreeMap<_, _> = read_types(connection)?
@@ -1010,9 +1030,12 @@ fn plan_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupPl
                 name,
                 about,
             } => {
-                definitions::save(
+                definitions::save_scoped(
                     &mut after_workflows,
-                    id.as_deref(),
+                    (
+                        id.as_deref(),
+                        template.as_ref().and_then(|scope| scope.project),
+                    ),
                     from.as_deref(),
                     name.as_deref(),
                     about.as_deref(),
@@ -1973,6 +1996,32 @@ fn refresh_changed_aliases(connection: &Connection, types: &[TypeWrite]) -> Resu
 }
 
 fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupAnswer, Error> {
+    let plan = plan_setup(connection, request)?;
+    let preview = &plan.preview;
+    if preview
+        .tag_conversion
+        .as_ref()
+        .is_some_and(|review| !review.ready)
+        || ((request.basis.is_some() || preview.requires_review)
+            && request.basis.as_ref() != Some(&preview.basis))
+    {
+        return Ok(SetupAnswer::Review(plan.preview));
+    }
+    write_setup_plan(connection, plan, &request.moves).map(SetupAnswer::Applied)
+}
+
+pub(crate) fn write_template_setup(
+    connection: &Connection,
+    plan: SetupPlan,
+) -> Result<AppliedSetup, Error> {
+    write_setup_plan(connection, plan, &BTreeMap::new())
+}
+
+fn write_setup_plan(
+    connection: &Connection,
+    plan: SetupPlan,
+    choices: &BTreeMap<String, String>,
+) -> Result<AppliedSetup, Error> {
     let SetupPlan {
         preview,
         types,
@@ -1985,16 +2034,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         mut workflows,
         projects,
         copy_bases,
-    } = plan_setup(connection, request)?;
-    if preview
-        .tag_conversion
-        .as_ref()
-        .is_some_and(|review| !review.ready)
-        || ((request.basis.is_some() || preview.requires_review)
-            && request.basis.as_ref() != Some(&preview.basis))
-    {
-        return Ok(SetupAnswer::Review(preview));
-    }
+    } = plan;
     with_setup_actor(connection, || {
         for (id, _) in &paused {
             crate::automations::switch_off(connection, id)?;
@@ -2013,8 +2053,8 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
             project::remember_copy_base(connection, &copy.workflow)?;
         }
         for workflow in &mut workflows {
-            placement::transfer_deleted_start(workflow, &preview.mappings, &request.moves);
-            placement::transfer_deleted_outcomes(workflow, &preview.mappings, &request.moves);
+            placement::transfer_deleted_start(workflow, &preview.mappings, choices);
+            placement::transfer_deleted_outcomes(workflow, &preview.mappings, choices);
             let before = copy_bases
                 .iter()
                 .find(|copy| copy.workflow.id == workflow.after.workflow.id)
@@ -2045,7 +2085,7 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
         let mut turned_back = Vec::new();
         for mut moved in tickets {
             let derived = moved.destination.clone();
-            placement::apply_choice(&mut moved, &preview.mappings, &request.moves)?;
+            placement::apply_choice(&mut moved, &preview.mappings, choices)?;
             if moved.derived_alias {
                 let (_, shown) = crate::statuses::of_ticket(connection, &moved.before.id)?;
                 let current = ticket_assignment(connection, &moved.before.id)?;
@@ -2103,11 +2143,11 @@ fn apply_setup(connection: &Connection, request: &SetupRequest) -> Result<SetupA
                 kept_tags,
             },
         )?;
-        Ok(SetupAnswer::Applied(AppliedSetup {
+        Ok(AppliedSetup {
             change,
             setup: setup(connection)?,
             affected_tickets: preview.affected_tickets,
-        }))
+        })
     })
 }
 
@@ -2167,6 +2207,60 @@ fn undo_assignments(
         }
     }
     Ok((restored, skipped))
+}
+
+pub(crate) fn verify_template_setup_undo(
+    connection: &Connection,
+    change: &str,
+) -> Result<(), Error> {
+    let receipt: String = connection
+        .prepare_cached("SELECT receipt FROM workflow_undo WHERE id = ?1")?
+        .query_row([change], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| validation("the change is missing or has already been undone"))?;
+    let Undo::Setup {
+        types,
+        tickets,
+        workflows,
+        ..
+    } = serde_json::from_str(&receipt)?
+    else {
+        return Err(validation("the template setup receipt is missing"));
+    };
+    let current = read_types(connection)?;
+    let recorded: HashSet<_> = tickets
+        .iter()
+        .map(|write| write.after.id.as_str())
+        .collect();
+    let owners = definitions::read(connection)?;
+    for written in workflows {
+        let workflow = written.after.workflow;
+        if current.iter().filter(|kind| !kind.trashed).any(|kind| {
+            let id = &kind.ticket_type.id;
+            let expected = types.iter().find(|write| &write.after.ticket_type.id == id);
+            let uses = kind.ticket_type.workflow_id.as_ref() == Some(&workflow.id)
+                || kind.projects.values().any(|id| id == &workflow.id);
+            uses && expected.is_none()
+        }) || owners
+            .values()
+            .any(|item| !item.trashed && item.workflow.copy_of.as_ref() == Some(&workflow.id))
+        {
+            return Err(validation(format!("{:?} is in use", workflow.name)));
+        }
+        let mut references = connection.prepare_cached(
+            "SELECT id, reference FROM tickets
+             WHERE project_status_id IN (SELECT id FROM project_statuses WHERE project_id = ?1)",
+        )?;
+        for result in references.query_map([&workflow.id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })? {
+            let (id, reference) = result?;
+            if !recorded.contains(id.as_str()) {
+                return Err(validation(format!("{reference} uses {:?}", workflow.name)));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn undo_setup(connection: &Connection, change: &str) -> Result<SetupUndone, Error> {
@@ -2856,6 +2950,18 @@ impl Workspace {
             return Err(validation("convert Type tags in the app"));
         }
         write_scope::run(&self.connection, |scope| apply_setup(scope, request))
+    }
+
+    pub(crate) fn undo_template_setup(&mut self, change: &str) -> Result<(), Error> {
+        write_scope::run(&self.connection, |scope| {
+            let undone = undo_setup(scope, change)?;
+            if let Some(ticket) = undone.skipped_tickets.first() {
+                return Err(validation(format!(
+                    "{ticket} changed since the template was added"
+                )));
+            }
+            Ok(())
+        })
     }
 
     pub(crate) fn undo_setup_in(&mut self, change: &str) -> Result<SetupUndone, Error> {

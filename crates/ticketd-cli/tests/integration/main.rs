@@ -28,6 +28,8 @@ mod skills_command;
 #[cfg(debug_assertions)]
 mod source_command;
 mod source_extension;
+mod template_command;
+
 mod terminal_command;
 mod today;
 mod workspace_command;

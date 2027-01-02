@@ -441,12 +441,24 @@ pub(super) fn save(
     seed: &str,
     index: usize,
 ) -> Result<String, Error> {
+    save_scoped(workflows, (id, None), from, next_name, about, seed, index)
+}
+
+pub(super) fn save_scoped(
+    workflows: &mut BTreeMap<String, StoredWorkflow>,
+    (id, project): (Option<&str>, Option<&str>),
+    from: Option<&str>,
+    next_name: Option<&str>,
+    about: Option<&str>,
+    seed: &str,
+    index: usize,
+) -> Result<String, Error> {
     let id = id_for(id, seed, index, "workflow")?;
     let existing = workflows.get(&id);
     if existing.is_some_and(|stored| stored.trashed) {
         return Err(validation("that Workflow was deleted"));
     }
-    if existing.is_some() && from.is_some() {
+    if existing.is_some() && (from.is_some() || project.is_some()) {
         return Err(validation("choose a new Workflow for the copy"));
     }
     let requested_name = next_name
@@ -456,8 +468,10 @@ pub(super) fn save(
     if workflows.values().any(|stored| {
         !stored.trashed
             && stored.workflow.id != id
-            && stored.workflow.project_id
-                == existing.and_then(|item| item.workflow.project_id.clone())
+            && stored.workflow.project_id.as_deref()
+                == existing
+                    .and_then(|item| item.workflow.project_id.as_deref())
+                    .or(project)
             && name_key(&stored.workflow.name) == name_key(&name)
     }) {
         return Err(validation(format!(
@@ -484,7 +498,7 @@ pub(super) fn save(
                     id: id.clone(),
                     name: name.clone(),
                     about: String::new(),
-                    project_id: None,
+                    project_id: project.map(str::to_owned),
                     copy_of: from.map(str::to_owned),
                     steps,
                 },

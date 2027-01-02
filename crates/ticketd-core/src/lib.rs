@@ -512,6 +512,8 @@ pub enum Error {
     /// An invalid ticket type, or a refused change to its setup.
     #[error("{0}")]
     TicketType(String),
+    #[error("{0}")]
+    Template(String),
     #[error("ticket '{0}' was changed elsewhere since it was loaded")]
     TicketChanged(String),
     #[error("document '{0}' was changed elsewhere since it was loaded")]
@@ -2300,6 +2302,12 @@ mod ticket_change;
 pub use ticket_change::{PlanTicketMove, SendBackOutcome, TicketChange};
 mod workflow_runs;
 pub use workflow_runs::chat_task as workflow_chat_task;
+mod templates;
+pub use templates::{
+    MAX_TEMPLATE_BYTES, Template, TemplateApply, TemplateChoice, TemplateEntry, TemplateError,
+    TemplatePart, TemplatePreview, TemplateUndone, TemplateWriter, UsedTemplate,
+};
+
 mod workflows;
 pub use workflows::{
     AppliedSetup, ChangeTicketsRequest, ChangedTickets, DecisionKind, MappingGroup, OutcomeWay,

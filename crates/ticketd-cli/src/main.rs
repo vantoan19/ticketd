@@ -29,6 +29,7 @@ mod plugin;
 mod retry;
 mod skills;
 mod source_refresh;
+mod template;
 mod ticket_types;
 mod today;
 
@@ -1057,6 +1058,8 @@ enum Command {
         #[command(subcommand)]
         command: ProjectCommand,
     },
+    /// Preview or add a template
+    Template(template::ArgsForTemplate),
     /// List Workspace ticket types or read one with `types show NAME`
     Types {
         /// Read the type’s effective Workflow in this Project
@@ -4059,6 +4062,10 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
     }
     if planning.is_some() {
         let allowed = match &cli_command {
+            CliCommand::Workspace(Command::Template(template::ArgsForTemplate {
+                command: template::Command::Preview { .. },
+                ..
+            })) => conversation,
             CliCommand::Workspace(Command::Today(args)) => {
                 conversation || args.is_planning_output()
             }
@@ -4228,6 +4235,9 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             })?
         )?;
         return Ok(());
+    }
+    if let Command::Template(args) = command {
+        return template::run(args, origin, output);
     }
     let may_write = command.may_write();
     let mut workspace = retry::on_workspace_lock(command.replayable_request_id(), "open", || {
@@ -5744,6 +5754,7 @@ fn run(output: &mut impl Write, origin: &Origin) -> Result<(), Box<dyn std::erro
             },
             None => return Err("workspace status was not printed".into()),
         },
+        Command::Template(_) => return Err("template command was not handled".into()),
         Command::Types { project, command } => {
             return ticket_types::run(command, &workspace, project.as_deref(), output);
         }

@@ -2021,6 +2021,19 @@ fn valid_name(fields: &[ProjectField], id: &str, name: &str) -> Result<String, E
     Ok(name.to_owned())
 }
 
+pub(crate) fn validate_template_field(
+    connection: &Connection,
+    project: Option<&str>,
+    name: &str,
+) -> Result<(), Error> {
+    let name = valid_name(&list_meta(connection, project, false)?, "", name)?;
+    if project.is_some() {
+        check_project_name(connection, "", &name)
+    } else {
+        check_workspace_name(connection, "", &name)
+    }
+}
+
 fn check_workspace_name(connection: &Connection, id: &str, name: &str) -> Result<(), Error> {
     let lower = name.to_lowercase();
     let conflicts = connection
