@@ -496,6 +496,7 @@ mod tests {
             cli: std::env::current_exe().unwrap(),
             working_directory: std::env::temp_dir(),
             worktree_use: None,
+            marks: None,
             chat_id: "chat-1".into(),
             run_id: Some("run-1".into()),
             secret: None,
