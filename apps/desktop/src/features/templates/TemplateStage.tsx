@@ -1,15 +1,19 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { MessageSquare } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
+import { CommentRow, Timeline } from "@/components/ui/timeline";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { AgentFace } from "@/features/agents/AgentFace";
 import { TicketTypeMark } from "@/features/ticket-types/TicketTypeMark";
 import { StatusIcon } from "@/features/tickets/StatusIcon";
+import { ExampleDecision } from "./ExampleDecision";
 import { RouteArt } from "./RouteArt";
-import { workflowOf, type Template, type TemplateStep } from "./template-file";
-
-function agentOf(step: TemplateStep) {
-  return typeof step.who === "object" ? step.who.agent : null;
-}
+import {
+  holderOf,
+  workflowOf,
+  type Template,
+  type TemplateStep,
+} from "./template-file";
 
 export function StepOwner({
   template,
@@ -18,23 +22,24 @@ export function StepOwner({
   template: Template;
   step: TemplateStep;
 }) {
-  const name = agentOf(step);
-  if (name) {
-    const picture = template.data.agents.find(
-      (agent) => agent.name === name,
-    )?.picture;
+  const steps =
+    template.data.workflows.find((entry) => entry.steps.includes(step))
+      ?.steps ?? [];
+  const name = holderOf(steps, steps.indexOf(step));
+  if (name)
     return (
       <span className="tpl-step-who">
-        <AgentFace agent={{ id: name, avatar: picture ?? "" }} size={18} />
+        <AgentFace agent={agentNamed(template, name)} size={18} />
         {name}
       </span>
     );
-  }
   return (
     <span className="tpl-step-who">
       {step.who === "you" && (
         <>
-          <DesktopIcon name="UserRound" size={14} />
+          <span className="tpl-you">
+            <DesktopIcon name="UserRound" size={14} />
+          </span>
           You
         </>
       )}
@@ -42,6 +47,12 @@ export function StepOwner({
     </span>
   );
 }
+
+const agentNamed = (template: Template, name: string) => ({
+  id: name,
+  avatar:
+    template.data.agents.find((agent) => agent.name === name)?.picture ?? "",
+});
 
 /** The way a ticket goes, beside an example that stays here. */
 export function TemplateStage({
@@ -60,19 +71,51 @@ export function TemplateStage({
     setAt(0);
   }
   const step = steps[at];
+  const body = useRef<HTMLDivElement>(null);
+  // The card to review sits at the top; otherwise the newest words are read.
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (element)
+      element.scrollTop =
+        step?.who === "you" && at > 0 ? 0 : element.scrollHeight;
+  }, [step, at]);
   if (!workflow || !step) return null;
   const example =
     template.data.examples.find((entry) => entry.type === type) ??
     template.data.examples[0];
   const kind = template.data.types.find((entry) => entry.name === type);
   const reviewing = step.who === "you" && at > 0 ? example?.result : undefined;
-  const note = example?.says[at];
-  const speaker = agentOf(step);
+  const values = Object.entries(example?.fields ?? {}).flatMap(
+    ([name, value]): [string, string][] =>
+      typeof value === "string" || typeof value === "number"
+        ? [[name, String(value)]]
+        : [],
+  );
+  // The last Agent before you wrote what you review.
+  const reviewer = steps
+    .slice(0, at)
+    .map((_, index) => holderOf(steps, index))
+    .filter(Boolean)
+    .at(-1);
+  // What each Agent said, up to where the ticket stands now.
+  const said = steps.slice(0, at + 1).flatMap((entry, index) => {
+    const words = example?.says[index];
+    if (!words) return [];
+    return [
+      {
+        entry,
+        words,
+        speaker: holderOf(steps, index),
+        outcome: index < at ? Object.keys(entry.on ?? {})[0] : undefined,
+      },
+    ];
+  });
+  const done = steps.findIndex((entry) => entry.kind === "Done");
   return (
     <div className="tpl-stage" data-tag-color={template.data.color}>
       <div className="tpl-story">
         <div className="tpl-way">
-          <RouteArt template={template} />
+          <RouteArt template={template} ticket={{ steps, at }} />
           <div
             className="tpl-steps"
             role="radiogroup"
@@ -134,70 +177,116 @@ export function TemplateStage({
                     />
                   </span>
                 )}
+                {values.map(([name, value]) => (
+                  <ExampleChip
+                    key={name}
+                    label={value}
+                    color={
+                      template.data.fields.find((field) => field.name === name)
+                        ?.options?.[value]
+                    }
+                  />
+                ))}
                 {example.tags.map((tag) => (
-                  <span key={tag} className="tpl-chip">
-                    <i
-                      aria-hidden="true"
-                      data-color={
-                        template.data.tags.find((entry) => entry.name === tag)
-                          ?.color
-                      }
-                    />
-                    {tag}
-                  </span>
+                  <ExampleChip
+                    key={tag}
+                    label={tag}
+                    color={
+                      template.data.tags.find((entry) => entry.name === tag)
+                        ?.color
+                    }
+                  />
                 ))}
               </div>
             </header>
-            <div className="tpl-ticket-body">
+            <div
+              ref={body}
+              className="tpl-ticket-body"
+              tabIndex={0}
+              role="group"
+              aria-label="What happened to the example ticket"
+            >
               {reviewing && (
-                <div className="tpl-result-card">
-                  <strong>{reviewing.lead}</strong>
-                  <p>{reviewing.text}</p>
-                  {reviewing.open && <p>{reviewing.open}</p>}
-                  <span className="tpl-chip">{reviewing.proof}</span>
-                </div>
+                <ExampleDecision
+                  result={reviewing}
+                  agent={
+                    reviewer
+                      ? {
+                          name: reviewer,
+                          picture: agentNamed(template, reviewer).avatar,
+                        }
+                      : null
+                  }
+                  onDone={() => setAt(done >= 0 ? done : at)}
+                  onChange={() => setAt(at - 1)}
+                />
               )}
               {example.ask && <p className="tpl-ask">{example.ask}</p>}
-              {note && !reviewing && speaker && (
-                <div className="tpl-turn">
-                  <AgentFace
-                    agent={{
-                      id: speaker,
-                      avatar:
-                        template.data.agents.find(
-                          (agent) => agent.name === speaker,
-                        )?.picture ?? "",
-                    }}
-                    size={28}
-                  />
-                  <header>
-                    <strong>{speaker}</strong>
-                    <span>{step.name}</span>
-                  </header>
-                  <p className="tpl-says">{note}</p>
-                </div>
-              )}
-              {note && !reviewing && !speaker && (
-                <p className="tpl-says">{note}</p>
+              {said.length > 0 && (
+                <Timeline>
+                  {said.map(({ entry, words, speaker, outcome }) => (
+                    <CommentRow
+                      key={entry.name}
+                      icon={MessageSquare}
+                      mark={
+                        speaker ? (
+                          <AgentFace
+                            agent={agentNamed(template, speaker)}
+                            size={18}
+                          />
+                        ) : undefined
+                      }
+                      label={`${speaker ?? "Update"} at ${entry.name}`}
+                      header={
+                        <>
+                          {speaker && <strong>{speaker}</strong>}
+                          <span>{entry.name}</span>
+                        </>
+                      }
+                      time={outcome}
+                    >
+                      <p className="tpl-says">{words}</p>
+                    </CommentRow>
+                  ))}
+                </Timeline>
               )}
             </div>
             <footer>
               <span>
                 Example · {at + 1} of {steps.length}
               </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="compact"
-                onClick={() => setAt((at + 1) % steps.length)}
-              >
-                {at + 1 === steps.length ? "Start again" : "Next step"}
-                <DesktopIcon name="ArrowRight" size={14} />
-              </Button>
+              {!reviewing && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  onClick={() => setAt((at + 1) % steps.length)}
+                >
+                  {at + 1 === steps.length ? "Start again" : "Next step"}
+                  <DesktopIcon name="ArrowRight" size={14} />
+                </Button>
+              )}
             </footer>
           </article>
         )}
       </div>
     </div>
+  );
+}
+
+function ExampleChip({
+  label,
+  color,
+}: {
+  label: string;
+  color: string | undefined;
+}) {
+  return (
+    <span className="tpl-chip">
+      <span className="tpl-chip-mark" aria-hidden="true">
+        <i data-color={color} />
+      </span>
+      {label}
+    </span>
   );
 }
