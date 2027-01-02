@@ -106,7 +106,7 @@ test(
         { timeout: 10_000 },
       );
       await user.click(text);
-      await user.tab();
+      // No Tab: in the source editor Tab is a person indenting a line.
       await user.click(
         within(panel).getByRole("button", { name: "Close panel" }),
       );
