@@ -95,10 +95,7 @@ function Shown({
 }
 
 const requestChat = vi.fn();
-const show = (
-  shown: ReturnType<typeof ticketFor> = ticket,
-  active = true,
-) =>
+const show = (shown: ReturnType<typeof ticketFor> = ticket, active = true) =>
   render(
     <TestReads>
       <ChatClientContext value={createMockChatClient()}>
