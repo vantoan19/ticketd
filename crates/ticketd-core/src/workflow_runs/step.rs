@@ -122,6 +122,8 @@ pub enum Behind {
 pub enum Reason {
     // The person starts it.
     YouStart,
+    // The person stopped it while it worked.
+    YouStopped,
     FolderMissing,
     WorkMissing {
         ticket: String,
@@ -869,12 +871,18 @@ impl Workspace {
                 }
                 // The person stopped it: there is nothing to report.
                 "needs_attention" if run.attention_cleared && run.blocked.is_none() => {
+                    let reason = match &agent {
+                        Some(agent) => self.why(&ticket, &place.step.id, agent, &own_work, seen)?,
+                        None => Reason::YouStart,
+                    };
+                    let stopped_at_work = run.started_at.is_some()
+                        && run.reason.as_deref() == Some(crate::automation_endings::STOPPED);
                     Standing::Waits {
-                        reason: match &agent {
-                            Some(agent) => {
-                                self.why(&ticket, &place.step.id, agent, &own_work, seen)?
+                        reason: match reason {
+                            Reason::YouStart | Reason::OffHere if stopped_at_work => {
+                                Reason::YouStopped
                             }
-                            None => Reason::YouStart,
+                            other => other,
                         },
                     }
                 }

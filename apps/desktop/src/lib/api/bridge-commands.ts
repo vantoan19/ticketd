@@ -106,6 +106,7 @@ export type BridgeCommand =
   | "automation_run_get"
   | "automation_run_list"
   | "automation_run_list_all"
+  | "automation_run_list_for_step"
   | "automation_run_list_for_ticket"
   | "automation_run_now"
   | "automation_run_stop"

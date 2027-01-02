@@ -159,6 +159,23 @@ export function StepCard({
             {action.kind === "undo" ? "Undo" : "Don’t start"}
           </Button>
         );
+      case "stop":
+        return (
+          <Button
+            key="stop"
+            size="compact"
+            variant={ghost}
+            busy={busy}
+            onClick={() =>
+              void act("stop the Agent", async () => {
+                await (await automations()).stopRun(step.run ?? "");
+              })
+            }
+          >
+            <DesktopIcon name="Square" size={14} data-icon="inline-start" />
+            Stop
+          </Button>
+        );
       case "dismiss":
         return (
           <IconButton
@@ -254,7 +271,7 @@ export function StepCard({
     }
   }
 
-  const working = step.standing.kind === "working";
+  const working = step.standing.kind === "working" && !step.standing.driven;
   // Nobody works at a step that only waits: the line stands alone.
   const who = step.agent ? (agent?.name ?? "The Agent") : null;
   const face = agent && (

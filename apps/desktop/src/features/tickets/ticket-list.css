@@ -649,9 +649,10 @@
   inset-inline-end: 4px;
   z-index: 1;
 }
-/* The strip has room for the word the icon stands for. */
+/* The strip has room for the word the icon stands for, until the list stands
+   beside its reader: there the word would lie over Blocked and its count. */
 .ticket-workspace
-  .ticket-list:where([data-width~="max-640"])
+  .ticket-list:where([data-width~="max-640"]):not([data-width~="max-450"])
   .ui-pane-header-responsive
   [data-unlocks][aria-label="Unlocks"] {
   width: auto;
@@ -659,7 +660,7 @@
   gap: 4px;
 }
 .ticket-workspace
-  .ticket-list:where([data-width~="max-640"])
+  .ticket-list:where([data-width~="max-640"]):not([data-width~="max-450"])
   .ui-pane-header-responsive
   [data-unlocks][aria-label="Unlocks"]::after {
   content: "Unlocks";

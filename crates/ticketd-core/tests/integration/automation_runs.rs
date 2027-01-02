@@ -2035,7 +2035,7 @@ fn run_summaries_and_running_runs_say_what_the_full_runs_say() {
     for scope in &scopes {
         let full = match scope {
             AutomationRunScope::All => workspace.all_automation_runs(),
-            AutomationRunScope::Active => unreachable!(),
+            AutomationRunScope::Active | AutomationRunScope::Step(_) => unreachable!(),
             AutomationRunScope::Automation(id) => workspace.automation_runs(id),
             AutomationRunScope::Ticket(reference) => workspace.ticket_automation_runs(reference),
         }

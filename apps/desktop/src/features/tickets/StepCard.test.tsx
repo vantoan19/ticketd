@@ -389,3 +389,36 @@ test("a canceled blocker of a ticket that waits is named, with no Agent", async 
   await userEvent.click(screen.getByRole("button", { name: "Open T-52" }));
   expect(select).toHaveBeenCalledWith("T-52");
 });
+
+test("a working Agent is stopped from its card, by keyboard too", async () => {
+  answer({ kind: "working", since: "2027-01-02T00:00:00Z", driven: false });
+  show();
+  const stop = await screen.findByRole("button", { name: "Stop" });
+  stop.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(calls("automation_run_stop")).toHaveLength(1));
+  expect(calls("automation_run_stop")[0]![1]).toMatchObject({
+    id: "run-1",
+  });
+});
+
+test("an Agent you stopped says so and starts again, not as working", async () => {
+  answer({ kind: "waits", reason: { kind: "you_stopped" } });
+  show();
+  expect(await screen.findByText("You stopped Iris.")).toBeTruthy();
+  expect(screen.queryByText("Working")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.getByRole("button", { name: /Open Chat/ })).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Start again" }));
+  await waitFor(() => expect(calls("start_step")).toHaveLength(1));
+});
+
+test("a Chat you write in is yours: no Working and no Stop", async () => {
+  answer({ kind: "working", since: "2027-01-02T00:00:00Z", driven: true });
+  show();
+  expect(await screen.findByText("You are writing with Iris.")).toBeTruthy();
+  expect(screen.getByText("With you")).toBeTruthy();
+  expect(screen.queryByText("Working")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Start again" })).toBeTruthy();
+});

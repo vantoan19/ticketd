@@ -551,6 +551,12 @@ export const automationsClient = {
       .array(listedRunSchema)
       .parse(await invoke("automation_run_list_all"));
   },
+  /** The runs of the Agent at one Workflow step on this desktop, newest first. */
+  async stepRuns(stepId: string): Promise<ListedRun[]> {
+    return z
+      .array(listedRunSchema)
+      .parse(await invoke("automation_run_list_for_step", { stepId }));
+  },
   /** Queued and running Automations on this desktop. */
   async activeRuns(): Promise<ListedRun[]> {
     return z
