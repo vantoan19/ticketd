@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DesktopIcon } from "@/components/ui/desktop-icon";
 import { StepPanel } from "@/features/automations/StepPanel";
@@ -39,6 +39,14 @@ export function WorkflowTrace({
   onClose: () => void;
 }) {
   const [trace, setTrace] = useState<TraceStop[]>([]);
+  const current = useRef<HTMLDivElement>(null);
+  const retarget = useRef(false);
+  useLayoutEffect(() => {
+    if (!retarget.current) return;
+    retarget.current = false;
+    current.current?.focus({ preventScroll: true });
+    current.current?.scrollIntoView({ block: "nearest" });
+  }, [trace]);
   const now = trace.at(-1);
   const step = now?.step ?? start;
   const previous = trace.at(-2)?.step ?? start;
@@ -55,6 +63,7 @@ export function WorkflowTrace({
   const options =
     now?.way === "pause" || now?.way === "end" ? [] : (routes[step.id] ?? []);
   function advance(event: TraceStop) {
+    retarget.current = true;
     setTrace([...trace, event]);
     onStep?.(event.step.id);
   }
@@ -84,7 +93,12 @@ export function WorkflowTrace({
           </ol>
         </div>
       )}
-      <div className="flow-panel-section wf-trace-now" role="status">
+      <div
+        className="flow-panel-section wf-trace-now"
+        ref={current}
+        role="status"
+        tabIndex={-1}
+      >
         <h4>Now</h4>
         <strong>
           <ColorIcon item={step} /> {step.name}
@@ -139,6 +153,7 @@ export function WorkflowTrace({
           size="sm"
           disabled={trace.length === 0}
           onClick={() => {
+            retarget.current = true;
             setTrace([]);
             onStep?.(start.id);
           }}
