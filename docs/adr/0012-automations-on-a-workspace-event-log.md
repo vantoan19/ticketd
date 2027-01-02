@@ -96,3 +96,7 @@ Running in the tray means Automations stop when the person quits ticketd or
 logs out. A standalone service would remove that limit at the cost of a second
 process owning the Workspace and the harnesses, which the architecture has not
 selected.
+
+## Workflow steps
+
+The Agent of a Workflow step runs in the same engine, owned by a step instead of an Automation ([ADR 0099](0099-run-workflow-steps-in-the-automation-engine.md)). Its Chat stays in the Chat list and outlives the run.

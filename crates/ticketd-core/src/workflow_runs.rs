@@ -1,6 +1,12 @@
 //! Person-driven workflow work stays bound to the visit that its Chat started on.
 
+mod folder;
+mod step;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+pub(crate) use step::is_step_run;
+pub use step::{Behind, Reason, Standing, StartStep, StepStarted, StepState};
 
 use crate::format::{ChangeToken::Moves, Table, named::Migration};
 use crate::{Error, Ticket};
@@ -23,6 +29,50 @@ pub(crate) const MIGRATION: Migration = Migration {
         ),
     ],
 };
+
+pub(crate) const AGENT_STEPS: Migration = Migration {
+    id: "workflows.agent-steps",
+    requires: &["workflows.chat-work", "automation-run-ownership"],
+    apply: migrate_agent_steps,
+    tables: &[
+        Table::omitted(
+            "workflow_step_runs",
+            "the folder, access and blocker of a run of a step on this computer",
+            Moves,
+        ),
+        Table::omitted(
+            "workflow_step_chats",
+            "the local Chat of a ticket and a step",
+            Moves,
+        ),
+    ],
+};
+
+fn migrate_agent_steps(transaction: &Transaction<'_>) -> Result<(), Error> {
+    transaction.execute_batch(
+        "CREATE TABLE workflow_step_runs (
+            run_id TEXT PRIMARY KEY REFERENCES automation_runs(id) ON DELETE CASCADE,
+            agent_id TEXT NOT NULL,
+            access TEXT NOT NULL,
+            folder TEXT,
+            worktree_id TEXT,
+            head TEXT,
+            baseline TEXT,
+            reason TEXT
+        );
+        CREATE TABLE workflow_step_chats (
+            ticket_id TEXT NOT NULL REFERENCES tickets(id) ON DELETE CASCADE,
+            step_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+            PRIMARY KEY (ticket_id, step_id)
+        );",
+    )?;
+    for column in ["run_id", "agent_id", "agent_name"] {
+        crate::format::add_column_if_missing(transaction, "workflow_chat_work", column, "TEXT")?;
+    }
+    crate::change_token::track(transaction, "workflow_step_chats")
+}
 
 fn migrate(transaction: &Transaction<'_>) -> Result<(), Error> {
     transaction.execute_batch(
@@ -81,6 +131,7 @@ pub fn chat_task(ticket: &Ticket) -> Option<(String, String)> {
     for way in &place.ways {
         let _ = write!(task, "\n- {:?} goes to {:?}.", way.name, way.to.name);
     }
+    task.push_str("\n\nDon't push, and leave other branches alone.");
     Some((visit, task))
 }
 
@@ -102,6 +153,8 @@ pub(crate) fn bind(
 }
 
 pub(crate) struct BoundWork {
+    /// The run of a step that this Chat works for.
+    pub(crate) run: Option<String>,
     pub(crate) ticket: String,
     pub(crate) visit: String,
     pub(crate) agent_id: String,
@@ -111,20 +164,26 @@ pub(crate) struct BoundWork {
 }
 
 pub(crate) fn work(connection: &Connection, chat: &str) -> Result<Option<BoundWork>, Error> {
-    Ok(connection.query_row(
-        "SELECT w.ticket_id, w.visit, s.agent_id, s.agent_name, w.result_input, w.result_receipt
-         FROM workflow_chat_work w JOIN chat_ticket_starts s ON s.chat_id = w.chat_id
-         WHERE w.chat_id = ?1",
-        [chat],
-        |row| Ok(BoundWork {
-            ticket: row.get(0)?,
-            visit: row.get(1)?,
-            agent_id: row.get(2)?,
-            agent_name: row.get(3)?,
-            result_input: row.get(4)?,
-            result_receipt: row.get(5)?,
-        }),
-    ).optional()?)
+    Ok(connection
+        .query_row(
+            "SELECT w.ticket_id, w.visit, COALESCE(w.agent_id, s.agent_id),
+                COALESCE(w.agent_name, s.agent_name), w.result_input, w.result_receipt, w.run_id
+         FROM workflow_chat_work w LEFT JOIN chat_ticket_starts s ON s.chat_id = w.chat_id
+         WHERE w.chat_id = ?1 AND COALESCE(w.agent_id, s.agent_id) IS NOT NULL",
+            [chat],
+            |row| {
+                Ok(BoundWork {
+                    ticket: row.get(0)?,
+                    visit: row.get(1)?,
+                    agent_id: row.get(2)?,
+                    agent_name: row.get(3)?,
+                    result_input: row.get(4)?,
+                    result_receipt: row.get(5)?,
+                    run: row.get(6)?,
+                })
+            },
+        )
+        .optional()?)
 }
 
 pub(crate) fn guard_direct_move(scope: &Connection, ticket: &str) -> Result<(), Error> {

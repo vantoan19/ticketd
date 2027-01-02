@@ -5,11 +5,13 @@ use tauri_plugin_autostart::ManagerExt;
 use ticketd_core::{
     Automation, AutomationAgent, AutomationAgentSettings, AutomationDefinition, AutomationExample,
     AutomationRun, AutomationRunAgain, AutomationRunScope, AutomationRunSummary,
-    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE,
+    AutomationStepStatus, DEFAULT_AUTOMATION_RUNS_AT_ONCE, MOST_AUTOMATION_RUNS_AT_ONCE, StartStep,
+    StepStarted, StepState,
 };
 
 use crate::automation_runner::AutomationRunner;
 use crate::chat_commands::ChatBridge;
+use crate::chats::StartTicketInput;
 
 /// The workspace, once the start-up pass has ended the runs the previous process
 /// left Running, so no page shows them as still going.
@@ -438,6 +440,50 @@ pub fn set_start_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// What goes on at the step of each of these tickets, on this computer.
+#[tauri::command]
+pub fn step_states(references: Vec<String>) -> Result<Vec<StepState>, String> {
+    open_workspace()
+        .and_then(|workspace| workspace.step_states(&references))
+        .map_err(|error| error.to_string())
+}
+
+/// The person's Start of the Agent at a ticket's step. An Agent that works alone
+/// starts after five seconds. For one that cannot, this opens the Chat the person
+/// drives, so the page never has to know the difference.
+#[tauri::command]
+pub async fn start_step(
+    bridge: State<'_, ChatBridge>,
+    request_id: String,
+    start: StartStep,
+) -> Result<StepStarted, String> {
+    let reference = start.reference.clone();
+    let started = crate::command_dispatch::blocking(move || {
+        open_workspace().and_then(|mut workspace| workspace.start_step(&request_id, &start))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    let StepStarted::YoursToDrive { agent, .. } = started else {
+        return Ok(started);
+    };
+    let created = bridge
+        .chats()
+        .start_on_ticket(StartTicketInput {
+            reference,
+            agent_id: agent.clone(),
+        })
+        .await
+        .map_err(|failure| failure.message)?;
+    match created.send_error {
+        Some(error) => Err(error),
+        None => Ok(StepStarted::YoursToDrive {
+            agent,
+            chat_id: Some(created.chat_id),
+        }),
+    }
+}
+
 command_family![
     automation_agent_list: blocking,
     automation_agent_defaults,
@@ -463,6 +509,8 @@ command_family![
     automation_run_dismiss: blocking,
     automation_run_taken_over_in: blocking,
     automation_run_list_for_ticket: blocking,
+    step_states: blocking,
+    start_step,
     automation_stop_and_turn_off,
     automation_runs_at_once: blocking,
     set_automation_runs_at_once: blocking,

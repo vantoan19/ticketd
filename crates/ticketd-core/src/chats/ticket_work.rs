@@ -461,6 +461,23 @@ impl Workspace {
         if request_id.is_some_and(|id| id.trim().is_empty()) {
             return Err(Error::EmptyRequestId);
         }
+        // An Agent at a step: its folder is looked at and saved first, because Git
+        // never runs under the write lock.
+        let mut checked = None;
+        if let Some((chat_id, _)) = receipt::writer(&self.connection)?
+            && let Some(bound) = crate::workflow_runs::work(&self.connection, &chat_id)?
+            && bound.result_receipt.is_none()
+            && let Some(run) = &bound.run
+        {
+            let found: String = self.connection.query_row(
+                "SELECT id FROM tickets WHERE reference = ?1",
+                [reference],
+                |row| row.get(0),
+            )?;
+            if found == bound.ticket {
+                checked = Some(self.check_step_folder(run, reference)?);
+            }
+        }
         write_scope::run(&self.connection, |scope| {
             let (chat_id, call) = receipt::writer(scope)?
                 .ok_or_else(|| invalid("give a step result from the ticket's Workflow Chat"))?;
@@ -558,6 +575,15 @@ impl Workspace {
                 worker: worker.owner,
                 activity,
             };
+            if let Some(run) = &bound.run {
+                scope.execute(
+                    "UPDATE automation_runs SET outcome = ?2 WHERE id = ?1",
+                    params![run, outcome],
+                )?;
+                for input in checked.iter().flat_map(|checked| &checked.evidence) {
+                    crate::evidence::record_in(scope, &ticket.reference, input, false)?;
+                }
+            }
             scope.execute(
                 "UPDATE workflow_chat_work SET result_input = ?2, result_receipt = ?3
                  WHERE chat_id = ?1",

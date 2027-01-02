@@ -149,6 +149,7 @@ impl Fixture {
                 model: None,
                 tools,
                 turn_limit: 2,
+                for_step: false,
             },
         )
     }

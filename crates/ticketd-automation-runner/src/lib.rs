@@ -147,10 +147,12 @@ impl Runner {
         let _pass = tracing::info_span!("automation_pass").entered();
         let recovered = self.recover(&mut workspace);
         let deleted = self.end_deleted(&mut workspace);
+        let moved = self.end_moved(&mut workspace);
         let queued = queue(&mut workspace);
         let started = self.start_queued_in(&mut workspace);
         recovered
             .and(deleted)
+            .and(moved)
             .and(queued)
             .and(started)
             .map(|()| true)
@@ -161,6 +163,16 @@ impl Runner {
     /// the agents of its Running runs are closed.
     fn end_deleted(&self, workspace: &mut Workspace) -> Result<(), Error> {
         let chats = workspace.end_runs_of_deleted_automations()?;
+        if !chats.is_empty() {
+            let runner = self.clone();
+            tokio::spawn(async move { runner.interrupt(&chats).await });
+        }
+        Ok(())
+    }
+
+    /// Ends the runs of Workflow steps whose ticket moved on, and closes their agents.
+    fn end_moved(&self, workspace: &mut Workspace) -> Result<(), Error> {
+        let chats = workspace.settle_step_runs(None)?;
         if !chats.is_empty() {
             let runner = self.clone();
             tokio::spawn(async move { runner.interrupt(&chats).await });
@@ -209,6 +221,18 @@ impl Runner {
                     let _going = Going(&runner, &run.id);
                     if let Err(reason) = runner.execute(&run).await {
                         runner.abandon(&run.id, &reason);
+                    }
+                    // What an Agent at a step left in its ticket's folder is kept.
+                    let run_id = run.id.clone();
+                    let saved = runner
+                        .workspace_task(move |workspace| workspace.save_step_work(&run_id))
+                        .await;
+                    if let Err(error) = saved {
+                        tracing::warn!(
+                            error_kind = error.kind().code(),
+                            %error,
+                            "the work of a step could not be saved"
+                        );
                     }
                 }
                 .instrument(span)
@@ -294,6 +318,7 @@ impl Runner {
             model: settings.model.clone(),
             tools: settings.tools.clone(),
             turn_limit: settings.turn_limit,
+            for_step: start.number.is_some(),
         };
         let time_limit = Duration::from_secs(u64::from(settings.time_limit_minutes) * 60);
         let message = first_message(&settings.instructions, &start.started_by);
@@ -303,9 +328,24 @@ impl Runner {
             Ok(host) => host,
             Err(why) => return Ran::AgentStopped(StopReason::of(&why)),
         };
-        let ended = host
-            .run_unattended(&start.chat_id, &message, unattended, time_limit)
-            .await;
+        let ended = match start.number {
+            None => {
+                host.run_unattended(&start.chat_id, &message, unattended, time_limit)
+                    .await
+            }
+            Some(number) => {
+                let (began, started) = tokio::sync::oneshot::channel();
+                let turn = host.run_unattended_prompt(
+                    &start.chat_id,
+                    number,
+                    &message,
+                    unattended,
+                    time_limit,
+                    Some(began),
+                );
+                tokio::join!(turn, self.picked_up(run_id, started)).0
+            }
+        };
         match ended {
             Ok(TurnEnd::Finished) => Ran::Step(StepOutcome::Completed),
             Ok(TurnEnd::TakenOver) => Ran::TakenOver,
@@ -345,6 +385,25 @@ impl Runner {
 }
 
 impl Runner {
+    /// Tells the core once the first turn has begun, which moves the ticket on.
+    async fn picked_up(&self, run_id: &str, started: tokio::sync::oneshot::Receiver<String>) {
+        // Dropped without a word: no turn began.
+        if started.await.is_err() {
+            return;
+        }
+        let run_id = run_id.to_owned();
+        let picked = self
+            .workspace_task(move |workspace| workspace.automation_agent_began(&run_id))
+            .await;
+        if let Err(error) = picked {
+            tracing::warn!(
+                error_kind = error.kind().code(),
+                %error,
+                "the ticket could not be picked up"
+            );
+        }
+    }
+
     /// The person's Stop of a Queued or Running run: it ends as Needs attention, and
     /// the agent it had working is closed. The core ends the run and says which agents
     /// were working in one transaction, so an agent started meanwhile is closed too;

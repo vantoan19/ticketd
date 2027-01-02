@@ -1061,23 +1061,29 @@ impl Workspace {
     /// Automation never start.
     pub fn start_automation_runs(&mut self, limit: usize) -> Result<Vec<AutomationRun>, Error> {
         // Read first: with every slot taken or nothing queued, nothing is written.
-        if limit == 0
-            || running_count(&self.connection)? >= limit
-            || !self.connection.prepare_cached(QUEUED_RUNS)?.exists([])?
-        {
+        // One the person started never waits for a place, but takes one.
+        let full = limit == 0 || running_count(&self.connection)? >= limit;
+        let by_hand = format!("{QUEUED_RUNS} AND r.by_hand = 1");
+        let waiting = if full { by_hand.as_str() } else { QUEUED_RUNS };
+        if !self.connection.prepare_cached(waiting)?.exists([])? {
             return Ok(Vec::new());
         }
         crate::write_scope::run(&self.connection, |transaction| {
-            let slots = limit.saturating_sub(running_count(transaction)?);
-            if slots == 0 {
-                return Ok(Vec::new());
-            }
-            let ids = transaction
+            let mut ids = transaction
                 .prepare_cached(&format!(
-                    "{QUEUED_RUNS} ORDER BY r.event_id, r.rowid LIMIT ?1"
+                    "{QUEUED_RUNS} AND r.by_hand = 1 ORDER BY r.event_id, r.rowid"
                 ))?
-                .query_map([slots], |row| row.get::<_, String>(0))?
+                .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
+            let slots = limit.saturating_sub(running_count(transaction)? + ids.len());
+            ids.extend(
+                transaction
+                    .prepare_cached(&format!(
+                        "{QUEUED_RUNS} AND r.by_hand = 0 ORDER BY r.event_id, r.rowid LIMIT ?1"
+                    ))?
+                    .query_map([slots], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
             let mut started = Vec::new();
             for id in ids {
                 transaction.execute(

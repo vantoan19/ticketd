@@ -855,6 +855,7 @@ async fn what_would_be_stopped_counts_runs_that_are_going_apart_from_working_cha
             model: None,
             tools: ticketd_core::AutomationAgentTools::default(),
             turn_limit: 5,
+            for_step: false,
         };
         let _ = host
             .run_unattended(&run_chat_id, "go", unattended, Duration::from_secs(600))

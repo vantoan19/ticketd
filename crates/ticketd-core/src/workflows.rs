@@ -31,6 +31,8 @@ pub use outcomes::{
 pub(crate) use project::first_copy_record;
 pub use project::{ProjectTypeChoice, ProjectWorkflowEdit, WorkflowFollow};
 
+pub(crate) use outcomes::visit as ticket_visit;
+
 use crate::sync::SyncDevice;
 
 pub(crate) mod tag_conversion;
@@ -84,7 +86,7 @@ pub(crate) const STORAGE: Storage = Storage {
             ),
             Table::omitted("kept_type_tags", "device-local choices to keep Type tags as tags", Unchanged),
         ],
-    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION],
+    }, project::MIGRATION, outcomes::MIGRATION, crate::workflow_runs::MIGRATION, crate::workflow_runs::AGENT_STEPS],
 };
 
 fn migrate(connection: &Transaction<'_>) -> Result<(), Error> {
@@ -1752,6 +1754,24 @@ pub struct TicketPlace {
     #[cfg_attr(feature = "desktop-bindings", ts(optional))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_decision: Option<WorkflowResultOrigin>,
+}
+
+/// The named results a step of this ticket's Workflow has.
+pub(crate) fn ways_at(
+    connection: &Connection,
+    ticket: &Ticket,
+    step: &str,
+) -> Result<Vec<WorkflowWay>, Error> {
+    let owner = crate::statuses::owner_for_type(
+        connection,
+        ticket.project_id.as_deref(),
+        ticket.ticket_type.as_ref().map(|type_| type_.id.as_str()),
+    )?;
+    let steps = placement::owner_steps(connection, owner.as_deref())?;
+    match steps.iter().find(|candidate| candidate.id == step) {
+        Some(from) => outcomes::ways(connection, owner.as_deref(), &steps, from),
+        None => Ok(Vec::new()),
+    }
 }
 
 pub(crate) fn ticket_place(

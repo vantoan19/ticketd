@@ -661,6 +661,8 @@ export type BridgeCommand =
   | "start_at_login"
   | "start_chat_handover"
   | "start_github_sign_in"
+  | "start_step"
+  | "step_states"
   | "stop_artifact_attempt"
   | "stop_chat_handover_work"
   | "stop_workflow_guide"

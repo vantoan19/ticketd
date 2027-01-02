@@ -8553,6 +8553,7 @@ mod tests {
                 model: None,
                 tools: ticketd_core::AutomationAgentTools::default(),
                 turn_limit: 1,
+                for_step: false,
             },
             Arc::new(tokio::sync::Mutex::new(())),
             supervisor.workspace_generation,
@@ -9190,6 +9191,7 @@ mod tests {
                     use_web: false,
                 },
                 turn_limit: 1,
+                for_step: false,
             },
             Arc::new(tokio::sync::Mutex::new(())),
             automation.workspace_generation,
@@ -10481,6 +10483,7 @@ mod tests {
             model: None,
             tools: agent.settings.tools,
             turn_limit: 1,
+            for_step: false,
         };
         let run_handle = tokio::spawn({
             let host = host.clone();

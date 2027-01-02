@@ -116,9 +116,14 @@ impl ManagedWorktreeRemovalClaim {
     pub(super) fn prepare_child(&self) -> Result<ManagedWorktreeChild, Error> {
         ManagedWorktreeChild::prepare(&self.locks, REMOVAL_CHILD)
     }
+}
 
-    pub(super) fn run_git(&self, git: &mut Command) -> Result<Output, Error> {
-        let marker = self.prepare_child()?;
+/// A claim on the folder, which records the Git process it runs.
+pub(crate) trait MarkedGit {
+    fn child(&self) -> Result<ManagedWorktreeChild, Error>;
+
+    fn run_git(&self, git: &mut Command) -> Result<Output, Error> {
+        let marker = self.child()?;
         let child = match git.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
             Ok(child) => child,
             Err(cause) => {
@@ -130,6 +135,18 @@ impl ManagedWorktreeRemovalClaim {
         let output = child.wait_with_output()?;
         marker.confirm_exit();
         Ok(output)
+    }
+}
+
+impl MarkedGit for ManagedWorktreeRemovalClaim {
+    fn child(&self) -> Result<ManagedWorktreeChild, Error> {
+        self.prepare_child()
+    }
+}
+
+impl MarkedGit for ManagedWorktreeUse {
+    fn child(&self) -> Result<ManagedWorktreeChild, Error> {
+        self.prepare_child()
     }
 }
 

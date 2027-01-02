@@ -252,6 +252,48 @@ fn check_folder_state(folder: &Path, before: Option<&FolderState>) -> std::io::R
 }
 
 impl Workspace {
+    /// What an Agent that may not change files changed all the same: new commits, and
+    /// files of the project that differ from `baseline`. New files that a test run
+    /// leaves behind don't count. `None` when nothing did.
+    pub(crate) fn changed_project_files(
+        &self,
+        baseline: &ChangeBaseline,
+    ) -> Result<Option<String>, Error> {
+        let ChangeTarget::Folder { path } = &baseline.target else {
+            return Ok(None);
+        };
+        let Seen::Folder(Some(before)) = &baseline.seen else {
+            return Ok(None);
+        };
+        Ok(match self.check_change(baseline)? {
+            ChangeCheck::FolderChanged {
+                commits,
+                uncommitted,
+                ..
+            } => {
+                if !commits.is_empty() {
+                    return Ok(Some("a new commit was made".to_owned()));
+                }
+                let files: Vec<String> = uncommitted
+                    .into_iter()
+                    .filter(|file| {
+                        before.dirty.contains_key(file)
+                            || git(path, &["ls-files", "--error-unmatch", "--", file])
+                                .is_ok_and(|found| found.is_some())
+                    })
+                    .collect();
+                (!files.is_empty()).then(|| format!("{} changed", files.join(", ")))
+            }
+            ChangeCheck::Unverifiable { reason } => Some(reason),
+            ChangeCheck::Unchanged
+            | ChangeCheck::DocumentChanged { .. }
+            | ChangeCheck::ArtifactSaved { .. }
+            | ChangeCheck::ArtifactUnchanged
+            | ChangeCheck::ArtifactStale { .. }
+            | ChangeCheck::ArtifactWaiting { .. } => None,
+        })
+    }
+
     fn document_revision(&self, id: &str) -> Result<String, Error> {
         let document = self.show_document(id)?;
         if document.trashed {

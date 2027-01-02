@@ -1751,6 +1751,7 @@ fn reader_that_tests() -> crate::Unattended {
             use_web: false,
         },
         turn_limit: 40,
+        for_step: false,
     }
 }
 
@@ -1819,6 +1820,37 @@ fn an_agent_that_edits_files_may_read_the_files_it_changes() {
     assert_eq!(
         options["disallowed_tools"],
         json!(["Glob", "Grep", "LSP", "WebFetch", "WebSearch", "Agent"])
+    );
+}
+
+/// The access of a step names its tools: a step's Agent gets none that starts other
+/// work, waits in the background, writes to another session or publishes.
+#[test]
+fn an_agent_at_a_step_is_sent_no_tool_beyond_its_access() {
+    let mut unattended = reader_that_tests();
+    unattended.for_step = true;
+
+    let options = super::unattended_options(&unattended);
+
+    assert_eq!(
+        options["disallowed_tools"],
+        json!([
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "WebFetch",
+            "WebSearch",
+            "Agent",
+            "Workflow",
+            "Monitor",
+            "CronCreate",
+            "CronDelete",
+            "CronList",
+            "SendMessage",
+            "PublishPlugin",
+            "ScheduleWakeup",
+            "RemoteTrigger"
+        ])
     );
 }
 
