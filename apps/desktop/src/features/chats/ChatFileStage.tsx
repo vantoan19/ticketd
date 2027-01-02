@@ -374,6 +374,21 @@ function WorkspaceStage({
   const workspace = preview.workspace;
   const fileId = file?.id;
   const locator = file?.locator;
+  const selectionSource =
+    workspace && file?.kind === "local_snapshot" && !revision
+      ? {
+          kind: "managed" as const,
+          workspace,
+          id: file.id,
+          name: file.display_name,
+          revision: file.locator,
+        }
+      : undefined;
+  const { select, form } = useSelectionComments(
+    chatId,
+    selectionSource,
+    onShowDraft,
+  );
   const pictureAvailable =
     preview.info?.status === "available" &&
     (preview.info.media_type?.startsWith("image/") ||
@@ -517,12 +532,35 @@ function WorkspaceStage({
         <FailureState failure={preview.error} />
       )}
       {pictureComments.editor}
+      {form}
       <PreviewStage
         stageRef={stage}
         stageTabIndex={0}
         preview={preview}
         imageControls={pictureComments.control}
         pictureOverlay={pictureComments.overlay}
+        selectionReview={
+          select && selectionSource && {
+            locator: selectionSource.revision,
+            onComment: select,
+            onWordComment: (page, words) => commentOnWords(select, words, page),
+            readHtmlWords: async () => {
+              const { view } = await readManagedFileView(
+                workspace,
+                selectionSource.id,
+                false,
+                selectionSource.revision,
+              );
+              if (view.kind !== "html")
+                throw new Error(
+                  view.kind === "unreadable"
+                    ? view.reason
+                    : "This file is not an HTML report.",
+                );
+              return reportWords(view.text);
+            },
+          }
+        }
         htmlStageCommands={htmlCommands}
         dismissTextFind={dismissTextFind}
         htmlPreviewActive={active}
@@ -2684,23 +2722,40 @@ const managedFileViewSchema = z.object({
     .optional(),
 });
 
+async function readManagedFileView(
+  workspace: string,
+  id: string,
+  drive: boolean,
+  expectedLocator?: string,
+) {
+  return managedFileViewSchema.parse(
+    await invoke("attachment_file_view", {
+      workspace,
+      id,
+      drive,
+      ...(expectedLocator !== undefined && { expectedLocator }),
+    }),
+  );
+}
+
 export function ManagedFileView({
   workspace,
   id,
   title,
   drive = false,
+  expectedLocator,
+  onSelectionComment,
 }: {
   workspace: string;
   id: string;
   title: string;
   drive?: boolean;
+  expectedLocator?: string | undefined;
+  onSelectionComment?: OnSelectionComment | undefined;
 }) {
   const read = useCallback(
-    async () =>
-      managedFileViewSchema.parse(
-        await invoke("attachment_file_view", { workspace, id, drive }),
-      ),
-    [workspace, id, drive],
+    () => readManagedFileView(workspace, id, drive, expectedLocator),
+    [workspace, id, drive, expectedLocator],
   );
   const { result, attempt, retry } = useStageRead(read, "load the preview");
   if (!result) return <PreviewLoading />;
@@ -2712,6 +2767,7 @@ export function ManagedFileView({
       key={attempt}
       title={title}
       preview={view}
+      onSelectionComment={onSelectionComment}
       readEntry={
         revision
           ? async (entry) =>

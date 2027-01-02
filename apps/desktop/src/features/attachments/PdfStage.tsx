@@ -96,6 +96,7 @@ export function PdfStage({
   readingPosition,
   placing,
   onWordComment,
+  expectedLocator,
 }: StageSource<Uint8Array> & {
   /** Bumped by Retry: the PDF is read again. */
   attempt: number;
@@ -107,8 +108,9 @@ export function PdfStage({
   readingPosition?: PdfReadingPosition | undefined;
   placing?: PdfPlacing | undefined;
   onWordComment?: ((page: number, words: WordSelection) => void) | undefined;
+  expectedLocator?: string | undefined;
 }) {
-  const key = `${workspace}/${file.id}/${attempt}`;
+  const key = JSON.stringify([workspace, file.id, attempt, expectedLocator]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
@@ -120,7 +122,7 @@ export function PdfStage({
         // readable when Strict Mode restarts the stage or the person returns.
         bytes =
           content === undefined
-            ? await attachments.pdf(workspace, file.id)
+            ? await attachments.pdf(workspace, file.id, expectedLocator)
             : content.slice();
       } catch (reason) {
         if (active)
@@ -152,7 +154,7 @@ export function PdfStage({
       active = false;
       opened?.destroy();
     };
-  }, [key, workspace, content, file.id]);
+  }, [key, workspace, content, file.id, expectedLocator]);
   const current = loaded?.key === key ? loaded : null;
   // A PDF that cannot be opened has no place to scroll to.
   const unopened = !!current && !("document" in current);

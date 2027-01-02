@@ -306,6 +306,7 @@ pub fn attachment_file_view(
     drive: bool,
     entry: Option<String>,
     revision: Option<String>,
+    expected_locator: Option<String>,
 ) -> Result<ticketd_core::AttachmentFileView, BridgeFailure> {
     let entry = match (entry.as_deref(), revision.as_deref()) {
         (Some(entry), Some(revision)) => Some((entry, revision)),
@@ -313,7 +314,7 @@ pub fn attachment_file_view(
         _ => return Err("Open the ZIP archive before opening its entries.".into()),
     };
     let work = open_workspace()?;
-    if drive {
+    if drive && expected_locator.is_none() {
         let provider = ticketd_core::drive::GoogleDriveCopies::new(
             &ticketd_core::drive::PlatformCredentialStore,
             crate::sync_commands::shared_google_transport(),
@@ -322,7 +323,7 @@ pub fn attachment_file_view(
             .drive_file_view(&workspace, &id, &provider, entry)
             .map_err(BridgeFailure::from);
     }
-    work.attachment_file_view(&workspace, &id, entry)
+    work.attachment_file_view(&workspace, &id, entry, expected_locator.as_deref())
         .map_err(BridgeFailure::from)
 }
 
@@ -332,10 +333,11 @@ pub fn attachment_file_view(
 pub async fn attachment_pdf(
     workspace: String,
     id: String,
+    expected_locator: Option<String>,
 ) -> Result<tauri::ipc::Response, BridgeFailure> {
     blocking(move || {
         open_workspace()
-            .and_then(|w| w.attachment_pdf(&workspace, &id))
+            .and_then(|w| w.attachment_pdf_at(&workspace, &id, expected_locator.as_deref()))
             .map(tauri::ipc::Response::new)
             .map_err(BridgeFailure::from)
     })

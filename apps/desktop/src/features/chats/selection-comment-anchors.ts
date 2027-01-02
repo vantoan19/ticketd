@@ -1,10 +1,18 @@
 import { g, type Infer } from "@/lib/wire-guard";
 import { ChatError, type ChatClient } from "./client";
 import { LineCommentSendError } from "./comment-anchors";
+import { attachments } from "@/lib/api/attachments";
 
 const source = g.union([
   g.object({ kind: g.literal("file"), path: g.string(), revision: g.string() }),
   g.object({ kind: g.literal("sent"), id: g.string(), name: g.string() }),
+  g.object({
+    kind: g.literal("managed"),
+    workspace: g.string(),
+    id: g.string(),
+    name: g.string(),
+    revision: g.string(),
+  }),
 ]);
 const offset = g
   .number()
@@ -75,7 +83,23 @@ export async function revalidateSelectionComments(
           source.path,
           source.revision,
         );
-      else await client.attachmentPreview(chatId, source.id);
+      else if (source.kind === "sent")
+        await client.attachmentPreview(chatId, source.id);
+      else {
+        const facts = await attachments.preview(
+          source.workspace,
+          source.id,
+          true,
+        );
+        if (
+          !["available", "unsupported"].includes(facts.status) ||
+          facts.attachment.kind !== "local_snapshot" ||
+          facts.attachment.locator !== source.revision
+        )
+          throw new LineCommentSendError(
+            "The original file changed or is unavailable. Open it and add the comment again, or remove the comment.",
+          );
+      }
     }
   } catch (error) {
     if (error instanceof ChatError)
