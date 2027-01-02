@@ -17,8 +17,8 @@ use crate::{
     attachment_commands, automation_commands, browser, chat_commands, chat_reports, chat_view,
     chats, drive_commands, folder_probe, plugin_connector_commands, plugin_folder_commands,
     quick_capture, quick_capture_prefs, restore_points, review_commands, screen_capture,
-    source_commands, sync_commands, template_commands, terminal, ticket_agents, upgrade_progress,
-    worktree_storage_commands,
+    source_commands, sync_commands, template_commands, template_draft_commands, terminal,
+    ticket_agents, upgrade_progress, worktree_storage_commands,
 };
 
 fn export_bindings(config: &Config) -> Result<(), ExportError> {
@@ -100,6 +100,11 @@ fn export_bindings(config: &Config) -> Result<(), ExportError> {
         core::TemplatePreview,
         core::TemplateApply,
         core::TemplateUndone,
+        core::TemplateMissing,
+        template_draft_commands::TemplateDraft,
+        template_draft_commands::DraftRevision,
+        template_draft_commands::TemplateDraftSave,
+        template_draft_commands::DraftSource,
         core::PrivateText,
         template_commands::TemplateFile,
         template_commands::SavedFile,

@@ -49,7 +49,10 @@ export function StepOutcomes({
   save,
   focusOutcome,
   reviewsOnce = false,
+  auto = false,
 }: {
+  /** Saves each change by itself, as a template's draft does. */
+  auto?: boolean;
   /** A Plan can be reviewed once, so a review step can still ask you. */
   reviewsOnce?: boolean | undefined;
   item: Step & OutcomeStepEntries;
@@ -86,8 +89,36 @@ export function StepOutcomes({
       asks !== Boolean(item.always_asks) ||
       JSON.stringify(outcomes) !== JSON.stringify(item.outcomes ?? []));
 
-  function replace(next: Outcome[]) {
-    setDraft({ ...draft, outcomes: next, only_outcomes: only });
+  function commit(next: Draft) {
+    const names = next.outcomes.map(({ name }) => name.trim().toLowerCase());
+    if (
+      !names.every(Boolean) ||
+      new Set(names).size !== names.length ||
+      next.outcomes.some(({ to }) => to.kind === "step" && to.id === "")
+    )
+      return;
+    save(
+      {
+        ...next,
+        outcomes: next.outcomes.map((outcome) => ({
+          ...outcome,
+          name: outcome.name.trim(),
+        })),
+      },
+      () => setDraft(undefined),
+    );
+  }
+
+  function change(next: Draft) {
+    setDraft(next);
+    if (auto) commit(next);
+  }
+
+  /** `typing` is a name still being written: it is saved on leaving the box. */
+  function replace(next: Outcome[], typing = false) {
+    const changed = { ...draft, outcomes: next, only_outcomes: only };
+    setDraft(changed);
+    if (auto && !typing) commit(changed);
   }
 
   function update(id: string, patch: Partial<Pick<Outcome, "name" | "to">>) {
@@ -95,6 +126,7 @@ export function StepOutcomes({
       outcomes.map((outcome) =>
         outcome.id === id ? { ...outcome, ...patch } : outcome,
       ),
+      patch.to === undefined,
     );
   }
 
@@ -138,6 +170,9 @@ export function StepOutcomes({
                     aria-label={`Outcome ${number} name`}
                     placeholder="Outcome name"
                     value={outcome.name}
+                    onBlur={() => {
+                      if (auto && draft) commit(draft);
+                    }}
                     disabled={busy}
                     onChange={(event) =>
                       update(outcome.id, { name: event.currentTarget.value })
@@ -279,7 +314,7 @@ export function StepOutcomes({
           aria-label="Only move where its outcomes lead"
           disabled={busy}
           onCheckedChange={(enabled) =>
-            setDraft({ ...draft, outcomes, only_outcomes: enabled })
+            change({ ...draft, outcomes, only_outcomes: enabled })
           }
         />
         <small>Canceled and Duplicate stay possible.</small>
@@ -293,7 +328,7 @@ export function StepOutcomes({
             aria-label="Always ask me, also in a Plan"
             disabled={busy}
             onCheckedChange={(enabled) =>
-              setDraft({
+              change({
                 outcomes,
                 only_outcomes: only,
                 always_asks: enabled,
@@ -303,7 +338,7 @@ export function StepOutcomes({
           <small>A passed check does not skip this review.</small>
         </label>
       )}
-      {changed && (
+      {changed && !auto && (
         <>
           {!valid && (
             <p className="flow-panel-note">

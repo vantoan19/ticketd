@@ -328,7 +328,11 @@ fn a_draft_saved_over_by_someone_else_is_not_overwritten() {
         .unwrap();
     assert_eq!(next.revision, draft.revision + 1);
     let late = workspace.save_template_draft(Some((&draft.id, draft.revision)), None, &template);
-    assert!(late.unwrap_err().to_string().contains("The draft changed"));
+    assert!(
+        late.unwrap_err()
+            .to_string()
+            .contains("The draft changed since you read it")
+    );
     assert!(
         workspace
             .saved_template(&draft.id)
