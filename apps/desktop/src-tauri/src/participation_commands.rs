@@ -16,8 +16,8 @@ use ticketd_core::{
 use super::{BridgeFailure, open_workspace};
 use crate::chat_commands::ChatBridge;
 use crate::chats::{
-    AgentSend, ArtifactAsk, ChatFailure, ContinueChatInput, Created, DesignAnswerersView,
-    DesignSendInput, FileAsk, LinkRef, StartTicketInput, asked_on,
+    AgentSend, ArtifactAsk, ChatFailure, CommentSendGuard, ContinueChatInput, Created,
+    DesignAnswerersView, DesignSendInput, FileAsk, LinkRef, StartTicketInput, asked_on,
 };
 
 /// Enough recent questions to fill every list; older ones are found in their discussion.
@@ -383,8 +383,9 @@ fn chat_assign_to_start(
 async fn chat_continue(
     bridge: State<'_, ChatBridge>,
     input: ContinueChatInput,
+    comment_guard: Option<CommentSendGuard>,
 ) -> Result<Created, ChatFailure> {
-    bridge.chats().continue_with(input).await
+    bridge.chats().continue_with(input, comment_guard).await
 }
 
 #[tauri::command]

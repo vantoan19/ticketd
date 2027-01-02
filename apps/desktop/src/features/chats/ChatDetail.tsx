@@ -1077,7 +1077,9 @@ function Conversation({
       (reason: unknown) => {
         setFailure({
           ...chatFailure(reason, name, retry, {
-            readable: reason instanceof LineCommentSendError,
+            readable:
+              reason instanceof LineCommentSendError ||
+              (reason instanceof ChatError && reason.code === "comment_changed"),
           }),
           retryRequiresSend,
         });
@@ -2083,7 +2085,7 @@ function Conversation({
           "A queued message from the earlier edit is gone. Your draft is ready to send.";
         return "keep_draft";
       }
-      const { attachments: outgoingAttachments, verifiedRecipient } =
+      const { attachments: outgoingAttachments, verifiedRecipient, commentGuard } =
         await prepareCommentSend(
           client,
           id,
@@ -2104,7 +2106,19 @@ function Conversation({
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (submitted.notes.length) {
+      if (commentGuard) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          outgoingAttachments,
+          queueEdit,
+          verifiedRecipient,
+          excluded,
+          submitted.notes,
+          commentGuard,
+        );
+      } else if (submitted.notes.length) {
         await client[action](
           id,
           outgoingText,
@@ -2213,11 +2227,11 @@ function Conversation({
               client,
               id,
               quotes,
-              "send",
+              "continue",
               agentId,
               attachments,
             )
-          : { attachments };
+          : { attachments, commentGuard: undefined };
         if (hasCommentDraft) {
           if (!draft.belongsToWorkspace()) return;
           requireCurrentCommentDraft(
@@ -2226,11 +2240,14 @@ function Conversation({
             draft.snapshot().recipient?.id === submitted.recipient?.id,
           );
         }
-        const outcome = await client.continueChat({
+        const continued = {
           command_id,
           ...input,
           attachments: outgoing.attachments ?? [],
-        });
+        };
+        const outcome = outgoing.commentGuard
+          ? await client.continueChat(continued, outgoing.commentGuard)
+          : await client.continueChat(continued);
         if (hasCommentDraft && outcome.send_error)
           throw new LineCommentSendError(
             "The new Chat opened without accepting the message. Your comments are still in this draft.",
