@@ -1436,6 +1436,7 @@ impl ChatHost {
             ticketd_cli: None,
             taken_over: false,
             design_tool: false,
+            draft_only: false,
         };
         let open_workspace = self.inner.open_workspace.clone();
         let marks = tokio::task::spawn_blocking(move || {
@@ -1841,13 +1842,26 @@ impl ChatHost {
             let id = chat_id.to_owned();
             let generation = self.workspace_generation();
             let open = self.inner.persistence.workspace_opener(generation);
-            let planning = tokio::task::spawn_blocking(move || open()?.is_today_planning_chat(&id))
-                .await
-                .map_err(|_| HostError::Quitting)??;
+            let (planning, builder) = tokio::task::spawn_blocking(move || {
+                let workspace = open()?;
+                Ok::<_, Error>((
+                    workspace.is_today_planning_chat(&id)?,
+                    workspace.is_template_builder_chat(&id)?,
+                ))
+            })
+            .await
+            .map_err(|_| HostError::Quitting)??;
             self.check_route_workspace(generation)?;
-            if planning {
+            let fixed = if planning {
+                Some("Planning Chats use fixed permissions.")
+            } else if builder {
+                Some("A template builder's Chat can change only its draft.")
+            } else {
+                None
+            };
+            if let Some(reason) = fixed {
                 return Ok(SettingChangeState::Done(SettingOutcome::Refused {
-                    reason: "Planning Chats use fixed permissions.".to_owned(),
+                    reason: reason.to_owned(),
                 }));
             }
         }

@@ -7509,7 +7509,8 @@ impl Workspace {
     /// Step, so which agent, made it.
     pub fn act_for_chat_call(&mut self, chat_id: &str, call_id: Option<&str>) -> Result<(), Error> {
         let call_id = call_id.map(str::trim).filter(|id| !id.is_empty());
-        receipt::prepare_writer(&self.connection, chat_id, call_id)
+        receipt::prepare_writer(&self.connection, chat_id, call_id)?;
+        crate::templates::limit_builder_chat(&self.connection, chat_id)
     }
 
     /// The agent each tagged status move and Activity on a ticket is credited to, as far as

@@ -92,6 +92,119 @@ fn a_draft_still_refuses_what_is_damaged_newer_or_unknown() {
     ));
 }
 
+fn builder_chat(workspace: &mut Workspace, folder: &std::path::Path, harness: &str) -> String {
+    let chat = ticketd_core::NewChat {
+        title: Some("Evening classes".into()),
+        harness: harness.into(),
+        execution_folder: folder.to_string_lossy().into_owned(),
+        folder_managed: false,
+        links: Vec::new(),
+    };
+    workspace.create_chat(None, chat).unwrap().id
+}
+
+#[test]
+fn a_builders_chat_saves_its_own_draft_and_core_refuses_every_other_write() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("workspace.sqlite3");
+    let template = Template::read_draft(unfinished().as_bytes()).unwrap();
+    let mut workspace = Workspace::open(&path).unwrap();
+    let own = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let other = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let chat = builder_chat(&mut workspace, folder.path(), "codex");
+    workspace
+        .open_template_builder_chat(&own.id, &chat)
+        .unwrap();
+    let ticket = workspace.create_ticket("Mine").unwrap();
+    let before = workspace.change_token().unwrap();
+
+    let mut agent = Workspace::open(&path).unwrap();
+    agent.act_for_chat(&chat).unwrap();
+    assert!(agent.create_ticket("Added").is_err());
+    assert!(agent.create_document(Some("Added"), "Text").is_err());
+    assert!(agent.create_project("Added", "/synthetic").is_err());
+    assert!(agent.keep_template(&template).is_err());
+    assert!(agent.delete_saved_template(&other.id).is_err());
+    assert!(agent.delete_saved_template(&own.id).is_err());
+    let refused = |result: Result<ticketd_core::SavedTemplate, ticketd_core::Error>| {
+        result.unwrap_err().to_string()
+    };
+    for attempt in [
+        // Another draft, and a new one: also when the caller names no Chat.
+        agent.save_template_draft(Some((&other.id, other.revision)), Some(&chat), &template),
+        agent.save_template_draft(Some((&other.id, other.revision)), None, &template),
+        agent.save_template_draft(None, None, &template),
+    ] {
+        assert!(refused(attempt).contains("one template draft"));
+    }
+
+    let saved = agent
+        .save_template_draft(Some((&own.id, own.revision)), Some(&chat), &template)
+        .unwrap();
+    assert_eq!(saved.revision, own.revision + 1);
+    assert_eq!(
+        agent.chat_template_draft(&chat).unwrap().unwrap().id,
+        own.id
+    );
+    assert!(workspace.change_token().unwrap() != before);
+    assert_eq!(workspace.saved_template(&other.id).unwrap().revision, 1);
+    assert_eq!(
+        workspace.show_ticket(&ticket.reference).unwrap().title,
+        "Mine"
+    );
+}
+
+#[test]
+fn a_chats_changes_stay_undecided_until_the_person_decides() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let first = Template::read_draft(unfinished().as_bytes()).unwrap();
+    let renamed =
+        Template::read_draft(unfinished().replace("Small fixes", "Fixes").as_bytes()).unwrap();
+    let draft = workspace.save_template_draft(None, None, &first).unwrap();
+    assert!(draft.before.is_none());
+    let chat = builder_chat(&mut workspace, folder.path(), "claude-code");
+    workspace
+        .open_template_builder_chat(&draft.id, &chat)
+        .unwrap();
+
+    let once = workspace
+        .save_template_draft(Some((&draft.id, draft.revision)), Some(&chat), &renamed)
+        .unwrap();
+    let twice = workspace
+        .save_template_draft(Some((&draft.id, once.revision)), Some(&chat), &renamed)
+        .unwrap();
+    assert_eq!(
+        twice.before.unwrap().write().unwrap(),
+        first.write().unwrap()
+    );
+    let decided = workspace
+        .review_template_draft((&draft.id, twice.revision), &renamed, None)
+        .unwrap();
+    assert!(decided.before.is_none());
+}
+
+#[test]
+fn only_an_app_that_can_be_limited_builds_a_template() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut workspace = Workspace::open(folder.path().join("workspace.sqlite3")).unwrap();
+    let template = Template::read_draft(unfinished().as_bytes()).unwrap();
+    let draft = workspace
+        .save_template_draft(None, None, &template)
+        .unwrap();
+    let chat = builder_chat(&mut workspace, folder.path(), "antigravity");
+    assert!(
+        workspace
+            .open_template_builder_chat(&draft.id, &chat)
+            .is_err()
+    );
+    assert!(!workspace.is_template_builder_chat(&chat).unwrap());
+}
+
 #[test]
 fn saving_a_draft_leaves_private_texts_out_until_kept_and_refuses_an_unfinished_one() {
     let folder = tempfile::tempdir().unwrap();

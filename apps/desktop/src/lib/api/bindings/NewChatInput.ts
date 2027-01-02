@@ -31,6 +31,10 @@ notes?: Array<string>,
  */
 new_design?: boolean,
 /**
+ * The template draft this Chat builds. It can then change only that draft.
+ */
+template_draft?: string | null,
+/**
  * The Whiteboard board the Chat is started beside.
  */
 board?: string | null,

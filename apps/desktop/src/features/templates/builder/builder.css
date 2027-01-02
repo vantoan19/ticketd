@@ -272,3 +272,109 @@ body[data-building] aside.settings-nav {
   display: flex;
   gap: 8px;
 }
+
+/* The Chat that builds the draft. */
+.tpl-chat {
+  display: flex;
+  width: 360px;
+  flex: none;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-inline-end: 1px solid var(--border);
+}
+
+.tpl-chat > .chat-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* The draft is what the pane is about, so the Chat has no window of its own. */
+.tpl-chat [aria-label="Expand Chat"],
+.tpl-chat [aria-label="Close Chat"],
+.tpl-chat [aria-label="Close New Chat"] {
+  display: none;
+}
+
+.tpl-changes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+  font-size: var(--text-ui);
+}
+.tpl-changes p {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.tpl-changes span {
+  color: var(--muted-foreground);
+}
+
+.tpl-review {
+  display: grid;
+  gap: 16px;
+}
+.tpl-review ul {
+  display: flex;
+  max-height: 50dvh;
+  overflow: auto;
+  flex-direction: column;
+  gap: 16px;
+}
+.tpl-review label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tpl-review dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-block-start: 8px;
+  margin-inline-start: 22px;
+}
+.tpl-review dl > div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--recessed);
+}
+.tpl-review dt {
+  font-size: var(--text-ui);
+  color: var(--muted-foreground);
+}
+.tpl-review dd {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tpl-review [data-slot="dialog-footer"] {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.tpl-review [data-slot="dialog-footer"] > span {
+  flex: 1;
+  font-size: var(--text-ui);
+  color: var(--muted-foreground);
+}
+
+/* Narrow, the Chat is a view of its own; the header chooses it. */
+@media (max-width: 1100px) {
+  .tpl-chat {
+    flex: 1;
+    width: auto;
+    border-inline-end: 0;
+  }
+  .tpl-builder:not([data-mode="chat"]) .tpl-chat,
+  .tpl-builder[data-mode="chat"] .tpl-builder-body > :not(.tpl-chat) {
+    display: none;
+  }
+}
