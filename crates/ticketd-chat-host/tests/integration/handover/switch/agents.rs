@@ -173,6 +173,7 @@ async fn nothing_of_the_agent_before_reaches_the_next_ones_program() {
             kind: InteractionKind::Approval {
                 description: "BUILDER-GRANT".to_owned(),
                 reason: None,
+                proposed_edits: None,
                 decisions: vec![ApprovalDecision::AllowForSession],
             },
             detail: None,

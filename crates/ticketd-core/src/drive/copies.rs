@@ -1,5 +1,5 @@
 use super::{DriveError, DriveErrorKind, DriveMetadata, DriveReference, DriveUploadOperation};
-use crate::{Error, Workspace};
+use crate::{AttachmentFileView, Error, Workspace};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 
@@ -42,6 +42,73 @@ pub struct DriveCopyInspection {
 }
 
 impl Workspace {
+    /// Inspect an authorized blob in memory. A live source can change during a ranged read.
+    pub fn drive_file_view(
+        &self,
+        workspace: &str,
+        id: &str,
+        provider: &dyn DriveCopyProvider,
+        entry: Option<(&str, &str)>,
+    ) -> Result<AttachmentFileView, Error> {
+        if workspace != self.attachment_workspace_id()? {
+            return Err(Error::Attachment(
+                "That File belongs to another Workspace.".into(),
+            ));
+        }
+        let reference = self.drive_reference(id)?;
+        let current = provider.inspect(&reference)?;
+        super::validate_metadata(&reference.metadata.id, &current.metadata)?;
+        let name = std::path::Path::new(&current.metadata.name);
+        if current.can_download == Some(false)
+            || current
+                .metadata
+                .mime_type
+                .starts_with("application/vnd.google-apps.")
+            || current.metadata.mime_type.starts_with("audio/")
+            || current.metadata.mime_type.starts_with("video/")
+        {
+            return Ok(AttachmentFileView::unavailable(
+                "This file opens in Google Drive.",
+            ));
+        }
+        let limit = crate::chats::local_preview_limit(name);
+        let Some(size) = current.metadata.size_bytes.filter(|size| *size <= limit) else {
+            return Ok(AttachmentFileView::unavailable(
+                "Drive cannot supply this file within the preview size limit.",
+            ));
+        };
+        let version = current
+            .version
+            .as_ref()
+            .filter(|version| !version.is_empty())
+            .ok_or_else(|| {
+                Error::Attachment("Drive could not verify the file's version.".into())
+            })?;
+        let source = DriveReference {
+            connection_id: reference.connection_id,
+            metadata: current.metadata,
+        };
+        let mut bytes = Vec::new();
+        provider.download(
+            &source,
+            size,
+            &mut CappedPreview {
+                bytes: &mut bytes,
+                remaining: size,
+            },
+        )?;
+        let after = provider.inspect(&source)?;
+        if after.metadata.id != source.metadata.id
+            || after.version.as_ref() != Some(version)
+            || bytes.len() as u64 != size
+        {
+            return Err(Error::Attachment(
+                "The file changed in Drive. Retry to open its current contents.".into(),
+            ));
+        }
+        AttachmentFileView::from_bytes(std::path::Path::new(&source.metadata.name), bytes, entry)
+    }
+
     /// Explicit byte export only; staging is deleted on failed comparison and never cached.
     pub fn export_drive_uploaded_copy(
         &self,
@@ -159,6 +226,26 @@ pub(crate) fn inspect(
     };
     result.current = Some(current);
     result
+}
+
+struct CappedPreview<'a> {
+    bytes: &'a mut Vec<u8>,
+    remaining: u64,
+}
+
+impl Write for CappedPreview<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if bytes.len() as u64 > self.remaining {
+            return Err(std::io::Error::other("Drive exceeded the preview size."));
+        }
+        self.bytes.extend_from_slice(bytes);
+        self.remaining -= bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 fn valid_checksum(value: &str) -> bool {

@@ -1110,6 +1110,41 @@ impl ChatHost {
         self.inner.board.snapshot()
     }
 
+    /// Reads an inline Step picture while its Harness session retains it in memory.
+    pub fn read_step_picture(&self, chat_id: &str, id: &str, original: bool) -> Option<Vec<u8>> {
+        self.inner
+            .adapters
+            .values()
+            .find_map(|adapter| adapter.read_step_picture(chat_id, id, original))
+    }
+
+    pub fn list_step_pictures(&self, chat_id: &str) -> Vec<crate::StepPictureAvailability> {
+        self.inner
+            .adapters
+            .values()
+            .flat_map(|adapter| adapter.list_step_pictures(chat_id))
+            .collect()
+    }
+
+    pub fn compare_step_pictures(
+        &self,
+        chat_id: &str,
+        before: &str,
+        after: &str,
+    ) -> Option<crate::PictureComparison> {
+        let before_png = self.read_step_picture(chat_id, before, true)?;
+        let after_png = self.read_step_picture(chat_id, after, true)?;
+        let comparison = crate::step_pictures::compare_pixels(&before_png, &after_png)?;
+        // The original can disappear while full-size pixels are being compared.
+        let available = self.list_step_pictures(chat_id);
+        let present = |id: &str| {
+            available.iter().any(|entry| {
+                matches!(entry, crate::StepPictureAvailability::Available(key) if key == id)
+            })
+        };
+        (present(before) && present(after)).then_some(comparison)
+    }
+
     /// Live state of one Chat, without cloning the rest of the board.
     pub fn live_for(&self, chat_id: &str) -> ChatLive {
         self.inner

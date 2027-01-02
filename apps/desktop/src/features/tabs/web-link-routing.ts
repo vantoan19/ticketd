@@ -27,6 +27,10 @@ const LazyWebLinkChoiceMenu = lazyView(() =>
 
 export type WebLinkAction = "ignore" | "open-in-app" | "open-external" | "ask";
 
+export const OpenMarkdownWebLink = createContext<
+  ((href: string, event: ReactMouseEvent<HTMLAnchorElement>) => boolean) | null
+>(null);
+
 export interface WebLinkRoutingInput {
   url: string;
   metaOrCtrlKey: boolean;

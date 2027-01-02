@@ -38,6 +38,7 @@ import { extensionLabel } from "./file-words";
 import { PreviewLoading, PreviewState } from "./PreviewState";
 import { DockedViewBar } from "./docked-view-bar";
 import { ViewBar, ViewBarGroup } from "./ViewBar";
+import { WordsReview, type WordSelection } from "./WordsReview";
 import { FitValue } from "./FitValue";
 import { hasPanOverflow, useDragPan } from "./use-drag-pan";
 
@@ -94,6 +95,8 @@ export function PdfStage({
   capturePosition,
   readingPosition,
   placing,
+  onWordComment,
+  expectedLocator,
 }: StageSource<Uint8Array> & {
   /** Bumped by Retry: the PDF is read again. */
   attempt: number;
@@ -104,8 +107,10 @@ export function PdfStage({
   capturePosition?: CapturePdfPosition | undefined;
   readingPosition?: PdfReadingPosition | undefined;
   placing?: PdfPlacing | undefined;
+  onWordComment?: ((page: number, words: WordSelection) => void) | undefined;
+  expectedLocator?: string | undefined;
 }) {
-  const key = `${workspace}/${file.id}/${attempt}`;
+  const key = JSON.stringify([workspace, file.id, attempt, expectedLocator]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   useEffect(() => {
     let active = true;
@@ -117,7 +122,7 @@ export function PdfStage({
         // readable when Strict Mode restarts the stage or the person returns.
         bytes =
           content === undefined
-            ? await attachments.pdf(workspace, file.id)
+            ? await attachments.pdf(workspace, file.id, expectedLocator)
             : content.slice();
       } catch (reason) {
         if (active)
@@ -149,7 +154,7 @@ export function PdfStage({
       active = false;
       opened?.destroy();
     };
-  }, [key, workspace, content, file.id]);
+  }, [key, workspace, content, file.id, expectedLocator]);
   const current = loaded?.key === key ? loaded : null;
   // A PDF that cannot be opened has no place to scroll to.
   const unopened = !!current && !("document" in current);
@@ -185,6 +190,7 @@ export function PdfStage({
       capturePosition={capturePosition}
       readingPosition={readingPosition}
       placing={placing}
+      onWordComment={onWordComment}
     />
   );
 }
@@ -196,6 +202,7 @@ function PdfPages({
   capturePosition,
   readingPosition,
   placing,
+  onWordComment,
 }: {
   document: PdfDocument;
   scrollerRef: RefObject<HTMLElement | null>;
@@ -203,6 +210,7 @@ function PdfPages({
   capturePosition: CapturePdfPosition | undefined;
   readingPosition: PdfReadingPosition | undefined;
   placing: PdfPlacing | undefined;
+  onWordComment: ((page: number, words: WordSelection) => void) | undefined;
 }) {
   const { pages } = document;
   const columnRef = useRef<HTMLDivElement>(null);
@@ -431,6 +439,16 @@ function PdfPages({
 
   return (
     <>
+      {onWordComment && (
+        <WordsReview
+          sticky
+          label={`Words on page ${page}`}
+          read={async () =>
+            (await document.text(page - 1)).map((run) => run.text).join(" ")
+          }
+          onComment={(words) => onWordComment(page, words)}
+        />
+      )}
       <div
         ref={columnRef}
         className="attachment-pdf"

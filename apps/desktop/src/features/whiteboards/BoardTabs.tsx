@@ -99,6 +99,15 @@ export function useBoardTabs({
     openChatTab(store, chatId, title);
     layout.openPanel();
   });
+  const openAttachment = useSteady((uri: string, label: string | undefined) => {
+    const fallback = uri.split("/").filter(Boolean).pop() ?? "File";
+    store.open({
+      kind: "attachment",
+      title: label?.trim() || fallback,
+      target: { uri },
+    });
+    layout.openPanel();
+  });
   /** A ticket or Document, in the Tabs' preview slot. */
   const openRecord = useSteady(
     (record: {
@@ -157,6 +166,7 @@ export function useBoardTabs({
     rememberFocus: layout.rememberFocus,
     controls,
     openRecord,
+    openAttachment,
     startChat: () => {
       startChatTab(client, store);
       layout.openPanel();

@@ -39,7 +39,7 @@ export function PathRows({
   return (
     <>
       {reveal && (
-        <Item onSelect={() => void actions.reveal(path)}>
+        <Item onSelect={() => void actions.reveal(path, true)}>
           <FolderOpen aria-hidden />
           Show in {fileManagerName()}
         </Item>
@@ -205,7 +205,7 @@ export function ChangedFileRows({
         <Copy aria-hidden />
         Copy relative path
       </Item>
-      <Item onSelect={() => void actions.reveal(openPath)}>
+      <Item onSelect={() => void actions.reveal(openPath, true)}>
         <FolderOpen aria-hidden />
         Show in {fileManagerName()}
       </Item>

@@ -43,6 +43,7 @@ pub use scratchpad::for_caller as caller_scratchpad;
 mod scripted;
 mod stdio;
 pub mod step_kind;
+mod step_pictures;
 mod subscription;
 mod supervisor;
 #[cfg(any(test, feature = "test-support"))]
@@ -76,6 +77,10 @@ pub use preview::overlay_live_item;
 #[cfg(all(debug_assertions, unix))]
 pub use recording::prepare_harness_recording;
 pub use registry::{HostResources, REGISTRATIONS, Registration, registration};
+pub use step_pictures::{
+    PictureComparison, StepPicture, StepPictureAvailability, StepPictureKind, StepPictureLoss,
+    StepPictureSource, TurnScreenshotView, read_step_pictures, read_turn_screenshots,
+};
 pub use subscription::{
     ChatUpdate, SUBSCRIBER_BACKLOG_BYTES, SUBSCRIBER_BACKLOG_ITEMS, Subscription,
 };

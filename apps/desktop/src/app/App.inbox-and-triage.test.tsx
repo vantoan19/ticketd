@@ -1621,7 +1621,7 @@ test.each([
     await waitFor(() => expect(document.activeElement).toBe(evidence));
     expect(
       await screen.findByRole("button", {
-        name: "Open Verified integration on GitHub",
+        name: "View changes for Verified integration",
       }),
     ).toBeTruthy();
     await user.keyboard("j");

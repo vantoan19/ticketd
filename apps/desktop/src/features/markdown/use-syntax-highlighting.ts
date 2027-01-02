@@ -26,15 +26,21 @@ export function highlightedCode(
   lowlight: Lowlight | undefined,
   language: string,
   source: string,
+  renderText: (text: string) => ReactNode = (text) => text,
 ) {
   const tree = lowlight?.highlight(language, source);
-  return tree?.children.length ? toReact(tree.children) : source;
+  return tree?.children.length
+    ? toReact(tree.children, renderText)
+    : renderText(source);
 }
 
 /** The highlighter's tree is text in classed spans, rendered as React owns it. */
-function toReact(nodes: RootContent[]): ReactNode[] {
+function toReact(
+  nodes: RootContent[],
+  renderText: (text: string) => ReactNode,
+): ReactNode[] {
   return nodes.map((node, index) => {
-    if (node.type === "text") return node.value;
+    if (node.type === "text") return renderText(node.value);
     if (node.type !== "element") return null;
     return createElement(
       "span",
@@ -42,7 +48,7 @@ function toReact(nodes: RootContent[]): ReactNode[] {
         key: index,
         className: [node.properties.className ?? []].flat().join(" "),
       },
-      toReact(node.children),
+      toReact(node.children, renderText),
     );
   });
 }

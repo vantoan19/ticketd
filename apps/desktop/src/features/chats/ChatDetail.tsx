@@ -73,6 +73,8 @@ import type {
 } from "@/features/chats/ChatFloatingComposer";
 import { RightChatSidebar } from "@/features/chats/RightChatSidebar";
 import type { AgentTreeState } from "@/features/chats/SubAgentTree";
+import { SubAgentPicturesContext } from "@/features/chats/sub-agent-context";
+import { stepScreenshots } from "@/features/chats/step-screenshots";
 import {
   MainObjectDocumentNavigationProvider,
   MIN_MAIN_WIDTH,
@@ -157,6 +159,7 @@ import {
   type QueueEditStatus,
   type RequestAnswer,
   type ItemOf,
+  type StepPicture,
   type SubAgent,
   type TranscriptItem,
   type ViewResponse,
@@ -166,7 +169,14 @@ import {
   BackgroundTasksContext,
   type BackgroundTasks,
 } from "./background-task-context";
-import { focusChatFilePreview, type OpenChatFile } from "./chat-file-tabs";
+import {
+  clickedFileTarget,
+  CurrentFileOpener,
+  focusChatFilePreview,
+  type ClickedResult,
+  type OpenChatFile,
+} from "./chat-file-tabs";
+import { releaseFileTab } from "@/features/tabs/owner-tabs";
 import { ChatBreadcrumbs } from "@/features/chats/ChatBreadcrumbs";
 import {
   ChatActionsMenu,
@@ -233,11 +243,16 @@ import { useChatHandover } from "@/features/chats/handover/use-chat-handover";
 import { useContinuePrefill } from "@/features/chats/handover/use-continue-prefill";
 import {
   clearQuotes,
+  isComment,
   quoteDraft,
   quoteLinks,
   quotedMessage,
+  requireCurrentCommentDraft,
   useQuotes,
 } from "@/features/chats/quotes";
+import { LineCommentSendError } from "./comment-anchors";
+import { prepareCommentSend } from "./prepare-comment-send";
+import { LineCommentRecipient } from "./line-comment-rows";
 import { ResumeDialog, SaveDocumentDialog } from "@/features/chats/dialogs";
 import { chatFailure, type ChatFailureNotice } from "@/features/chats/failure";
 import {
@@ -259,9 +274,9 @@ import {
   lastOf,
   steerableQueued,
   composerPlaceholder,
-  firstNew,
   mainItems,
-  unseenFrom,
+  transcriptArrival,
+  transcriptReadIndex,
   requestAskerTitle,
   isDenyOption,
   isLive,
@@ -300,7 +315,11 @@ import {
   ReadingContext,
   useTranscriptScroll,
 } from "@/features/chats/use-transcript-scroll";
-import { useChat, useChatRequests } from "@/features/chats/use-chats";
+import {
+  useChat,
+  useChatRequests,
+  type ChatHistoryRead,
+} from "@/features/chats/use-chats";
 import { SubAgentView } from "@/features/chats/SubAgentView";
 import { RestartNotice } from "@/features/chats/SubAgentNotices";
 import { WaitingCard, WaitingCardHead } from "@/features/chats/WaitingCard";
@@ -774,6 +793,7 @@ const queueRequestKey = (
   outgoingLinks: LinkRef[],
   draft: ReturnType<ComposerDraft["snapshot"]>,
   messageIds = draft.queueEdits,
+  pictures: unknown[] = [],
 ) =>
   JSON.stringify({
     outgoingText,
@@ -784,6 +804,7 @@ const queueRequestKey = (
     recipient: draft.recipient?.id,
     ...(draft.skipped.length && { excluded: draft.skipped }),
     ...(draft.notes.length && { notes: draft.notes }),
+    ...(pictures.length && { pictures }),
   });
 
 /**
@@ -954,9 +975,12 @@ function Conversation({
   chat,
   pendingRequests,
   historyControl,
+  history,
+  loadEarlier,
   focusRequest,
   requestTarget,
   messageTarget,
+  pictureStep,
   onRequestsAnswered,
   notice,
   openSubAgent,
@@ -989,9 +1013,12 @@ function Conversation({
   chat: ChatState;
   pendingRequests: PendingRequest[];
   historyControl: ReactNode;
+  history: ChatHistoryRead | null;
+  loadEarlier: () => void;
   focusRequest: boolean;
   requestTarget?: { id: string; n: number } | undefined;
   messageTarget?: { id: string; n: number } | undefined;
+  pictureStep?: { step: string; owner: string | null } | undefined;
   onRequestsAnswered?: () => void;
   notice?: ReactNode;
   openSubAgent: (item: ItemOf<"sub_agent">, origin: HTMLElement) => void;
@@ -1065,7 +1092,15 @@ function Conversation({
         return result;
       },
       (reason: unknown) => {
-        setFailure({ ...chatFailure(reason, name, retry), retryRequiresSend });
+        setFailure({
+          ...chatFailure(reason, name, retry, {
+            readable:
+              reason instanceof LineCommentSendError ||
+              (reason instanceof ChatError &&
+                reason.code === "comment_changed"),
+          }),
+          retryRequiresSend,
+        });
         throw reason;
       },
     );
@@ -1294,7 +1329,14 @@ function Conversation({
         setSubmittingPick(false);
       });
   };
-  const { quotes, remove: removeQuote } = useQuotes(id);
+  const {
+    quotes,
+    remove: removeQuote,
+    editComment,
+    removePicture,
+  } = useQuotes(id, true);
+  const hasCommentDraft = quotes.some(isComment);
+  const hasPictureComments = quotes.some((quote) => quote.picture);
   // A quote added from elsewhere puts the person in the box after it.
   const quoteCount = useRef(quotes.length);
   useEffect(() => {
@@ -1613,10 +1655,13 @@ function Conversation({
     return saving || transfer !== null;
   });
   const hasAttachments = draftFiles.length > 0;
-  const hasImages = draftFiles.some(
-    (file) =>
-      file.state === "ready" && file.content.dataUrl.startsWith("data:image/"),
-  );
+  const hasImages =
+    hasPictureComments ||
+    draftFiles.some(
+      (file) =>
+        file.state === "ready" &&
+        file.content.dataUrl.startsWith("data:image/"),
+    );
   // A message draft stays separate while the question accepts its own text.
   const answering = useSyncExternalStore(draft.subscribe, () => {
     if (!question || quotes.length || independentAnswer) return false;
@@ -1756,6 +1801,10 @@ function Conversation({
                 quotedMessage(currentQuotes, current.text.trim()),
                 [...linksOf(current.tokens), ...quoteLinks(currentQuotes)],
                 current,
+                current.queueEdits,
+                currentQuotes.flatMap((quote) =>
+                  quote.picture ? [quote.picture] : [],
+                ),
               ),
             );
             if (status.saved.length && !sameDraft) {
@@ -1808,15 +1857,49 @@ function Conversation({
       })
       .catch(() => {});
   };
-  // Placed once when the Chat opens; it stays until the person sends or leaves.
-  // After what the person read through, which the host keeps (#365); a Chat
-  // never read here says from its unseen turn.
-  const [newFrom, setNewFrom] = useState(() => {
-    const seen = chat.read_through ?? undefined;
-    const after = seen && firstNew(items, seen);
-    if (after) return after;
-    return chat.unseen ? unseenFrom(items) : undefined;
+  // Hold the opening page until the saved cursor comes into view through history paging.
+  const [unread, setUnread] = useState<{
+    arrival?: ReturnType<typeof transcriptArrival>;
+    opening?: { items: TranscriptItem[]; cursor: string };
+  }>(() => {
+    const cursor = chat.read_through;
+    return cursor && snapshot.earlier && transcriptReadIndex(items, cursor) < 0
+      ? { opening: { items, cursor } }
+      : { arrival: transcriptArrival(items, chat) };
   });
+  const opening = unread.opening;
+  if (opening && items[0]?.id !== opening.items[0]?.id) {
+    const prefixEnd = items.findIndex(
+      (item) => item.id === opening.items[0]?.id,
+    );
+    const seen = transcriptReadIndex(items, opening.cursor);
+    if (seen >= 0 && prefixEnd > seen) {
+      setUnread({
+        arrival: transcriptArrival(
+          [...items.slice(0, prefixEnd), ...opening.items],
+          { read_through: opening.cursor, unseen: false },
+        ),
+      });
+    } else if (!snapshot.earlier) setUnread({});
+  }
+  const requestedBefore = useRef(Infinity);
+  const historyStart = snapshot.history_start;
+  const restoring =
+    opening !== undefined && snapshot.earlier && historyStart != null;
+  useEffect(() => {
+    if (
+      !visible ||
+      !restoring ||
+      !history ||
+      history.loading ||
+      history.error ||
+      historyStart == null ||
+      historyStart >= requestedBefore.current
+    )
+      return;
+    requestedBefore.current = historyStart;
+    loadEarlier();
+  }, [history, historyStart, loadEarlier, restoring, visible]);
   // The host keeps the furthest item read; while the person scrolls, one write
   // per pause is enough, and leaving the Chat sends what is still waiting.
   const readThrough = useRef<{ item?: string | undefined; timer?: number }>({});
@@ -1832,6 +1915,7 @@ function Conversation({
   const { root, content, marker, following, reading, follow, onScroll } =
     useTranscriptScroll(id, {
       historyStart: snapshot.history_start ?? null,
+      openingReady: !restoring,
       onRead(itemId) {
         const pending = readThrough.current;
         pending.item = itemId;
@@ -1953,11 +2037,10 @@ function Conversation({
     },
     [],
   );
-  /** Sending resumes following and clears the New marker. */
+  /** Sending resumes following. */
   const sent = <T,>(action: Promise<T>) => {
     setDenied(false);
     follow();
-    setNewFrom(undefined);
     setAsked(null);
     return action;
   };
@@ -1994,8 +2077,17 @@ function Conversation({
     const outgoingText = quotedMessage(quotes, text);
     const outgoingLinks = [...links, ...quoteLinks(quotes)];
     const submitted = draft.snapshot();
+    const pictureAnchors = quotes.flatMap((quote) =>
+      quote.picture ? [quote.picture] : [],
+    );
     const requestKey = (messageIds: string[]) =>
-      queueRequestKey(outgoingText, outgoingLinks, submitted, messageIds);
+      queueRequestKey(
+        outgoingText,
+        outgoingLinks,
+        submitted,
+        messageIds,
+        pictureAnchors,
+      );
     let queueEdit: QueueEditSave | undefined;
     let attemptedDraft = submitted;
     let notice: string | undefined;
@@ -2022,20 +2114,56 @@ function Conversation({
           "A queued message from the earlier edit is gone. Your draft is ready to send.";
         return "keep_draft";
       }
+      const {
+        attachments: outgoingAttachments,
+        verifiedRecipient,
+        commentGuard,
+      } = hasCommentDraft
+        ? await prepareCommentSend(
+            client,
+            id,
+            quotes,
+            action,
+            recipient,
+            attachments,
+          )
+        : {
+            attachments,
+            verifiedRecipient: recipient,
+            commentGuard: undefined,
+          };
+      if (!draft.belongsToWorkspace()) return "keep_draft";
+      requireCurrentCommentDraft(
+        id,
+        quotes,
+        draft.snapshot().recipient?.id === submitted.recipient?.id,
+      );
       if (!queueEdit && messageIds.length) {
         attemptedDraft = draft.snapshot();
         const key = requestKey(messageIds);
         queueEdit = { commandId: draft.requestId(key), messageIds };
         draft.rememberQueueSave(queueEdit, key, attemptedDraft, quotes);
       }
-      if (submitted.notes.length) {
+      if (commentGuard) {
         await client[action](
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
+          excluded,
+          submitted.notes,
+          commentGuard,
+        );
+      } else if (submitted.notes.length) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          outgoingAttachments,
+          queueEdit,
+          verifiedRecipient,
           excluded,
           submitted.notes,
         );
@@ -2044,30 +2172,35 @@ function Conversation({
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
           excluded,
         );
-      } else if (recipient) {
+      } else if (verifiedRecipient) {
         await client[action](
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
-          recipient,
+          verifiedRecipient,
         );
       } else if (queueEdit) {
         await client[action](
           id,
           outgoingText,
           outgoingLinks,
-          attachments,
+          outgoingAttachments,
           queueEdit,
         );
-      } else if (attachments) {
-        await client[action](id, outgoingText, outgoingLinks, attachments);
+      } else if (outgoingAttachments) {
+        await client[action](
+          id,
+          outgoingText,
+          outgoingLinks,
+          outgoingAttachments,
+        );
       } else {
         await client[action](id, outgoingText, outgoingLinks);
       }
@@ -2100,6 +2233,7 @@ function Conversation({
     attachments: ChatAttachmentInput[] = [],
     excluded: string[] = [],
   ): Promise<SaveResult> => {
+    const submitted = draft.snapshot();
     const input = {
       chat_id: id,
       agent_id: agentId,
@@ -2107,7 +2241,7 @@ function Conversation({
       links: [...links, ...quoteLinks(quotes)],
       attachments,
       excluded,
-      notes: draft.snapshot().notes,
+      notes: submitted.notes,
     };
     // A retry of the same message finds the same new Chat.
     const command_id = draft.requestId(
@@ -2115,7 +2249,10 @@ function Conversation({
         "continue",
         {
           ...input,
-          attachments: draft.snapshot().items.map((item) => item.id),
+          attachments: submitted.items.map((item) => item.id),
+          pictures: quotes.flatMap((quote) =>
+            quote.picture ? [quote.picture] : [],
+          ),
         },
       ]),
     );
@@ -2123,12 +2260,42 @@ function Conversation({
       (async () => {
         if (!client.continueChat)
           throw new ChatError("failed", "This Chat can’t be continued here.");
-        return client.continueChat({ command_id, ...input });
+        const outgoing = hasCommentDraft
+          ? await prepareCommentSend(
+              client,
+              id,
+              quotes,
+              "continue",
+              agentId,
+              attachments,
+            )
+          : { attachments, commentGuard: undefined };
+        if (hasCommentDraft) {
+          if (!draft.belongsToWorkspace()) return;
+          requireCurrentCommentDraft(
+            id,
+            quotes,
+            draft.snapshot().recipient?.id === submitted.recipient?.id,
+          );
+        }
+        const continued = {
+          command_id,
+          ...input,
+          attachments: outgoing.attachments ?? [],
+        };
+        const outcome = outgoing.commentGuard
+          ? await client.continueChat(continued, outgoing.commentGuard)
+          : await client.continueChat(continued);
+        if (hasCommentDraft && outcome.send_error)
+          throw new LineCommentSendError(
+            "The new Chat opened without accepting the message. Your comments are still in this draft.",
+          );
+        return outcome;
       })(),
       "start the new Chat",
       () => retrySend.current?.(),
     );
-    if (!draft.belongsToWorkspace()) return "keep_draft";
+    if (!created || !draft.belongsToWorkspace()) return "keep_draft";
     // The Chat exists but holds no message: the words wait in its composer.
     if (created.send_error) {
       const recovered = draftOf(client, created.chat_id);
@@ -2688,8 +2855,17 @@ function Conversation({
     text: string,
     linksToSend: LinkRef[],
     attachmentsToSend?: ChatAttachmentInput[],
-  ) =>
-    run(
+  ) => {
+    if (hasCommentDraft)
+      return run(
+        Promise.reject(
+          new LineCommentSendError(
+            "To send these review comments, cancel the handoff and send them in this Chat. To hand off now, remove the comments from your draft.",
+          ),
+        ),
+        "send the message",
+      );
+    return run(
       sent(
         send(
           quotedMessage(quotes, text),
@@ -2704,6 +2880,7 @@ function Conversation({
       "send the message",
       () => retrySend.current?.(),
     );
+  };
   const steadyCancelBranchEdit = useSteady(cancelBranchEdit);
   const steadyAdoptTransfer = useSteady(() =>
     quietly(
@@ -2792,7 +2969,13 @@ function Conversation({
             </div>
           )}
           <NewDesignHoldForTab chatId={id} />
-          <ComposerQuotes quotes={quotes} onRemove={removeQuote} />
+          <ComposerQuotes
+            quotes={quotes}
+            chatId={id}
+            onRemove={removeQuote}
+            onEditComment={editComment}
+            onRemovePicture={removePicture}
+          />
         </>
       ),
     [
@@ -2804,6 +2987,8 @@ function Conversation({
       steadyRetryTransfer,
       quotes,
       removeQuote,
+      editComment,
+      removePicture,
       id,
     ],
   );
@@ -2978,7 +3163,8 @@ function Conversation({
                       requests={agentRequests}
                       parts={parts}
                       actions={actions}
-                      newFrom={newFrom}
+                      arrival={unread.arrival}
+                      revealStep={pictureStep}
                       markerRef={marker}
                       contentRef={content}
                       lead={transcriptLead}
@@ -3395,6 +3581,9 @@ function Conversation({
                         }
                         draft={editingBranch ? editingBranch.draft : draft}
                         allowEmptySubmit={branchHasKeptAttachments}
+                        hasLineComments={!isEditingBranch && hasCommentDraft}
+                        pictureComments={!isEditingBranch && hasPictureComments}
+                        hasQuotes={!isEditingBranch && quotes.length > 0}
                         answeringQuestion={inlineQuestion}
                         mentions={mentions}
                         context={context}
@@ -3700,8 +3889,9 @@ export const ChatDetail = memo(function ChatDetail({
   >(null);
   const ticketBeside = Boolean(besideTicket?.reference);
   const besideContext = useContext(BesideTicket) !== null;
-  // A Chat in a record's tab: it has no Tabs of its own to show or make room for.
+  // A Chat inside a record starts on its transcript even if it has kept tabs.
   const beside = besideContext && !besideTicket;
+  const [besidePreview, setBesidePreview] = useState(false);
   const hasOwnTabs = visible && !beside;
   const ownTabs = useTabsPanelShown({
     store: hasOwnTabs ? tabs : null,
@@ -3716,10 +3906,13 @@ export const ChatDetail = memo(function ChatDetail({
         pendingRestoreRef.current = "return-from-tabs";
     },
   });
-  const tabsAvailable = hasOwnTabs && (ticketBeside || ownTabs.shown);
+  const tabsAvailable = beside
+    ? visible && besidePreview && previewActive
+    : hasOwnTabs && (ticketBeside || ownTabs.shown);
   const fitsOnePane =
+    beside ||
     remainingMainWidth(layoutWidth, true, panelWidth, 0, minMainWidth) <
-    minMainWidth;
+      minMainWidth;
   const narrowNewDesign = tabsAvailable && newDesignSelected && fitsOnePane;
   const { snapshot, error, retry, history, loadEarlier } = useChat(id, visible);
   const items = snapshot?.items;
@@ -3763,6 +3956,10 @@ export const ChatDetail = memo(function ChatDetail({
       setQuestionsWhenDesignOpened(
         new Set(pendingQuestions.map((request) => request.id)),
       );
+      return;
+    }
+    if (beside) {
+      setBesidePreview(open);
       return;
     }
     if (open) ownTabs.showHere();
@@ -3810,6 +4007,17 @@ export const ChatDetail = memo(function ChatDetail({
   // Wait the standard UI delay on top of the host's threshold before showing "Saving history".
   const savingSlowly = useWaitingDelay(Boolean(chat?.saving_history));
   const agents = chat?.sub_agents;
+  const screenshotItems = textDeltaRoot(items ?? EMPTY_ITEMS);
+  const subAgentPictures = useMemo(() => {
+    const byOwner = new Map<string, StepPicture[]>();
+    for (const { owner, picture } of stepScreenshots(screenshotItems)) {
+      if (!owner || !picture.width || !picture.height) continue;
+      const pictures = byOwner.get(owner);
+      if (pictures) pictures.push(picture);
+      else byOwner.set(owner, [picture]);
+    }
+    return byOwner;
+  }, [screenshotItems]);
   const chatQueue = chat?.queue;
   const chatAgentsKey = useMemo(() => {
     const parts: string[] = [];
@@ -4122,7 +4330,7 @@ export const ChatDetail = memo(function ChatDetail({
       earlierTasks: new Set(),
     });
   }
-  const openPreview = useCallback<OpenChatFile>(
+  const showPreview = useCallback<OpenChatFile>(
     (file, opener, messageFiles = []) => {
       const scroller = opener?.closest<HTMLElement>(".chat-scroll");
       const card = opener?.closest<HTMLElement>("[data-chat-file-opener]");
@@ -4147,7 +4355,8 @@ export const ChatDetail = memo(function ChatDetail({
         setOpenedByDetails(fromDetails);
       }
       tabs.open(file, { messageFiles });
-      mainTabs?.registry.setPanelOpen(true);
+      if (beside) setBesidePreview(true);
+      else mainTabs?.registry.setPanelOpen(true);
       if (
         fromDetails &&
         isDetailsDockedPopover(layoutWidth, true, panelWidth)
@@ -4166,12 +4375,57 @@ export const ChatDetail = memo(function ChatDetail({
     [
       id,
       tabs,
+      beside,
+      setBesidePreview,
       mainTabs,
       layoutWidth,
       panelWidth,
       detailsDocked,
       setSidebarPreference,
     ],
+  );
+
+  const pendingFile = useRef(0);
+  const openPreview = useCallback<OpenChatFile>(
+    (file, opener, group, options) => {
+      const request = ++pendingFile.current;
+      const event = options?.activation;
+      if (file.kind !== "file" || !event) {
+        showPreview(file, opener, group);
+        return;
+      }
+      // Only the current top-level control can request an unscoped read.
+      if (
+        !opener?.isConnected ||
+        opener.ownerDocument !== document ||
+        window !== window.top ||
+        !event.isTrusted ||
+        event.type !== "click" ||
+        !event.composedPath().includes(opener)
+      )
+        return;
+      const selection = tabs.snapshot();
+      const { path } = file;
+      const reveal = (result: ClickedResult) => {
+        const target = clickedFileTarget(client, id, file, request, result);
+        if (
+          request !== pendingFile.current ||
+          !opener.isConnected ||
+          selection !== tabs.snapshot()
+        ) {
+          target[releaseFileTab]?.();
+          return;
+        }
+        showPreview(target, opener, group ?? [file]);
+      };
+      void client.previewClickedFile(id, path).then(
+        (value) => {
+          if (value) reveal({ value });
+        },
+        (error: unknown) => reveal({ error }),
+      );
+    },
+    [client, id, tabs, showPreview],
   );
 
   const openDocumentInChatTabs = useCallback<MainObjectDocumentOpener>(
@@ -4439,6 +4693,18 @@ export const ChatDetail = memo(function ChatDetail({
     besideTicket?.onClose("dismiss");
   }
   const [selected, setSelected] = useState<string | null>(null);
+  const [pictureStep, setPictureStep] = useState<{
+    step: string;
+    owner: string | null;
+  }>();
+  const showPictureStep = useSteady((step: string, owner: string | null) => {
+    if (maximized) {
+      setInspectorMaximized(false);
+      if (singlePaneTabs) setTabsPanelOpen(false);
+    }
+    setSelected(owner);
+    setPictureStep({ step, owner });
+  });
   const [requestTarget, setRequestTarget] = useState<{
     id: string;
     n: number;
@@ -4640,10 +4906,14 @@ export const ChatDetail = memo(function ChatDetail({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [windowInspectorEscapeActive]);
+  const lastPictureStep = useRef(pictureStep);
   useLayoutEffect(() => {
     const row = returning.current;
     returning.current = null;
-    if (row === null && !from) return;
+    const jumpingToPictureStep = lastPictureStep.current !== pictureStep;
+    lastPictureStep.current = pictureStep;
+    // The transcript focuses the requested Step before this layout effect runs.
+    if (jumpingToPictureStep || (row === null && !from)) return;
     const region = layout.current;
     const opener =
       row &&
@@ -4657,7 +4927,7 @@ export const ChatDetail = memo(function ChatDetail({
     (opener || region?.querySelector<HTMLElement>("#chat-heading"))?.focus({
       preventScroll: true,
     });
-  }, [from]);
+  }, [from, pictureStep]);
   const actionsOf = useMemo<TranscriptActions>(
     () => ({
       saveAsDocument: () => {},
@@ -5061,7 +5331,7 @@ export const ChatDetail = memo(function ChatDetail({
         </div>
       )}
       {snapshot && (
-        <>
+        <SubAgentPicturesContext value={subAgentPictures}>
           {canFind && find.search && (
             <ChatSearchBar
               inputRef={find.input}
@@ -5080,6 +5350,9 @@ export const ChatDetail = memo(function ChatDetail({
               actions={actionsOf}
               historyControl={historyControl}
               historyStart={snapshot.history_start ?? null}
+              revealStep={
+                pictureStep?.owner === selected ? pictureStep : undefined
+              }
               tray={{
                 items: snapshot.items,
                 target: requestTarget,
@@ -5103,9 +5376,14 @@ export const ChatDetail = memo(function ChatDetail({
               {...main}
               pendingRequests={pendingRequests}
               historyControl={historyControl}
+              history={history}
+              loadEarlier={loadEarlier}
               focusRequest={focusRequest}
               requestTarget={requestTarget}
               messageTarget={messageTarget}
+              pictureStep={
+                pictureStep?.owner === selected ? pictureStep : undefined
+              }
               {...(onRequestsAnswered && { onRequestsAnswered })}
               notice={chatNotice}
               openSubAgent={openSubAgent}
@@ -5137,7 +5415,7 @@ export const ChatDetail = memo(function ChatDetail({
               visible={visible}
             />
           )}
-        </>
+        </SubAgentPicturesContext>
       )}
       {drop.over && (
         <div
@@ -5250,7 +5528,7 @@ export const ChatDetail = memo(function ChatDetail({
           onTreeStateChange={setTreeState}
         />
       )}
-      {snapshot && closedSnapshot && !beside && (
+      {snapshot && closedSnapshot && (!beside || tabsAvailable) && (
         <ChatTabsPanel
           open={tabsAvailable}
           hidden={tabsBehindChat}
@@ -5266,6 +5544,9 @@ export const ChatDetail = memo(function ChatDetail({
           onToggleExpand={toggleTabsLayout}
           onCloseTab={closeTab}
           onShowReviewDraft={singlePaneTabs ? showReviewDraft : undefined}
+          onShowPictureStep={showPictureStep}
+          onLoadEarlier={loadEarlier}
+          loadingEarlier={history?.loading}
           besideTicket={besideTicket}
           allowFloatingComposer={
             !singlePaneTabs &&
@@ -5279,7 +5560,7 @@ export const ChatDetail = memo(function ChatDetail({
             chat?.retention !== "trashed"
           }
           composerBridge={composerBridge.store}
-          newTabControl={chatNewTabControl}
+          newTabControl={beside ? undefined : chatNewTabControl}
           emptyState={mainTabs?.extensions.emptyState}
         />
       )}
@@ -5293,7 +5574,7 @@ export const ChatDetail = memo(function ChatDetail({
       {...drop.props}
       onKeyDownCapture={searchKey}
       onKeyDown={
-        !beside && !drawerOpen && (view || maximized)
+        !drawerOpen && ((!beside && view) || maximized)
           ? (event) => {
               if (
                 event.key === "Escape" &&
@@ -5338,7 +5619,11 @@ export const ChatDetail = memo(function ChatDetail({
                 onOpen={chatRecordTabsEnabled ? openArtifactFromChat : null}
                 chatId={id}
               >
-                {body}
+                <CurrentFileOpener value={openPreview}>
+                  <LineCommentRecipient value={answering?.id ?? null}>
+                    {body}
+                  </LineCommentRecipient>
+                </CurrentFileOpener>
               </ArtifactTabLinks>
             </WebLinkNavigationProvider>
           </BackgroundTasksContext>

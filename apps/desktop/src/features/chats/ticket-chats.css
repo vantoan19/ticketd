@@ -221,6 +221,27 @@ blockquote.chat-quote {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+
+.chat-picture-cutout {
+  width: 4.5rem;
+  height: 3.5rem;
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+.chat-quote[data-picture]:has(> .chat-picture-cutout) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  grid-template-rows: auto 1fr;
+}
+.chat-quote[data-picture] > .chat-picture-cutout {
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+.chat-quote[data-picture]:has(> .chat-picture-cutout)
+  > :not(.chat-picture-cutout) {
+  grid-column: 2;
+}
 .chat-quote-lines {
   padding-left: 12px;
   color: var(--muted-foreground);

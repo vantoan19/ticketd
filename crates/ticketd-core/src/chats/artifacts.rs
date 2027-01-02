@@ -413,7 +413,6 @@ impl Workspace {
         file: &ChatArtifactFile,
     ) -> Result<ChatFileCopy, Error> {
         let limit = self.attachment_upload_limit()?;
-        let folder = tempfile::tempdir()?;
         let (filename, from, bytes) = match file {
             ChatArtifactFile::Sent { id } => {
                 let sent = self.chat_attachment_content(chat_id, id)?;
@@ -434,6 +433,33 @@ impl Workspace {
                 (name, format!("path:{path}"), bytes)
             }
         };
+        self.chat_copy(chat_id, &from, filename, &bytes)
+    }
+
+    /// The desktop rechecks this picture against the Chat host before calling this save path.
+    pub fn chat_step_picture_copy(
+        &self,
+        chat_id: &str,
+        id: &str,
+        bytes: &[u8],
+    ) -> Result<ChatFileCopy, Error> {
+        self.chat(chat_id)?;
+        self.chat_copy(
+            chat_id,
+            &format!("picture:{id}"),
+            "screenshot.png".into(),
+            bytes,
+        )
+    }
+
+    fn chat_copy(
+        &self,
+        chat_id: &str,
+        from: &str,
+        filename: String,
+        bytes: &[u8],
+    ) -> Result<ChatFileCopy, Error> {
+        let limit = self.attachment_upload_limit()?;
         if bytes.len() as u64 > limit {
             return Err(attachments::upload_limit_error(limit));
         }
@@ -442,6 +468,7 @@ impl Workspace {
         } else {
             "file".to_owned()
         };
+        let folder = tempfile::tempdir()?;
         let path = folder.path().join(&filename);
         fs::write(&path, bytes)?;
         Ok(ChatFileCopy {

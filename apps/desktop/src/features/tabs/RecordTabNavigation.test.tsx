@@ -1105,7 +1105,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const layout = container.querySelector(".chat-layout")!;
     setElementWidth(layout, 1440);
 
-    // 1) Prepare Chat state: unsaved draft, collapsed Details › Files section, two tabs (kept file + preview T-UB412).
+    // 1) Prepare an unsaved draft, collapsed Files, kept Turn Changes and a Ticket preview.
     await user.click(await screen.findByRole("button", { name: /^Details$/i }));
     const details = within(
       await screen.findByRole("complementary", { name: "Chat details" }),
@@ -1113,7 +1113,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
     const fileRow = await details.findByRole("button", { name: /cache\.ts/i });
     draftOf(chatClient, "chat-1").setText("Unsaved follow-up thought", []);
 
-    // Open file tab & keep it.
+    // A changed file in Details opens its Turn.
     await user.click(fileRow);
     const chatPanel = (await waitFor(() => {
       const el = container.querySelector("[data-tabs-panel]");
@@ -1121,7 +1121,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       return el;
     })) as HTMLElement;
     await user.dblClick(
-      within(chatPanel).getByRole("tab", { name: /cache\.ts/i }),
+      within(chatPanel).getByRole("tab", { name: "Turn Changes" }),
     );
 
     // Collapse the `Files` section in Chat Details!
@@ -1197,7 +1197,7 @@ describe("T-UB772: Follow tickets and Plans without losing your place", () => {
       expect(restoredPanel).not.toBeNull();
       const restoredTabs = within(restoredPanel).getAllByRole("tab");
       expect(restoredTabs).toHaveLength(2);
-      expect(restoredTabs[0]?.textContent).toContain("cache.ts");
+      expect(restoredTabs[0]?.textContent).toContain("Turn Changes");
       expect(restoredTabs[1]?.textContent).toContain("T-UB412");
       expect(restoredTabs[1]?.getAttribute("aria-selected")).toBe("true");
     });

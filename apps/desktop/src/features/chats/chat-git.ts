@@ -548,7 +548,7 @@ const DIRECTORY_ARGUMENTS = new Set([
 ]);
 
 /** Attribute direct checks whose status and working folder are known. */
-function checkCommandLabel(command: string): string | null {
+export function checkCommandLabel(command: string): string | null {
   if (/[|;&\r\n`$<>]/.test(command)) return null;
   const args = tokenizeShellArgs(command);
   if (
@@ -563,6 +563,10 @@ function checkCommandLabel(command: string): string | null {
     })
   )
     return null;
+  return directCheckLabel(args);
+}
+
+function directCheckLabel(args: string[]): string | null {
   const [program, action, script] = args;
   const tool = program?.replace(/^\.\/node_modules\/\.bin\//, "");
   if (!tool) return null;
@@ -583,6 +587,40 @@ function checkCommandLabel(command: string): string | null {
   if (action === "run" && script && CHECK_NAME.test(script))
     return `${tool} run ${script}`;
   return action && CHECK_NAME.test(action) ? `${tool} ${action}` : null;
+}
+
+/** Identify a Turn's direct checks without attributing them to a Git revision. */
+export function turnCheckCommandLabel(command: string): string | null {
+  if (/[|;&\r\n`$<>]/.test(command)) return null;
+  const args = tokenizeShellArgs(command);
+  const [program, action] = args;
+  const tool = program?.replace(/^\.\/node_modules\/\.bin\//, "");
+  const verbose = tool === "pytest" || tool === "cargo" || tool === "go";
+  const flags = args.slice(1).map((arg) => arg.split("=", 1)[0] ?? "");
+  if (
+    flags.some((flag) => {
+      if (flag === "-v") return !verbose;
+      if (
+        tool === "go" &&
+        ["-list", "-test.list", "-help", "-test.help"].includes(flag)
+      )
+        return true;
+      if (tool === "cargo" && ["-V", "--list", "--no-run"].includes(flag))
+        return true;
+      return NON_CHECK_ARGUMENTS.has(flag);
+    })
+  )
+    return null;
+  if (tool === "cargo" && action === "clippy") return "cargo clippy";
+  if (tool === "go" && action === "test") return "go test";
+  return directCheckLabel(args);
+}
+
+export function commandMayHaveChangedFiles(command: string | null): boolean {
+  return (
+    command === null ||
+    (!READ_ONLY_GIT_QUERY.test(command) && !turnCheckCommandLabel(command))
+  );
 }
 
 function checkForCommit(rows: Turn["rows"], folder: string | null | undefined) {

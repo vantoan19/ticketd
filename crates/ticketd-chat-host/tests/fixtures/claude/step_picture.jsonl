@@ -1,0 +1,7 @@
+{"note":"Synthetic Agent SDK bridge layout for a tool result with an 800 × 200 PNG. No user data."}
+{"client":{"id":"c4","cmd":"submit","generation":7,"submission_id":"sub-1","text":"Capture the page."}}
+{"server":{"v":1,"event":"input_handed_to_sdk","generation":7,"submission_id":"sub-1"}}
+{"server":{"v":1,"event":"session_info","generation":7,"session_id":"sess-picture","claude_code_version":"2.1.322","cwd":"/work/chat-1","model":"claude-opus-5-5","permission_mode":"default","effort":null,"capabilities":[]}}
+{"server":{"v":1,"event":"input_processing","generation":7,"submission_ids":["sub-1"]}}
+{"server":{"v":1,"event":"assistant_content","generation":7,"message_id":"msg-picture","blocks":[{"type":"tool_use","id":"toolu_picture","name":"mcp__demo__take_screenshot","input":{}}]}}
+{"server":{"v":1,"event":"tool_result","generation":7,"tool_use_id":"toolu_picture","picture_session":"sess-picture","pictures":[{"media_type":"image/png","data":"iVBORw0KGgoAAAANSUhEUgAAAyAAAADIAQAAAAA49Li3AAAAYElEQVR4nO3NMQEAAAwCIPv3sKct9gwKkB6IRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSL4kAy2UXY+GbnrIAAAAAElFTkSuQmCC"}],"text":"[image]"}}

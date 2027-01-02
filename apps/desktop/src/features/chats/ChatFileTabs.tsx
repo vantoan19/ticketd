@@ -34,7 +34,10 @@ const icons = {
   attachment: File,
   sent: File,
   diff: FileDiff,
+  "pull-request": FileDiff,
+  "turn-changes": FileDiff,
   image: Image,
+  pictures: Image,
   output: Terminal,
   "background-task": Terminal,
   document: FileText,
@@ -70,25 +73,25 @@ export function ChatFileTabs({
   belowTabs?: ReactNode;
   children: ReactNode;
 }) {
-  const { open, active } = useSyncExternalStore(
+  const { open, active, selectionVersion } = useSyncExternalStore(
     store.subscribe,
     store.snapshot,
   );
   const { tasks } = useContext(BackgroundTasksContext);
   const stage = useRef<HTMLDivElement>(null);
   const conversationTab = useRef<HTMLButtonElement>(null);
-  const prior = useRef(active);
+  const prior = useRef(selectionVersion);
   useLayoutEffect(() => {
     if (
       active &&
-      prior.current !== active &&
+      prior.current !== selectionVersion &&
       !document.activeElement?.closest('[role="tablist"]')
     ) {
       focusChatFilePreview(stage.current);
     }
-    prior.current = active;
-  }, [active]);
-  const menu = useChatMenuActions();
+    prior.current = selectionVersion;
+  }, [active, selectionVersion]);
+  const menu = useChatMenuActions(chatId);
   function close(key: string) {
     store.close(key);
     if (open.length === 1) onReturn();
@@ -145,7 +148,7 @@ export function ChatFileTabs({
             const Icon = task ? KIND_ICONS[task.kind] : icons[tab.kind];
             const spinning = task?.state === "running" && !isPersistent(task);
             const path =
-              tab.kind === "diff" || tab.kind === "image"
+              tab.kind === "file" || tab.kind === "diff" || tab.kind === "image"
                 ? absolutePath(folder, tab.path)
                 : undefined;
             return (

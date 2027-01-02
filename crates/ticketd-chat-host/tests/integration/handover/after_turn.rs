@@ -86,6 +86,7 @@ async fn the_turn_goes_on_while_the_handoff_waits_and_the_review_then_opens_by_i
         kind: InteractionKind::Approval {
             description: "Run the tests".into(),
             reason: None,
+            proposed_edits: None,
             decisions: vec![ApprovalDecision::Allow],
         },
         detail: None,

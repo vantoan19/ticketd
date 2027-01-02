@@ -104,6 +104,8 @@ export function SaveArtifactDialog({
       ? `${stem[0]!.toUpperCase()}${stem.slice(1)} alternative`
       : undefined;
   const titleField = useRef<HTMLInputElement>(null);
+  const fromChat =
+    source.kind === "chat_file" || source.kind === "step_picture";
   return (
     <DialogShell
       open
@@ -116,7 +118,7 @@ export function SaveArtifactDialog({
       blockedReason={options && title.trim() ? null : ""}
       busy={busy}
       footerLeading={
-        source.kind !== "chat_file" ? (
+        !fromChat ? (
           <Button
             type="button"
             variant="ghost-foreground"
@@ -192,7 +194,7 @@ export function SaveArtifactDialog({
         {options?.owner && (
           <p className="artifact-save-note">
             {[
-              source.kind === "chat_file"
+              fromChat
                 ? `This Chat is linked to ${options.owner}.`
                 : `This File is on ${options.owner}.`,
               options.continuations.length > 0

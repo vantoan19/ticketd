@@ -54,7 +54,7 @@ beforeEach(() => {
         {
           id: "n1",
           board_id: SCRATCHPAD_BOARD_ID,
-          body: "Gift box",
+          body: "Gift box\n\n[Board file](ticketd://attachment/workspace/board-file)",
           x: 84,
           y: 64,
           width: 240,
@@ -137,4 +137,83 @@ it("Start chat opens a New Chat beside the board, and Tabs hides and shows it", 
     ).toBe("Ask me five questions"),
   );
   expect(selected()).toBe("true");
+});
+
+it("an attachment link and a picked file open in the board's one preview tab", async () => {
+  const user = userEvent.setup();
+  mockIPC((command) => {
+    const file = {
+      id: "board-file",
+      display_name: "Board file",
+      original_filename: "board.txt",
+      locator: "board-file/bytes/board.txt",
+      size_bytes: 18,
+      kind: "local_snapshot",
+      purge_state: "retained",
+    };
+    switch (command) {
+      case "list_boards":
+        return [
+          {
+            id: SCRATCHPAD_BOARD_ID,
+            name: "Scratchpad",
+            created_at: "2026-01-01T00:00:00Z",
+          },
+        ];
+      case "board_notes":
+        return [
+          {
+            id: "n1",
+            board_id: SCRATCHPAD_BOARD_ID,
+            body: "[Board file](ticketd://attachment/workspace/board-file)",
+            x: 84,
+            y: 64,
+            width: 240,
+            color: null,
+            created_at: "2026-01-01T00:00:00Z",
+          },
+        ];
+      case "attachment_workspace_id":
+        return "workspace";
+      case "resolve_attachment_uri":
+        return file;
+      case "attachment_availability":
+        return [{ id: file.id, state: "downloaded", progress: null }];
+      case "attachment_preview":
+        return {
+          attachment: file,
+          status: "unsupported",
+          media_type: null,
+          message: null,
+          can_open: true,
+          text_excerpt: { text: "Board file contents", truncated: false },
+          usage: { total: 0, entries: [], legacy_drafts_pending: false },
+        };
+      case "pick_file_preview":
+        return {
+          path: "C:/Downloads/chosen.txt",
+          view: { kind: "text", text: "Explicitly chosen bytes" },
+          recording_url: null,
+        };
+      default:
+        return null;
+    }
+  });
+  renderWithReads(
+    <TooltipProvider>
+      <ChatClientContext value={createMockChatClient({})}>
+        <MainObjectTabsProvider registry={createOwnerTabsRegistry()}>
+          <Page />
+        </MainObjectTabsProvider>
+      </ChatClientContext>
+    </TooltipProvider>,
+  );
+  await user.click(await screen.findByRole("button", { name: "Board file" }));
+  const tabs = screen.getByRole("complementary", { name: "Tabs" });
+  expect(await within(tabs).findByText("Board file contents")).toBeTruthy();
+  expect(screen.queryByRole("dialog", { name: "Board file" })).toBeNull();
+  await user.click(within(tabs).getByRole("button", { name: "New tab" }));
+  await user.click(await screen.findByRole("menuitem", { name: "File…" }));
+  expect(await within(tabs).findByText("Explicitly chosen bytes")).toBeTruthy();
+  expect(within(tabs).queryByRole("tab", { name: "Board file" })).toBeNull();
 });

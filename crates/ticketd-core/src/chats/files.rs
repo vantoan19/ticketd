@@ -6,14 +6,44 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Workspace, attachment_previews,
     git::{Hooks, command},
     managed_worktrees::FileIdentity,
+    office,
 };
 
 use super::invalid;
+
+mod archive;
+pub use archive::{ChatArchive, ZipPreviewEntry, read_zip_entry, read_zip_listing};
+mod comparison;
+mod heic;
+pub(crate) use comparison::GitChangeFile;
+pub use comparison::{ChatGitComparison, GitChanges, GitComparisonScope};
+pub use heic::preview_heic;
+mod log_page;
+mod recording;
+mod refresh;
+pub use log_page::ChatLogPage;
+pub use recording::ChatRecording;
+pub(super) use refresh::read_line_comment_file;
+
+/// Read the revision of a scoped file, or recheck an already authorized receipt.
+pub fn chat_file_comment_revision(
+    folder: &Path,
+    path: &Path,
+    receipt: Option<&ChatFilePreviewReceipt>,
+) -> Result<Option<String>, Error> {
+    refresh::read_comment_file(folder, path, receipt)
+        .map(|read| read.map(|(source, _)| source.comment_revision()))
+}
+pub use refresh::{
+    ChatFilePreviewReceipt, ChatFileRefreshError, RefreshableChatFilePreview,
+    preview_local_chat_file_with_refresh,
+};
 
 pub(super) const LOCAL_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -22,107 +52,370 @@ struct ScopedPath {
     path: PathBuf,
 }
 
+#[derive(Debug)]
+struct OpenedLocalFile {
+    file: File,
+    #[cfg(windows)]
+    _download_pin: Option<File>,
+    directories: Vec<File>,
+}
+
+fn not_regular_file() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "Choose an ordinary file.")
+}
+
 impl ScopedPath {
-    fn new(folder: &Path, path: &Path, allow_missing: bool) -> Result<Self, Error> {
+    fn new(folder: &Path, path: &Path) -> Result<Self, Error> {
         let outside = || invalid("That file is outside the Chat's folder.");
-        if path
-            .components()
-            .any(|component| component == Component::ParentDir)
-        {
+        let root = local_path_syntax(folder)?;
+        let path = local_path_syntax(path)?;
+        if !root.is_absolute() {
             return Err(outside());
         }
-        let root = folder.canonicalize()?;
-        let candidate = folder.join(path);
-        let requested = candidate
-            .strip_prefix(folder)
-            .or_else(|_| candidate.strip_prefix(&root))
-            .map_err(|_| outside())?;
-        let resolved = if allow_missing {
-            canonical_path_for_diff(&candidate)?
-        } else {
-            candidate.canonicalize()?
-        };
-        let path = resolved.strip_prefix(&root).map_err(|_| outside())?;
-        if path.as_os_str().is_empty() {
+        let candidate = root.join(path);
+        let requested = candidate.strip_prefix(&root).map_err(|_| outside())?;
+        if requested.as_os_str().is_empty() {
             return Err(invalid("Choose a file inside the Chat's folder."));
         }
-        let path = if allow_missing {
-            // Git and captured patches name the requested file, not a link's target.
-            // Keep its lexical identity and refuse aliases that a text diff cannot show.
-            refuse_symlink(&root, requested)?;
-            requested.to_owned()
-        } else {
-            path.to_owned()
-        };
-        Ok(Self { root, path })
+        Ok(Self {
+            root,
+            path: requested.to_owned(),
+        })
     }
 
     fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
-        let file = open_regular(&self.root.join(&self.path))?;
-        let metadata = file.metadata()?;
+        open_local(&self.root, &self.root.join(&self.path), false, true)?.read(limit)
+    }
+}
+
+impl OpenedLocalFile {
+    fn read(&self, limit: u64) -> Result<Vec<u8>, Error> {
+        self.read_bounded(limit)?
+            .ok_or_else(|| invalid("This file is too large to preview."))
+    }
+
+    fn read_bounded(&self, limit: u64) -> Result<Option<Vec<u8>>, Error> {
+        let metadata = self.file.metadata()?;
         if !metadata.is_file() {
-            return Err(invalid("Choose an ordinary file inside the Chat's folder."));
+            return Err(not_regular_file().into());
         }
         if metadata.len() > limit {
-            return Err(invalid("This file is too large to preview."));
+            return Ok(None);
         }
         let mut bytes = Vec::new();
-        file.take(limit + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > limit {
-            return Err(invalid("This file is too large to preview."));
-        }
-        Ok(bytes)
+        (&self.file).take(limit + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= limit).then_some(bytes))
     }
 }
 
-fn refuse_symlink(root: &Path, requested: &Path) -> Result<(), Error> {
-    let mut current = root.to_path_buf();
-    for component in requested.components() {
-        current.push(component.as_os_str());
-        let metadata = match fs::symlink_metadata(&current) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-            Err(error) => return Err(error.into()),
-        };
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err(invalid("Cannot show a diff for a symbolic link."));
-            }
-        }
-        if metadata.is_symlink() {
-            return Err(invalid("Cannot show a diff for a symbolic link."));
-        }
+fn local_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    let invalid_path = || invalid("Choose an ordinary local file inside the Chat's folder.");
+    let raw = path.to_str().ok_or_else(invalid_path)?;
+    // Older Chats may store a canonical Windows disk path. Recognize just this
+    // spelling and apply the same checks as for an ordinary drive-letter path.
+    #[cfg(windows)]
+    let raw = match raw.strip_prefix(r"\\?\") {
+        Some(verbatim) if verbatim.as_bytes().get(1..3) == Some(b":\\") => verbatim,
+        Some(_) => return Err(invalid_path()),
+        None => raw,
+    };
+    if raw.starts_with("//") || raw.starts_with('\\') || raw.contains('\0') {
+        return Err(invalid_path());
     }
-    Ok(())
-}
-
-/// A tracked file and its parent directories may already be deleted. Resolve the
-/// nearest existing ancestor, while treating a dangling link as an error.
-fn canonical_path_for_diff(candidate: &Path) -> Result<PathBuf, Error> {
-    let mut path = candidate;
-    let mut missing = Vec::new();
-    loop {
-        match path.canonicalize() {
-            Ok(mut resolved) => {
-                resolved.extend(missing.into_iter().rev());
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                match fs::symlink_metadata(path) {
-                    Err(metadata) if metadata.kind() == io::ErrorKind::NotFound => {}
-                    _ => return Err(error.into()),
-                }
-                let Some((parent, name)) = path.parent().zip(path.file_name()) else {
-                    return Err(error.into());
+    let path = Path::new(raw);
+    let mut normalized = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => return Err(invalid_path()),
+            Component::CurDir => continue,
+            #[cfg(windows)]
+            Component::Prefix(prefix) => {
+                use std::path::Prefix;
+                let Prefix::Disk(drive) = prefix.kind() else {
+                    return Err(invalid_path());
                 };
-                missing.push(name);
-                path = parent;
+                if !path.has_root() {
+                    return Err(invalid_path());
+                }
+                normalized.push(format!("{}:", char::from(drive)));
+                continue;
             }
-            Err(error) => return Err(error.into()),
+            #[cfg(windows)]
+            Component::Normal(name) => {
+                let name = name.to_str().ok_or_else(invalid_path)?;
+                let device = name
+                    .split('.')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_ascii_uppercase();
+                if name.contains([':', '*', '?', '<', '>', '|', '"'])
+                    || name.chars().any(char::is_control)
+                    || name.ends_with([' ', '.'])
+                    || matches!(
+                        device.as_str(),
+                        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+                    )
+                    || ["COM", "LPT"].iter().any(|prefix| {
+                        device.strip_prefix(prefix).is_some_and(|suffix| {
+                            matches!(
+                                suffix,
+                                "1" | "2"
+                                    | "3"
+                                    | "4"
+                                    | "5"
+                                    | "6"
+                                    | "7"
+                                    | "8"
+                                    | "9"
+                                    | "¹"
+                                    | "²"
+                                    | "³"
+                            )
+                        })
+                    })
+                {
+                    return Err(invalid_path());
+                }
+            }
+            _ => {}
+        }
+        normalized.push(part.as_os_str());
+    }
+    #[cfg(windows)]
+    if normalized.has_root() && !normalized.is_absolute() {
+        return Err(invalid_path());
+    }
+    Ok(normalized)
+}
+
+#[cfg(target_os = "macos")]
+fn open_local(
+    _scope: &Path,
+    path: &Path,
+    directory: bool,
+    read: bool,
+) -> io::Result<OpenedLocalFile> {
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, open, openat, statat};
+    // Darwin's O_EVTONLY obtains a descriptor without an ordinary content open.
+    const EVENT_ONLY: OFlags = OFlags::from_bits_retain(0x0000_8000);
+    const DATALESS: u32 = 0x4000_0000;
+    const NO_FOLLOW: OFlags = OFlags::NOFOLLOW.union(OFlags::CLOEXEC);
+    const DIRECTORY: OFlags = OFlags::DIRECTORY.union(EVENT_ONLY).union(NO_FOLLOW);
+
+    // macOS gives applications temporary paths below /var. Recognize only the
+    // system aliases with their exact expected link targets.
+    let mut system_path = None;
+    for alias in ["/etc", "/tmp", "/var"] {
+        if let Ok(rest) = path.strip_prefix(alias) {
+            let expected = Path::new("/private").join(alias.trim_start_matches('/'));
+            let link = fs::read_link(alias)?;
+            if link != expected && link != Path::new("private").join(alias.trim_start_matches('/'))
+            {
+                return Err(io::Error::other(
+                    "The system folder no longer points to its expected location.",
+                ));
+            }
+            system_path = Some(expected.join(rest));
+            break;
         }
     }
+    let actual = system_path.as_deref().unwrap_or(path);
+    // mount without a target lists the kernel mount table without opening the candidate.
+    let mounts = Command::new("/sbin/mount").output()?;
+    if !mounts.status.success() {
+        return Err(io::Error::other("Could not check which folders are local."));
+    }
+    let mounts = std::str::from_utf8(&mounts.stdout).map_err(io::Error::other)?;
+    if mounts.is_empty() {
+        return Err(io::Error::other("Could not check which folders are local."));
+    }
+    for line in mounts.lines() {
+        let (_, mounted) = line
+            .split_once(" on ")
+            .ok_or_else(|| io::Error::other("Unknown mount"))?;
+        let (mount, options) = mounted
+            .rsplit_once(" (")
+            .ok_or_else(|| io::Error::other("Unknown mount"))?;
+        if options
+            .trim_end_matches(')')
+            .split(", ")
+            .any(|flag| flag == "local")
+        {
+            continue;
+        }
+        let target = actual
+            .to_str()
+            .ok_or_else(|| io::Error::other("Unknown path spelling"))?;
+        // APFS can resolve names case-insensitively. Refuse comparisons where
+        // escaping or Unicode variants make the mount's spelling ambiguous.
+        if !mount.starts_with('/')
+            || mount.contains('\\')
+            || !mount.is_ascii()
+            || !target.is_ascii()
+            || Path::new(&target.to_ascii_lowercase()).starts_with(mount.to_ascii_lowercase())
+        {
+            return Err(io::Error::other(
+                "This location could be on another computer.",
+            ));
+        }
+    }
+    let mut directories = vec![File::from(open("/", DIRECTORY, Mode::empty())?)];
+    let no_parent = || io::Error::other("missing parent folder");
+    let refused = || io::Error::other("This location needs a download before it can be previewed.");
+    let open_entry = |parent: &File, name: &std::ffi::OsStr, expected, flags| -> io::Result<File> {
+        let checked = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if checked.st_flags & DATALESS != 0 {
+            return Err(refused());
+        }
+        if FileType::from_raw_mode(checked.st_mode) != expected {
+            return Err(not_regular_file());
+        }
+        let file = File::from(openat(parent, name, flags, Mode::empty())?);
+        let opened = fstat(&file)?;
+        if opened.st_flags & DATALESS != 0 {
+            return Err(refused());
+        }
+        if checked.st_ino != opened.st_ino || checked.st_dev != opened.st_dev {
+            return Err(io::Error::other("The file changed while opening it."));
+        }
+        Ok(file)
+    };
+    let descend = if directory {
+        actual
+    } else {
+        actual.parent().ok_or_else(no_parent)?
+    };
+    for part in descend.components() {
+        if let Component::Normal(name) = part {
+            let parent = directories.last().ok_or_else(no_parent)?;
+            directories.push(open_entry(parent, name, FileType::Directory, DIRECTORY)?);
+        }
+    }
+    let file = if directory {
+        directories.pop().ok_or_else(no_parent)?
+    } else {
+        let parent = directories.last().ok_or_else(no_parent)?;
+        let name = actual.file_name().ok_or_else(no_parent)?;
+        let access = if read {
+            OFlags::RDONLY | OFlags::NONBLOCK
+        } else {
+            EVENT_ONLY
+        };
+        open_entry(parent, name, FileType::RegularFile, access | NO_FOLLOW)?
+    };
+    Ok(OpenedLocalFile { file, directories })
+}
+
+#[cfg(target_os = "linux")]
+const MOUNT_REFUSAL: &str = "This location crosses a mount outside the Chat's local folder.";
+
+#[cfg(target_os = "linux")]
+fn local_mounts<'a>(
+    table: &'a crate::managed_worktrees::linux_mounts::LinuxMounts,
+    scope: &Path,
+    path: &Path,
+) -> io::Result<std::collections::HashMap<&'a Path, u64>> {
+    let mut mounts = std::collections::HashMap::new();
+    for (point, filesystem, id) in table.containing(path) {
+        let local = match filesystem {
+            b"overlay" => point == Path::new("/"),
+            // Only traverse devtmpfs on the way to a distinct, ID-checked tmpfs.
+            b"devtmpfs" => {
+                point == Path::new("/dev")
+                    && table
+                        .containing(path)
+                        .any(|(mount, kind, _)| mount == Path::new("/dev/shm") && kind == b"tmpfs")
+            }
+            b"ext2" | b"ext3" | b"ext4" | b"xfs" | b"btrfs" | b"f2fs" | b"zfs" | b"tmpfs"
+            | b"rootfs" | b"vfat" | b"exfat" | b"ntfs3" => true,
+            _ => false,
+        };
+        if !scope.starts_with(point) || !local || mounts.insert(point, id).is_some() {
+            return Err(io::Error::other(MOUNT_REFUSAL));
+        }
+    }
+    Ok(mounts)
+}
+
+#[cfg(target_os = "linux")]
+fn open_local(
+    scope: &Path,
+    path: &Path,
+    directory: bool,
+    read: bool,
+) -> io::Result<OpenedLocalFile> {
+    let table = crate::managed_worktrees::linux_mounts::LinuxMounts::read()?;
+    open_on_mounts(&table, scope, path, directory, read)
+}
+
+#[cfg(target_os = "linux")]
+fn open_on_mounts(
+    table: &crate::managed_worktrees::linux_mounts::LinuxMounts,
+    scope: &Path,
+    path: &Path,
+    directory: bool,
+    read: bool,
+) -> io::Result<OpenedLocalFile> {
+    use rustix::fs::{AtFlags, Mode, OFlags, ResolveFlags, StatxFlags, open, openat2, statx};
+
+    let denied = || io::Error::other(MOUNT_REFUSAL);
+    let relative = path.strip_prefix("/").map_err(io::Error::other)?;
+    let mounts = local_mounts(table, scope, path)?;
+    let verify_mount = |file: &File, expected: u64| -> io::Result<()> {
+        let stat = statx(file, c"", AtFlags::EMPTY_PATH, StatxFlags::MNT_ID)?;
+        if stat.stx_mask & StatxFlags::MNT_ID.bits() == 0 || stat.stx_mnt_id != expected {
+            return Err(denied());
+        }
+        Ok(())
+    };
+    let root_mount = *mounts.get(Path::new("/")).ok_or_else(denied)?;
+    let metadata = OFlags::PATH | OFlags::CLOEXEC;
+    let root = File::from(open("/", metadata | OFlags::DIRECTORY, Mode::empty())?);
+    verify_mount(&root, root_mount)?;
+    let mut directories = vec![root];
+    let mut current_path = PathBuf::from("/");
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        let name = part.as_os_str();
+        current_path.push(name);
+        let expected = mounts.get(current_path.as_path());
+        let mut resolve = ResolveFlags::NO_SYMLINKS;
+        if expected.is_none() {
+            resolve |= ResolveFlags::NO_XDEV;
+        }
+        let flags = if directory || parts.peek().is_some() {
+            metadata | OFlags::DIRECTORY
+        } else {
+            metadata
+        };
+        let parent = directories.last().ok_or_else(denied)?;
+        let next = File::from(openat2(parent, name, flags, Mode::empty(), resolve)?);
+        if let Some(id) = expected {
+            verify_mount(&next, *id)?;
+        }
+        directories.push(next);
+    }
+    let file = directories.pop().ok_or_else(denied)?;
+    let info = file.metadata()?;
+    if if directory {
+        !info.is_dir()
+    } else {
+        !info.is_file()
+    } {
+        return Err(not_regular_file());
+    }
+    let file = if read {
+        use std::os::fd::AsRawFd;
+        File::from(open(
+            format!("/proc/self/fd/{}", file.as_raw_fd()),
+            OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?)
+    } else {
+        file
+    };
+    Ok(OpenedLocalFile { file, directories })
 }
 
 /// Open each canonical directory by its own handle so a concurrent replacement with
@@ -158,28 +451,46 @@ pub(super) fn open_regular(path: &Path) -> io::Result<File> {
 pub(super) use open_regular as open_selected_file;
 
 #[cfg(windows)]
-fn open_directories(path: &Path) -> io::Result<Vec<File>> {
+fn open_directories(path: &Path, pin: bool) -> io::Result<Vec<File>> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
-    const REPARSE: u32 = 0x400;
-    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_TRAVERSE: u32 = 0x20;
     const SHARE_READ_WRITE: u32 = 3;
     let mut directories = Vec::new();
     let mut prefix = PathBuf::new();
     for part in path.components() {
         prefix.push(part.as_os_str());
-        if matches!(part, Component::Normal(_)) {
-            let directory = File::options()
-                .access_mode(0)
-                .share_mode(SHARE_READ_WRITE)
-                .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
-                .open(&prefix)?;
+        if matches!(part, Component::RootDir | Component::Normal(_)) {
+            let open = |access| {
+                File::options()
+                    .access_mode(access)
+                    .share_mode(SHARE_READ_WRITE)
+                    .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+                    .open(&prefix)
+            };
+            let directory = open(0)?;
             let info = directory.metadata()?;
-            if !info.is_dir() || info.file_attributes() & REPARSE != 0 {
+            if info.file_type().is_symlink() {
+                return Err(windows_link(&prefix, directory, directories));
+            }
+            if !info.is_dir() || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0 {
                 return Err(io::Error::other("expected an ordinary directory"));
             }
-            // No delete sharing while opening descendants, so these directories
-            // cannot be exchanged for a reparse point during the open.
+            let directory = if pin {
+                // Traversal enforces deny-delete sharing without requiring
+                // permission to list every ancestor of the Chat folder.
+                let pinned = open(FILE_TRAVERSE)?;
+                let info = pinned.metadata()?;
+                if !info.is_dir()
+                    || info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0
+                    || !same_file(&directory, &pinned)?
+                {
+                    return Err(io::Error::other("The folder changed while opening it."));
+                }
+                pinned
+            } else {
+                directory
+            };
             directories.push(directory);
         }
     }
@@ -190,28 +501,186 @@ fn open_directories(path: &Path) -> io::Result<Vec<File>> {
 const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
 #[cfg(windows)]
-pub(super) fn open_regular(path: &Path) -> io::Result<File> {
-    open_regular_with_sharing(path, 3)
+const OPEN_NO_RECALL: u32 = 0x0010_0000;
+
+#[cfg(windows)]
+const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+
+#[cfg(windows)]
+const UNSAFE_FILE_ATTRIBUTES: u32 = 0x400 | 0x1000 | 0x4_0000 | 0x40_0000;
+
+#[cfg(windows)]
+#[derive(Debug, thiserror::Error)]
+#[error("This file path crosses a link.")]
+struct WindowsLink {
+    path: PathBuf,
+    file: File,
+    _directories: Vec<File>,
+}
+
+#[cfg(windows)]
+fn windows_link(path: &Path, file: File, directories: Vec<File>) -> io::Error {
+    io::Error::other(WindowsLink {
+        path: path.to_owned(),
+        file,
+        _directories: directories,
+    })
+}
+
+#[cfg(windows)]
+impl WindowsLink {
+    fn target(&self) -> io::Result<PathBuf> {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let target = fs::read_link(&self.path)?;
+        let current = File::options()
+            .access_mode(0)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .open(&self.path)?;
+        if !same_file(&self.file, &current)? || !current.metadata()?.file_type().is_symlink() {
+            return Err(io::Error::other("The link changed while opening it."));
+        }
+        Ok(target)
+    }
+}
+
+#[cfg(windows)]
+fn open_local(
+    _scope: &Path,
+    path: &Path,
+    directory: bool,
+    read: bool,
+) -> io::Result<OpenedLocalFile> {
+    use std::path::Prefix;
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return Err(io::Error::other("This location has no local drive."));
+    };
+    let Prefix::Disk(drive) = prefix.kind() else {
+        return Err(io::Error::other("This location has no local drive."));
+    };
+    let local = mounted_windows_path(path, drive)?;
+    open_windows(&local, directory, read, None)?.ok_or_else(|| {
+        io::Error::other("This location needs a download before it can be previewed.")
+    })
+}
+
+#[cfg(windows)]
+fn open_windows(
+    path: &Path,
+    directory: bool,
+    read: bool,
+    consent: Option<&mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool>,
+) -> io::Result<Option<OpenedLocalFile>> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+
+    if directory {
+        let mut directories = open_directories(path, true)?;
+        let file = directories
+            .pop()
+            .ok_or_else(|| io::Error::other("Choose a folder within the drive."))?;
+        return Ok(Some(OpenedLocalFile {
+            file,
+            directories,
+            _download_pin: None,
+        }));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing parent folder"))?;
+    let directories = open_directories(parent, true)?;
+    let file = File::options()
+        .access_mode(0)
+        .share_mode(3)
+        .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+        .open(path)?;
+    let info = file.metadata()?;
+    if info.file_type().is_symlink() {
+        return Err(windows_link(path, file, directories));
+    }
+    if !info.is_file() {
+        return Err(not_regular_file());
+    }
+    let attrs = info.file_attributes() & UNSAFE_FILE_ATTRIBUTES;
+    // Rust's safe metadata exposes the symlink bit, not the general reparse
+    // tag. An offline attribute cannot identify a reparse provider.
+    if attrs & 0x400 != 0 {
+        return Err(io::Error::other(
+            "This file provider cannot be previewed safely.",
+        ));
+    }
+    let download = attrs != 0;
+    let pinned_download = if download {
+        let Some(consent) = consent else {
+            return Ok(None);
+        };
+        const FILE_EXECUTE: u32 = 0x20;
+        let pinned = File::options()
+            .access_mode(FILE_EXECUTE)
+            .share_mode(1)
+            .custom_flags(OPEN_REPARSE_POINT | OPEN_NO_RECALL)
+            .open(path)?;
+        let pinned_info = pinned.metadata()?;
+        if !same_file(&file, &pinned)?
+            || pinned_info.file_type().is_symlink()
+            || pinned_info.file_attributes() & UNSAFE_FILE_ATTRIBUTES != attrs
+        {
+            return Err(io::Error::other("The file changed while opening it."));
+        }
+        if pinned_info.len() > LOCAL_IMAGE_BYTES {
+            return Err(io::Error::other("This file is too large to preview."));
+        }
+        if !consent(ClickedChatFileConsent::Download(path)) {
+            return Ok(None);
+        }
+        Some(pinned)
+    } else {
+        None
+    };
+    let file = if read {
+        let flags = if download {
+            OPEN_REPARSE_POINT
+        } else {
+            OPEN_REPARSE_POINT | OPEN_NO_RECALL
+        };
+        let readable = File::options()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(flags)
+            .open(path)?;
+        let opened = readable.metadata()?;
+        if !same_file(&file, &readable)?
+            || !opened.is_file()
+            || opened.file_type().is_symlink()
+            || (!download && opened.file_attributes() & UNSAFE_FILE_ATTRIBUTES != 0)
+        {
+            return Err(io::Error::other("The file changed while opening it."));
+        }
+        readable
+    } else {
+        file
+    };
+    // The placeholder pins the download but is not a parent directory.
+    Ok(Some(OpenedLocalFile {
+        file,
+        directories,
+        _download_pin: pinned_download,
+    }))
 }
 
 #[cfg(windows)]
 pub(super) fn open_selected_file(path: &Path) -> io::Result<File> {
-    // Permit renaming the selected file while the drop holds its original handle.
-    open_regular_with_sharing(path, 7)
-}
-
-#[cfg(windows)]
-fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 
     const REPARSE: u32 = 0x400;
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent folder"))?;
-    let _directories = open_directories(parent)?;
+    let _directories = open_directories(parent, false)?;
     let file = File::options()
         .read(true)
-        .share_mode(share_mode)
+        // Permit renaming the selected file while the drop holds its original handle.
+        .share_mode(7)
         .custom_flags(OPEN_REPARSE_POINT)
         .open(path)?;
     if file.metadata()?.file_attributes() & REPARSE != 0 {
@@ -220,22 +689,640 @@ fn open_regular_with_sharing(path: &Path, share_mode: u32) -> io::Result<File> {
     Ok(file)
 }
 
+/// One comparison shares mount discovery, never the permission to open a file.
+struct LocalFileBatch {
+    root: PathBuf,
+    #[cfg(windows)]
+    mounted: PathBuf,
+    #[cfg(target_os = "linux")]
+    mounts: crate::managed_worktrees::linux_mounts::LinuxMounts,
+}
+
+impl LocalFileBatch {
+    fn new(root: &Path) -> Result<Self, Error> {
+        let root = local_path_syntax(root)?;
+        #[cfg(windows)]
+        let mounted = {
+            let Some(Component::Prefix(prefix)) = root.components().next() else {
+                return Err(invalid("Choose a local folder."));
+            };
+            let std::path::Prefix::Disk(drive) = prefix.kind() else {
+                return Err(invalid("Choose a local folder."));
+            };
+            mounted_windows_path(&root, drive)?
+        };
+        Ok(Self {
+            root,
+            #[cfg(windows)]
+            mounted,
+            #[cfg(target_os = "linux")]
+            mounts: crate::managed_worktrees::linux_mounts::LinuxMounts::read()?,
+        })
+    }
+
+    fn open(&self, path: &Path, read: bool) -> Result<OpenedLocalFile, Error> {
+        let file = ScopedPath::new(&self.root, path)?;
+        #[cfg(windows)]
+        let opened = open_windows(&self.mounted.join(file.path), false, read, None)?
+            .ok_or_else(|| invalid("This file needs a download."))?;
+        #[cfg(target_os = "linux")]
+        let opened = open_on_mounts(
+            &self.mounts,
+            &self.root,
+            &self.root.join(file.path),
+            false,
+            read,
+        )?;
+        #[cfg(target_os = "macos")]
+        let opened = open_local(&self.root, &self.root.join(file.path), false, read)?;
+        Ok(opened)
+    }
+
+    fn metadata(&self, path: &Path) -> Result<std::fs::Metadata, Error> {
+        Ok(self.open(path, false)?.file.metadata()?)
+    }
+
+    fn read(&self, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
+        self.open(path, true)?.read(limit)
+    }
+}
+
 /// The bytes of an ordinary file inside a Chat's folder.
 pub(super) fn read_in_folder(folder: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, Error> {
-    ScopedPath::new(folder, path, false)?.read(limit)
+    ScopedPath::new(folder, path)?.read(limit)
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChatLocalFilePreview {
+    Recording {
+        media_type: &'static str,
+        total_bytes: u64,
+    },
+    Text {
+        text: String,
+    },
+    Log {
+        #[serde(flatten)]
+        page: ChatLogPage,
+    },
+    Image {
+        src: String,
+    },
+    Svg {
+        text: String,
+    },
+    Html {
+        text: String,
+    },
+    Csv {
+        text: String,
+    },
+    Pdf {
+        data_base64: String,
+    },
+    Spreadsheet {
+        content: office::SpreadsheetContent,
+    },
+    Presentation {
+        content: office::PresentationContent,
+    },
+    Word {
+        page: office::WordPage,
+    },
+    Archive {
+        entries: Vec<ZipPreviewEntry>,
+    },
+    Unreadable {
+        reason: String,
+    },
+    Unsupported,
+}
+
+fn local_image(bytes: &[u8]) -> Option<String> {
+    let media = attachment_previews::classify(&bytes[..bytes.len().min(16)])
+        .filter(|media| media.starts_with("image/"))?;
+    Some(format!("data:{media};base64,{}", STANDARD.encode(bytes)))
+}
+
+/// A scoped file whose identity remains bound until the desktop hands it off.
+#[derive(Debug)]
+pub struct CheckedChatFile {
+    root: PathBuf,
+    path: PathBuf,
+    opened: OpenedLocalFile,
+}
+
+impl CheckedChatFile {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn is_executable(&self) -> io::Result<bool> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            Ok(self.opened.file.metadata()?.permissions().mode() & 0o111 != 0)
+        }
+        #[cfg(windows)]
+        Ok(false)
+    }
+
+    /// The system opener uses a path, so verify it still names the held file
+    /// immediately before dispatch. Keep this value alive through the dispatch.
+    pub fn revalidate(&self) -> Result<(), Error> {
+        #[cfg(windows)]
+        let current = if matches!(self.path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::UNC(..)))
+        {
+            // Only a picked file with fresh network consent can hold a share handle.
+            open_windows(&self.path, false, false, None)?.ok_or_else(not_regular_file)?
+        } else {
+            open_local(&self.root, &self.path, false, false)?
+        };
+        #[cfg(not(windows))]
+        let current = open_local(&self.root, &self.path, false, false)?;
+        let changed = || invalid("The file changed while opening it.");
+        if !same_file(&self.opened.file, &current.file)?
+            || self.opened.directories.len() != current.directories.len()
+        {
+            return Err(changed());
+        }
+        for (first, second) in self.opened.directories.iter().zip(&current.directories) {
+            if !same_file(first, second)? {
+                return Err(changed());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+fn same_file(first: &File, second: &File) -> io::Result<bool> {
+    fs_id::compare_ids(first, second)
+}
+
+#[cfg(unix)]
+fn same_file(first: &File, second: &File) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let first = first.metadata()?;
+    let second = second.metadata()?;
+    Ok(first.dev() == second.dev() && first.ino() == second.ino())
+}
+
+pub fn checked_chat_file(folder: &Path, path: &Path) -> Result<CheckedChatFile, Error> {
+    let scoped = ScopedPath::new(folder, path)?;
+    let path = scoped.root.join(scoped.path);
+    // Windows requires a data access right to keep the path pinned through the
+    // external opener. open_local checks metadata and identity before returning it.
+    let opened = open_local(&scoped.root, &path, false, cfg!(windows))?;
+    Ok(CheckedChatFile {
+        root: scoped.root,
+        path,
+        opened,
+    })
 }
 
 impl Workspace {
     /// A passive image by header, bounded independently of the workspace upload limit.
     pub fn chat_read_local_image(&self, chat_id: &str, path: &Path) -> Result<String, Error> {
         let chat = self.chat(chat_id)?;
-        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path, false)?;
+        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
         let bytes = scoped.read(LOCAL_IMAGE_BYTES)?;
-        let media = attachment_previews::classify(&bytes[..bytes.len().min(16)])
-            .filter(|media| media.starts_with("image/"))
-            .ok_or_else(|| invalid("This file is not a supported image."))?;
-        Ok(format!("data:{media};base64,{}", STANDARD.encode(bytes)))
+        local_image(&bytes).ok_or_else(|| invalid("This file is not a supported image."))
     }
+
+    /// Recheck the same scoped image representation used for the comment preview.
+    pub fn chat_local_image_has_digest(
+        &self,
+        chat_id: &str,
+        path: &Path,
+        digest: &str,
+    ) -> Result<bool, Error> {
+        use sha2::{Digest, Sha256};
+
+        let url = self.chat_read_local_image(chat_id, path)?;
+        Ok(format!("{:x}", Sha256::digest(url.as_bytes())) == digest)
+    }
+
+    pub fn chat_has_local_file(&self, chat_id: &str, path: &Path) -> Result<bool, Error> {
+        Ok(self.chat_local_file_presence(chat_id, path)? == Some(true))
+    }
+
+    /// An inconclusive passive check permits a separate deliberate Open action.
+    pub fn chat_local_file_presence(
+        &self,
+        chat_id: &str,
+        path: &Path,
+    ) -> Result<Option<bool>, Error> {
+        let chat = self.chat(chat_id)?;
+        let Ok(scoped) = ScopedPath::new(Path::new(&chat.execution_folder), path) else {
+            return Ok(None);
+        };
+        Ok(
+            match open_local(&scoped.root, &scoped.root.join(&scoped.path), false, false) {
+                Ok(_) => Some(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(false),
+                Err(_) => None,
+            },
+        )
+    }
+
+    pub fn chat_preview_local_file(
+        &self,
+        chat_id: &str,
+        path: &Path,
+    ) -> Result<ChatLocalFilePreview, Error> {
+        let chat = self.chat(chat_id)?;
+        let scoped = ScopedPath::new(Path::new(&chat.execution_folder), path)?;
+        let file = open_local(&scoped.root, &scoped.root.join(&scoped.path), false, true)?;
+        preview_local_file(path, &file)
+    }
+}
+
+fn preview_local_file(path: &Path, file: &OpenedLocalFile) -> Result<ChatLocalFilePreview, Error> {
+    if local_preview_extension(path) == "zip" {
+        return Ok(
+            match attachment_previews::zip_bundle::ZipBundle::inspect_working(
+                std::io::BufReader::new(&file.file),
+                file.file.metadata()?.len(),
+            ) {
+                Ok(directory) => ChatLocalFilePreview::Archive {
+                    entries: archive::listing(&directory),
+                },
+                Err(failure) => local_unreadable(&failure.message),
+            },
+        );
+    }
+    if ChatRecording::recognizes(path) {
+        return Ok(ChatRecording::probe(file)?.map_or_else(
+            || local_unreadable("This recording format could not be recognized."),
+            |recording| recording.preview(),
+        ));
+    }
+    if let Some(page) = log_page::preview(path, file)? {
+        return Ok(ChatLocalFilePreview::Log { page });
+    }
+    Ok(match file.read_bounded(local_preview_limit(path))? {
+        Some(bytes) => preview_local_bytes(path, bytes),
+        None => local_unreadable("This file is too large to preview."),
+    })
+}
+
+fn local_preview_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+pub(crate) fn local_preview_limit(path: &Path) -> u64 {
+    match local_preview_extension(path).as_str() {
+        "pdf" => attachment_previews::PDF_PREVIEW_BYTES,
+        "html" | "htm" => attachment_previews::HTML_STILL_BYTES,
+        "csv" | "tsv" => DIFF_FILE_BYTES,
+        "xlsx" | "xlsm" | "pptx" | "pptm" | "docx" => office::FILE_BYTES,
+        "zip" => attachment_previews::MAX_PREVIEW_BYTES,
+        _ => LOCAL_IMAGE_BYTES,
+    }
+}
+
+fn local_unreadable(reason: &str) -> ChatLocalFilePreview {
+    ChatLocalFilePreview::Unreadable {
+        reason: reason.into(),
+    }
+}
+
+pub(crate) fn preview_local_bytes(path: &Path, bytes: Vec<u8>) -> ChatLocalFilePreview {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let extension = local_preview_extension(path);
+    let extension = extension.as_str();
+    use ChatLocalFilePreview as Preview;
+
+    match extension {
+        "docx" => {
+            return match office::read_word(bytes) {
+                Ok(page) => Preview::Word { page },
+                Err(reason) => local_unreadable(reason),
+            };
+        }
+        "doc" => return local_unreadable("This is a legacy Word document. ticketd reads DOCX."),
+        "heic" | "heif" => return preview_heic(&bytes),
+        "xlsx" | "xlsm" => {
+            return Preview::Spreadsheet {
+                content: office::read_spreadsheet(name, bytes),
+            };
+        }
+        "pptx" | "pptm" => {
+            return Preview::Presentation {
+                content: office::read_presentation(name, bytes),
+            };
+        }
+        _ => {}
+    }
+    if extension == "pdf" {
+        return if attachment_previews::has_pdf_marker(&bytes) {
+            Preview::Pdf {
+                data_base64: STANDARD.encode(bytes),
+            }
+        } else {
+            local_unreadable("This PDF may be damaged or password-protected.")
+        };
+    }
+    if matches!(extension, "html" | "htm" | "csv" | "tsv") {
+        return match String::from_utf8(bytes) {
+            Ok(text) if !text.contains('\0') => match extension {
+                "html" | "htm" => Preview::Html { text },
+                _ => Preview::Csv { text },
+            },
+            _ => local_unreadable("This file needs to be saved as UTF-8 to preview it."),
+        };
+    }
+    if let Some(src) = local_image(&bytes) {
+        return Preview::Image { src };
+    }
+    if extension == "svg"
+        && let Ok(text) = std::str::from_utf8(&bytes)
+        && super::attachments::is_svg(text)
+    {
+        return Preview::Svg {
+            text: text.to_owned(),
+        };
+    }
+    if bytes.len() as u64 > DIFF_FILE_BYTES {
+        return local_unreadable("This text file is too large to preview.");
+    }
+    if !bytes.contains(&0)
+        && let Ok(text) = String::from_utf8(bytes)
+    {
+        return Preview::Text { text };
+    }
+    Preview::Unsupported
+}
+
+/// Consent applies only to this invocation and cannot be serialized or reused.
+#[derive(Debug, Clone, Copy)]
+pub enum ClickedChatFileConsent<'a> {
+    Network(&'a Path),
+    Download(&'a Path),
+}
+
+/// One deliberate desktop activation, with consent requested before protected I/O.
+pub fn preview_clicked_chat_file(
+    folder: &Path,
+    path: &Path,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<ChatLocalFilePreview>, Error> {
+    Ok(
+        preview_clicked_chat_file_with_refresh(folder, path, consent)?
+            .map(|(preview, _, _, _)| preview),
+    )
+}
+
+pub fn preview_clicked_chat_file_with_refresh(
+    folder: &Path,
+    path: &Path,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<RefreshableChatFilePreview>, Error> {
+    with_clicked_file(
+        folder,
+        path,
+        consent,
+        |parent, path, file, direct, prompted| {
+            refresh::preview_with_refresh(parent, path, file, direct && !prompted)
+        },
+    )
+}
+
+pub struct PickedLocalFilePreview {
+    pub preview: RefreshableChatFilePreview,
+    pub original: Option<ChatFilePreviewReceipt>,
+}
+
+/// Bind external opening to the same local file and directories checked for the picker preview.
+pub fn preview_picked_file(
+    path: &Path,
+    consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> Result<Option<PickedLocalFilePreview>, Error> {
+    with_clicked_file(
+        Path::new(""),
+        path,
+        consent,
+        |parent, path, file, direct, prompted| {
+            let original = direct
+                .then(|| ChatFilePreviewReceipt::capture(parent, path, &file).ok())
+                .flatten();
+            let preview = refresh::preview_with_refresh(parent, path, file, direct && !prompted)?;
+            Ok(PickedLocalFilePreview { preview, original })
+        },
+    )
+}
+
+fn with_clicked_file<T>(
+    folder: &Path,
+    path: &Path,
+    mut consent: impl FnMut(ClickedChatFileConsent<'_>) -> bool,
+    read: impl FnOnce(&Path, &Path, OpenedLocalFile, bool, bool) -> Result<T, Error>,
+) -> Result<Option<T>, Error> {
+    let mut path = path;
+    let mut base = if path.is_absolute() {
+        PathBuf::new()
+    } else {
+        clicked_path_syntax(folder)?
+    };
+    while let Ok(rest) = path.strip_prefix("..") {
+        if !base.pop() {
+            return Err(not_regular_file().into());
+        }
+        path = rest;
+    }
+    let path = base.join(clicked_path_syntax(path).map_err(|_| not_regular_file())?);
+    let parent = path
+        .parent()
+        .filter(|_| path.is_absolute())
+        .ok_or_else(not_regular_file)?;
+    let mut needed_consent = false;
+    let opened = open_clicked(parent, &path, &mut |request| {
+        needed_consent = true;
+        consent(request)
+    })?;
+    opened
+        .map(|(file, direct)| read(parent, &path, file, direct, needed_consent))
+        .transpose()
+}
+
+#[cfg(not(windows))]
+fn clicked_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    local_path_syntax(path)
+}
+
+#[cfg(not(windows))]
+fn open_clicked(
+    parent: &Path,
+    path: &Path,
+    _consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
+    open_local(parent, path, false, true).map(|opened| Some((opened, true)))
+}
+
+#[cfg(windows)]
+fn clicked_path_syntax(path: &Path) -> Result<PathBuf, Error> {
+    use std::path::Prefix;
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return local_path_syntax(path);
+    };
+    let Prefix::UNC(server, share) = prefix.kind() else {
+        return local_path_syntax(path);
+    };
+    let bad = || invalid("Choose an ordinary file on a named network share.");
+    let server = server.to_str().ok_or_else(bad)?;
+    let share = share.to_str().ok_or_else(bad)?;
+    let valid_name = |name: &str| {
+        !name.is_empty()
+            && !name.starts_with('.')
+            && !name.ends_with('.')
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b".-_$".contains(&c))
+    };
+    if !valid_name(server)
+        || !valid_name(share)
+        || ["pipe", "mailslot", "ipc$"]
+            .iter()
+            .any(|name| share.eq_ignore_ascii_case(name))
+    {
+        return Err(bad());
+    }
+    let mut components = path.components();
+    components.next();
+    components.next();
+    let tail = local_path_syntax(components.as_path())?;
+    if tail.as_os_str().is_empty() || tail.is_absolute() {
+        return Err(bad());
+    }
+    Ok(PathBuf::from(format!(r"\\{server}\{share}\")).join(tail))
+}
+
+#[cfg(windows)]
+fn open_approved_network<T>(
+    path: &Path,
+    consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+    open: impl FnOnce(&mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool) -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
+    if !consent(ClickedChatFileConsent::Network(path)) {
+        return Ok(None);
+    }
+    open(consent)
+}
+
+#[cfg(windows)]
+fn mounted_windows_path(path: &Path, drive: u8) -> io::Result<PathBuf> {
+    use std::os::windows::process::CommandExt;
+
+    let unavailable = || {
+        io::Error::other(
+            "This drive's location could not be verified. Use the file's direct network path.",
+        )
+    };
+    let system = winsafe::GetSystemDirectory().map_err(io::Error::other)?;
+    // With no arguments mountvol lists the local Mount Manager's volume paths.
+    // It never receives the drive from the Chat or resolves a mapped drive.
+    let list = Command::new(Path::new(&system).join("mountvol.exe"))
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
+        .output()?;
+    if !list.status.success() {
+        return Err(unavailable());
+    }
+    path_on_listed_volume(path, drive, &String::from_utf8_lossy(&list.stdout))
+        .ok_or_else(unavailable)
+}
+
+#[cfg(windows)]
+fn path_on_listed_volume(path: &Path, drive: u8, mounts: &str) -> Option<PathBuf> {
+    let root = format!("{}:\\", char::from(drive));
+    let mut volume = None;
+    for line in mounts.lines().map(str::trim) {
+        if let Some(guid) = line
+            .strip_prefix(r"\\?\Volume{")
+            .and_then(|line| line.strip_suffix(r"}\"))
+        {
+            volume = uuid::Uuid::parse_str(guid).ok();
+        } else if line.eq_ignore_ascii_case(&root) {
+            let volume = volume?;
+            let relative = path.strip_prefix(&root).ok()?;
+            return Some(PathBuf::from(format!(r"\\?\Volume{{{volume}}}\")).join(relative));
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn open_clicked(
+    _parent: &Path,
+    path: &Path,
+    consent: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool,
+) -> io::Result<Option<(OpenedLocalFile, bool)>> {
+    use std::path::Prefix;
+
+    let mut path = path.to_owned();
+    let mut links = Vec::<(WindowsLink, PathBuf)>::new();
+    for _ in 0..8 {
+        let Some(Component::Prefix(prefix)) = path.components().next() else {
+            return Err(io::Error::other("This location has no local drive."));
+        };
+        let mut confirm = |request: ClickedChatFileConsent<'_>| {
+            let request = match request {
+                ClickedChatFileConsent::Download(_) => ClickedChatFileConsent::Download(&path),
+                other => other,
+            };
+            consent(request)
+                && links
+                    .iter()
+                    .all(|(link, target)| link.target().is_ok_and(|actual| actual == *target))
+        };
+        let (result, opened_path) = match prefix.kind() {
+            Prefix::UNC(..) => (
+                open_approved_network(&path, &mut confirm, |consent| {
+                    open_windows(&path, false, true, Some(consent))
+                }),
+                path.clone(),
+            ),
+            Prefix::Disk(drive) => {
+                let opened_path = mounted_windows_path(&path, drive)?;
+                (
+                    open_windows(&opened_path, false, true, Some(&mut confirm)),
+                    opened_path,
+                )
+            }
+            _ => return Err(io::Error::other("Choose an ordinary file.")),
+        };
+        let link = match result {
+            Ok(result) => return Ok(result.map(|opened| (opened, links.is_empty()))),
+            Err(error) => error.downcast::<WindowsLink>()?,
+        };
+        let target = link.target()?;
+        let suffix = opened_path
+            .strip_prefix(&link.path)
+            .map_err(io::Error::other)?;
+        let parent = path
+            .ancestors()
+            .nth(suffix.components().count())
+            .and_then(Path::parent)
+            .ok_or_else(|| io::Error::other("The link has no parent folder."))?;
+        let actual = if let Some(path) = target
+            .to_str()
+            .and_then(|path| path.strip_prefix(r"\\?\UNC\"))
+        {
+            PathBuf::from(format!(r"\\{path}"))
+        } else {
+            parent.join(&target)
+        };
+        path = clicked_path_syntax(&actual.join(suffix)).map_err(io::Error::other)?;
+        links.push((link, target));
+    }
+    Err(io::Error::other("This file path crosses too many links."))
 }
 
 const DIFF_FILE_BYTES: u64 = 1024 * 1024;
@@ -252,6 +1339,15 @@ pub struct ChatFilePatch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatPatch {
     Unified(String),
+    /// A compacted record can retain the move after dropping the edit text.
+    Renamed {
+        to: String,
+        diff: Option<String>,
+    },
+    Snapshot {
+        before: String,
+        after: String,
+    },
     Added(String),
     Deleted(String),
 }
@@ -261,6 +1357,9 @@ pub enum ChatPatch {
 pub struct ChatFileDiff {
     pub path: String,
     pub binary: bool,
+    #[cfg_attr(feature = "desktop-bindings", ts(optional))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     #[cfg_attr(feature = "desktop-bindings", ts(as = "Option<_>", optional))]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub baseline_missing: bool,
@@ -318,7 +1417,7 @@ impl Workspace {
     ) -> Result<ChatFileDiff, Error> {
         let chat = self.chat(chat_id)?;
         let folder = Path::new(&chat.execution_folder);
-        let scoped = ScopedPath::new(folder, path, true)?;
+        let scoped = ScopedPath::new(folder, path)?;
         let name = scoped
             .path
             .components()
@@ -327,7 +1426,7 @@ impl Workspace {
             .ok_or_else(|| invalid("The file path is not valid Unicode."))?
             .join("/");
         let mut matching = patches.iter().filter(|patch| {
-            ScopedPath::new(folder, Path::new(&patch.path), true)
+            ScopedPath::new(folder, Path::new(&patch.path))
                 .is_ok_and(|other| other.path == scoped.path)
         });
         // Several different patches for the same file are not a single report diff.
@@ -335,11 +1434,27 @@ impl Workspace {
             && matching.all(|other| other.change == patch.change)
         {
             match &patch.change {
-                ChatPatch::Unified(patch) => {
+                ChatPatch::Renamed { diff: None, .. } => {
+                    return Ok(ChatFileDiff {
+                        path: name,
+                        binary: false,
+                        revision: None,
+                        baseline_missing: true,
+                        change: None,
+                        hunks: Vec::new(),
+                    });
+                }
+                ChatPatch::Unified(patch)
+                | ChatPatch::Renamed {
+                    diff: Some(patch), ..
+                } => {
                     let diff = read_patch(&name, patch)?;
                     if diff.binary || !diff.hunks.is_empty() {
                         return Ok(diff);
                     }
+                }
+                ChatPatch::Snapshot { before, after } => {
+                    return diff_bytes(&name, Some(before.as_bytes()), Some(after.as_bytes()));
                 }
                 ChatPatch::Added(after) => {
                     return diff_bytes(&name, None, Some(after.as_bytes()));
@@ -349,6 +1464,7 @@ impl Workspace {
                 }
             }
         }
+        let _root = open_local(&scoped.root, &scoped.root, true, false)?;
         let folder = DiffFolder::bind(&scoped.root)?;
         let current = match scoped.read(DIFF_FILE_BYTES) {
             Ok(bytes) => Some(bytes),
@@ -365,6 +1481,7 @@ impl Workspace {
                 return Ok(ChatFileDiff {
                     path: name,
                     binary: false,
+                    revision: None,
                     baseline_missing: true,
                     change: None,
                     hunks: Vec::new(),
@@ -390,7 +1507,7 @@ struct DiffFolder {
 impl DiffFolder {
     fn bind(root: &Path) -> io::Result<Self> {
         #[cfg(windows)]
-        let directories = open_directories(root)?;
+        let directories = open_directories(root, true)?;
         Ok(Self {
             identity: FileIdentity::read(root)?,
             #[cfg(unix)]
@@ -426,7 +1543,9 @@ fn directory_change_time(path: &Path) -> io::Result<(i64, i64)> {
 fn read_git(root: &Path) -> io::Result<Command> {
     let mut git = command(root, Hooks::On)?;
     git.env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_NO_REPLACE_OBJECTS", "1");
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("LC_ALL", "C");
     Ok(git)
 }
 
@@ -518,6 +1637,10 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
     if size > DIFF_FILE_BYTES {
         return Err(invalid("The original file is too large to diff."));
     }
+    read_blob(root, object, size).map(HeadFile::Tracked)
+}
+
+fn read_blob(root: &Path, object: &str, size: u64) -> Result<Vec<u8>, Error> {
     let mut child = read_git(root)?
         .args(["cat-file", "blob", object])
         .stdout(Stdio::piped())
@@ -546,12 +1669,25 @@ fn head_file(root: &Path, name: &str) -> Result<HeadFile, Error> {
             "Git returned an incomplete copy of the original file.",
         ));
     }
-    Ok(HeadFile::Tracked(bytes))
+    Ok(bytes)
 }
 
 const DIFF_BINARY_PROBE_BYTES: usize = 8000;
 const DIFF_CONTEXT_LINES: usize = 3;
 const MAX_MYERS_EDIT_DISTANCE: usize = 512;
+
+fn diff_revision<'a>(kind: &[u8], parts: impl IntoIterator<Item = Option<&'a [u8]>>) -> String {
+    let mut digest = Sha256::new();
+    digest.update(kind);
+    for part in parts {
+        let length = part.map_or(u64::MAX, |bytes| bytes.len() as u64);
+        digest.update(length.to_le_bytes());
+        if let Some(bytes) = part {
+            digest.update(bytes);
+        }
+    }
+    format!("{:x}", digest.finalize())
+}
 
 fn diff_bytes(
     name: &str,
@@ -579,6 +1715,7 @@ fn diff_bytes(
         return Ok(ChatFileDiff {
             path: name.to_owned(),
             binary: true,
+            revision: None,
             baseline_missing: false,
             change,
             hunks: Vec::new(),
@@ -591,11 +1728,16 @@ fn diff_bytes(
             before.map_or(Ok(""), std::str::from_utf8),
             after.map_or(Ok(""), std::str::from_utf8),
         )
-        && let Some(diff) = diff_text_in_process(name, before_text, after_text, change)?
+        && let Some(mut diff) = diff_text_in_process(name, before_text, after_text, change)?
     {
+        diff.revision = Some(diff_revision(b"contents", [before, after]));
         return Ok(diff);
     }
-    diff_bytes_git(name, before, after, change)
+    let mut diff = diff_bytes_git(name, before, after, change)?;
+    if !diff.binary {
+        diff.revision = Some(diff_revision(b"contents", [before, after]));
+    }
+    Ok(diff)
 }
 
 #[derive(Clone, Copy)]
@@ -633,6 +1775,7 @@ fn diff_text_in_process(
         return Ok(Some(ChatFileDiff {
             path: name.to_owned(),
             binary: false,
+            revision: None,
             baseline_missing: false,
             change,
             hunks: Vec::new(),
@@ -672,10 +1815,11 @@ fn diff_text_in_process(
         ops.push(DiffOp::Equal(old_suffix_start + offset));
     }
 
-    let hunks = build_unified_hunks(&ops, &before_lines, &after_lines)?;
+    let hunks = build_unified_hunks(&ops, &before_lines, &after_lines, DIFF_CONTEXT_LINES)?;
     Ok(Some(ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        revision: None,
         baseline_missing: false,
         change,
         hunks,
@@ -804,6 +1948,7 @@ fn build_unified_hunks(
     ops: &[DiffOp],
     before_lines: &[&str],
     after_lines: &[&str],
+    context_lines: usize,
 ) -> Result<Vec<ChatDiffHunk>, Error> {
     let mut change_runs: Vec<(usize, usize)> = Vec::new();
     let mut i = 0;
@@ -823,16 +1968,16 @@ fn build_unified_hunks(
     }
 
     let mut hunk_ranges: Vec<(usize, usize)> = Vec::new();
-    let mut group_start = change_runs[0].0.saturating_sub(DIFF_CONTEXT_LINES);
-    let mut group_end = (change_runs[0].1 + DIFF_CONTEXT_LINES).min(ops.len());
+    let mut group_start = change_runs[0].0.saturating_sub(context_lines);
+    let mut group_end = (change_runs[0].1 + context_lines).min(ops.len());
     for &(run_start, run_end) in &change_runs[1..] {
-        let candidate_start = run_start.saturating_sub(DIFF_CONTEXT_LINES);
+        let candidate_start = run_start.saturating_sub(context_lines);
         if candidate_start <= group_end {
-            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+            group_end = (run_end + context_lines).min(ops.len());
         } else {
             hunk_ranges.push((group_start, group_end));
             group_start = candidate_start;
-            group_end = (run_end + DIFF_CONTEXT_LINES).min(ops.len());
+            group_end = (run_end + context_lines).min(ops.len());
         }
     }
     hunk_ranges.push((group_start, group_end));
@@ -962,6 +2107,7 @@ fn diff_bytes_git(
         Err(_) => ChatFileDiff {
             path: name.to_owned(),
             binary: true,
+            revision: None,
             baseline_missing: false,
             change: None,
             hunks: Vec::new(),
@@ -971,13 +2117,14 @@ fn diff_bytes_git(
     Ok(diff)
 }
 
-fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
+pub(crate) fn read_patch(name: &str, patch: &str) -> Result<ChatFileDiff, Error> {
     if patch.len() > DIFF_PATCH_BYTES {
         return Err(invalid("This patch is too large to preview."));
     }
     let mut result = ChatFileDiff {
         path: name.to_owned(),
         binary: false,
+        revision: Some(diff_revision(b"patch", [Some(patch.as_bytes())])),
         baseline_missing: false,
         change: None,
         hunks: Vec::new(),
@@ -1038,6 +2185,66 @@ fn hunk_header(line: &str) -> Option<ChatDiffHunk> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn devtmpfs_can_only_be_crossed_to_reach_a_separate_shared_memory_mount() {
+        use crate::managed_worktrees::linux_mounts::LinuxMounts;
+
+        let dev = "10 1 8:1 / / rw - ext4 /dev/sda1 rw\n11 10 0:2 / /dev rw - devtmpfs udev rw\n";
+        let scope = Path::new("/dev/shm/chat");
+        let path = scope.join("file.txt");
+        for child in [
+            "",
+            "12 11 0:3 / /dev/shm rw - nfs remote:/share rw\n",
+            "12 11 0:3 / /dev/shm/chat rw - tmpfs none rw\n",
+            "12 11 0:3 / /dev/shm rw - tmpfs none rw\n13 12 0:4 / /dev/shm rw - tmpfs none rw\n",
+        ] {
+            let table = LinuxMounts::parse(format!("{dev}{child}").as_bytes()).unwrap();
+            assert!(local_mounts(&table, scope, &path).is_err());
+        }
+        let mounts = format!("{dev}12 11 0:3 / /dev/shm rw - tmpfs none rw\n");
+        let table = LinuxMounts::parse(mounts.as_bytes()).unwrap();
+        let local = local_mounts(&table, scope, &path).unwrap();
+        assert_eq!(local.get(Path::new("/dev")), Some(&11));
+        assert_eq!(local.get(Path::new("/dev/shm")), Some(&12));
+        assert!(local_mounts(&table, Path::new("/dev"), Path::new("/dev/null")).is_err());
+        assert!(local_mounts(&table, Path::new("/dev"), &path).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_known_local_mounts_above_the_chat_folder_are_eligible_for_lookup() {
+        use crate::managed_worktrees::linux_mounts::LinuxMounts;
+
+        let mounts = LinuxMounts::parse(
+            b"10 1 8:1 / / rw - ext4 /dev/sda1 rw\n\
+            11 10 8:2 / /home rw - xfs /dev/sdb1 rw\n\
+            12 11 0:8 / /home/chat/share rw - nfs remote:/share rw\n\
+            13 11 0:9 / /home/chat/extra rw - tmpfs none rw\n\
+            14 10 0:10 / /elsewhere rw - fuse.some_provider none rw\n",
+        )
+        .unwrap();
+        let scope = Path::new("/home/chat");
+        let local = local_mounts(&mounts, scope, &scope.join("stall.ts")).unwrap();
+        assert_eq!(local.get(Path::new("/")), Some(&10));
+        assert_eq!(local.get(Path::new("/home")), Some(&11));
+        for denied in [
+            "/home/chat/share/stall.ts",
+            "/home/chat/extra/stall.ts",
+            "/elsewhere/stall.ts",
+        ] {
+            assert!(local_mounts(&mounts, scope, Path::new(denied)).is_err());
+        }
+        assert!(
+            local_mounts(
+                &mounts,
+                Path::new("/home/chat/share"),
+                Path::new("/home/chat/share/stall.ts")
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn the_head_baseline_rejects_a_chat_folder_replaced_during_the_reads() {
         let parent = tempfile::tempdir().unwrap();
@@ -1051,3 +2258,103 @@ mod tests {
         assert!(bound.verify(&folder).is_err());
     }
 }
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn only_a_listed_local_volume_can_resolve_a_drive_letter() {
+        let mounts = r"\\?\Volume{49a9b2bb-557d-483e-85e5-a0859781ee95}\
+            C:\
+            C:\mounts\other\";
+        assert_eq!(
+            path_on_listed_volume(Path::new(r"C:\work\report.txt"), b'C', mounts),
+            Some(PathBuf::from(
+                r"\\?\Volume{49a9b2bb-557d-483e-85e5-a0859781ee95}\work\report.txt"
+            ))
+        );
+        assert!(path_on_listed_volume(Path::new(r"Z:\report.txt"), b'Z', mounts).is_none());
+        assert!(path_on_listed_volume(Path::new(r"Z:\report.txt"), b'Z', "Z:\\").is_none());
+    }
+
+    #[test]
+    fn a_declined_network_path_does_not_reach_the_first_open() {
+        let path = Path::new(r"\\file-server\share\scratch.txt");
+        let probes = Cell::new(0);
+        let inspect = |_: &mut dyn FnMut(ClickedChatFileConsent<'_>) -> bool| {
+            probes.set(probes.get() + 1);
+            Ok(Some(42))
+        };
+        for allowed in [false, true] {
+            let opened = open_approved_network(
+                path,
+                &mut |request| {
+                    assert_eq!(probes.get(), 0);
+                    assert!(
+                        matches!(request, ClickedChatFileConsent::Network(target) if target == path)
+                    );
+                    allowed
+                },
+                inspect,
+            )
+            .unwrap();
+            assert_eq!(opened, allowed.then_some(42));
+            assert_eq!(probes.get(), usize::from(allowed));
+        }
+    }
+
+    #[test]
+    fn an_offline_file_requires_separate_download_consent() {
+        use winsafe::co::FILE_ATTRIBUTE;
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("offline.txt");
+        fs::write(&path, "offline fixture").unwrap();
+        winsafe::SetFileAttributes(path.to_str().unwrap(), FILE_ATTRIBUTE::OFFLINE).unwrap();
+        for allowed in [false, true] {
+            let asked = Cell::new(false);
+            let result = preview_clicked_chat_file(fixture.path(), &path, |request| {
+                assert!(!asked.replace(true));
+                assert!(
+                    matches!(request, ClickedChatFileConsent::Download(target) if target == path)
+                );
+                allowed
+            })
+            .unwrap();
+            assert!(asked.get());
+            assert_eq!(
+                result,
+                allowed.then(|| ChatLocalFilePreview::Text {
+                    text: "offline fixture".into()
+                })
+            );
+        }
+        let picked = preview_picked_file(&path, |_| true).unwrap().unwrap();
+        assert!(
+            picked.preview.1.is_none(),
+            "a download cannot grant refresh"
+        );
+        let receipt = picked.original.unwrap();
+        let mut asked = false;
+        assert!(
+            receipt
+                .checked_pick(|_| {
+                    asked = true;
+                    false
+                })
+                .is_none()
+        );
+        assert!(asked);
+        winsafe::SetFileAttributes(path.to_str().unwrap(), FILE_ATTRIBUTE::NORMAL).unwrap();
+        receipt
+            .checked_pick(|_| false)
+            .unwrap()
+            .revalidate()
+            .unwrap();
+    }
+}
+
+#[path = "recorded_diffs.rs"]
+mod recorded_diffs;
+pub use recorded_diffs::recorded_diffs;

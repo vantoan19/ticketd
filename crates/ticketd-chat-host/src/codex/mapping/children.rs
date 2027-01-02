@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 
 use super::{
     EventKind, HashMap, HashSet, Instant, NativeItemId, NativeSubAgentId, Refusal, Reply, Session,
-    SubmissionId, ToolProgress, ToolStatus, delta, item_detail, item_output, item_status,
-    progress_output, text, tool_title,
+    SubmissionId, ToolProgress, ToolStatus, delta, item_status, progress_output, text,
+    tool_evidence, tool_title,
 };
 use crate::contract::{
     NativeTurnId, SendSubAgentRequest, SubAgentOutcome, SubAgentStart, SubAgentStopper,
@@ -969,12 +969,12 @@ impl Session {
         item: &Value,
         completed: bool,
     ) -> Option<EventKind> {
-        let child = self.child_mut(thread)?;
+        let child = self.child(thread)?;
         let cut_off = turn.is_some()
             && (child.stopping.as_deref() == turn || child.stopped.as_deref() == turn);
         let status = item_status(item, completed, cut_off);
-        let output = item_output(item);
-        let detail = item_detail(kind, item);
+        let (output, detail) = tool_evidence(item, kind, status, completed, self.pictures.as_ref());
+        let child = self.child_mut(thread)?;
         if completed {
             child.tools.remove(id);
         } else {
@@ -982,7 +982,8 @@ impl Session {
                 NativeTurnId::new(turn.unwrap_or_default()),
                 title.clone(),
                 (kind == "commandExecution").then(|| detail.clone()),
-            );
+            )
+            .with_file_proposal(kind, item);
             child.tools.insert(id.to_owned(), progress);
         }
         Some(EventKind::SubAgentToolUpdated {
@@ -993,6 +994,14 @@ impl Session {
             output,
             detail: Some(detail),
         })
+    }
+
+    pub(super) fn child_tool_progress(
+        &mut self,
+        thread: &str,
+        item: &str,
+    ) -> Option<&mut ToolProgress> {
+        self.child_mut(thread)?.tools.get_mut(item)
     }
 
     fn child_tool_output(&mut self, thread: &str, params: &Value) -> Vec<EventKind> {

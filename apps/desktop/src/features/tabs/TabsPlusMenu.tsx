@@ -26,6 +26,7 @@ async function defaultChooseFolder(
 
 export type TabsPlusMenuProps = {
   onNewTerminal: (folderOverride?: string) => void;
+  onPickFile?: () => void;
   /** Optional Browser tab creator. Rendered only when supported (hidden on Linux). */
   onNewBrowser?: (() => void) | undefined;
   /** Override platform browser support check (defaults to `useBrowserSupported()`). */
@@ -47,6 +48,7 @@ export type TabsPlusMenuProps = {
  */
 export function TabsPlusMenu({
   onNewTerminal,
+  onPickFile,
   onNewBrowser,
   browserSupported,
   defaultFolder,
@@ -110,6 +112,12 @@ export function TabsPlusMenu({
           >
             {leading}
           </div>
+        )}
+        {onPickFile && (
+          <DropdownMenuItem onSelect={onPickFile}>
+            <DesktopIcon name="FileText" size="inherit" />
+            <span>File…</span>
+          </DropdownMenuItem>
         )}
         <DropdownMenuItem
           onSelect={() => {

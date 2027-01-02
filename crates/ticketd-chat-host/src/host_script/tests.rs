@@ -11,6 +11,325 @@ use ticketd_core::{
 };
 
 #[tokio::test(start_paused = true)]
+async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    const PICTURE: Fixture = fixture!("codex", "step_picture");
+    let encoded = PICTURE
+        .text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find_map(|frame| {
+            frame["server"]["params"]["item"]["result"]["content"][0]["data"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .expect("the scripted screenshot");
+    let png = STANDARD.decode(&encoded).unwrap();
+    let mut chat = HostScript::codex()
+        .process([fixture!("codex", "handshake"), PICTURE])
+        .start();
+    chat.send("Capture the page.").await;
+    chat.play_all().await;
+    chat.finish().await;
+
+    let read_tool = |items: Vec<ChatItem>, name: &str| {
+        let tool = items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool) if tool.name == name => Some(tool),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the {name} Step is saved"));
+        let pictures = crate::read_step_pictures(&tool.input);
+        (tool, pictures)
+    };
+    let (_, screenshot) = read_tool(chat.items(), "demo.take_screenshot");
+    let screenshot = &screenshot[0];
+    assert_eq!(screenshot.kind, crate::StepPictureKind::Screenshot);
+    assert_eq!(
+        (screenshot.width, screenshot.height),
+        (Some(800), Some(200))
+    );
+    assert!(screenshot.capture.is_none());
+    let id = screenshot.id.clone();
+    let chat_id = chat.chat_id().to_owned();
+    let (_, generated) = read_tool(chat.items(), "Generate image");
+    let generated = &generated[0];
+    assert_eq!(generated.kind, crate::StepPictureKind::GeneratedImage);
+    assert_eq!(
+        chat.host().list_step_pictures(&chat_id),
+        vec![
+            crate::StepPictureAvailability::Available(id.clone()),
+            crate::StepPictureAvailability::Available(generated.id.clone())
+        ]
+    );
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &generated.id, true),
+        Some(png.clone())
+    );
+    let (_, opened) = read_tool(chat.items(), "View image");
+    assert_eq!(opened[0].kind, crate::StepPictureKind::OpenedImage);
+    assert_eq!(opened[0].source, crate::StepPictureSource::UnverifiedFile);
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &opened[0].id, true),
+        None
+    );
+    let (file_only, pictures) = read_tool(chat.items(), "demo.browser_take_screenshot");
+    assert_eq!(
+        file_only.output.as_deref(),
+        Some("Codex did not provide a verified image preview.")
+    );
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].kind, crate::StepPictureKind::Screenshot);
+    assert_eq!(pictures[0].width, None);
+    assert!(
+        chat.host()
+            .read_step_picture(&chat_id, &pictures[0].id, true)
+            .is_none()
+    );
+    let (_, rejected) = read_tool(chat.items(), "demo.read_image");
+    assert_eq!(rejected[0].width, None);
+    assert_eq!(
+        chat.host()
+            .read_step_picture(&chat_id, &rejected[0].id, true),
+        None
+    );
+    assert_eq!(
+        chat.host().read_step_picture(&chat_id, &id, true),
+        Some(png.clone())
+    );
+    assert_eq!(
+        chat.host().read_step_picture("another-chat", &id, true),
+        None
+    );
+    let thumbnail = chat.host().read_step_picture(&chat_id, &id, false).unwrap();
+    assert_eq!(image::load_from_memory(&thumbnail).unwrap().width(), 600);
+    assert_no_preview_bytes(
+        chat.workspace_path().parent().unwrap(),
+        &[
+            &png,
+            encoded.as_bytes(),
+            &thumbnail,
+            STANDARD.encode(&thumbnail).as_bytes(),
+            b"/private/example-",
+            b"unsafe-image-marker",
+        ],
+    );
+
+    chat.restart_ticketd().await;
+    assert_eq!(read_tool(chat.items(), "demo.take_screenshot").1[0].id, id);
+    assert_eq!(
+        read_tool(chat.items(), "demo.browser_take_screenshot").1[0].id,
+        pictures[0].id,
+    );
+    assert!(chat.host().list_step_pictures(&chat_id).is_empty());
+    assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
+}
+
+#[test]
+fn claude_step_picture_expires_on_restart_and_only_metadata_survives_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let logs = ticketd_diagnostics::DesktopLogs::open(
+        directory.path(),
+        ticketd_diagnostics::Config::default(),
+    );
+    logs.set_debug(true);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    logs.with_default(|| runtime.block_on(check_temporary_picture(directory.path())));
+}
+
+async fn check_temporary_picture(logs: &std::path::Path) {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use ticketd_core::sync::{
+        AttachmentDownload, SyncState,
+        remote::{FakeRemote, RemoteKind, RemoteStorage},
+    };
+
+    tracing::debug!("Checking temporary Step picture");
+    const PICTURE: Fixture = fixture!("claude", "step_picture");
+    let encoded = PICTURE
+        .text
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find_map(|frame| {
+            frame["server"]["pictures"][0]["data"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .expect("the scripted screenshot");
+    let png = STANDARD.decode(&encoded).unwrap();
+    let mut chat = HostScript::claude()
+        .process([fixture!("claude", "handshake"), PICTURE])
+        .start();
+    chat.send("Capture the page.").await;
+    chat.play_all().await;
+    chat.finish().await;
+
+    let picture = |items: Vec<ChatItem>| {
+        let tool = items
+            .into_iter()
+            .find_map(|item| match item {
+                ChatItem::Tool(tool) if tool.name == "mcp__demo__take_screenshot" => Some(tool),
+                _ => None,
+            })
+            .expect("the screenshot Step is saved");
+        assert_eq!(tool.output.as_deref(), Some("[image]"));
+        let metadata: serde_json::Value = serde_json::from_str(&tool.input).unwrap();
+        let pictures = crate::read_step_pictures(&tool.input);
+        assert_eq!(pictures.len(), 1);
+        let id = &pictures[0].id;
+        assert_eq!(
+            metadata,
+            serde_json::json!({
+                "ticketd_step_pictures": [{
+                    "id": id, "width": 800, "height": 200, "kind": "screenshot", "source": "inline"
+                }]
+            })
+        );
+        id.clone()
+    };
+    let id = picture(chat.items());
+    let chat_id = chat.chat_id().to_owned();
+    assert_eq!(
+        chat.host().list_step_pictures(&chat_id),
+        vec![crate::StepPictureAvailability::Available(id.clone())]
+    );
+    assert_eq!(
+        chat.host()
+            .read_step_picture(&chat_id, &id, true)
+            .as_deref(),
+        Some(png.as_slice())
+    );
+    let thumbnail = chat
+        .host()
+        .read_step_picture(&chat_id, &id, false)
+        .expect("an inline tile is available to the view");
+    assert_eq!(image::load_from_memory(&thumbnail).unwrap().width(), 600);
+
+    let thumbnail_encoded = STANDARD.encode(&thumbnail);
+    let payloads = [
+        png.as_slice(),
+        encoded.as_bytes(),
+        thumbnail.as_slice(),
+        thumbnail_encoded.as_bytes(),
+    ];
+    assert_no_preview_bytes(chat.workspace_path().parent().unwrap(), &payloads);
+
+    let backup_dir = tempfile::tempdir().unwrap();
+    let workspace = ticketd_core::Workspace::open(chat.workspace_path()).unwrap();
+    workspace
+        .export_file(backup_dir.path().join("workspace.json"))
+        .unwrap();
+    let point = workspace.save_manual_restore_point().unwrap();
+    let point_folder = workspace.restore_points_folder().unwrap();
+    assert_no_preview_bytes(&point_folder, &payloads);
+    drop(workspace);
+    let point_dir = tempfile::tempdir().unwrap();
+    let point_path = point_dir.path().join("workspace.sqlite3");
+    ticketd_core::Workspace::restore(&point_path, &point.path).unwrap();
+    assert_no_preview_bytes(point_dir.path(), &payloads);
+
+    let backup = backup_dir.path().join("workspace.ticketd-backup");
+    ticketd_core::Workspace::backup_file(chat.workspace_path(), &backup).unwrap();
+    assert_no_preview_bytes(backup_dir.path(), &payloads);
+    let restored_dir = tempfile::tempdir().unwrap();
+    let restored_path = restored_dir.path().join("workspace.sqlite3");
+    ticketd_core::Workspace::restore(&restored_path, backup).unwrap();
+    let mut restored = ticketd_core::Workspace::open(restored_path).unwrap();
+    assert_eq!(
+        picture(restored.chat_snapshot(&chat_id, 100).unwrap().items),
+        id
+    );
+    assert_no_preview_bytes(restored_dir.path(), &payloads);
+
+    let remote = FakeRemote::new();
+    restored.create_ticket("Verify sync finished").unwrap();
+    restored
+        .set_sync_settings("Test desk", 60, AttachmentDownload::Automatic)
+        .unwrap();
+    restored
+        .sync_connect("test-connection", "test@example.invalid")
+        .unwrap();
+    let folder = restored
+        .sync_upload_workspace(&remote, "Screenshot test")
+        .unwrap()
+        .folder
+        .unwrap()
+        .id;
+    assert_eq!(
+        restored.sync_now(&remote).unwrap().state,
+        SyncState::Uploaded
+    );
+    let records = remote.list(&folder).unwrap();
+    assert!(!records.is_empty());
+    for file in records {
+        assert_ne!(file.key.kind, RemoteKind::Attachment);
+        let mut bytes = Vec::new();
+        remote
+            .download(&folder, &file.key, &file.version, &mut bytes)
+            .unwrap();
+        assert_bytes_absent(&bytes, &payloads, &file.name);
+    }
+
+    chat.restart_ticketd().await;
+    assert_eq!(picture(chat.items()), id);
+    assert!(chat.host().list_step_pictures(&chat_id).is_empty());
+    assert!(
+        chat.host()
+            .read_step_picture(&chat_id, &id, false)
+            .is_none()
+    );
+    assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
+    assert_no_preview_bytes(chat.workspace_path().parent().unwrap(), &payloads);
+    assert!(std::fs::read_dir(logs).unwrap().any(|entry| {
+        let path = entry.unwrap().path();
+        path.extension().is_some_and(|extension| extension == "log")
+            && path.metadata().unwrap().len() > 0
+    }));
+    assert_no_preview_bytes(logs, &payloads);
+}
+
+fn assert_no_preview_bytes(folder: &std::path::Path, payloads: &[&[u8]]) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            assert_no_preview_bytes(&path, payloads);
+        } else if !matches!(
+            entry.file_name().to_str(),
+            Some(
+                "workspace.sqlite3-shm"
+                    | "workspace.sqlite3.chat-journal.sqlite3-shm"
+                    | "workspace.sqlite3.lock"
+                    | "workspace.sqlite3.chat-journal.owner"
+                    | ".uploads.lock"
+            )
+        ) {
+            // SQLite's shared-memory index and lock files may be locked on Windows.
+            let bytes = std::fs::read(&path)
+                .unwrap_or_else(|error| panic!("could not inspect {}: {error}", path.display()));
+            assert_bytes_absent(&bytes, payloads, &path.display().to_string());
+        }
+    }
+}
+
+fn assert_bytes_absent(bytes: &[u8], payloads: &[&[u8]], source: &str) {
+    for payload in payloads {
+        assert!(
+            !bytes
+                .windows(payload.len())
+                .any(|window| window == *payload),
+            "working preview bytes written to {source}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn claude_receives_the_guide_in_the_first_user_message() {
     first_message_with_guide(HostScript::claude().process([
         fixture!("claude", "handshake"),

@@ -366,7 +366,7 @@ pub(crate) fn is_safe_regular_file_under_root(root: &CanonicalRoot, path: &Path)
 }
 
 /// Checks that `path` exists as a non-symlink regular file confined inside `root`.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn is_safe_regular_file(root: &Path, path: &Path) -> bool {
     CanonicalRoot::resolve(root)
         .is_some_and(|canonical| is_safe_regular_file_under_root(&canonical, path))
@@ -587,7 +587,7 @@ pub(crate) fn read_bounded_file_if_changed(
 /// Reads a bounded UTF-8 file after opening it through the verified handle beneath `root`.
 ///
 /// Returns `None` if the file is missing, unsafe, invalid UTF-8, or exceeds `max_bytes`.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn read_bounded_file(root: &Path, path: &Path, max_bytes: usize) -> Option<String> {
     let canonical = CanonicalRoot::resolve(root)?;
     read_bounded_file_under_root(&canonical, path, max_bytes)
