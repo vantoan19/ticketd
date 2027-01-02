@@ -1,10 +1,12 @@
+use std::path::Path;
+
 use serde_json::{Value, json};
 
 use crate::ProviderDetail;
 use crate::step_pictures::{DETAIL_FIELD, SessionPictures, StepPicture, StepPictureKind};
 
-/// Read only picture evidence carried by the completed item. Neither a path nor
-/// a provider file ID authorizes ticketd to reopen the original.
+/// A completed native generation can bind its original when the result bytes match.
+/// Paths from MCP tools and image views never authorize a filesystem read.
 pub(super) fn evidence(
     item: &Value,
     kind: &str,
@@ -34,7 +36,12 @@ pub(super) fn evidence(
             "imageView" => pictures.push(StepPicture::unverified_file(picture_kind)),
             "imageGeneration" => {
                 let data = item["result"].as_str().filter(|data| !data.is_empty());
-                if data.is_none() && (item["savedPath"].is_string() || item["fileId"].is_string()) {
+                if let Some(path) = item["savedPath"]
+                    .as_str()
+                    .filter(|_| item["status"] == "completed")
+                {
+                    pictures = cache.record_native_file(picture_kind, data, Path::new(path));
+                } else if data.is_none() && item["fileId"].is_string() {
                     pictures.push(StepPicture::unverified_file(picture_kind));
                 } else {
                     pictures = cache.record(picture_kind, std::iter::once(data));
@@ -50,8 +57,9 @@ pub(super) fn evidence(
                             .flatten()
                     }),
                 );
-                if pictures.is_empty() {
+                if pictures.is_empty() && is_screenshot {
                     output = Some("Codex did not provide a verified image preview.".to_owned());
+                    pictures = cache.record(picture_kind, std::iter::once(None));
                 }
             }
         }
@@ -67,4 +75,61 @@ pub(super) fn evidence(
 
 fn is_image(part: &Value) -> bool {
     part["type"] == "image"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::step_pictures::{Pictures, StepPictureSource, read_step_pictures};
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    #[test]
+    fn codex_step_picture_reopens_only_the_exact_native_generated_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("private-generated.png");
+        let generation = include_str!("../../tests/fixtures/codex/step_picture.jsonl")
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|mut frame| frame["server"]["params"]["item"].take())
+            .find(|item| item["type"] == "imageGeneration")
+            .unwrap();
+        let data = generation["result"].as_str().unwrap();
+        let png = STANDARD.decode(data).unwrap();
+        std::fs::write(&path, &png).unwrap();
+        let pictures = Pictures::default();
+        let session = pictures
+            .session("chat".to_owned())
+            .in_folder(folder.path().to_owned());
+        let project = |item: Value| {
+            let (_, detail) = evidence(&item, "imageGeneration", true, Some(&session)).unwrap();
+            assert!(!detail.payload().contains("private-generated"));
+            assert!(!detail.payload().contains(data));
+            read_step_pictures(detail.payload()).remove(0)
+        };
+        let observed = project(json!({
+            "status": "completed", "savedPath": path, "result": data,
+        }));
+        assert_eq!(observed.source, StepPictureSource::VerifiedFile);
+        assert_eq!(observed.kind, StepPictureKind::GeneratedImage);
+        assert_eq!(pictures.read("chat", &observed.id, true), Some(png.clone()));
+        assert_eq!(pictures.read("other-chat", &observed.id, true), None);
+
+        let path_only = project(json!({ "status": "completed", "savedPath": path }));
+        assert_eq!(path_only.source, StepPictureSource::UnverifiedFile);
+        assert_eq!(pictures.read("chat", &path_only.id, true), None);
+
+        let replacement = folder.path().join("replacement.png");
+        std::fs::write(&replacement, &png).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(replacement, &path).unwrap();
+        assert!(pictures.available("chat").is_empty());
+        assert_eq!(pictures.read("chat", &observed.id, true), None);
+
+        std::fs::write(&path, b"unrelated file").unwrap();
+        let mismatch = project(json!({
+            "status": "completed", "savedPath": path, "result": data,
+        }));
+        assert_eq!(mismatch.source, StepPictureSource::Inline);
+        assert_eq!(pictures.read("chat", &mismatch.id, true), Some(png));
+    }
 }

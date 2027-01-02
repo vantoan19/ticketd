@@ -636,7 +636,13 @@ pub(super) async fn open_over(
         let mut state = connection.rpc.state();
         let session = &mut state.peer.session;
         if request.unattended.is_none() {
-            session.pictures = Some(connection.options.pictures.session(request.chat_id.clone()));
+            session.pictures = Some(
+                connection
+                    .options
+                    .pictures
+                    .session(request.chat_id.clone())
+                    .in_folder(request.working_directory.clone()),
+            );
         }
         let reports = &mut session.reports;
         // New Chat's picks go out with the first turn, as a later change would.

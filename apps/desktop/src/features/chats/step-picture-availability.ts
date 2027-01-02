@@ -52,6 +52,10 @@ export function usePictureSource(
   const client = useChatClient();
   const [source, setSource] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  const expired =
+    picture.source === "verified_file"
+      ? "Original file is missing or can no longer be verified"
+      : "Preview expired";
   useEffect(() => {
     if (!picture.width || !picture.height) return;
     let current = true;
@@ -64,13 +68,13 @@ export function usePictureSource(
     };
     const stop = watchStepPictures(client, chatId, (ids) => {
       if (!ids) unavailable("Preview unavailable");
-      else if (!ids.has(picture.id)) unavailable("Preview expired");
+      else if (!ids.has(picture.id)) unavailable(expired);
     });
     void client.readStepPicture(chatId, picture.id, original).then(
       (bytes) => {
         if (!current) return;
         if (!bytes.length) {
-          unavailable("Preview expired");
+          unavailable(expired);
           return;
         }
         // Data URLs keep previews in the document without a browser Blob backing file.
@@ -89,7 +93,15 @@ export function usePictureSource(
       current = false;
       stop();
     };
-  }, [client, chatId, picture.id, picture.width, picture.height, original]);
+  }, [
+    client,
+    chatId,
+    picture.id,
+    picture.width,
+    picture.height,
+    original,
+    expired,
+  ]);
   return {
     source,
     problem:

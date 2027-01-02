@@ -5,7 +5,7 @@ export type StepScreenshot = {
   step: string;
   owner: string | null;
   name: string;
-  at: string;
+  startedAt: string | null;
 };
 
 export function stepScreenshots(items: readonly TranscriptItem[]) {
@@ -20,7 +20,7 @@ export function stepScreenshots(items: readonly TranscriptItem[]) {
           step: `${item.id}:${index}`,
           owner: item.owner ?? null,
           name: step.target || "Screenshot",
-          at: item.at,
+          startedAt: step.started_at ?? null,
         });
       }
     }

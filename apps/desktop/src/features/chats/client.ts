@@ -565,6 +565,17 @@ export const ticketdCallSchema = z.object({
 });
 export type TicketdCall = z.infer<typeof ticketdCallSchema>;
 
+const stepPictureCaptureSchema = z.object({
+  viewport: z
+    .object({
+      width: z.number().int().min(1).max(65535),
+      height: z.number().int().min(1).max(65535),
+    })
+    .optional(),
+  captured_at_ms: z.number().int().min(0).max(8_640_000_000_000_000).optional(),
+  theme: z.enum(["light", "dark"]).optional(),
+});
+
 const stepPictureSchema = z
   .object({
     id: z.string().uuid(),
@@ -576,7 +587,8 @@ const stepPictureSchema = z
     ]),
     width: z.number().int().min(1).max(4096).nullable(),
     height: z.number().int().min(1).max(4096).nullable(),
-    source: z.enum(["inline", "unverified_file"]).optional(),
+    source: z.enum(["inline", "verified_file", "unverified_file"]).optional(),
+    capture: stepPictureCaptureSchema.catch({}).optional(),
   })
   .refine(({ width, height, source }) =>
     width === null || height === null

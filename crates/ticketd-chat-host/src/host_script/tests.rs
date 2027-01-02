@@ -75,7 +75,14 @@ async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
         file_only.output.as_deref(),
         Some("Codex did not provide a verified image preview.")
     );
-    assert!(pictures.is_empty());
+    assert_eq!(pictures.len(), 1);
+    assert_eq!(pictures[0].kind, crate::StepPictureKind::Screenshot);
+    assert_eq!(pictures[0].width, None);
+    assert!(
+        chat.host()
+            .read_step_picture(&chat_id, &pictures[0].id, true)
+            .is_none()
+    );
     let (_, rejected) = read_tool(chat.items(), "demo.read_image");
     assert_eq!(rejected[0].width, None);
     assert_eq!(
@@ -107,6 +114,10 @@ async fn codex_step_picture_is_temporary_and_scoped_to_the_chat() {
 
     chat.restart_ticketd().await;
     assert_eq!(read_tool(chat.items(), "demo.take_screenshot").1[0].id, id);
+    assert_eq!(
+        read_tool(chat.items(), "demo.browser_take_screenshot").1[0].id,
+        pictures[0].id,
+    );
     assert!(chat.host().list_step_pictures(&chat_id).is_empty());
     assert!(chat.host().read_step_picture(&chat_id, &id, true).is_none());
 }
