@@ -17,6 +17,8 @@ fn private_file() -> String {
     json!({
         "ticketd": "template", "format": 1, "name": "Private", "version": 1, "author": "Mika",
         "tags": [{ "name": "10.0.0.12" }],
+        "examples": [{ "title": "A release", "says": ["", format!("See {LINK}")],
+            "result": { "lead": "Done", "text": format!("In {MAC}"), "proof": format!("Sent to {ADDRESS}") } }],
         "workflows": [{ "name": "Ship", "steps": [
             { "name": "Open", "kind": "Todo", "start": true, "on": { "See www.mori.invalid/how": "Done" } },
             { "name": "Done", "kind": "Done" }
@@ -50,6 +52,8 @@ fn links_folders_addresses_and_keys_are_found_and_left_out_until_kept() {
     assert_eq!(found.len(), 7, "{found:?}");
     let guide = found.iter().find(|one| one.text == KEY).unwrap();
     assert_eq!(guide.places, ["Agent guide"]);
+    let link = found.iter().find(|one| one.text == LINK).unwrap();
+    assert_eq!(link.places, ["Agent guide", "A release"]);
 
     let cleaned = template.without_private(&BTreeSet::new()).unwrap();
     let written = cleaned.write().unwrap();

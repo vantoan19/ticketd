@@ -20,7 +20,11 @@ existing type's use of an included Workflow.
 
 Apply creates ordinary Workspace records using the same setup rules as the app.
 A Project's new Workflow belongs to that Project. Its new ticket type follows
-Everyday elsewhere. Future changes to the source file have no effect on those
+Everyday elsewhere. Ticket types are
+shared by the Workspace, so the words a template gives a new type in one Project
+are kept on the type by Project ID, as
+[ADR 0094](0094-project-workflow-overrides.md) keeps Workflow choices. That
+Project's tickets read them in place of the type's own instructions. Future changes to the source file have no effect on those
 records.
 
 Only a person can apply or undo a template. The file is data. Parsing rejects

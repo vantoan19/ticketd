@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    Document, DocumentRole, Error, ProjectField, ProjectWorkflowGuideChoice, TicketTag,
-    TicketTagGroup, Workspace, tags, ticket_tag_groups, workflows, write_scope,
+    Document, DocumentRole, Error, ProjectField, ProjectFieldEdit, ProjectWorkflowGuideChoice,
+    TicketTag, TicketTagGroup, Workspace, automations::References, tags, ticket_tag_groups,
+    workflows, write_scope,
 };
 
 use super::{Template, TemplateApply, TemplateChoice, TemplateUndone, UsedTemplate, plan, refusal};
@@ -22,10 +23,22 @@ struct Undo {
     types: Vec<(String, String)>,
     workflows: Vec<(String, String)>,
     fields: Vec<ProjectField>,
+    #[serde(default)]
+    placements: Vec<Placed>,
     tags: Vec<TicketTag>,
     groups: Vec<TicketTagGroup>,
     documents: Vec<Document>,
     guide: Option<String>,
+}
+
+/// The types this template added to the places of a field that was already here.
+#[derive(Serialize, Deserialize)]
+struct Placed {
+    field: String,
+    name: String,
+    types: Vec<String>,
+    /// The Project had no placement of its own before.
+    inherited: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,7 +105,7 @@ fn apply_plan(
     };
     let project = undo.project.as_deref();
     if let Some(setup) = plan.setup {
-        let applied = workflows::write_template_setup(&workspace.connection, setup)?;
+        let applied = workflows::write_template_setup(&workspace.connection, setup, &plan.moves)?;
         undo.setup = Some(applied.change);
         for name in &plan.new_types {
             let kind = workspace.ticket_type(name)?;
@@ -111,6 +124,10 @@ fn apply_plan(
     }
     for field in plan.fields {
         undo.fields.push(write_field(workspace, project, field)?);
+    }
+    for placement in plan.placements {
+        undo.placements
+            .push(place_field(workspace, project, placement)?);
     }
     let mut groups = BTreeMap::<String, String>::new();
     let mut added_tags = BTreeSet::new();
@@ -228,6 +245,81 @@ fn write_field(
         .ok_or_else(|| refusal("The added field disappeared"))
 }
 
+fn fields_in(workspace: &Workspace, project: Option<&str>) -> Result<Vec<ProjectField>, Error> {
+    match project {
+        Some(project) => workspace.project_fields(project),
+        None => workspace.workspace_fields(),
+    }
+}
+
+fn set_types(
+    workspace: &mut Workspace,
+    project: Option<&str>,
+    field: &str,
+    types: Vec<String>,
+) -> Result<(), Error> {
+    let edit = ProjectFieldEdit {
+        types: Some(types),
+        ..Default::default()
+    };
+    match project {
+        Some(project) => workspace.edit_project_field(project, field, edit)?,
+        None => workspace.edit_workspace_field(field, edit)?,
+    };
+    Ok(())
+}
+
+fn place_field(
+    workspace: &mut Workspace,
+    project: Option<&str>,
+    placement: plan::Placement,
+) -> Result<Placed, Error> {
+    let field = fields_in(workspace, project)?
+        .into_iter()
+        .find(|field| field.id == placement.field)
+        .ok_or_else(|| refusal("A field already here disappeared"))?;
+    let added = placement
+        .types
+        .iter()
+        .map(|name| workspace.ticket_type(name).map(|kind| kind.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut types = field.types.clone();
+    types.extend(added.iter().cloned());
+    set_types(workspace, project, &field.id, types)?;
+    Ok(Placed {
+        inherited: project.is_some() && field.workspace && !field.types_overridden,
+        field: field.id,
+        name: field.name,
+        types: added,
+    })
+}
+
+/// Takes back only the types the template added; what a person placed since stays.
+fn take_back(
+    workspace: &mut Workspace,
+    project: Option<&str>,
+    placed: Placed,
+) -> Result<(), Error> {
+    let Some(field) = fields_in(workspace, project)?
+        .into_iter()
+        .find(|field| field.id == placed.field)
+    else {
+        return Ok(());
+    };
+    let mut types = field.types.clone();
+    types.retain(|kind| !placed.types.contains(kind));
+    // An empty list would mean every type. The types left in it are deleted
+    // with this Undo, so the field shows on none of them.
+    if types.len() == field.types.len() || types.is_empty() {
+        return Ok(());
+    }
+    set_types(workspace, project, &field.id, types)?;
+    if let Some(project) = project.filter(|_| placed.inherited) {
+        crate::fields::follow_workspace_types(&workspace.connection, project, &field.id)?;
+    }
+    Ok(())
+}
+
 pub(super) fn undo_template(
     workspace: &mut Workspace,
     request_id: &str,
@@ -280,17 +372,9 @@ fn exists(connection: &Connection, query: &str, id: &str) -> Result<bool, Error>
         .is_some())
 }
 
-fn name_in_automation(connection: &Connection, name: &str) -> Result<bool, Error> {
-    exists(
-        connection,
-        "SELECT 1 FROM automations a, json_tree(a.definition) j
-           WHERE a.trashed = 0 AND (j.key = ?1 OR j.value = ?1) LIMIT 1",
-        name,
-    )
-}
-
 fn verify_undo(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
     let connection = &workspace.connection;
+    let automations = crate::automations::references(connection)?;
     for (id, name) in &undo.types {
         let used = connection
             .prepare_cached(
@@ -310,22 +394,27 @@ fn verify_undo(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
                             .fields
                             .iter()
                             .map(|field| &field.id)
+                            .chain(undo.placements.iter().map(|placed| &placed.field))
                             .collect::<Vec<_>>()
                     )?,
                 ],
                 |row| row.get::<_, bool>(0),
             )?;
-        if used || name_in_automation(connection, id)? || name_in_automation(connection, name)? {
+        if used || automations.types.contains(id) {
             return Err(in_use(name));
         }
     }
-    verify_workflows(workspace, undo)?;
+    verify_workflows(workspace, undo, &automations)?;
     verify_fields(workspace, undo)?;
-    verify_tags(workspace, undo)?;
+    verify_tags(workspace, undo, &automations)?;
     verify_instructions(workspace, undo)
 }
 
-fn verify_workflows(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
+fn verify_workflows(
+    workspace: &Workspace,
+    undo: &Undo,
+    automations: &References,
+) -> Result<(), Error> {
     if undo.workflows.is_empty() {
         return Ok(());
     }
@@ -337,11 +426,8 @@ fn verify_workflows(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .iter()
             .find(|workflow| &workflow.id == id)
             .ok_or_else(|| in_use(name))?;
-        if name_in_automation(connection, id)? {
-            return Err(in_use(name));
-        }
         for step in &workflow.steps {
-            if name_in_automation(connection, &step.id)? {
+            if automations.statuses.contains(&step.id) {
                 return Err(in_use(&step.name));
             }
         }
@@ -353,6 +439,26 @@ fn verify_workflows(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
 }
 
 fn verify_fields(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
+    for placed in &undo.placements {
+        let used = workspace
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM ticket_history h JOIN tickets t ON t.id = h.ticket_id
+                  WHERE h.number > ?1 AND h.kind = 'field:' || ?2
+                    AND COALESCE(t.chosen_type, t.type_id) IN (SELECT value FROM json_each(?3)))",
+            )?
+            .query_row(
+                params![
+                    undo.history_head,
+                    placed.field,
+                    serde_json::to_string(&placed.types)?
+                ],
+                |row| row.get::<_, bool>(0),
+            )?;
+        if used {
+            return Err(in_use(&placed.name));
+        }
+    }
     if undo.fields.is_empty() {
         return Ok(());
     }
@@ -374,14 +480,14 @@ fn verify_fields(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .query_row(params![field.id, project, undo.history_head], |row| {
                 row.get::<_, bool>(0)
             })?;
-        if used || !current.contains(field) || name_in_automation(connection, &field.id)? {
+        if used || !current.contains(field) {
             return Err(in_use(&field.name));
         }
     }
     Ok(())
 }
 
-fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
+fn verify_tags(workspace: &Workspace, undo: &Undo, automations: &References) -> Result<(), Error> {
     if undo.tags.is_empty() {
         return Ok(());
     }
@@ -393,10 +499,7 @@ fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .tags
             .iter()
             .any(|tag| tag.group_id.as_ref() == Some(&group.id) && !added.contains(&tag.id));
-        if other_member
-            || !vocabulary.groups.contains(group)
-            || name_in_automation(connection, &group.id)?
-        {
+        if other_member || !vocabulary.groups.contains(group) {
             return Err(in_use(&group.name));
         }
     }
@@ -410,11 +513,7 @@ fn verify_tags(workspace: &Workspace, undo: &Undo) -> Result<(), Error> {
             .query_row(params![tag.name, undo.history_head], |row| {
                 row.get::<_, bool>(0)
             })?;
-        if used
-            || !vocabulary.tags.contains(tag)
-            || name_in_automation(connection, &tag.name)?
-            || name_in_automation(connection, &tag.id)?
-        {
+        if used || !vocabulary.tags.contains(tag) || automations.tags.contains(&tag.name) {
             return Err(in_use(&tag.name));
         }
     }
@@ -483,6 +582,9 @@ fn remove_parts(workspace: &mut Workspace, undo: Undo) -> Result<(), Error> {
     }
     for group in undo.groups {
         workspace.remove_ticket_tag_group(&group.id)?;
+    }
+    for placed in undo.placements {
+        take_back(workspace, project, placed)?;
     }
     for field in undo.fields {
         match project {

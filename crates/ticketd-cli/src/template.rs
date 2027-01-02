@@ -52,6 +52,18 @@ pub(crate) struct Selection {
     /// Give a field a different name (repeatable).
     #[arg(long, value_name = "OLD=NEW", value_parser = field_rename)]
     rename_field: Vec<(String, String)>,
+    /// Send tickets of a taken type to another step (repeatable). KEY is a
+    /// `setup.mappings` key of the preview and STEP the ID of one of its choices.
+    #[arg(long = "move", value_name = "KEY=STEP", value_parser = ticket_move)]
+    moves: Vec<(String, String)>,
+}
+
+fn ticket_move(text: &str) -> Result<(String, String), String> {
+    // A key can itself hold "=", a step ID never does.
+    text.rsplit_once('=')
+        .filter(|(key, step)| !key.is_empty() && !step.is_empty())
+        .map(|(key, step)| (key.to_owned(), step.to_owned()))
+        .ok_or_else(|| "give the move as KEY=STEP".into())
 }
 
 fn field_rename(text: &str) -> Result<(String, String), String> {
@@ -74,6 +86,7 @@ impl Selection {
             without: self.without.into_iter().map(Into::into).collect(),
             take: self.take.into_iter().collect(),
             rename_fields,
+            moves: self.moves.into_iter().collect(),
         })
     }
 }

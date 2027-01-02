@@ -2333,7 +2333,7 @@ mod templates;
 pub use templates::{
     MAX_TEMPLATE_BYTES, PrivateKind, PrivateText, SavedTemplate, Template, TemplateApply,
     TemplateChoice, TemplateEntry, TemplateError, TemplateFrom, TemplatePart, TemplatePreview,
-    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate,
+    TemplateSource, TemplateUndone, TemplateWriter, UsedTemplate, built_in_templates,
 };
 
 mod workflows;

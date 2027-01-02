@@ -156,7 +156,7 @@ fn a_person_saves_a_file_and_an_agent_only_saves_a_draft() {
     let directory = tempfile::tempdir().unwrap();
     let workspace_path = directory.path().join("workspace.sqlite3");
     let mut workspace = Workspace::open(&workspace_path).unwrap();
-    let guide = guide(&mut workspace, "Ask mia@mori.invalid first.");
+    guide(&mut workspace, "Ask mia@mori.invalid first.");
     let file = directory.path().join("mine.ticketd.json");
     let path = file.to_str().unwrap();
 

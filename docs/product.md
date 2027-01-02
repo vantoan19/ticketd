@@ -45,7 +45,8 @@ added, reused or omitted, then adds the reviewed setup in one write. Agents can
 preview templates. Undo is available until an added part is used or changed.
 
 A Project can acquire its own Workflow from a template. A new ticket type
-follows that Workflow there and Everyday elsewhere. The file stays independent
+follows that Workflow there and Everyday elsewhere, and only that Project's
+tickets read the instructions the template gave it. The file stays independent
 of the resulting setup.
 
 A person can save everything they set up, one ticket type or a Project's setup

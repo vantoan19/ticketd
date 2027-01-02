@@ -118,7 +118,7 @@ const countsSchema = lazySchema(() =>
   }),
 );
 
-const previewSchema = lazySchema(() =>
+export const setupPreviewSchema = lazySchema(() =>
   g.object({
     basis: g.string(),
     tag_conversion: tagConversionPreviewSchema.optional(),
