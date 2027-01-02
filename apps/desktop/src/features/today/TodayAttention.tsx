@@ -484,10 +484,10 @@ export function TodayAttention({
                 held.entries.some(({ to_value }) => to_value !== "In review")
                   ? "Dismissed. The ticket stays where it is"
                   : reviewIds.length === 1
-                  ? "Dismissed. The ticket stays In review"
-                  : reviewIds.length
-                    ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`
-                    : "Dismissed",
+                    ? "Dismissed. The ticket stays In review"
+                    : reviewIds.length
+                      ? `Dismissed ${reviewIds.length} reviews. The tickets stay In review`
+                      : "Dismissed",
               send: () =>
                 held.kind === "run"
                   ? automationsClient.dismissRun(held.entry.from_value, false)

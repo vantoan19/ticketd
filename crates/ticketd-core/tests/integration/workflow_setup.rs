@@ -3359,6 +3359,8 @@ fn no_agent_leaves_a_review_by_tagging_the_ticket_with_another_type() {
     let group = workspace
         .create_ticket_tag_group("Type", &["chore".into()])
         .unwrap();
+    let tagged = workspace.create_ticket("Already tagged").unwrap().reference;
+    workspace.add_tag(&tagged, "chore").unwrap();
     let share = ticketd_core::TicketTagMove {
         destination: ticketd_core::TicketTagMoveDestination::Scope {
             id: group.id.clone(),
