@@ -27,6 +27,7 @@ export const WorkflowColumn = memo(function WorkflowColumn({
   arriving,
   gone,
   glide,
+  accessible = false,
 }: {
   project: string | null;
   projectNameById: ReadonlyMap<string, string>;
@@ -36,6 +37,7 @@ export const WorkflowColumn = memo(function WorkflowColumn({
   /** This status is about to be deleted: its tickets show where they would go. */
   gone: boolean;
   glide: number;
+  accessible?: boolean;
 }) {
   const own = useColumnTickets(project, step);
   const coming = useColumnTickets(project, arriving);
@@ -47,7 +49,7 @@ export const WorkflowColumn = memo(function WorkflowColumn({
       ];
   const total = gone ? 0 : (step?.tickets ?? 0) + (arriving?.tickets ?? 0);
   return (
-    <div className="wf-column" aria-hidden="true">
+    <div className="wf-column" aria-hidden={!accessible || undefined}>
       {rows.slice(0, SHOWN).map(({ ticket, moving }) => (
         <m.div
           key={ticket.reference}

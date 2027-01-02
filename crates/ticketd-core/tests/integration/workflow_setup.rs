@@ -2343,6 +2343,16 @@ fn a_review_lists_its_named_outcome_after_reopen() {
     drop(workspace);
     let reopened = Workspace::open(dir.path().join("workspace.sqlite3")).unwrap();
     let setup = serde_json::to_value(reopened.workflow_setup().unwrap()).unwrap();
+    assert_eq!(
+        setup["routes"][review],
+        serde_json::json!([{
+            "outcome": accept,
+            "name": "Accept the fix",
+            "to": { "id": BUG_DONE, "name": "Fixed", "kind": "Done", "color": "neutral" },
+            "way": "end",
+            "instead": false
+        }])
+    );
     let review = setup["workflows"]
         .as_array()
         .unwrap()
