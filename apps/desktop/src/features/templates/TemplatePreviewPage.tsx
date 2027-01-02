@@ -94,21 +94,19 @@ export function TemplatePreviewPage({
       icon={meta.icon}
       compactHeader
       headerAction={
-        <>
+        <span className="tpl-bar-action">
           {actions}
-          <span className="tpl-bar-action">
-            <Button
-              type="button"
-              size="compact"
-              aria-label="Use this template"
-              onClick={() => setUsing(true)}
-            >
-              <span>
-                Use<span className="tpl-bar-long"> this template</span>
-              </span>
-            </Button>
-          </span>
-        </>
+          <Button
+            type="button"
+            size="compact"
+            aria-label="Use this template"
+            onClick={() => setUsing(true)}
+          >
+            <span>
+              Use<span className="tpl-bar-long"> this template</span>
+            </span>
+          </Button>
+        </span>
       }
     >
       <div className="tpl tpl-page">

@@ -266,3 +266,9 @@ body[data-building] aside.settings-nav {
     display: none;
   }
 }
+
+/* Customize sits beside Use in the template page's bar. */
+.tpl-bar-action {
+  display: flex;
+  gap: 8px;
+}
