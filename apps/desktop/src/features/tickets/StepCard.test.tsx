@@ -183,3 +183,19 @@ test("an app a person drives opens its Chat beside the ticket", async () => {
     ),
   );
 });
+
+test("a missing app is named with what helps, and a folder without Git is said", async () => {
+  answer(
+    { kind: "waits", reason: { kind: "app_missing", app: "claude-code" } },
+    { run: null, chat_id: null, unchecked: true },
+  );
+  show();
+  expect(
+    await screen.findByText(
+      "Claude Code isn’t set up on this computer, so Iris can’t start. This folder has no Git, so ticketd can’t tell whether files change.",
+    ),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole("button", { name: "Set up Claude Code" }),
+  ).toBeTruthy();
+});

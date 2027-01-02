@@ -27,18 +27,12 @@ export type StepNames = {
   project: string | null;
   /** The Agent's Chat app. */
   app: string;
-  /** The app cannot run on this computer. */
-  appMissing: boolean;
   /** The app works only in Chats the person drives. */
   driveOnly: boolean;
 };
 
 const both = (references: readonly string[]) =>
   new Intl.ListFormat("en", { type: "conjunction" }).format(references);
-
-function notSetUp({ agent, app }: StepNames) {
-  return `${app} isn’t set up on this computer, so ${agent} can’t start.`;
-}
 
 type Reason = Extract<StepState["standing"], { kind: "waits" }>["reason"];
 
@@ -55,13 +49,13 @@ function blocked(
   };
   const state = again === "retry" ? "Interrupted" : "Not started";
   switch (reason.kind) {
+    case "app_missing":
+      return {
+        state,
+        line: `${app} isn’t set up on this computer, so ${agent} can’t start.`,
+        actions: [{ kind: "set_up", app }],
+      };
     case "you_start":
-      if (names.appMissing)
-        return {
-          state,
-          line: notSetUp(names),
-          actions: [{ kind: "set_up", app }],
-        };
       return {
         state,
         line: names.driveOnly
@@ -106,6 +100,19 @@ function blocked(
 
 /** Nothing goes on at an open step, so it has no card. */
 export function stepWords(
+  state: StepState,
+  names: StepNames,
+): StepWords | null {
+  const words = standingWords(state, names);
+  return words && state.unchecked
+    ? {
+        ...words,
+        line: `${words.line.replace(/([^.?!…])$/, "$1.")} This folder has no Git, so ticketd can’t tell whether files change.`,
+      }
+    : words;
+}
+
+function standingWords(
   { standing, chat_id, run }: StepState,
   names: StepNames,
 ): StepWords | null {
@@ -142,16 +149,8 @@ export function stepWords(
           : standing.text;
       return {
         state: "Interrupted",
-        line: names.appMissing
-          ? `${notSetUp(names)} The ticket stays at ${step}.`
-          : `${said} The ticket stays at ${step}.`,
-        actions: [
-          ...chat,
-          names.appMissing
-            ? { kind: "set_up", app: names.app }
-            : { kind: "start", label: "Start again" },
-          ...dismiss,
-        ],
+        line: `${said} The ticket stays at ${step}.`,
+        actions: [...chat, { kind: "start", label: "Start again" }, ...dismiss],
       };
     }
   }
